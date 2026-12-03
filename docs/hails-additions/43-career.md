@@ -469,19 +469,43 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   cMsgNISChallengeNotify with +0x10 = 1 (that ends the event), cMsgNISComplete and pops input mode 8 [code]. Marquee
   actors are queued loads of their character (82824610); `current_player` / `dynamic` actors are the local skater
   (82823F88) [code, function heads only].
-- **Camera cuts** [data; meaning inferred]: a scene's camera takes are its ICE tracks. One track without camera keys
-  holds group 35 per segment: TAKE_START (16 bits, as a fraction of the scene length) and TAKE_NUMBER. For
-  tut_sksc_01 the cuts are 0.56 s take 2, 3.92 s take 3, 9.21 s take 0, 12.97 s take 0, 18.79 s take 1 (the last
-  segment is empty). The takes' own keys fit this: take 1 holds still until 17.06 s and moves from 18.15 s, take 2
-  moves from 0.56 s. Takes are sampled on scene time. Every key of the lesson scene is SPACE 1, a point fixed in the
+- **The edit** [data + PS3 footage]: a scene's camera takes are its ICE tracks. One track without camera keys (the
+  cut track) holds group 35 per segment, each segment at its own key time: TAKE_NUMBER and TAKE_START (16 bits, a
+  fraction of the scene length). Segment k plays take TAKE_NUMBER and the actors from scene time TAKE_START; the
+  empty last segment ends the edit. tut_sksc_01: 0 s take 2 from 0.56 s, 4.86 s take 3 from 3.92 s, 7.04 s take 0
+  from 9.21 s, 8.72 s take 0 from 12.97 s, 9.78 s take 1 from 18.79 s, end at 11.37 s. The PS3 recording
+  (2026-11-16 11-13-28, 11:16.5 to 11:29) shows exactly these five shots in about 12.5 s, the skater jumping with
+  each cut (first read as cuts on a 22.3 s straight play, which missed the skater and jumped at the start).
+- **Take keys** [code, research b404]: a take has `segments - 1` interior key times and a segment -> record map
+  after the header; a hard key (a cut inside a take) starts its segment at its own record. Every key of the lesson scene is SPACE 1, a point fixed in the
   scene frame (828F36B0 has no case for it). The clip's hips at t = 0 (-32.5, 0.76, -15.6) and take 0's first look
   point (-34.2, 0.93, -14.9) are in the same frame, and in game that frame is the map's: the demo plays on the
-  Skate School road as in the PS3 recording. The scene has no FISHEYE keys; the lens is 24.4 mm (wide).
+  Skate School road as in the PS3 recording. The scene has no FISHEYE keys and the lens is 24.4 mm (wide); the
+  fisheye in the recording is a screen pass (next bullet).
+- **The fisheye lens** (2026-12-03, research b1077) [code + recomp trace + data]: retail draws
+  `postfx_basictex_fisheyePS` as the last pass to the screen while an ICE scene plays, never in gameplay (the recomp's
+  draw-time capture saw it only inside a scene). A scene's FishEye channel (`guess_IceTake_ApplyIntParam2E` 82679430) can
+  override its values; without keys the scene uses the render globals' resting values, staged as c0 = (0, 0.25, 0, 0),
+  c1 = (0.72, 0.9, 1, 0), c2 = (0, 1, 0, 0), with the texture `vignette_gradient` (512 x 2, miscboot.big
+  `globaltextures.rx2`) on slot 2. In the display's gamma space the frame is sampled at q * (0.72 d2^2 + 0.9) + 0.5 (q = uv - 0.5,
+  d2 = |q|^2: a 1.11x zoom at the center that widens toward the edges) and multiplied by the gradient at
+  (1 - r, 0.72 d2), r = |(q.x * 16/9, q.y)|, which runs from white at the center to nearly black (0x08) in the corners,
+  with a slight blue tint near the edge. The gradient's u offset is `c0.x + 1`: the recomp's photo editor port and
+  upstream's new screen pass port both read it so, which matches the recording's dark corners.
+  Ours: `nis_fisheye.rs` + `nis_fisheye.wgsl`, one full-screen pass after the retail tone pass on the gameplay camera
+  while `nis_player::playing`, the same math (gamma encode, shade, decode). Setup: `tools/asset_pipeline/screen_textures.py`
+  writes `assets/private/render/vignette_gradient.png` (without it the lens still warps, unshaded). Mods:
+  `sdk.graphics.nis_fisheye(patch | nil)` (capability `nis_fisheye` 1; curve, zoom, vignette_radius, vignette_offset,
+  vignette_lift, vignette_strength, enabled), one mod at a time, released on disable, `sdk.snapshot.nis_fisheye`.
+  Tests: `nis_fisheye` (retail rows, warp and gradient lookup, one mod at a time), skate-mods
+  `nis_fisheye_api_crosses_the_lua_boundary`. NOT RETAIL YET: a scene with FISHEYE keys or FISHEYE_OVERRIDE (the
+  channel's overrides are not applied yet); whether every ICE scene draws the lens (seen for the lesson demos, Coach
+  Frank and the Trick Guide).
 - **Change.** `presentation_run::NisHandler` (NIS is no longer a stub): start asks the player for the scene, the event
   holds its group until the player reports the end, stop ends the running scene. `nis_player.rs`: the scene table
   by name, the first actor with a clip wears its character on the player rig (`CustomModels::request_preview`, as
   FE 62's preview does; put back at the end), poses with the clip in map space, the gameplay camera shows the take
-  the cut list names (`ice_camera::scene_cuts`, `take_at`) with the take's lens; the scene ends after its length;
+  the edit names (`ice_camera::scene_edit`, `edit_at`) at the shot's scene time, with the take's lens; the scene ends with the edit;
   the gameplay HUD hides while it runs (`nis_player::playing`). A scene missing from the table, or without an
   actor clip on disk, ends at once (logged), so no group waits forever.
 - **Mods.** Scenes, actors, clips, cuts and lengths are data (scene table + ICE file); a mod's presentation group
@@ -517,13 +541,12 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   the ambassador walks up to him and ai_skater_05 rides past.
 - **NOT RETAIL YET / open.** Skip (cMsgNISSkip / cMsgNISKill exist; the button and prompt are not read); whether
   the end is the scene length or the clip end (equal for the lessons); scenes with several actors (only the first
-  plays; the others need their own rigs); the player is not moved; what
-  makes the retail demo look fisheye; NIS speech and subtitles inside scenes.
+  plays; the others need their own rigs); the player is not moved; a scene's own FISHEYE keys; NIS speech and subtitles inside scenes.
 - **Checked** (`.local/poc-tests/nis-run.ps1 -At 8 / -At 30`, SKATE_VERIFY_TUTORIAL=tut_sksc_01, muted): at 8 s
   Benny Fairfax pushes down the road seen from low behind (the recording's shot), no HUD; the scene ends at
   22.30 s, the player's own skater stands on the start pad and the Coach Frank tip "3 pushes = Max speed" shows.
   Tests: `presentation_run` (NIS holds its group until the end report, removal stops it), skate-data `scene_table`
-  data-gated (cut list of tut_sksc_01, `take_at`).
+  data-gated (the edit of tut_sksc_01 against the PS3 recording, `edit_at`).
 - **Paused simulation (2026-11-20, research b1053).** A basic NIS start (8285E968) pushes pause mode 12 on
   ThePauseMan (830CFE24; formerly read as an input map parser) and NIS complete (8285F720) pops it; mode 12's mask
   has bit 0, so the world step stops while the scene plays [code]. Ours: the NIS player pushes / pops

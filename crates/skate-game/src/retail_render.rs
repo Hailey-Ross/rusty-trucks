@@ -2221,6 +2221,8 @@ impl Plugin for RetailRenderPlugin {
                 crate::living_world::vehicle_material::VehicleMaterialPlugin,
                 crate::living_world::ped_material::PedMaterialPlugin,
                 crate::retail_exposure::RetailExposurePlugin,
+                // After the exposure plugin: its render graph edge needs the tone pass node.
+                crate::nis_fisheye::NisFisheyePlugin,
                 crate::skater_ghost::GhostPlugin,
                 crate::video_screens::VideoScreensPlugin,
                 crate::movie_player::MoviePlayerPlugin,

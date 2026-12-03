@@ -22,7 +22,7 @@ SOURCES = {
                   'asset_pipeline/render_parameters.py', 'asset_pipeline/teleports.py',
                   'asset_pipeline/environment.py', 'asset_pipeline/map_writer.py',
                   'asset_pipeline/retail_material.py', 'asset_pipeline/irradiance.py',
-                  'asset_pipeline/ocean_pca.py', 'asset_pipeline/menu_tables.py', 'asset_pipeline/particles.py',
+                  'asset_pipeline/ocean_pca.py', 'asset_pipeline/menu_tables.py', 'asset_pipeline/particles.py', 'asset_pipeline/screen_textures.py',
                     'asset_pipeline/sky_overrides.json'),
     # post_maps also writes challenges.json and progression.json: their exporters belong here so a Refresh redoes them.
     'maps': PARSERS + ('asset_pipeline/optional_content.py', 'asset_pipeline/map*.py', 'asset_pipeline/teleporters.py',

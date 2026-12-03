@@ -474,6 +474,26 @@ EXTRAS toggle "Better Water" sets `enabled`). With
 player's look. One mod at a time; unknown keys or out-of-range values fail the
 command. Disabling, failing or reloading the mod releases it.
 
+## Cutscene fisheye (`sdk.graphics.nis_fisheye`, capability `nis_fisheye` 1)
+
+While a scene (NIS) plays, retail draws its last screen pass through a fisheye lens
+with a vignette (`postfx_basictex_fisheyePS`, the `vignette_gradient` texture that
+setup exports to `assets/private/render`). Gameplay is not drawn through it.
+
+| Key | Retail | Range |
+|---|---|---|
+| `enabled` | true | |
+| `curve` (barrel strength, grows with the distance from the center squared) | 0.72 | -4..4 |
+| `zoom` (sample scale at the center; below 1 zooms in) | 0.9 | 0.25..4 |
+| `vignette_radius` | 1 | 0..8 |
+| `vignette_offset` | 0 | -2..2 |
+| `vignette_lift` (added to the vignette before it darkens) | 0 | 0..1 |
+| `vignette_strength` | 1 | 0..1 |
+
+`sdk.graphics.nis_fisheye(patch)` replaces any of these keys; `nil` restores the
+retail values. One mod at a time; unknown keys or out-of-range values fail the
+command. Disabling, failing or reloading the mod releases it.
+
 ## Local actor suspension and peer cameras
 
 `sdk.player.suspend(true)` freezes the local native simulation, hides its skater,

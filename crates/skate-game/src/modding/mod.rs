@@ -666,6 +666,7 @@ fn snapshot_ro(world: &World, mods: &mut Mods, camera: Option<[f32; 3]>) -> serd
         "camera": camera.map(|position| json!({"position": position})),
         "camera_angle": camera_angle_snapshot(world),
         "water_look": world.get_resource::<crate::water_look::WaterLookSettings>().map_or(Value::Null, |s| s.snapshot()),
+        "nis_fisheye": world.get_resource::<crate::nis_fisheye::NisFisheyeLook>().map_or(Value::Null, |s| s.snapshot()),
         "physics": {"bodies": {}, "contacts": []},
         "network": net,
     })
@@ -885,10 +886,13 @@ fn clear_chase_alerts(world: &mut World, owner: Option<&str>) {
     }
 }
 
-/// Water look patch of one mod (`Some`) or of every mod (`None`).
+/// Water look and NIS fisheye patches of one mod (`Some`) or of every mod (`None`).
 fn clear_water_look(world: &mut World, owner: Option<&str>) {
     if let Some(mut settings) = world.get_resource_mut::<crate::water_look::WaterLookSettings>() {
         settings.clear_owner(owner);
+    }
+    if let Some(mut look) = world.get_resource_mut::<crate::nis_fisheye::NisFisheyeLook>() {
+        look.clear_owner(owner);
     }
 }
 
@@ -1581,6 +1585,12 @@ fn apply_one(
         }
         Command::CameraAngle { angle } => {
             world.resource_mut::<crate::camera::CameraAngleSettings>().force(id, angle.map(Into::into))?;
+        }
+        Command::NisFisheye { patch } => {
+            world
+                .get_resource_mut::<crate::nis_fisheye::NisFisheyeLook>()
+                .ok_or("the NIS fisheye is not available")?
+                .patch(id, patch)?;
         }
         Command::WaterLook { patch } => {
             world
