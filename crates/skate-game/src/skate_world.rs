@@ -732,8 +732,15 @@ fn retail_collision_world(
     material: RetailContactMaterial,
     pieces: Option<&crate::park_layout::Pieces>,
 ) -> Result<BoardWorld, String> {
+    // Reserved once from the mesh headers: pushing Downtown's 1.5 million 128-byte
+    // triangles one at a time doubles the list to 256 MiB while the 128 MiB copy is
+    // still alive.
+    let capacity = skate_data::retail_collision::triangle_capacity(archive)?;
     let mut triangles = Vec::new();
     let mut packed_surfaces = Vec::new();
+    triangles.try_reserve_exact(capacity)
+        .and_then(|()| packed_surfaces.try_reserve_exact(capacity))
+        .map_err(|_| format!("RWCM collision of {capacity} triangles cannot be reserved"))?;
     let mut meshes = Vec::new();
     let count = skate_data::retail_collision::visit_clusters(archive, |_, cluster| {
         // Preserve cluster order and partition further only for group filters.
@@ -940,8 +947,8 @@ fn welded_edge_features_within(
     let mut welded = HashMap::<[i64; 3], usize>::new();
     let mut cells = HashMap::<[i64; 3], Vec<usize>>::new();
     let mut positions = Vec::<Vec3>::new();
-    let mut vertices = Vec::new();
-    let mut normals = Vec::new();
+    let mut vertices = Vec::with_capacity(triangles.len());
+    let mut normals = Vec::with_capacity(triangles.len());
     for points in triangles {
         let ids = points.map(|p| {
             if let Some(merge) = merge {
