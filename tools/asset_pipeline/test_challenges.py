@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tools.asset_pipeline.challenges import (AUTO_HIGHLIGHT, CHALLENGE, DEFINITION, ENTERED, GROUP, KILLED_TIME, OBJECTIVES,
                                              OUT_OF_BOUNDS_TIME, OWNED_TIME, POINTS, RETURN_MESSAGE, chain,
-                                             group_points, highlight_definition, objective_programs, parameters, photo_edits, photo_layout, photo_layout_two_page, photo_layout_kind,
+                                             group_points, highlight_definition, objective_programs, parameters, photo_edits, photo_effects, photo_layout, photo_layout_two_page, photo_layout_kind,
                                              teleport_locators)
 from tools.asset_pipeline.retained import carry
 from tools.asset_pipeline.vlt import hash64
@@ -92,6 +92,28 @@ class ChallengeData(unittest.TestCase):
         self.assertIsNone(photo_layout(rows, ref('board_shot')), 'a billboard layout is no magazine')
         self.assertIsNone(photo_layout(rows, ref('nothing')))
         self.assertIsNone(photo_layout(rows, None))
+
+    def test_photo_effects_take_the_nearest_rows_layers(self):
+        cls = 'Hash_60510D20032AEBE9'
+        binary = b'\0' * 16 + b'magazine_photo_univ_04\0'
+        layer = lambda op, x, y, w, h, text=0, value=0.0: (struct.pack('>3I4x', op, 0, 0)
+                                                          + struct.pack('>8f', x, y, w, h, 1, 1, 1, 1)
+                                                          + struct.pack('>If8x', text, value)).hex().upper()
+        items = [layer(1, 360, 0, 560, 720), layer(2, 360, 0, 1024, 1024, 16), layer(0, 0, 0, 0, 0),
+                 layer(7, 835, 630, 50, 50, 0, 270.0)]
+        field = {'Hash_0D381BFD790DB130': {'array': {'items': items}}}
+        row = lambda key, parent, fields: ((cls, hash64(key)), {'class': cls, 'key': key, 'parent': parent, 'fields': fields})
+        rows = dict([row('magazine', 'default', {}), row('photo_univ_04', 'magazine', field), row('child', 'photo_univ_04', {}),
+                     row('default', '', {})])
+        origin = {(cls, 'photo_univ_04'): ('disc', binary)}
+        ref = lambda key: {'data': '60510D20032AEBE9%016X0000000000000000' % hash64(key)}
+        got = photo_effects(rows, origin, ref('child'))
+        self.assertEqual([l['op'] for l in got], ['crop', 'texture', 'team_name'], '827E2020 skips op 0')
+        self.assertEqual(got[0]['rect'], [360.0, 0.0, 560.0, 720.0])
+        self.assertEqual(got[1]['texture'], 'magazine_photo_univ_04')
+        self.assertEqual(got[2]['value'], 270.0)
+        self.assertEqual(photo_effects(rows, origin, ref('default')), [])
+        self.assertEqual(photo_effects(rows, origin, None), [])
 
     def test_chain_stops_on_a_parent_loop(self):
         rows = {(CHALLENGE, 'a'): ('b', {}), (CHALLENGE, 'b'): ('a', {})}

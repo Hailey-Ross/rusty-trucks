@@ -132,6 +132,8 @@ mod race_host;
 mod contest_ai_host;
 mod contest_host;
 mod ftl_host;
+mod lesson_card;
+mod photo_compose;
 mod photo_picker;
 mod cursor_autohide;
 mod team_brand;

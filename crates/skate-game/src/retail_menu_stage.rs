@@ -167,6 +167,7 @@ const POSTER: (&str, &str, &str) = ("source/screens/challenge/challenge_signup",
 const PHOTO_SELECT: (&str, &str, &str) = ("source/screens/challenge/photoselect", "challenge/photoselect.swf", "PhotoSelect");
 /// The photo's magazine page (FE 69 MagazinePromo, template 115; research b1067).
 const MAGAZINE: (&str, &str, &str) = ("source/screens/mags_promo/mags_promo", "mags_promo/mags_promo.swf", "MagazinePromo");
+const LESSON: (&str, &str, &str) = ("source/screens/tutorials/skate101", "tutorials/skate101.swf", crate::lesson_card::TEMPLATE);
 /// FE 9 WelcomeFlow, the new career's difficulty / camera screen (template 9, fedynamic only; research b1007).
 const WELCOME: (&str, &str, &str) = ("source/screens/bootflow/welcomescreen", "bootflow/welcomescreen.swf", "WelcomeFlow");
 /// FE 11 Coach Frank's question (template 10, fedynamic only; research b1010).
@@ -300,6 +301,11 @@ pub(crate) struct MenuStage {
     magazine_open: bool,
     magazine_shown: bool,
     magazine_frames: u32,
+    /// The Skate 101 lesson card (FE 30 Challenge101, `lesson_card::LessonCards`).
+    lesson_id: Option<i32>,
+    lesson_open: bool,
+    lesson_shown: bool,
+    lesson_frames: u32,
     /// FE 9 WelcomeFlow's AS id, whether it is open / shown, and updates since it opened.
     welcome_id: Option<i32>,
     welcome_open: bool,
@@ -875,6 +881,10 @@ fn setup(
                 magazine_open: false,
                 magazine_shown: false,
                 magazine_frames: 0,
+                lesson_id: templates.iter().position(|n| n == crate::lesson_card::TEMPLATE).filter(|_| movies.movies.contains_key(LESSON.0)).map(|i| 600 + i as i32),
+                lesson_open: false,
+                lesson_shown: false,
+                lesson_frames: 0,
                 welcome_id: templates.iter().position(|n| n == WELCOME.2).filter(|_| movies.movies.contains_key(WELCOME.0)).map(|i| 600 + i as i32),
                 welcome_open: false,
                 welcome_shown: false,
@@ -1026,7 +1036,7 @@ fn update(
     mut warned: Local<bool>,
     skater: Option<Res<crate::physics::SkaterRuntime>>,
     // Mods' Trick Guide and Skate Profile layers (one parameter: the system is at Bevy's 16).
-    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen)): (
+    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen, mut lessons)): (
         Res<crate::trick_guide_host::TrickGuideMods>,
         Res<crate::offline_profile_host::ProfileMods>,
         Res<crate::extras_host::CreditsMods>,
@@ -1037,7 +1047,7 @@ fn update(
         Option<ResMut<crate::career::RewardScreens>>,
         Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
         Option<ResMut<crate::poster_host::PosterScreen>>,
-        (Option<ResMut<crate::photo_picker::PhotoScreen>>, Option<ResMut<crate::photo_picker::MagazineScreen>>),
+        (Option<ResMut<crate::photo_picker::PhotoScreen>>, Option<ResMut<crate::photo_picker::MagazineScreen>>, Option<ResMut<crate::lesson_card::LessonCards>>),
     ),
     // The Trick Guide's demo and the text entry's keyboard (one parameter: the system is at Bevy's 16).
     (mut demo, mut text_entry, mut marquee): (ResMut<crate::trick_guide_scene::TrickGuideDemo>, ResMut<crate::extras_host::TextEntryView>, ResMut<crate::marquee_preview::MarqueeView>),
@@ -1189,6 +1199,7 @@ fn update(
         fe.end_dialog = e.open.then(|| crate::end_dialog_host::EndDialogHost { dialog: e.dialog.clone(), title: e.title.clone(), results: e.results.clone() });
     }
     fe.photo_select = photo_screen.as_ref().filter(|p| p.open).map(|p| crate::photo_picker::PhotoScreen { states: Vec::new(), ..(**p).clone() });
+    fe.lesson = lessons.as_ref().and_then(|l| l.shown().cloned());
     if let Some(p) = poster_screen.as_mut() {
         let available = poster_switch() && ms.poster_id.is_some();
         if p.available != available {
@@ -1341,6 +1352,25 @@ fn update(
             warn!("RETAIL_MENUS MagazinePromo not in this install (Refresh Game Files adds it): the photo continues");
             if let Some(m) = magazine_screen.as_mut() {
                 m.choice = Some(skate_core::challenges::photo_select::MagazineChoice::Continue);
+            }
+        }
+        // The Skate 101 lesson card (FE 30): up while a Show101 card waits; A closes it (lesson_card.rs).
+        let wanted_lesson = lessons.as_ref().is_some_and(|l| l.shown().is_some());
+        if let Some(id) = ms.lesson_id.filter(|_| wanted_lesson != ms.lesson_open) {
+            if wanted_lesson {
+                info!("RETAIL_MENUS open {} (FE 30)", LESSON.2);
+                open_screen(&mut ms.stage, LESSON.1, LESSON.2, &mut fe)?;
+            } else {
+                close(&mut ms.stage, id, &mut fe)?;
+            }
+            ms.lesson_open = wanted_lesson;
+            ms.lesson_shown = false;
+            ms.lesson_frames = 0;
+        }
+        if wanted_lesson && ms.lesson_id.is_none() {
+            warn!("RETAIL_MENUS Challenge101 not in this install (Refresh Game Files adds it): the lesson card closes at once");
+            if let Some(l) = lessons.as_mut() {
+                l.close();
             }
         }
         // The photo shot picker's movie: open while the picker is (photo_picker), the picker owns the pad.
@@ -1586,6 +1616,15 @@ fn update(
         for (key, controller) in fired {
             // Session log: every key the menus took, by retail's Apt key name (the user's play tests).
             info!("RETAIL_MENUS key {} pad {controller} screen {:?}", ms.apt_keys.get(key as usize).map_or("?", |k| k.name.as_str()), ms.stack.input_target().and_then(|t| backdrop.id(t)));
+            // The lesson card: the movie's UpdateInput is empty, the screen host closes it on A (b866 §3).
+            if let (true, true) = (ms.lesson_open, ms.lesson_shown) {
+                if key == 2 {
+                    if let Some(l) = lessons.as_mut() {
+                        l.close();
+                    }
+                }
+                continue;
+            }
             // MagazinePromo (8264EA88): A continues, Y goes back to the picker, B asks to retry (popup 0xD9).
             if let (true, true, Some(id)) = (ms.magazine_open, ms.magazine_shown, ms.magazine_id) {
                 use skate_core::challenges::photo_select::MagazineChoice;
@@ -2539,6 +2578,16 @@ fn update(
             if !ms.end_shown && (loaded || intro || ms.end_frames > SHOW_FALLBACK_FRAMES) {
                 info!("RETAIL_MENUS show end dialog {id} (loaded {loaded}, intro {intro}, frames {})", ms.end_frames);
                 ms.end_shown = true;
+                ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
+            }
+        }
+        if let Some(id) = ms.lesson_id.filter(|_| ms.lesson_open) {
+            ms.lesson_frames += 1;
+            let loaded = take_call(&mut fe, &format!("Game.OnScreenLoaded({id})"));
+            let intro = take_call(&mut fe, &format!("Game.OnScreenIntroComplete({id})"));
+            if !ms.lesson_shown && (loaded || intro || ms.lesson_frames > SHOW_FALLBACK_FRAMES) {
+                info!("RETAIL_MENUS show lesson card {id} (loaded {loaded}, intro {intro}, frames {})", ms.lesson_frames);
+                ms.lesson_shown = true;
                 ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
             }
         }

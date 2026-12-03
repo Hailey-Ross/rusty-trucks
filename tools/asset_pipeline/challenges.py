@@ -580,6 +580,47 @@ def photo_layout_kind(rows_by_hash, value):
     return next((kind for family, kind in LAYOUT_KINDS if family in chain), None)
 
 
+PHOTO_EFFECT_LAYERS = 'Hash_0D381BFD790DB130'
+PHOTO_EFFECT_OPS = {1: 'crop', 2: 'texture', 3: 'rect', 4: 'text', 5: 'team_logo', 6: 'player_name', 7: 'team_name',
+                    8: 'output_size'}
+
+
+def photo_effects(rows_by_hash, origin, value):
+    """The photo's effect layers (research b1074): the PhotoEffectLayer array (field 0D381BFD790DB130) of the nearest
+    photo_effects row in the layout's ancestry, as `guess_PhotoEffects_ComposeLayers` 827E2020 reads them. A layer is
+    64 bytes: op, font type, font align, x / y / w / h on the 1280x720 frame, RGBA, a string offset into the row's
+    vault binary (the texture name), a float. Op 0 layers (off) are dropped. [] without a layout."""
+    raw = bytes.fromhex(((value or {}).get('data') or '')[:32] or '00' * 16)
+    if len(raw) < 16:
+        return []
+    cls_hash, key = struct.unpack_from('>QQ', raw, 0)
+    cls = 'Hash_%016X' % cls_hash
+    row, seen = rows_by_hash.get((cls, key)), set()
+    while row and row['key'] not in seen:
+        seen.add(row['key'])
+        items = (((row.get('fields') or {}).get(PHOTO_EFFECT_LAYERS) or {}).get('array') or {}).get('items')
+        if items is not None:
+            binary = (origin.get((row['class'], row['key'].casefold())) or (None, b''))[1]
+            out = []
+            for item in items:
+                layer = bytes.fromhex(item)
+                if len(layer) < 0x38:
+                    continue
+                op, font, align = struct.unpack_from('>3I', layer, 0)
+                if op not in PHOTO_EFFECT_OPS:
+                    continue
+                x, y, w, h, r, g, b, a = struct.unpack_from('>8f', layer, 0x10)
+                text, = struct.unpack_from('>I', layer, 0x30)
+                value_f, = struct.unpack_from('>f', layer, 0x34)
+                name = cstring(binary, text).decode('utf-8') if text and text < len(binary) else ''
+                out.append(dict(op=PHOTO_EFFECT_OPS[op], font=font, align=align, rect=[x, y, w, h],
+                                color=[r, g, b, a], texture=name, value=value_f))
+            return out
+        parent = row.get('parent') or ''
+        row = rows_by_hash.get((cls, hash64(parent))) if parent else None
+    return []
+
+
 def photo_layout_two_page(rows_by_hash, value):
     """Whether the magazine layout is a two-page spread: guess_Mission_IsPhotoLayoutKind 8264ECE8 answers kinds 3 / 4 for
     the `magazine_twopage` family (the photo movie's layout label then + 2, else + 1 for the single-page families
@@ -1156,6 +1197,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             photo_layout=photo_layout(rows_by_hash, p.get(PHOTO_LAYOUT)),
             photo_layout_two_page=photo_layout_two_page(rows_by_hash, p.get(PHOTO_LAYOUT)),
             photo_layout_kind=photo_layout_kind(rows_by_hash, p.get(PHOTO_LAYOUT)),
+            photo_effects=photo_effects(rows_by_hash, origin, p.get(PHOTO_LAYOUT)),
             photo_slot=_u32(fields.get(PHOTO_SLOT)) or 0,
             central_messages={k: v for k, v in ((k, ((p.get(f) or fields.get(f)) or {}).get('data')) for k, f in CENTRAL_MESSAGES.items()) if v},
             objectives=objectives)

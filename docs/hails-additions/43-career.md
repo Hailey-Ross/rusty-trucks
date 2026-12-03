@@ -28,8 +28,14 @@ in the engine. The challenge work (doc 42) runs own the spot on its own, without
 
 - The crossbar keeps retail's welcome gate (the board sales bar only after `film_skpk_univ_01` and `photo_univ_05`) in
   data, plus a "skip start" switch (also for mods and as an environment flag) so the bar shows before those exist.
-- Presentation the engine does not have yet (Skate 101 cards, yes / no popups, career photos) is answered at once and
-  logged as NOT RETAIL YET, so progression graphs finish and pay out.
+- Presentation the engine does not have yet (yes / no popups, career photos) is answered at once and logged as NOT
+  RETAIL YET, so progression graphs finish and pay out.
+- Skate 101 lesson cards (2026-12-03, research b1076 / b866 §3): `Notifications101.Show101(title, description)`
+  queues a card (`lesson_card.rs`); the menu stage opens FE 30 (template Challenge101, `tutorials/skate101`, the
+  movie reads `Mission.GetChallenge101DescriptionString`), A closes it and the graph gets `hudcomplete`. Without the
+  movie in the install (Refresh Game Files adds it) or with the retail menus off, the card closes at once. Mods
+  reach it through a graph's `show_101` op with their own text ids. Not yet: the map tutorial video (FE 71,
+  ShowMapTutorial) and the replay / Hall of Meat videos (their opener is open, b1076).
 - Own the spot wins recorded before the career save existed do not pay when they are imported.
 
 ## How progression runs (research b888, checked in Ghidra)

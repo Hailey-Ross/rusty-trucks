@@ -5140,7 +5140,7 @@ ProfileBackEnd_Ctor 0x824FADF8 f
 guess_ProfileOptionsSaveable_DeletingDtor 0x824FAF38 f
 guess_TrickStats_BaseCtor 0x824FAFC0 f
 guess_ScoreLineSet_Dtor 0x824FB0D0 f
-guess_GameJob_Type0B_Ctor 0x824FB158 f
+guess_FrameCapture_Ctor 0x824FB158 f
 guess_Vt822FE21C_DtorBase 0x824FB250 f
 guess_Vt822FDC28_DtorBase 0x824FB2C0 f
 guess_MemcardJob_Type10_Ctor 0x824FB3A0 f
@@ -5172,8 +5172,9 @@ guess_UnlockMgr_OnSaveResult 0x824FCCE0 f
 UnlockMgr_GrantRow 0x824FCE68 f
 guess_Cas_PushNamedEntry 0x824FCFF0 f
 ReplayPhotoItem_SetSaveState 0x824FD098 f
-guess_AudioBus_DecRefAll 0x824FD370 f
-guess_FE_ApplyTextFlags 0x824FD4B0 f
+guess_FrameCapture_Render 0x824FD280 f
+guess_FrameCapture_Finish 0x824FD370 f
+guess_FrameCapture_SubmitRequest 0x824FD4B0 f
 guess_PhotoUpload_WriteTempJpg 0x824FD550 f
 guess_PhotoUpload_BuildRequest 0x824FD778 f
 guess_PhotoUpload_FreeBuffers 0x824FDCF0 f
@@ -15195,13 +15196,14 @@ guess_RenderList_RunJob 0x827E1910 f
 guess_PresCamera_TangentStep 0x827E19B8 f
 guess_GraphicsMan_InitViewDefaults 0x827E1A50 f
 guess_SceneRenderer_ReadOverlayFields 0x827E1AD8 f
-guess_PhotoRecord_EncodeImages 0x827E1F58 f
-guess_Thumbnail_SetupViewport 0x827E2020 f
+guess_PhotoEffects_ComposePhoto 0x827E1F58 f
+guess_PhotoEffects_ComposeLayers 0x827E2020 f
 guess_Thumbnail_EncodeAndQueueRequest 0x827E23B0 f
 guess_Thumbnail_GetSurfaceSize 0x827E2738 f
 guess_PhotoRecord_EncodedSizePair 0x827E27E8 f
 guess_PhotoRecord_SurfacePitches 0x827E2920 f
 guess_PhotoRecord_CopySurface 0x827E2C48 f
+guess_PhotoEffects_CropToLayer 0x827E2E30 f
 guess_TeamBrand_FormatSchemaKey 0x827E2F68 f
 guess_TeamBrand_ReleaseImageRef 0x827E3070 f
 guess_Render_InitDefaultViewIfMissing 0x827E3180 f
@@ -15215,7 +15217,7 @@ guess_TeamBrand_FormatWithStaticTable 0x827E3F60 f
 guess_Render_Draw2DOverlayPass 0x827E40B8 f
 guess_FE_DrawLocalizedRing 0x827E41C0 f
 guess_Surface_FillRect32 0x827E4650 f
-guess_PhotoRecord_ReadLayout 0x827E46C8 f
+guess_PhotoEffects_ReadLayers 0x827E46C8 f
 guess_SimpleDraw_ClearFlags 0x827E47B0 f
 guess_SimpleDraw_InitBuffersA 0x827E4898 f
 FE_CreateBlendStates 0x827E4AF0 f

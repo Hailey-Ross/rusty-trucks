@@ -157,6 +157,9 @@ pub(crate) struct FtlData {
     /// Photos: the layout is a two-page spread (the picker movie's layout label).
     #[serde(default)]
     pub photo_layout_two_page: bool,
+    /// Photos: the layout's effect layers (research b1074); exports before 2026-12-03 lack them.
+    #[serde(default)]
+    pub photo_effects: Vec<crate::photo_compose::LayerJson>,
     /// Photos: the career photo slot (bank field A4473FA9B19FAEC9); 0 = the photo is not saved.
     #[serde(default)]
     pub photo_slot: u32,

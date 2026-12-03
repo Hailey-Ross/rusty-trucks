@@ -190,13 +190,25 @@ fn take_photo(
     target: Option<Res<crate::graphics_menu::SceneTarget>>,
     mut popups: ResMut<crate::popup_host::PopupMods>,
 ) {
-    if let Some(path) = replay.career_capture.take() {
+    if let Some((path, layers)) = replay.career_capture.take() {
         match target.as_ref() {
             Some(target) => {
                 info!("SKATE_PHOTO career photo saving {} at {:.2}s", path.display(), replay.cursor);
-                commands
-                    .spawn(bevy::render::view::screenshot::Screenshot::image(target.0.clone()))
-                    .observe(bevy::render::view::screenshot::save_to_disk(path));
+                // guess_PhotoRecord_EncodeAll 82711920 composes the layout's effect layers into the saved photo (b1074).
+                commands.spawn(bevy::render::view::screenshot::Screenshot::image(target.0.clone())).observe(
+                    move |ev: On<bevy::render::view::screenshot::ScreenshotCaptured>,
+                          movies: Option<Res<crate::retail_menu_movies::RetailMenuMovies>>,
+                          config: Option<Res<crate::config::Config>>| {
+                        let image = match config.as_deref() {
+                            Some(config) => crate::photo_compose::composed(&ev.image, &layers, movies.as_deref(), config, "career"),
+                            None => ev.image.clone(),
+                        };
+                        let saved = image.try_into_dynamic().map_err(|e| e.to_string()).and_then(|d| d.to_rgb8().save(&path).map_err(|e| e.to_string()));
+                        if let Err(e) = saved {
+                            warn!("SKATE_PHOTO career photo NOT saved to {}: {e}", path.display());
+                        }
+                    },
+                );
             }
             None => warn!("SKATE_PHOTO career photo NOT saved: no scene target"),
         }
@@ -503,7 +515,7 @@ pub(crate) struct Replay {
     /// The shot picker's avatar move (yaw, pitch degrees): `ReelShot::camera_turned` on the held photo NIS.
     pub photo_avatar_degrees: [f32; 2],
     /// A career photo to capture from the world image (`take_photo`), then taken.
-    pub career_capture: Option<std::path::PathBuf>,
+    pub career_capture: Option<(std::path::PathBuf, Vec<skate_core::challenges::photo_effects::Layer>)>,
     pub free_camera: Option<Transform>,
     /// The panel is hidden (retail L3: kHideEditor / kShowEditor), the help screen is open (retail Start: FE 13) and
     /// how many help page turns were asked (A); all reset when the replay opens.
