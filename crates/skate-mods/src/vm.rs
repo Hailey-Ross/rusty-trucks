@@ -801,6 +801,11 @@ pub enum Command {
         #[serde(default)]
         patch: Option<crate::presentation::WaterLookPatch>,
     },
+    /// Replaces values of the NIS fisheye lens; nil restores retail's.
+    NisFisheye {
+        #[serde(default)]
+        patch: Option<crate::presentation::NisFisheyePatch>,
+    },
     NetworkState {
         key: String,
         #[serde(default)]
@@ -1368,6 +1373,7 @@ impl Command {
             Self::CameraShotTune { shot, patch } => valid_shot_name(shot)
                 && patch.as_ref().is_none_or(|p| p.validate()),
             Self::WaterLook { patch } => patch.as_ref().is_none_or(|p| p.validate()),
+            Self::NisFisheye { patch } => patch.as_ref().is_none_or(|p| p.validate()),
             Self::NetworkState { key, value } => {
                 crate::schema::valid_id(key)
                     && serde_json::to_vec(value).is_ok_and(|v| v.len() <= 512)
@@ -1550,6 +1556,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::CameraAngle { .. } => "camera_angle",
         Command::CameraShotTune { .. } => "camera_shot_tune",
         Command::WaterLook { .. } => "water_look",
+        Command::NisFisheye { .. } => "nis_fisheye",
         Command::NetworkState { .. } => "network_state",
         Command::UiMenu { .. } => "ui_menu",
         Command::UiRemoveMenu { .. } => "ui_remove_menu",
@@ -1891,6 +1898,7 @@ impl Vm {
             capabilities.set("landed_details", 1)?;
             capabilities.set("camera", 4)?;
             capabilities.set("water_look", 1)?;
+            capabilities.set("nis_fisheye", 1)?;
             capabilities.set("player_control", 1)?;
             capabilities.set("session", 1)?;
             capabilities.set("volumes", 1)?;
@@ -2271,6 +2279,38 @@ mod driving_extension_tests {
         let bad:Command=serde_json::from_value(json!({"kind":"camera_shot_tune","shot":"Bad Name","patch":{"PositionDistance":2}})).unwrap();
         assert!(!bad.validate());
         let far:Command=serde_json::from_value(json!({"kind":"camera_shot_tune","shot":"bl_chase","patch":{"PositionDistance":900}})).unwrap();
+        assert!(!far.validate());
+        drop(vm);std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn nis_fisheye_api_crosses_the_lua_boundary() {
+        use std::time::{SystemTime,UNIX_EPOCH};
+        let root=std::env::temp_dir().join(format!("skate-nis-fisheye-api-{}-{}",
+            std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.lua"), r#"
+            return { on_load=function()
+                assert(sdk.capabilities.nis_fisheye >= 1)
+                sdk.graphics.nis_fisheye({zoom=1, vignette_strength=0.5})
+                sdk.graphics.nis_fisheye(nil)
+            end }
+        "#).unwrap();
+        let manifest:Manifest=serde_json::from_value(json!({
+            "id":"tests.nis_fisheye","api":2,"name":"Fisheye test", "version":"1.0.0",
+            "author":"test","description":"test","entry":"main.lua","settings":{}
+        })).unwrap();
+        let snap=json!({});
+        let mut vm=Vm::new(&root,&manifest,&BTreeMap::new(),&snap).unwrap();
+        let out=vm.call("on_load",json!({}),&snap).unwrap();
+        assert_eq!(out.len(),2);
+        match &out[0] { Command::NisFisheye{patch:Some(p)} => {
+            assert_eq!((p.zoom, p.vignette_strength, p.curve), (Some(1.0), Some(0.5), None));
+            assert!(out[0].validate());
+        }, other => panic!("wrong fisheye command {other:?}") }
+        assert!(matches!(&out[1],Command::NisFisheye{patch:None}));
+        assert!(serde_json::from_value::<Command>(json!({"kind":"nis_fisheye","patch":{"warp":2}})).is_err());
+        let far:Command=serde_json::from_value(json!({"kind":"nis_fisheye","patch":{"vignette_strength":3}})).unwrap();
         assert!(!far.validate());
         drop(vm);std::fs::remove_dir_all(root).unwrap();
     }

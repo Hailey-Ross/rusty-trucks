@@ -113,12 +113,30 @@ fn track(b: &[u8], s: usize) -> Result<(CameraTrack, usize), String> {
     if keys == 0 {
         return Ok((CameraTrack { length, ..Default::default() }, end));
     }
-    let mut times = vec![0.0];
-    for i in 0..keys.saturating_sub(2) {
-        times.push(u16_at(b, times_at + 2 * i)? as f32 / 65535.0 * length);
+    // Research b404: segment k spans KeyTime(k)..KeyTime(k + 1) (82C87B28: 0 at k = 0, 1 at k >= segments, else
+    // the interior u16 k - 1, fractions of the length); it blends records map(k), map(k) + 1 (82C87AD8: segment 0
+    // -> record 0, the last -> keys - 2, else the u16 map entry k - 1 right after the header). Group 0 comes first in
+    // both lists.
+    let mut bounds = vec![0.0];
+    for i in 0..segments.saturating_sub(1) {
+        bounds.push(u16_at(b, times_at + 2 * i)? as f32 / 65535.0 * length);
     }
-    if keys > 1 {
-        times.push(length);
+    bounds.push(length);
+    let mut records = Vec::with_capacity(segments);
+    for k in 0..segments {
+        records.push(match k {
+            0 => 0,
+            _ if k + 1 == segments => keys.saturating_sub(2),
+            _ => u16_at(b, s + VALUES + 2 * (k - 1))? as usize,
+        });
+    }
+    // Each record's time: the start of the first segment that blends from it, else the end of the one blending to it.
+    let mut times = vec![length; keys];
+    for (k, &r) in records.iter().enumerate().rev() {
+        if r + 1 < keys {
+            times[r + 1] = times[r + 1].min(bounds[k + 1]);
+            times[r] = times[r].min(bounds[k]);
+        }
     }
     let channel = |c: usize, k: usize| f32_at(b, offsets[c] + 4 * k);
     let quantised = |q: usize| -> Result<Vec<f32>, String> {
@@ -147,13 +165,16 @@ fn track(b: &[u8], s: usize) -> Result<(CameraTrack, usize), String> {
             lens_mm: lens[k],
         });
     }
-    let segments = (0..segments).map(|i| CameraSegment {
+    let segments: Vec<CameraSegment> = (0..segments).map(|i| CameraSegment {
         cubic_eye: cubic_eye[i] != 0,
         cubic_look: cubic_look[i] != 0,
         eye_space: CameraSpace { mode: space_eye[i] as u8, avatar: avatar_eye[i] as u8 },
         look_space: CameraSpace { mode: space_look[i] as u8, avatar: avatar_look[i] as u8 },
     }).collect();
-    Ok((CameraTrack { length, keys: out, segments }, end))
+    let valid = segments.len() == records.len() && records.iter().all(|&r| r + 1 < keys)
+        && bounds.windows(2).all(|w| w[0] <= w[1]);
+    let (bounds, records) = if valid { (bounds, records) } else { (Vec::new(), Vec::new()) };
+    Ok((CameraTrack { length, keys: out, segments, bounds, records }, end))
 }
 
 /// A scene's camera cuts (doc 43 "NIS scenes"): the track whose group 35 holds TAKE_START / TAKE_NUMBER (a track
@@ -171,6 +192,47 @@ pub fn scene_cuts(b: &[u8], scene_hash: u32) -> Result<Vec<(f32, usize)>, String
         .map(|(&s, &n)| (s as f32 / 65535.0 * length, n as usize)).collect();
     cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
     Ok(cuts)
+}
+
+/// One shot of a scene's edit: from edit time `start`, take `take` and the actors play from scene time `source`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub start: f32,
+    pub source: f32,
+    pub take: usize,
+}
+
+/// A scene's edit (doc 43 "NIS scenes"): the cut track's segments, each at its own key time, show take TAKE_NUMBER
+/// from scene time TAKE_START; the empty last segment (0, 0) ends the edit. Matches the retail tut_sksc_01 intro
+/// (RPCS3 footage, five shots in ~11.4 s of a 22.3 s scene). None: no cut track (the scene plays straight through).
+pub fn scene_edit(b: &[u8], scene_hash: u32) -> Result<Option<(Vec<Shot>, f32)>, String> {
+    let tracks = scene_tracks(b, scene_hash)?;
+    let starts = raw_element(b, scene_hash, "TAKE_START")?;
+    let numbers = raw_element(b, scene_hash, "TAKE_NUMBER")?;
+    let Some(i) = starts.iter().position(|(_, _, v)| !v.is_empty()) else { return Ok(None) };
+    let length = tracks[i].length;
+    let ((segments, _), times, values) = &starts[i];
+    let bound = |k: usize| match k {
+        0 => 0.0,
+        _ if k >= *segments => length,
+        _ => times.get(k - 1).map_or(length, |&t| t as f32 / 65535.0 * length),
+    };
+    let mut shots = Vec::new();
+    let mut end = length;
+    for (k, (&s, &n)) in values.iter().zip(&numbers[i].2).enumerate() {
+        if k + 1 == values.len() && s == 0 && n == 0 {
+            end = bound(k);
+            break;
+        }
+        shots.push(Shot { start: bound(k), source: s as f32 / 65535.0 * length, take: n as usize });
+    }
+    Ok((!shots.is_empty()).then_some((shots, end)))
+}
+
+/// The shot at edit time `t` and the scene time it shows.
+pub fn edit_at(shots: &[Shot], t: f32) -> Option<(usize, f32)> {
+    let s = shots.iter().rev().find(|s| s.start <= t).or(shots.first())?;
+    Some((s.take, s.source + (t - s.start).max(0.0)))
 }
 
 /// The take shown at scene time `t`: the last cut at or before `t`, the first cut's take before it.
@@ -306,7 +368,7 @@ pub fn freeze_points(b: &[u8], scene_hash: u32) -> Result<Vec<Vec<FreezePoint>>,
     let frames = raw_element(b, scene_hash, "FREEZE_TIME")?;
     Ok(raw_element(b, scene_hash, "FREEZE_CMD")?.into_iter().zip(frames).map(|(((points, _), times, values), (_, _, time))| {
         values.iter().enumerate().filter(|&(_, &v)| v != 0).map(|(i, &command)| {
-            let at = if i == 0 { 0.0 } else if i + 1 >= points { 1.0 } else { f32::from(times.get(i - 1).copied().unwrap_or(0)) / 65535.0 };
+            let at = if i == 0 { 0.0 } else if i >= points { 1.0 } else { f32::from(times.get(i - 1).copied().unwrap_or(0)) / 65535.0 };
             FreezePoint { at, command, frames: time.get(i).copied().unwrap_or(0) }
         }).collect()
     }).collect())
@@ -340,9 +402,9 @@ pub fn raw_element(b: &[u8], scene_hash: u32, name: &str) -> Result<Vec<((usize,
         let n1: usize = pairs.iter().map(|(seg, _)| seg.saturating_sub(1)).sum();
         let times_at = s + ((2 * n2 + VALUES + 1) & !1);
         let values_at = s + ((times_at - s + 2 * n1 + 3) & !3);
-        let before: usize = pairs[..group as usize].iter().map(|(seg, _)| seg.saturating_sub(2)).sum();
+        let before: usize = pairs[..group as usize].iter().map(|(seg, _)| seg.saturating_sub(1)).sum();
         let (seg, _) = pairs[group as usize];
-        let times = (0..seg.saturating_sub(2)).map(|i| u16_at(b, times_at + 2 * (before + i))).collect::<Result<_, _>>()?;
+        let times = (0..seg.saturating_sub(1)).map(|i| u16_at(b, times_at + 2 * (before + i))).collect::<Result<_, _>>()?;
         let mut offset = values_at;
         let mut values = Vec::new();
         for (i, &(_, g, per_seg, n)) in ELEMENTS.iter().enumerate() {

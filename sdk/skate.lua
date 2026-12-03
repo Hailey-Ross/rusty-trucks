@@ -296,6 +296,18 @@ function sdk.graphics.set_visible(key, visible) end
 ---One mod at a time; released when the mod is disabled.
 ---@param patch WaterLookPatch|nil
 function sdk.graphics.water_look(patch) end
+---@class NisFisheyePatch
+---@field enabled? boolean draw the lens while a scene plays (retail true)
+---@field curve? number barrel strength (retail 0.72, -4..4)
+---@field zoom? number sample scale at the center (retail 0.9, 0.25..4)
+---@field vignette_radius? number (retail 1, 0..8)
+---@field vignette_offset? number (retail 0, -2..2)
+---@field vignette_lift? number added to the vignette before it darkens (retail 0, 0..1)
+---@field vignette_strength? number (retail 1, 0..1)
+---Replace values of the cutscene fisheye lens (capability nis_fisheye 1); nil restores the retail values.
+---One mod at a time; released when the mod is disabled.
+---@param patch NisFisheyePatch|nil
+function sdk.graphics.nis_fisheye(patch) end
 ---@class MeshBufferOpts
 ---@field body? string
 ---@field position? Vec3 body-local when bound, world when unbound

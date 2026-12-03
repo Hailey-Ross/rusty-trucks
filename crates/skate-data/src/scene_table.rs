@@ -148,7 +148,8 @@ mod tests {
         };
         let mid = shots("photo_generic_mid");
         assert_eq!(mid.iter().map(Vec::len).collect::<Vec<_>>(), [8], "one take, eight shots");
-        assert!((mid[0][0] - 1.34).abs() < 0.01 && (mid[0][7] - 5.0).abs() < 1e-4, "{mid:?}");
+        // Every point reads its own key time (82C87B28), the last too: eight shots about 1/3 s apart.
+        assert!((mid[0][0] - 1.34).abs() < 0.01 && (mid[0][7] - 3.67).abs() < 0.01, "{mid:?}");
         assert!(mid[0].windows(2).all(|w| w[0] < w[1]));
         assert_eq!(shots("photo_generic_wide")[0].len(), 8);
         assert_eq!(shots("photo_anywhere")[0].len(), 7);
@@ -199,6 +200,14 @@ mod tests {
         assert!((cuts[0].0 - 0.56).abs() < 0.01 && (cuts[4].0 - 18.79).abs() < 0.01, "{cuts:?}");
         assert_eq!(crate::ice_camera::take_at(&cuts, 0.0), Some(2));
         assert_eq!(crate::ice_camera::take_at(&cuts, 20.0), Some(1));
+        // The retail intro (RPCS3 footage 2026-11-16 11-13-28, 11:16.5 .. 11:29): five shots in ~11.4 s.
+        let (shots, end) = crate::ice_camera::scene_edit(&ice, tut.hash).unwrap().unwrap();
+        assert_eq!(shots.iter().map(|s| s.take).collect::<Vec<_>>(), [2, 3, 0, 0, 1]);
+        let starts = [0.0, 4.857, 7.039, 8.723, 9.781];
+        for (s, at) in shots.iter().zip(starts) {
+            assert!((s.start - at).abs() < 0.01, "{shots:?}");
+        }
+        assert!((shots[4].source - 18.79).abs() < 0.01 && (end - 11.37).abs() < 0.01, "{shots:?} {end}");
         let clip = crate::scene_clip::SceneClip::parse(std::fs::read(dir.join("anim/tut_sksc_011.abin")).unwrap()).unwrap();
         eprintln!("tut_sksc_01: {} bones, {:.2} s at {} fps; tracks {:?}", clip.bone_names.len(), clip.duration(), clip.fps,
             tracks.iter().map(|t| t.length).collect::<Vec<_>>());

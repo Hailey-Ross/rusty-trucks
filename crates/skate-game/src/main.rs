@@ -138,6 +138,7 @@ mod photo_picker;
 mod cursor_autohide;
 mod team_brand;
 mod nis_dof;
+mod nis_fisheye;
 mod one_up_host;
 mod hom_host;
 mod visual_indicators;

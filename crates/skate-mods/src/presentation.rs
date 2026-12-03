@@ -239,6 +239,38 @@ impl WaterLookPatch {
     }
 }
 
+/// The NIS fisheye lens (`postfx_basictex_fisheyePS`, b1077): the values retail stages for every scene, as a patch.
+/// Unset fields keep retail's. `enabled = false` turns the lens off in scenes.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NisFisheyePatch {
+    pub enabled: Option<bool>,
+    /// The warp: k = curve * d2^2 + zoom, where d2 is the squared distance from the screen center (retail 0.72).
+    pub curve: Option<f32>,
+    /// The center scale of the warp (retail 0.9, a 1.11x zoom).
+    pub zoom: Option<f32>,
+    /// How fast the vignette gradient runs with the radius (retail 1).
+    pub vignette_radius: Option<f32>,
+    /// Shifts the vignette gradient lookup (retail 0).
+    pub vignette_offset: Option<f32>,
+    /// Lifts the vignette before it applies, 0 = retail, 1 = no darkening.
+    pub vignette_lift: Option<f32>,
+    /// The vignette's strength, 0..1 (retail 1).
+    pub vignette_strength: Option<f32>,
+}
+
+impl NisFisheyePatch {
+    pub fn validate(&self) -> bool {
+        let ok = |v: Option<f32>, lo: f32, hi: f32| v.is_none_or(|v| range(v, lo, hi));
+        ok(self.curve, -4.0, 4.0)
+            && ok(self.zoom, 0.25, 4.0)
+            && ok(self.vignette_radius, 0.0, 8.0)
+            && ok(self.vignette_offset, -2.0, 2.0)
+            && ok(self.vignette_lift, 0.0, 1.0)
+            && ok(self.vignette_strength, 0.0, 1.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CanvasAnchor {

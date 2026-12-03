@@ -101,6 +101,9 @@ def environment(game_root, stage, work, report, log, converted=None, game_exe=No
     report('Extracting particle sprites')
     from .particles import convert as write_particles
     attempt('particles',lambda assets:write_particles(game_root,assets))
+    # Screen effect textures (the NIS fisheye's vignette gradient).
+    from .screen_textures import convert as write_screen_textures
+    attempt('screen textures',lambda assets:write_screen_textures(game_root,assets))
     if game_exe is not None:
         # Water/ocean animation table, held only in the executable.
         report('Extracting the original water animation')

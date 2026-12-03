@@ -80,7 +80,7 @@ fn a_reel_clip_blooms_to_white_starts_at_the_peak_plays_under_the_clear_and_a_sk
         app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs_f64(1. / 60.));
         app.world_mut().run_schedule(Update);
     };
-    let take = skate_core::camera_track::CameraTrack { length: 2.0, keys: Vec::new(), segments: Vec::new() };
+    let take = skate_core::camera_track::CameraTrack { length: 2.0, keys: Vec::new(), segments: Vec::new(), ..Default::default() };
     app.world_mut().resource_mut::<Replay>().play_reel_clip(2.0, 6.0, Some(super::ReelTake { track: take, located: None, freezes: Vec::new(), colour: Default::default(), focus: None }));
     for _ in 0..30 {
         tick(&mut app, 0);
@@ -156,7 +156,7 @@ fn a_reel_shot_places_its_take_around_the_replayed_skater() {
     let key = |time: f32, eye: [f32; 3]| CameraKey { time, eye, look: [0.0; 3], lens_mm: 24.0, ..Default::default() };
     // ICE (x, y, z) is engine (z, x, y): eye 2 m ahead in x, 1 m up.
     let track = |mode: u8| CameraTrack { length: 2.0, keys: vec![key(0.0, [2.0, 0.0, 1.0]), key(2.0, [2.0, 0.0, 1.0])],
-        segments: vec![CameraSegment { eye_space: CameraSpace { mode, avatar: 4 }, look_space: CameraSpace { mode, avatar: 4 }, ..Default::default() }] };
+        segments: vec![CameraSegment { eye_space: CameraSpace { mode, avatar: 4 }, look_space: CameraSpace { mode, avatar: 4 }, ..Default::default() }], ..Default::default() };
     let root = Transform::from_xyz(10.0, 0.0, 5.0).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
     let shot = |mode: u8, located| ReelShot { track: track(mode), start: 1.0, end: 4.0, located, freezes: Vec::new(), colour: Default::default(), focus: None };
     let eye = |s: &ReelShot| s.camera(2.0, &root).unwrap().0.translation;
@@ -1137,7 +1137,7 @@ fn a_reel_clip_holds_at_each_freeze_point_and_counts_its_photo_shots() {
     let (c, n) = step_reel_cursor(c, 3.0, 1.1, &mut holds, &mut hold);
     assert_eq!((c, n), (3.0, 1), "the last shot sits at the clip's end and still holds");
     assert!(hold > 0.0 && holds.is_empty());
-    let shot = ReelShot { track: skate_core::camera_track::CameraTrack { length: 5.0, keys: Vec::new(), segments: Vec::new() }, start: 10.0, end: 14.0,
+    let shot = ReelShot { track: skate_core::camera_track::CameraTrack { length: 5.0, keys: Vec::new(), segments: Vec::new(), ..Default::default() }, start: 10.0, end: 14.0,
         located: None, freezes: vec![
             skate_data::ice_camera::FreezePoint { at: 0.25, command: 4, frames: 10 },
             skate_data::ice_camera::FreezePoint { at: 0.5, command: 2, frames: 10 },
@@ -1171,7 +1171,7 @@ fn a_photo_nis_stays_up_at_its_end_and_shows_the_picked_shot() {
         app.world_mut().run_schedule(Update);
     };
     let point = |at: f32| skate_data::ice_camera::FreezePoint { at, command: 4, frames: 3 };
-    let take = super::ReelTake { track: skate_core::camera_track::CameraTrack { length: 2.0, keys: Vec::new(), segments: Vec::new() },
+    let take = super::ReelTake { track: skate_core::camera_track::CameraTrack { length: 2.0, keys: Vec::new(), segments: Vec::new(), ..Default::default() },
         located: None, freezes: vec![point(0.25), point(0.5), point(1.0)], colour: Default::default(), focus: None };
     {
         let mut r = app.world_mut().resource_mut::<Replay>();
@@ -1204,7 +1204,7 @@ fn the_photo_avatar_move_turns_the_camera_in_place_like_photo_anywhere() {
     // photo_anywhere's shape: the eye from AVATAR 0 (the plain player), the look at AVATAR 6 (the turned player).
     let (eye_space, look_space) = (CameraSpace { mode: 2, avatar: 0 }, CameraSpace { mode: 2, avatar: 6 });
     let track = CameraTrack { length: 2.0, keys: vec![key(0.0, [-3.0, 0.0, 1.0], [0.0; 3]), key(2.0, [-3.0, 0.0, 1.0], [0.0; 3])],
-        segments: vec![CameraSegment { eye_space, look_space, ..Default::default() }] };
+        segments: vec![CameraSegment { eye_space, look_space, ..Default::default() }], ..Default::default() };
     let shot = ReelShot { track, start: 0.0, end: 2.0, located: None, freezes: Vec::new(), colour: Default::default(), focus: None };
     let root = Transform::from_xyz(5.0, 0.0, 0.0);
     let plain = shot.camera(1.0, &root).unwrap().0;

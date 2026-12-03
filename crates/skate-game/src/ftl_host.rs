@@ -1335,7 +1335,7 @@ mod tests {
 
     #[test]
     fn a_placed_photographer_plays_the_clip_as_photo_anywhere_located_from_its_spot() {
-        let take = SceneTake { track: skate_core::camera_track::CameraTrack { length: 3.33, keys: Vec::new(), segments: Vec::new() },
+        let take = SceneTake { track: skate_core::camera_track::CameraTrack { length: 3.33, keys: Vec::new(), segments: Vec::new(), ..Default::default() },
             freezes: Vec::new(), colour: Default::default(), focus: None };
         let mut reel = ReelState::default();
         reel.scenes = Some([("photo_anywhere".to_owned(), vec![take.clone()]), (PHOTOGRAPHER_SCENE.to_owned(), vec![take])].into_iter().collect());

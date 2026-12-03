@@ -54,6 +54,16 @@ fn view_scene_has_the_21_trick_guide_tracks() {
 }
 
 #[test]
+fn an_edit_shot_plays_its_take_from_its_source_time() {
+    use skate_data::ice_camera::{edit_at, Shot};
+    let shots = [Shot { start: 0.0, source: 0.5, take: 2 }, Shot { start: 4.0, source: 12.0, take: 0 }];
+    assert_eq!(edit_at(&shots, 1.0), Some((2, 1.5)));
+    assert_eq!(edit_at(&shots, 4.0), Some((0, 12.0)), "the cut jumps the scene time");
+    assert_eq!(edit_at(&shots, 5.5), Some((0, 13.5)));
+    assert_eq!(edit_at(&[], 1.0), None);
+}
+
+#[test]
 fn a_takes_focus_band_becomes_the_cameras_dof_inputs() {
     // 826765C0: focus = (near + far) * 0.5, range = far - near, falloff * 2, clamp(intensity + photo edit, 0, 1) * 3.
     let take = skate_data::ice_camera::TakeFocus { near: 2.0, far: 6.0, falloff: 0.25, intensity: 0.5, relative: false };
@@ -74,6 +84,31 @@ fn the_trick_guide_takes_read_their_focus_lanes() {
 
 #[test]
 #[ignore = "needs the disc's scene_000.bin and ice_000.bin (SKATE3_ICE beside the scene table)"]
+fn tut_sksc_01_takes_against_the_scene_length() {
+    let Some(bytes) = ice() else { panic!("set SKATE3_ICE") };
+    let ice_path = PathBuf::from(std::env::var_os("SKATE3_ICE").unwrap());
+    let table = std::fs::read(ice_path.with_file_name("scene_000.bin")).expect("scene_000.bin beside ice_000.bin");
+    let scene = skate_data::scene_table::parse(&table).unwrap().into_iter().find(|s| s.name == "tut_sksc_01").unwrap();
+    println!("scene length {} floats {:?}", scene.floats[6], scene.floats);
+    println!("cuts {:?}", skate_data::ice_camera::scene_cuts(&bytes, scene.hash).unwrap());
+    for (i, t) in scene_tracks(&bytes, scene.hash).unwrap().iter().enumerate() {
+        let times: Vec<f32> = t.keys.iter().map(|k| k.time).collect();
+        let spaces: Vec<_> = t.segments.iter().map(|s| (s.eye_space.mode, s.eye_space.avatar, s.look_space.mode, s.look_space.avatar)).collect();
+        println!("take {i}: length {} keys {} times {times:?} spaces {spaces:?}", t.length, t.keys.len());
+        println!("  bounds {:?} records {:?}", t.bounds, t.records);
+        for s in [10.0, 12.0, 14.0, 16.0, 16.5, 17.0, 18.0, 18.16, 19.0, 20.0] {
+            if let Some(x) = t.sample(s) {
+                println!("  t {s}: eye {:?} look {:?} lens {:.1} mm fov {:.1} deg", x.eye, x.look, x.lens_mm, x.fov_radians().to_degrees());
+            }
+        }
+        if let (Some(a), Some(b)) = (t.keys.first(), t.keys.last()) {
+            println!("  first eye {:?} look {:?} / last eye {:?} look {:?}", a.eye, a.look, b.eye, b.look);
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs the disc's ice_000.bin (SKATE3_ICE)"]
 fn scenes_with_depth_of_field_takes() {
     let Some(bytes) = ice() else { panic!("set SKATE3_ICE") };
     let ice_path = PathBuf::from(std::env::var_os("SKATE3_ICE").unwrap());
