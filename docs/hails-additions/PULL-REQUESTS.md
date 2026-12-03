@@ -1,7 +1,7 @@
 # Planned upstream pull requests
 
 The fork's changes go to SK8-ENGINE/skate-3-rust-engine as themed pull requests;
-each row is one bundle. Status 2026-11-03: the one open upstream PR of ours is #52 (living world, retail menus, world shading, instant replay, DLC support, setup speed, start-up and frame-time passes) on `world/living-world`; its head, contents and tests are in the PR description. Upstream #66 (six commits) and #67 (stock skater) are open: #52 waits for #66 to merge before it merges main in (its commits are not pulled in early), and still merges cleanly with #67. Each row links its
+each row is one bundle. Status 2026-12-03: the open upstream PRs of ours are #52 (living world, retail menus, world shading, instant replay, DLC support, setup speed, start-up and frame-time passes) on `world/living-world` and #68 (career mode, challenges and music on every OS, draft) on `world/challenges`; their heads, contents and tests are in the PR descriptions. Upstream has not moved since 2026-10-09, so the other open upstream PRs we held back are taken in directly, authorship kept: #67 (stock skater) and #56 were already in, #66 (map decode memory) and #54 (startup and mod snapshot speed-ups) are merged into `world/challenges` (checked: tests pass, every installed map decodes identically); #9, #15 and #16 are not taken (covered by our own work or they would replace retail ports). Each row links its
 document(s), which hold the full context (problem, root cause, evidence,
 verification, open questions).
 
@@ -70,8 +70,9 @@ been folded into #52, so the splitting instructions below no longer apply; kept 
   then takes ~5.5 s instead of ~0.2 s).
 - Pre-existing upstream test failures (2026-10-24: the two still failing on main are fixed in #52 through #63, doc 36;
   the Skyline physics test, which needed a local GLB that is not in the repo, is deleted in #68 (2026-12-03); skate-data `every_recorded_line_decodes_with_the_known_totals`,
-  `packs_keep_tile_copies_and_district_dedupe_matches` and `skater_pool_and_lines_load` hard-code the base disc's AI
-  line totals and fail on an install exported with DLC, e.g. 4373 lines for 3891, 2026-11-12) (present on untouched upstream `60efdef`,
+  `packs_keep_tile_copies_and_district_dedupe_matches` and `skater_pool_and_lines_load` failed on an install exported
+  with DLC (4373 lines for the base disc's 3891); fixed in #68 (2026-12-03): the totals count the three base districts and
+  the DLC park packs only have to load) (present on untouched upstream `60efdef`,
   not caused by these PRs): skate-core
   `a_moving_group_8_body_reaches_native_impact_feedback_for_a_stationary_actor`,
   `predictive_contacts_and_retention_match_full_scan_for_every_primitive`;

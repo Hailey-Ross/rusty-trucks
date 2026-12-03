@@ -163,6 +163,10 @@ pub(crate) struct FtlData {
     /// Photos: the career photo slot (bank field A4473FA9B19FAEC9); 0 = the photo is not saved.
     #[serde(default)]
     pub photo_slot: u32,
+    /// Photos: the skater named on the page (byte 0AF3, PostMsg_PresTeamBrandTeammate 827C7418): 0 the player, n
+    /// teammate n. Exports before 2026-12-03 lack it (the player).
+    #[serde(default, rename = "description_arg")]
+    pub photo_skater: u8,
     /// The row's central texts (C.CentralMessageHALID* / ModifiedCentralMessageHALID*): return_to_area,
     /// challenge_failed, line_timer_expired, out_of_bounds, scored_low, time_up.
     #[serde(default)]

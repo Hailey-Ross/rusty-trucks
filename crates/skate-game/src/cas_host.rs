@@ -132,6 +132,9 @@ pub(crate) struct CasPart {
     pub stylesubcategory: String,
     #[serde(default)]
     pub isdefaultwearstyle: String,
+    /// The slot's default part (rec+0x28, guess_CACPartDB_GetDefaultPartID 82DDBBB8); exports before 2026-12-03 lack it.
+    #[serde(default)]
+    pub isdefault: String,
 }
 
 impl CasPart {
@@ -788,7 +791,6 @@ const SOCK: &str = "Sock";
 const SOCK_EXCLUDED: &str = "tiny";
 const PIERCINGS: &str = "Piercings";
 /// The brands the post-pass (826035F0) sorts after the others.
-const LAST_BRANDS: [&str; 2] = ["skate", "no_brand"];
 /// Board slots: their thumbnails have no gender folder.
 const BOARD_SLOTS: [&str; 3] = ["SkateBoard", "SkateTruck", "SkateWheel"];
 const HAT: &str = "Hat";
@@ -1457,10 +1459,11 @@ impl CasHost {
     fn build_hair_list(&mut self) {
         let male = self.male;
         let mut list: Vec<Option<usize>> = if male { vec![None] } else { Vec::new() };
-        list.extend(self.parts.iter().enumerate()
+        let hair: Vec<usize> = self.parts.iter().enumerate()
             .filter(|(_, p)| p.slot == HAIR_SLOT && if male { p.gender != "female" } else { p.gender != "male" })
             .filter(|(_, p)| self.hair_models.get(&p.model_id).is_some_and(|(kind, _)| kind == HAIR_FULL))
-            .map(|(i, _)| Some(i)));
+            .map(|(i, _)| i).collect();
+        list.extend(self.brand_order(hair).into_iter().map(Some));
         let worn_style = self.worn(HAIR_SLOT).and_then(|(model, _)| self.hair_style_of(model)).map(str::to_owned);
         self.hair_at = match worn_style {
             Some(style) => list.iter().position(|e| e.is_some_and(|i| self.hair_style_of(&self.parts[i].model_id) == Some(style.as_str()))).unwrap_or(0),
@@ -1483,12 +1486,31 @@ impl CasHost {
                 bevy::log::info!("RETAIL_MENUS CreateASkater hair {}", self.hair_style_of(&p.model_id).unwrap_or(""));
                 self.set_slot(HAIR_SLOT, Some((p.model_id, p.material_id)));
             }
-            None => {
-                bevy::log::info!("RETAIL_MENUS CreateASkater hair bald");
-                self.set_slot(HAIR_SLOT, None);
-            }
+            None => match self.default_hair() {
+                Some(i) => {
+                    let p = self.parts[i].clone();
+                    bevy::log::info!("RETAIL_MENUS CreateASkater hair Remove: default {}", p.model);
+                    self.set_slot(HAIR_SLOT, Some((p.model_id, p.material_id)));
+                }
+                None => {
+                    bevy::log::info!("RETAIL_MENUS CreateASkater hair bald (no default part in this export)");
+                    self.set_slot(HAIR_SLOT, None);
+                }
+            },
         }
         true
+    }
+
+    /// Remove's hair (guess_CAC_ThumbnailLookup(cas, 2, 1) -> guess_CACPartDB_GetDefaultPartID 82DDBBB8): the first
+    /// hair part in database order of the skater's gender (MatchPartName 82DDC438: that gender or neither) with
+    /// cas.IsDefault, as its style's full model [inferred: the list keeps full models; the disc's male default is the
+    /// Caesar cut, whose hat variant also carries the flag].
+    fn default_hair(&self) -> Option<usize> {
+        let gender_ok = |p: &CasPart| if self.male { p.gender != "female" } else { p.gender != "male" };
+        let flagged = self.parts.iter().position(|p| p.slot == HAIR_SLOT && gender_ok(p) && matches!(p.isdefault.as_str(), "yes" | "True" | "true"))?;
+        let Some(style) = self.hair_style_of(&self.parts[flagged].model_id) else { return Some(flagged) };
+        self.parts.iter().position(|p| p.slot == HAIR_SLOT && gender_ok(p)
+            && self.hair_models.get(&p.model_id).is_some_and(|(kind, s)| kind == HAIR_FULL && s == style)).or(Some(flagged))
     }
 
     /// CAC_GetStringValue on Hair Style (825FFE08): ID_CAC_HAIRSTYLE_BALD for Remove, else ID_CAC_HAIRSTYLE_<style>.
@@ -1614,7 +1636,7 @@ impl CasHost {
 
     /// The grid for a part category option (82603480): the Remove entry, then the parts of the option's slot that
     /// are not hidden and pass the gender filter and the category's record test, one per wear style group
-    /// (82539188), branded parts before "skate" / "no_brand" (826035F0). NOT RETAIL YET: the pack / DLC helper
+    /// (82539188), in brand order (`brand_order`, 826035F0). NOT RETAIL YET: the pack / DLC helper
     /// filters, the unlock-group check.
     fn build_grid(&mut self, option: usize) {
         self.grid = vec![None];
@@ -1633,9 +1655,30 @@ impl CasHost {
         };
         let listed: Vec<usize> = self.parts.iter().enumerate()
             .filter(|(_, p)| p.slot == slot && !p.hidden() && gender_ok(p) && test(p)).map(|(i, _)| i).collect();
-        let mut listed = if GROUPED_SLOTS.contains(&slot.as_str()) { self.one_per_group(listed) } else { listed };
-        listed.sort_by_key(|&i| LAST_BRANDS.contains(&self.parts[i].manufacturerid.as_str()));
-        self.grid.extend(listed.into_iter().map(Some));
+        let listed = if GROUPED_SLOTS.contains(&slot.as_str()) { self.one_per_group(listed) } else { listed };
+        self.grid.extend(self.brand_order(listed).into_iter().map(Some));
+    }
+
+    /// guess_CAC_SortBrandList 826035F0: the parts sorted by brand name (ManufacturerID, "no_brand" for none;
+    /// String_LessThan), then the other brands, "skate", "no_brand"; the IsColourizable / IsLogoable parts (rec+0x24 /
+    /// +0x34) are pulled out of the sorted list and put in front one at a time, so they end up reversed. [inferred: ties
+    /// keep database order; retail's introsort is an insertion sort below 29 entries only]
+    fn brand_order(&self, mut listed: Vec<usize>) -> Vec<usize> {
+        let brand = |i: usize| match self.parts[i].manufacturerid.as_str() {
+            "" => "no_brand",
+            b => b,
+        };
+        listed.sort_by(|&a, &b| brand(a).cmp(brand(b)));
+        let custom = |i: usize| self.colourizable.contains(&self.parts[i].material_id) || self.logoable.contains(&self.parts[i].material_id);
+        let (front, rest): (Vec<usize>, Vec<usize>) = listed.into_iter().partition(|&i| custom(i));
+        let (skate, rest): (Vec<usize>, Vec<usize>) = rest.into_iter().partition(|&i| brand(i) == "skate");
+        let (none, mut out): (Vec<usize>, Vec<usize>) = rest.into_iter().partition(|&i| brand(i) == "no_brand");
+        out.extend(skate);
+        out.extend(none);
+        for i in front {
+            out.insert(0, i);
+        }
+        out
     }
 
     /// 82539188: per wear style group the first part flagged as the default wear style stays in place; a group
@@ -2683,6 +2726,17 @@ mod tests {
         assert_eq!(h.thumbnail(h.grid[1]), "fe\\cas\\skateboard\\skateboard_skateboard_mat");
     }
 
+    #[test]
+    fn the_brand_order_sorts_by_brand_then_skate_and_no_brand_last_and_custom_parts_first_reversed() {
+        let mut h = grid_host();
+        let p = |brand: &str, material: &str| CasPart { manufacturerid: brand.into(), material_id: material.into(), ..Default::default() };
+        h.parts = vec![p("skate", "a"), p("zoo", "b"), p("", "c"), p("dc", "d"), p("zoo", "e"), p("dc", "f"), p("", "g")];
+        h.colourizable = ["e".to_string()].into();
+        h.logoable = ["f".to_string()].into();
+        // Sorted: dc d, dc f, no_brand c, no_brand g, skate a, zoo b, zoo e; custom f then e go to the front one by one.
+        assert_eq!(h.brand_order((0..7).collect()), vec![4, 5, 3, 1, 0, 2, 6]);
+    }
+
     fn grid_host() -> CasHost {
         let mut menus: Vec<CasMenu> = (0..31).map(|i| menu(&format!("m{i}"), "", (0, 0), &[])).collect();
         menus[TOP_MENU] = menu("EditSkaterMain", "", (1, 1), &[0]);
@@ -2945,6 +2999,12 @@ mod tests {
         assert!(h.left_right(true), "wraps to bald");
         assert!(h.look["selections"]["Hair"].is_null());
         assert_eq!(text(&mut h, &mut vm), Value::Text("ID_CAC_HAIRSTYLE_BALD".into()));
+        // With the default flag on the afro's hat model, Remove puts the afro's full model on (GetDefaultPartID).
+        h.parts[1].isdefault = "yes".into();
+        assert!(h.left_right(false) && h.left_right(true));
+        assert_eq!(h.look["selections"]["Hair"]["asset_id"], "afro");
+        assert_eq!(text(&mut h, &mut vm), Value::Text("ID_CAC_HAIRSTYLE_BALD".into()));
+        h.parts[1].isdefault.clear();
         // A female skater: her full models, no Remove.
         h.male = false;
         h.back();

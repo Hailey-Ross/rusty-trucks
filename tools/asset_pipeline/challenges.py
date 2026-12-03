@@ -78,6 +78,7 @@ LOT_TYPE = 0x34
 LOT_CHILDREN = 'Hash_ABE749C80E8ADBCE'
 ACTIVITY_TYPE = 'Hash_85D6B2C6AE61DD8B'
 DEBUG_ONLY = 'Hash_FD40E4A31027C984'
+CHALLENGE_ICON = 'Hash_E616ACDF5A36BFAC'
 OUT_OF_BOUNDS_TIME = _field('OutOfBoundsTime')
 OWNED_TIME = _field('OwnedItHUDDisplayTime')
 KILLED_TIME = _field('KilledItHUDDisplayTime')
@@ -508,6 +509,15 @@ def map_items(rows, origin, global_locators, text):
     # The map's item pool: the skatercollections `challenges` rows (class 0x8876E0B556740E36, b1054 §3); the family
     # rows of the bank (own_the_spots ...) are not in it.
     pool = {key for (cls, key) in rows if cls in ('challenges', 'Hash_8876E0B556740E36')}
+    # The HUD minimap icon (tChallengeIconDefinition RefSpec 0xE616ACDF5A36BFAC, 8254DC68 / 8254DF70, b574): the key of
+    # its fe_map_icons record (`challenge_pro` -> `mini_prochallenge`); `Hash_<key>` when the banks do not carry the
+    # record (the game resolves it against the skatercollections records).
+    icon_names = {hash64(k): k for (c, k) in rows if c == 'Hash_%016X' % hash64('fe_map_icons')}
+
+    def icon_of(fields):
+        raw = bytes.fromhex((fields.get(CHALLENGE_ICON) or {}).get('data') or '')
+        key = struct.unpack_from('>Q', raw, 8)[0] if len(raw) >= 16 else 0
+        return icon_names.get(key, 'Hash_%016X' % key) if key else None
     items = []
     for (cls, key) in sorted(rows):
         if cls != CHALLENGE or key.endswith('_ol'):
@@ -530,7 +540,8 @@ def map_items(rows, origin, global_locators, text):
         items.append(dict(id=key, challenge_type=kind, title_id=title_id, title=text.get(title_id) if title_id else None,
                           tags=_strings(fields.get(MAP_CATEGORY_TAGS), binary), teams=flag(TEAMS),
                           global_type=_u32(fields.get(GLOBAL_TYPE)), debug_only=flag(DEBUG_ONLY),
-                          map=label_of(district) if district else None, location=location, pool=key in pool))
+                          map=label_of(district) if district else None, location=location, pool=key in pool,
+                          icon=icon_of(fields)))
     return items
 
 
@@ -581,7 +592,7 @@ def photo_layout_kind(rows_by_hash, value):
 
 
 PHOTO_EFFECT_LAYERS = 'Hash_0D381BFD790DB130'
-PHOTO_EFFECT_OPS = {1: 'crop', 2: 'texture', 3: 'rect', 4: 'text', 5: 'team_logo', 6: 'player_name', 7: 'team_name',
+PHOTO_EFFECT_OPS = {1: 'crop', 2: 'texture', 3: 'rect', 4: 'text', 5: 'team_logo', 6: 'brand_team', 7: 'brand_teammate',
                     8: 'output_size'}
 
 
@@ -1199,6 +1210,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             photo_layout_kind=photo_layout_kind(rows_by_hash, p.get(PHOTO_LAYOUT)),
             photo_effects=photo_effects(rows_by_hash, origin, p.get(PHOTO_LAYOUT)),
             photo_slot=_u32(fields.get(PHOTO_SLOT)) or 0,
+            description_arg=int(((fields.get(DESCRIPTION_ARG) or {}).get('data') or '00')[:2], 16),
             central_messages={k: v for k, v in ((k, ((p.get(f) or fields.get(f)) or {}).get('data')) for k, f in CENTRAL_MESSAGES.items()) if v},
             objectives=objectives)
 

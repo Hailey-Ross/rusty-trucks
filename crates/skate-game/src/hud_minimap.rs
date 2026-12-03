@@ -195,6 +195,79 @@ pub(crate) fn called_skater_icons(
     icons.set("called_skaters", group);
 }
 
+/// The challenge group's rule and the fe_map_icons records (read once, the first time challenges are listed).
+#[derive(bevy::prelude::Resource, Default)]
+pub(crate) struct ChallengeIcons {
+    pub rule: skate_data::challenge_map::HudMinimapRule,
+    records: Option<std::collections::BTreeMap<String, skate_data::challenge_map::MapIcon>>,
+    /// What the group was last built from: map generation, a challenge running, the career's gate size, mods' hidden count.
+    last: Option<(u64, bool, Option<usize>, usize)>,
+}
+
+/// The challenges' group (MiniMapManager group A, mode 4; 8254DC68 add, 8254DF70 refill; research b574): each available
+/// challenge's icon at its start locator on this map. 8254DB30 clears it when a challenge starts; ours keeps it empty
+/// until no challenge runs [inferred: whether the refill runs during a challenge is open].
+pub(crate) fn challenge_icons(
+    map: bevy::prelude::Res<crate::map_transition::CurrentMap>,
+    config: bevy::prelude::Res<crate::config::Config>,
+    leaves: Option<bevy::prelude::Res<crate::retail_menus::ChallengeLeaves>>,
+    challenges: Option<bevy::prelude::Res<crate::challenges::Challenges>>,
+    (ftl, races, contests): (
+        Option<bevy::prelude::Res<crate::ftl_host::FollowTheLeader>>,
+        Option<bevy::prelude::Res<crate::race_host::Races>>,
+        Option<bevy::prelude::Res<crate::contest_host::Contests>>,
+    ),
+    mut state: bevy::prelude::ResMut<ChallengeIcons>,
+    mut icons: bevy::prelude::ResMut<MinimapIcons>,
+) {
+    const GROUP: &str = "challenges";
+    // The group keeps its first slot (created before the skaters' group, 8254E2E8), so it is emptied, never removed.
+    let (Some(leaves), Some(challenges)) = (leaves, challenges) else {
+        icons.set(GROUP, Vec::new());
+        return;
+    };
+    let running = challenges.run.is_some() || challenges.tutorial.is_some()
+        || ftl.as_ref().is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some())
+        || races.as_ref().is_some_and(|r| r.run.is_some()) || contests.as_ref().is_some_and(|c| c.run.is_some());
+    let key = (map.generation, running, challenges.gate.as_ref().map(|g| g.len()), challenges.mods.hidden_count());
+    if state.last == Some(key) {
+        return;
+    }
+    state.last = Some(key);
+    let Some(stem) = map.path.as_deref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()) else {
+        icons.set(GROUP, Vec::new());
+        return;
+    };
+    if running || leaves.items.is_empty() {
+        icons.set(GROUP, Vec::new());
+        return;
+    }
+    if state.records.is_none() {
+        state.records = Some(skate_data::collections::Collections::load(&config.asset_root)
+            .map(|c| skate_data::challenge_map::map_icons(&c)).unwrap_or_default());
+    }
+    let records = state.records.as_ref().expect("loaded above");
+    let group: Vec<skate_core::minimap::Icon> = leaves.items.iter()
+        .filter(|i| i.pool && !i.debug_only && challenges.available(&i.id) && state.rule.shows(i, &stem, records))
+        .filter_map(|i| {
+            let record = skate_data::challenge_map::map_icon(records, i.icon.as_deref()?)?;
+            let at = i.location.as_ref()?.matrix[3];
+            Some(skate_core::minimap::Icon {
+                id: format!("{GROUP}:{}", i.id),
+                texture: record.texture.clone(),
+                position: [at[0], at[2]],
+                angle: 0.0,
+                scale: 1.0,
+                fade: true,
+                max_distance: record.max_distance,
+                colour: [1.0; 4],
+            })
+        })
+        .collect();
+    bevy::prelude::info!("CHALLENGE_MINIMAP {stem}: {} icons", group.len());
+    icons.set(GROUP, group);
+}
+
 /// The map's heading (skate_core::minimap::Heading) stepped at the console's HUD rate from the player's motion.
 #[derive(bevy::prelude::Resource, Default)]
 pub(crate) struct MinimapHeading {

@@ -168,6 +168,8 @@ const PHOTO_SELECT: (&str, &str, &str) = ("source/screens/challenge/photoselect"
 /// The photo's magazine page (FE 69 MagazinePromo, template 115; research b1067).
 const MAGAZINE: (&str, &str, &str) = ("source/screens/mags_promo/mags_promo", "mags_promo/mags_promo.swf", "MagazinePromo");
 const LESSON: (&str, &str, &str) = ("source/screens/tutorials/skate101", "tutorials/skate101.swf", crate::lesson_card::TEMPLATE);
+/// The map tutorial video (FE 71 opens template FMV_tutorial_map; research b1076).
+const MAP_TUTORIAL: (&str, &str, &str) = ("source/screens/tutorial_videos/map_tutorial", "tutorial_videos/map_tutorial.swf", crate::map_tutorial::TEMPLATE);
 /// FE 9 WelcomeFlow, the new career's difficulty / camera screen (template 9, fedynamic only; research b1007).
 const WELCOME: (&str, &str, &str) = ("source/screens/bootflow/welcomescreen", "bootflow/welcomescreen.swf", "WelcomeFlow");
 /// FE 11 Coach Frank's question (template 10, fedynamic only; research b1010).
@@ -306,6 +308,11 @@ pub(crate) struct MenuStage {
     lesson_open: bool,
     lesson_shown: bool,
     lesson_frames: u32,
+    /// The map tutorial video (FE 71, `map_tutorial::MapTutorial`).
+    map_tutorial_id: Option<i32>,
+    map_tutorial_open: bool,
+    map_tutorial_shown: bool,
+    map_tutorial_frames: u32,
     /// FE 9 WelcomeFlow's AS id, whether it is open / shown, and updates since it opened.
     welcome_id: Option<i32>,
     welcome_open: bool,
@@ -885,6 +892,10 @@ fn setup(
                 lesson_open: false,
                 lesson_shown: false,
                 lesson_frames: 0,
+                map_tutorial_id: templates.iter().position(|n| n == MAP_TUTORIAL.2).filter(|_| movies.movies.contains_key(MAP_TUTORIAL.0)).map(|i| 600 + i as i32),
+                map_tutorial_open: false,
+                map_tutorial_shown: false,
+                map_tutorial_frames: 0,
                 welcome_id: templates.iter().position(|n| n == WELCOME.2).filter(|_| movies.movies.contains_key(WELCOME.0)).map(|i| 600 + i as i32),
                 welcome_open: false,
                 welcome_shown: false,
@@ -1036,7 +1047,7 @@ fn update(
     mut warned: Local<bool>,
     skater: Option<Res<crate::physics::SkaterRuntime>>,
     // Mods' Trick Guide and Skate Profile layers (one parameter: the system is at Bevy's 16).
-    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen, mut lessons)): (
+    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen, mut lessons, mut map_tutorial)): (
         Res<crate::trick_guide_host::TrickGuideMods>,
         Res<crate::offline_profile_host::ProfileMods>,
         Res<crate::extras_host::CreditsMods>,
@@ -1047,7 +1058,8 @@ fn update(
         Option<ResMut<crate::career::RewardScreens>>,
         Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
         Option<ResMut<crate::poster_host::PosterScreen>>,
-        (Option<ResMut<crate::photo_picker::PhotoScreen>>, Option<ResMut<crate::photo_picker::MagazineScreen>>, Option<ResMut<crate::lesson_card::LessonCards>>),
+        (Option<ResMut<crate::photo_picker::PhotoScreen>>, Option<ResMut<crate::photo_picker::MagazineScreen>>, Option<ResMut<crate::lesson_card::LessonCards>>,
+            Option<ResMut<crate::map_tutorial::MapTutorial>>),
     ),
     // The Trick Guide's demo and the text entry's keyboard (one parameter: the system is at Bevy's 16).
     (mut demo, mut text_entry, mut marquee): (ResMut<crate::trick_guide_scene::TrickGuideDemo>, ResMut<crate::extras_host::TextEntryView>, ResMut<crate::marquee_preview::MarqueeView>),
@@ -1200,6 +1212,8 @@ fn update(
     }
     fe.photo_select = photo_screen.as_ref().filter(|p| p.open).map(|p| crate::photo_picker::PhotoScreen { states: Vec::new(), ..(**p).clone() });
     fe.lesson = lessons.as_ref().and_then(|l| l.shown().cloned());
+    // While wanted, not only once open: the movie asks for its line from its init, in the frame it opens.
+    fe.map_tutorial = map_tutorial.as_ref().filter(|t| t.wanted()).map(|t| t.speech.clone());
     if let Some(p) = poster_screen.as_mut() {
         let available = poster_switch() && ms.poster_id.is_some();
         if p.available != available {
@@ -1371,6 +1385,25 @@ fn update(
             warn!("RETAIL_MENUS Challenge101 not in this install (Refresh Game Files adds it): the lesson card closes at once");
             if let Some(l) = lessons.as_mut() {
                 l.close();
+            }
+        }
+        // The map tutorial video (FE 71): up while a ShowMapTutorial push waits; A or B closes it (map_tutorial.rs).
+        let wanted_map = map_tutorial.as_ref().is_some_and(|t| t.wanted());
+        if let Some(id) = ms.map_tutorial_id.filter(|_| wanted_map != ms.map_tutorial_open) {
+            if wanted_map {
+                info!("RETAIL_MENUS open {} (FE 71)", MAP_TUTORIAL.2);
+                open_screen(&mut ms.stage, MAP_TUTORIAL.1, MAP_TUTORIAL.2, &mut fe)?;
+            } else {
+                close(&mut ms.stage, id, &mut fe)?;
+            }
+            ms.map_tutorial_open = wanted_map;
+            ms.map_tutorial_shown = false;
+            ms.map_tutorial_frames = 0;
+        }
+        if wanted_map && ms.map_tutorial_id.is_none() {
+            warn!("RETAIL_MENUS FMV_tutorial_map not in this install (Refresh Game Files adds it): the map tutorial closes at once");
+            if let Some(t) = map_tutorial.as_mut() {
+                t.close();
             }
         }
         // The photo shot picker's movie: open while the picker is (photo_picker), the picker owns the pad.
@@ -1598,7 +1631,7 @@ fn update(
         }
         ms.injected_triggers = [0.0; 2];
         ms.injected_stick = 0.0;
-        if ms.stack.input_target().is_some() || ms.end_open.is_some() || ms.reward_open.is_some() || ms.poster_open || ms.welcome_open || ms.coach_open || ms.ftm_open || ms.ims_open || ms.team_open || ms.cas_open {
+        if ms.stack.input_target().is_some() || ms.end_open.is_some() || ms.reward_open.is_some() || ms.poster_open || ms.welcome_open || ms.coach_open || ms.ftm_open || ms.ims_open || ms.team_open || ms.cas_open || ms.map_tutorial_open {
             match ms.injected.pop_front().flatten() {
                 Some(k @ (INJECTED_LT | INJECTED_RT)) => ms.injected_triggers[(k - INJECTED_LT) as usize] = 1.0,
                 Some(INJECTED_SL) => ms.injected_stick = -1.0,
@@ -1621,6 +1654,17 @@ fn update(
                 if key == 2 {
                     if let Some(l) = lessons.as_mut() {
                         l.close();
+                    }
+                }
+                continue;
+            }
+            // The map tutorial video: the movie's UpdateInput is empty; the host closes it [inferred: A or B; the template
+            // host's input is not read], then FE 71 pops itself when it shows again (8263F670).
+            if let (true, true) = (ms.map_tutorial_open, ms.map_tutorial_shown) {
+                if key == 2 || key == 3 {
+                    info!("MAP_TUTORIAL closed (key {key})");
+                    if let Some(t) = map_tutorial.as_mut() {
+                        t.close();
                     }
                 }
                 continue;
@@ -2588,6 +2632,16 @@ fn update(
             if !ms.lesson_shown && (loaded || intro || ms.lesson_frames > SHOW_FALLBACK_FRAMES) {
                 info!("RETAIL_MENUS show lesson card {id} (loaded {loaded}, intro {intro}, frames {})", ms.lesson_frames);
                 ms.lesson_shown = true;
+                ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
+            }
+        }
+        if let Some(id) = ms.map_tutorial_id.filter(|_| ms.map_tutorial_open) {
+            ms.map_tutorial_frames += 1;
+            let loaded = take_call(&mut fe, &format!("Game.OnScreenLoaded({id})"));
+            let intro = take_call(&mut fe, &format!("Game.OnScreenIntroComplete({id})"));
+            if !ms.map_tutorial_shown && (loaded || intro || ms.map_tutorial_frames > SHOW_FALLBACK_FRAMES) {
+                info!("RETAIL_MENUS show map tutorial {id} (loaded {loaded}, intro {intro}, frames {})", ms.map_tutorial_frames);
+                ms.map_tutorial_shown = true;
                 ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
             }
         }

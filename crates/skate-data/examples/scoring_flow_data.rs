@@ -69,6 +69,7 @@ fn frame(
         teleported: false,
         reverting: false,
         pump_acceleration: 0.,
+        wheels: 4,
     }
 }
 fn publish_hud(

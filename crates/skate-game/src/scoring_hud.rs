@@ -210,7 +210,8 @@ impl Plugin for ScoringHudPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "hud_render.wgsl");
         embedded_asset!(app, "hud_composite.wgsl");
-        app.init_resource::<hud_minimap::MinimapHeading>().init_resource::<hud_minimap::MinimapIcons>();
+        app.init_resource::<hud_minimap::MinimapHeading>().init_resource::<hud_minimap::MinimapIcons>()
+            .init_resource::<hud_minimap::ChallengeIcons>();
         app.add_message::<hud_central::CentralMessage>().add_plugins((
             Material2dPlugin::<HudMaterial>::default(),
             UiMaterialPlugin::<HudComposite>::default(),
@@ -227,7 +228,7 @@ impl Plugin for ScoringHudPlugin {
         )
         .add_systems(
             Update,
-            (resize_target, reset, hud_minimap::track_heading, hud_minimap::called_skater_icons, render)
+            (resize_target, reset, hud_minimap::track_heading, hud_minimap::challenge_icons, hud_minimap::called_skater_icons, render)
                 .chain()
                 .after(crate::app::FrameSet::Physics),
         );

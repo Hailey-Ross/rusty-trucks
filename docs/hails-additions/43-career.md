@@ -34,8 +34,8 @@ in the engine. The challenge work (doc 42) runs own the spot on its own, without
   queues a card (`lesson_card.rs`); the menu stage opens FE 30 (template Challenge101, `tutorials/skate101`, the
   movie reads `Mission.GetChallenge101DescriptionString`), A closes it and the graph gets `hudcomplete`. Without the
   movie in the install (Refresh Game Files adds it) or with the retail menus off, the card closes at once. Mods
-  reach it through a graph's `show_101` op with their own text ids. Not yet: the map tutorial video (FE 71,
-  ShowMapTutorial) and the replay / Hall of Meat videos (their opener is open, b1076).
+  reach it through a graph's `show_101` op with their own text ids. The map tutorial video (FE 71) is below; the
+  replay / Hall of Meat videos are not yet (their opener is open, b1076).
 - Own the spot wins recorded before the career save existed do not pay when they are imported.
 
 ## How progression runs (research b888, checked in Ghidra)
@@ -386,6 +386,26 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   card it signs up at once. Checked: career-boot-run -From 7, `tut_sksc_01` card as in the recording.
 - Open: Decline on the first lesson (what retail offers next is not read).
 
+## The map tutorial video
+
+(2026-12-03; research b1076, [code] 8263F538 / 8263F5A0 / 8263F628 / 8263F670 / 825B0F50 / 828546E0, checked in Ghidra)
+
+- Retail: the ShowMapTutorial presentation event (event 68; in the data only `photo_univ_05`'s first state) and the
+  Lua binding OpenMapTutorial push FE 71. Its enter loads speech line 0x2158 of speaker 0x1E (30); its update opens
+  the movie template FMV_tutorial_map (`tutorial_videos/map_tutorial`, 1396 frames at 60 fps) once the line is loaded;
+  the movie's `Progression.TriggerMapTutorialSpeech` plays the line. The movie steps its frames, stops on the last
+  one, and has an empty UpdateInput; FE 71 pops itself in Open (slot 26), which the screen base runs when FE 71 is
+  shown again, i.e. after the movie screen on top of it closed.
+- Ours (`map_tutorial.rs`, `retail_menu_stage.rs`): the ShowMapTutorial handler queues a push and ends at once; the
+  menu stage opens the movie while a push waits and closes it on A or B; the native plays the line through the
+  presentation speech stream (`Presenter::play_line`). Without the movie in the install the push closes at once.
+- [inferred] A or B closes the movie (the template host's input is not read); the movie opens at once instead of after
+  the line has loaded (our lines play from the export without a load step); the event does not wait for the video.
+- Test switch: `SKATE_MAP_TUTORIAL_AT=<seconds>` requests the video once at that time.
+- Verification: `map_tutorial` tests (requests queue and close one at a time; the native records the line request;
+  ShowMapTutorial reaches the screen and ends its group at once); DownTown runs mt1203b / mt1203d (2026-12-03): the
+  video opened and showed in its first frame, the line (30, 8536) started, A closed it.
+
 ## Change: the skater photo (2026-11-17)
 
 - Retail (research b1013): FE 67 builds the player's photo before its menu shows (82650BA0 states 1..6, request
@@ -498,9 +518,28 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   `sdk.graphics.nis_fisheye(patch | nil)` (capability `nis_fisheye` 1; curve, zoom, vignette_radius, vignette_offset,
   vignette_lift, vignette_strength, enabled), one mod at a time, released on disable, `sdk.snapshot.nis_fisheye`.
   Tests: `nis_fisheye` (retail rows, warp and gradient lookup, one mod at a time), skate-mods
-  `nis_fisheye_api_crosses_the_lua_boundary`. NOT RETAIL YET: a scene with FISHEYE keys or FISHEYE_OVERRIDE (the
-  channel's overrides are not applied yet); whether every ICE scene draws the lens (seen for the lesson demos, Coach
-  Frank and the Trick Guide).
+  `nis_fisheye_api_crosses_the_lua_boundary`. NOT RETAIL YET: whether every ICE scene draws the lens (seen for the
+  lesson demos, Coach Frank and the Trick Guide).
+- **Where the warp comes from, and a take's own keys** (2026-12-03, research b1077) [code + data]: PostFx_Update
+  (827F3D20) fills `f_Fisheye_Warp` (post FX manager +0x440; the upload 827EC1C8 binds +0x440 / +0x300 / +0x2D0 to
+  the constant hashes FNV-1 2BD94872 / A2D341B6 / A401F931) from three floats of the `postfx` attribute record
+  (Hash_316A03931530B5E6: fields 03D419B25E35E90C = 0.72, C83E225B09FC3D00 = 0.9, D35E9A015DF6C989 = 1.0), so the
+  resting lens is disc data. While a scene plays it blends that warp with no lens by the scene settings' lens
+  strength m (globals +0x7A90 at rest, +0x7C00 while a take overrides; its +0x150): Warp = m * (0.72, 0.9, 1, 0) +
+  (1 - m) * (0, 1, 0, 0) (the asm stores m and 1 - m from `lfs f0,336(r29)`). The FishEye channel (82679430) sets m =
+  FISHEYE_MULTIPLIER * 4.7619 (0x822F9270) while the take's FISHEYE_OVERRIDE is on, else m stays the resting 1.
+  FISHEYE_HORIZONTAL / VERTICAL are not read by PostFx_Update. PostFx_SetTintConstants (827F2828) resets the warp to
+  (0, 1, 0, 0) outside the lens. On the disc 45 of 503 scenes key the override (race starts and ends, the win scenes,
+  the film enders, the photo scenes, two tutorials): horizontal and vertical always 255, the multiplier 0 (the six
+  film enders: no lens) to 57 of 256 (m 0 to 1.06). Ours: `ice_camera::take_fisheye` reads the FishEye group with the
+  camera's segment layout (bounds, record map) and `TakeFisheye::strength`; the NIS player hands the shown take's
+  strength to `nis_fisheye::NisTakeLens`, and `FisheyeValues::at_strength` blends the warp; the resting warp is read
+  from the `postfx` record through the physics' attribute export (retail values when the install lacks it), and a
+  mod's patch replaces the resting values the blend starts from. NOT RETAIL YET: between a segment's two keys the
+  multiplier blends linearly (the lane's blend shape is not traced; every keyed scene holds it within a segment or
+  steps it at a hard key). Tests: skate-data `fisheye_strength_follows_the_override_and_the_multiplier`,
+  data-gated `scenes_with_fisheye_keys` (45 keyed scenes, the lessons on the resting lens, the ender at 0, the race
+  start's three takes 54 / 36 / 40); skate-game `a_takes_strength_blends_the_warp_toward_no_lens`.
 - **Change.** `presentation_run::NisHandler` (NIS is no longer a stub): start asks the player for the scene, the event
   holds its group until the player reports the end, stop ends the running scene. `nis_player.rs`: the scene table
   by name, the first actor with a clip wears its character on the player rig (`CustomModels::request_preview`, as
@@ -598,7 +637,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
 
 **Verification.**
 - Tests `a_takes_focus_band_becomes_the_cameras_dof_inputs` (skate-data), `a_take_blurs_only_beyond_its_far_focus_and_falls_back_on_a_tiny_range` (skate-game), data-gated `scenes_with_depth_of_field_takes` (233 scenes).
-- Desktop runs (muted, background window, settings restored and hash-checked): tut_sksc_01 on SkateSchool and the 1up_dwtn_05 intro (04_ProChallenge_ChrisCole) on DownTown switch the DOF on with the scene (focal far 79 / 75.5 m, max CoC 1.29) and off with its last DOF take; the frames render without artifacts. The captured shots had nothing beyond the focal plane, so the blur itself was not seen yet.
+- Desktop runs (muted, background window, settings restored and hash-checked): tut_sksc_01 on SkateSchool and the 1up_dwtn_05 intro (04_ProChallenge_ChrisCole) on DownTown switch the DOF on with the scene (focal far 79 / 75.5 m, max CoC 1.29) and off with its last DOF take; the frames render without artifacts. The Skate School shots had nothing beyond the focal plane. On 2026-12-03 three captures of the 1up_dwtn_05 intro (about 6.5, 10.5 and 14.5 s in) show it: the near pedestrian and the bench stay sharp, and the bushes, the white strip and the building interior behind the plaza are smeared, as the far-only blur predicts. Judged by eye; there is no DOF-off switch for a same-frame comparison.
 
 <a id="create-a-skater"></a>
 
@@ -643,7 +682,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   slot number; the slot names are the enum at 0x82FCA0A0, the same names our catalog uses) and a record test
   (t-shirts: TopType tshirt / ls_tshirt; button shirt / hoody / jacket / sweater: TopType = the option's payload;
   socks: SockStyle not "tiny"; piercing slots: Location = payload); the gender filter keeps the skater's gender
-  and unisex parts; the list is sorted with the "skate" / "no_brand" parts last; Remove comes first.
+  and unisex parts; the list is in brand order (see "List order" under Hair Style); Remove comes first.
   Thumbnails: `fe\cas\<male|female>\<slot>\<model>_<material>` (no gender folder for boards, trucks, wheels).
 - **Change (part grid).** `menu_tables` keeps each option's action object (vtable, payload) and its slot number,
   and extracts the 26 slot names (TU3 = disc build). Setup: `cas_grid.py` writes `cas-parts.json` (4595 model /
@@ -910,8 +949,8 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     pair and writes no tint. Whether retail also tints the deck through channel 11 is open.
   - NOT RETAIL YET: the eyebrow / facial hair channels a hair pick also writes (our heads bake brows and facial
     hair into the head material, whose `HairlineShadowColour` matches the hair color's text; that a hair pick
-    swaps the head material by it is NOT proven, b1038), the board part swap by the color's text, the clothing
-    color row (98 on the wear style menu), the sounds.
+    swaps the head material by it is NOT proven, b1038), the board part swap by the color's text. (The clothing
+    color row 98 and the sounds were ported 2026-11-19 / 20: "Color rows", "Sounds".)
 - **Tattoos** (2026-11-19; research b1042 (agent, from the recomp's asm; Ghidra not run), main checked the menu tree
   in the extracted table and the category data in the vault export, which corrected the agent's list field hash to
   0xFFDEC982A33E9230 and showed 0x49F0AF4276FBBAD3 is a Bool, not the design list):
@@ -963,7 +1002,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     when the location already holds a tattoo (the first visit lists designs only; b1042 read "appended last" from
     the code, which the recording contradicts). Checked in game (the Tribal grid).
   - NOT RETAIL YET: the skin torso's body-shape material (thin / average / chubby: ours takes the first of the
-    tone), the replace popup, the two designs the recording shows after the remove entry on a later visit (a skull
+    tone), the two designs the recording shows after the remove entry on a later visit (a skull
     and a red swirl; their source is not read), the design order (ours: id order; retail's
     8253E3D8 order not read), the shirt / board / hat graphics (34..36) that share the editor. Keys 4 / 5 are
     AptOption (Y) / AptMisc (X) in the menu tables, so Y resets and X toggles the clothing, as the retail legend
@@ -1075,9 +1114,17 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   - Change: `cas_host` reads HairModelType / HairStyle from the parts library (`hair_models`), `build_hair_list` on
     entering menu 20 (the gender's full parts in `cas-parts.json` order; Remove first for a male skater [inferred:
     the 0x2030 flag read as "male", as for the eyebrow filter]), `step_hair`, `hair_text`. Test
-    `the_hair_style_selector_steps_full_hair_of_the_gender_with_bald_first_for_a_male_skater`. NOT RETAIL YET: bald
-    clears the hair slot instead of putting retail's bald default part on; RebuildBrandList's sort key is not read
-    (database order kept).
+    `the_hair_style_selector_steps_full_hair_of_the_gender_with_bald_first_for_a_male_skater`. Remove (2026-12-03, [code]
+    825FC7E8 -> 825377E0 (cas, 2, 1) -> 82DDBBB8 / 82DDC438): the hair slot takes the first hair part in database
+    order whose Gender is the skater's or neither and whose cas.IsDefault (rec+0x28) is set (the disc's male default
+    is the Caesar cut), as its style's full model [inferred]; the label stays ID_CAC_HAIRSTYLE_BALD. Exports before
+    this date lack `isdefault` (Remove then empties the slot until Refresh Game Files).
+  - List order (2026-12-03, [code] 82603480 -> guess_CAC_SortBrandList 826035F0, every part grid and the hair list):
+    the parts sort by brand name (ManufacturerID, "no_brand" when empty; guess_String_LessThan), then the other
+    brands come first, "skate" after them, "no_brand" last; the IsColourizable / IsLogoable parts (rec+0x24 / +0x34)
+    are taken out of the sorted list and inserted at the front one at a time, so they lead in reverse order
+    (`brand_order`, test `the_brand_order_sorts_by_brand_then_skate_and_no_brand_last_and_custom_parts_first_reversed`).
+    [inferred] ties keep database order (retail introsorts; below 29 entries that is an insertion sort, stable).
   - Skin Tone (option 63) is in no TU3 menu (menu 18 Skin is [62, 96]): its input and text code are dead UI; retail
     skin is the color row 62. Not ported.
 - **Edit Style rows and the board sliders** (2026-11-19) [code, 825FC7E8 / 825FFE08]: Style (54) steps 0..3 with

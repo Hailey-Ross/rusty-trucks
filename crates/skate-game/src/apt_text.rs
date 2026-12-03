@@ -66,7 +66,7 @@ pub fn paired_file(json: &serde_json::Value, apt_name: &str) -> Option<String> {
 }
 
 /// One font from the movie's font data, by its APT name (FontManager 82808AE8 row + bitmap bank).
-fn native_font(json: &serde_json::Value, name: &str) -> Result<Font, String> {
+pub(crate) fn native_font(json: &serde_json::Value, name: &str) -> Result<Font, String> {
     let asset = &json["fonts"][name];
     let d = &asset["definition"];
     let glyphs: Vec<Glyph> =

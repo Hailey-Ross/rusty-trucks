@@ -399,6 +399,11 @@ impl ModControl {
         self.disabled.get(id).is_none_or(BTreeSet::is_empty)
     }
 
+    /// How many challenges a mod hides (the minimap rebuilds when it changes).
+    pub(crate) fn hidden_count(&self) -> usize {
+        self.disabled.values().filter(|o| !o.is_empty()).count()
+    }
+
     /// The challenge with every mod's overrides on top of the setup data, in mod id order.
     pub(crate) fn apply(&self, mut c: Challenge) -> Challenge {
         for o in self.overrides.iter().filter(|((_, id), _)| *id == c.id).map(|(_, o)| o) {
