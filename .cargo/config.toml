@@ -5,3 +5,10 @@
 # Scripts that set CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS add `+fma` there too (that variable overrides this).
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+fma"]
+
+# Keep DWARF in the object files instead of the linked binary. The dev binary
+# otherwise carries ~520 MB of debug info that LLD re-links on every rebuild;
+# backtraces still resolve file:line from target/. Linux only: MSVC already
+# splits debug info into PDBs and rejects `unpacked`.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "split-debuginfo=unpacked"]
