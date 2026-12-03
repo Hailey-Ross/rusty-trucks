@@ -5141,7 +5141,7 @@
 824FAF38	guess_ProfileOptionsSaveable_DeletingDtor	Guess: Restores the base saveable vtables and frees on bit 1
 824FAFC0	guess_TrickStats_BaseCtor	Guess: b5 / d2: base of the same object (vtables 822FE21C then 822FD9D8, the pure virtual interface of 822FDA58)
 824FB0D0	guess_ScoreLineSet_Dtor	Guess: stores vtable 822FD9D8 and frees the score line tree +0x68 / +0x74 (guess_ScoreLine_FreeTreeRecursive)
-824FB158	guess_GameJob_Type0B_Ctor	Guess: Job object type 0xB: base 822FE21C stores type +4 and the current thread context +8, second base 82322378 at +0xC, vtable 822FDBF4
+824FB158	guess_FrameCapture_Ctor	Guess: the frame capture job (alloc 0x2D0, vtable 822FDBF4), the singleton at 8306708C.
 824FB250	guess_Vt822FE21C_DtorBase	Guess: restores 82322378 at +0xC and the base vtable 822FE21C
 824FB2C0	guess_Vt822FDC28_DtorBase	Guess: stores 822FDC28 at +0xC, then the base vtables 822FE258 / 822FE21C
 824FB3A0	guess_MemcardJob_Type10_Ctor	Guess: Job object type 0x10 with the 822FE21C base, clears a memcard request block (+0x28..+0x60), vtables 822FDCA4 / 822FDCB8
@@ -5173,8 +5173,9 @@
 824FCE68	UnlockMgr_GrantRow	Grants a row entry (stride 0x38): FNV-1 of its name with its kind (+0x2C) via UnlockMgr_AddEntry.
 824FCFF0	guess_Cas_PushNamedEntry	Guess: pushes a named entry while under capacity at +0xEC4.
 824FD098	ReplayPhotoItem_SetSaveState	replay / photo item state setter: +0xE18 = state, state 4 keeps arg at +0xE1C, state 7 shows a popup, state 2 queues memcard request 9 or 10 with item id +0xECC.
-824FD370	guess_AudioBus_DecRefAll	Guess: atomically decrements the ref counts of the bus slots
-824FD4B0	guess_FE_ApplyTextFlags	Guess: Stores the display flags +0x278 / +0x27A and a float into a text record.
+824FD280	guess_FrameCapture_Render	Guess: vtable +0x10, every frame from Screen_Render2D: with a pending request turns on the capture state on the render manager and the optional post-FX override.
+824FD370	guess_FrameCapture_Finish	Guess: vtable +0x18: writes the temp JPG, calls the request callback, clears the capture state.
+824FD4B0	guess_FrameCapture_SubmitRequest	Guess: stores the three capture flags +0x278..+0x27A, four vec4 and a float, then swaps the request into +0x10; true when accepted.
 824FD550	guess_PhotoUpload_WriteTempJpg	Guess: when the upload screen is open locks the photo texture, gets the encoded size and queues a TempJPG file write
 824FD778	guess_PhotoUpload_BuildRequest	Guess: allocates the PhotoFileUpload request (+0x270 / +0x274), checks the film pack unlock and pushes the named CAS entry
 824FDCF0	guess_PhotoUpload_FreeBuffers	Guess: frees two optional buffers through the given allocator slot 3 and clears them
@@ -15196,13 +15197,14 @@
 827E19B8	guess_PresCamera_TangentStep	Guess: splats half of the step and runs the contact toolkit tangent
 827E1A50	guess_GraphicsMan_InitViewDefaults	Guess: binds Attrib class 0x51416546B54F421D at +0x17C0 and sets view size defaults.
 827E1AD8	guess_SceneRenderer_ReadOverlayFields	Guess: Reads attrib fields F412FC7B191F16C8 / 5D6975B42DACE3A7 into +0x5CD0..+0x5CE8.
-827E1F58	guess_PhotoRecord_EncodeImages	Guess: builds 32 stream records and encodes the photo images.
-827E2020	guess_Thumbnail_SetupViewport	Guess: sets up and applies the thumbnail viewport.
+827E1F58	guess_PhotoEffects_ComposePhoto	Guess: reads the layout layers (photo_effects) and composes the photo with them; called for the MagazinePromo asset and the saved photo record.
+827E2020	guess_PhotoEffects_ComposeLayers	Guess: per PhotoEffectLayer op 1..8: crop, texture, filled rect, text, team logo, runtime texts 6 / 7, output size; then copies the surface.
 827E23B0	guess_Thumbnail_EncodeAndQueueRequest	Allocates a 0x1C byte request, encodes a JPEG at argument 0x50 (likely quality 80) into a pool buffer and queues it with guess_AssetMan_QueueRequest.
 827E2738	guess_Thumbnail_GetSurfaceSize	Guess: reads the surface description of the global render target and computes its size.
 827E27E8	guess_PhotoRecord_EncodedSizePair	Guess: computes the encoded size of two images.
 827E2920	guess_PhotoRecord_SurfacePitches	Guess: reads the surface size and pitches.
 827E2C48	guess_PhotoRecord_CopySurface	Guess: locks the photo texture with pitches and moves the encoded image rows into the record
+827E2E30	guess_PhotoEffects_CropToLayer	Guess: op 1: clamps the output rect to the layer rect.
 827E2F68	guess_TeamBrand_FormatSchemaKey	Guess: Formats a decimal key, hashes it with String_HashFnv1_64 and reads the team brand schema value
 827E3070	guess_TeamBrand_ReleaseImageRef	Guess: Builds the image path, finds it in the U64 map and releases the asset ref
 827E3180	guess_Render_InitDefaultViewIfMissing	Guess: when 83083C48 is not set builds the default view
@@ -15216,7 +15218,7 @@
 827E40B8	guess_Render_Draw2DOverlayPass	Guess: sets the samplers, applies the 2D view and viewport and draws HUD comp kind D13
 827E41C0	guess_FE_DrawLocalizedRing	Guess: Uses Vec4_SinCos and looks strings up by language (ring layout of text)
 827E4650	guess_Surface_FillRect32	Guess: Fills a rectangle of a 2D surface with a 32-bit pattern (Mem_FillPattern32 per row; base +0x10, pitch +8).
-827E46C8	guess_PhotoRecord_ReadLayout	Guess: binds Attrib class 0x60510D20032AEBE9 and reads list field 0x0D381BFD790DB130.
+827E46C8	guess_PhotoEffects_ReadLayers	Guess: reads field 0D381BFD790DB130 (PhotoEffectLayer array) of a photo_effects row into the record (count +0x180).
 827E47B0	guess_SimpleDraw_ClearFlags	Guess: clears the flags at +0x30, +0x36 and +0x28.
 827E4898	guess_SimpleDraw_InitBuffersA	Guess: sets up draw buffers.
 827E4AF0	FE_CreateBlendStates	research/menus-m6/glow-and-value-text.md:114 (the front end builds its own blend objects once in sub_827E4AF0; code high)

@@ -51,6 +51,8 @@ pub(crate) struct Frame {
     pub reverting: bool,
     /// Pumping +0x30 (pump acceleration), copied to Ground +0x10C by 82DB6EC0.
     pub pump_acceleration: f32,
+    /// Wheels on the ground (PhysOut Collision +0).
+    pub wheels: i32,
 }
 
 /// The Ground collector's hold thresholds (82DAB2A8, research b1070), retail values as defaults.
@@ -60,10 +62,16 @@ pub(crate) struct SequenceHolds {
     pub pump: f32,
     /// ... or while the deck's up axis has a world y below this (0x820BB0EC; a steep transition or wall).
     pub deck_up_y: f32,
+    /// ... or while fewer wheels than this are down, until the sequence has a completed trick (Sequence +0x80).
+    pub wheels: i32,
+    /// ... or during the Ground collector's first updates (+0x3A0): this many with no completed trick yet,
+    pub updates: u32,
+    /// ... and this many once the sequence has one.
+    pub updates_after_trick: u32,
 }
 impl Default for SequenceHolds {
     fn default() -> Self {
-        Self { pump: 0.1, deck_up_y: 0.65 }
+        Self { pump: 0.1, deck_up_y: 0.65, wheels: 3, updates: 3, updates_after_trick: 8 }
     }
 }
 /// What the career stats read (`career_stats_host`, doc 31 "Career stats"), drained every fixed step.
@@ -788,15 +796,23 @@ impl Runtime {
         }
         // The collectors' slot 5 (82DA37B0 calls it every frame, research b1069 / b1070): Grind is always on; Ground
         // (82DAB2A8) starts a sequence on ScoringTrick bit 24 (the takeoff animation) even when none runs, and holds a
-        // running one while a revert flag (bits 28 / 29) is up, while pumping, or while the deck is steep. The wheel
-        // count hold and its gates are not ported yet; idle_ticks stands in.
+        // running one while a revert flag (bits 28 / 29) is up, while pumping, while the deck is steep, during its
+        // first updates, or on fewer than 3 wheels until the sequence has a completed trick (then the update hold
+        // widens instead). The +0x3B1 gate (input +0xAE4 bit 30, writer not found) is taken as clear (b1075).
         let ground = self.collector == Collector::Ground;
         let ground_start = ground && f.flags & 0x0100_0000 != 0;
+        let has_trick = self.seq_tricks.iter().any(|&c| c > 0);
+        let (wheel_hold, updates) = match (f.wheels < self.holds.wheels, has_trick) {
+            (true, true) => (false, self.holds.updates_after_trick),
+            (low, _) => (low, self.holds.updates),
+        };
         let ground_hold = ground
             && self.sequence_active
             && (f.flags & 0x3000_0000 != 0
                 || f.pump_acceleration > self.holds.pump
-                || f.board_basis[1][1] < self.holds.deck_up_y);
+                || f.board_basis[1][1] < self.holds.deck_up_y
+                || wheel_hold
+                || self.collector_ticks < updates);
         if ground_start || self.collector == Collector::Grind {
             self.sequence_active = true;
         }
@@ -874,7 +890,8 @@ impl Runtime {
             .timer
             .advance(f.dt, self.data.combo_drain, combo_scale, false);
         let bailout = self.collector == Collector::None && self.sequence_active;
-        if self.sequence_active && (bailout || self.idle_ticks >= 3 && self.landing_countdown == 0)
+        // 82DA37B0 finishes the sequence on the first update slot 5 answers false.
+        if self.sequence_active && (bailout || self.idle_ticks >= 1 && self.landing_countdown == 0)
         {
             if bailout {
                 self.session.holder.cancel_pending();

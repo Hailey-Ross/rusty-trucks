@@ -394,6 +394,7 @@ pub(super) fn advance(
         // Revert Fill publishes its active lifetime in State66. State70 is unset.
         reverting:skater.player_input.physical.state.flag_66 != 0,
         pump_acceleration:skater.ground.pumping.pump_acceleration,
+        wheels:skater.player_input.physical.collision.wheel_count_0 as i32,
     });
     crate::frame_timing::hitch::add_phase(crate::frame_timing::hitch::PHASE_SCORING, scoring_started);
     scoring?;

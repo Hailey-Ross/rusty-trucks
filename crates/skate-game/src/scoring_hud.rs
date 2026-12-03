@@ -1386,6 +1386,7 @@ mod draw_tests {
             teleported: false,
             reverting: false,
             pump_acceleration: 0.,
+            wheels: 4,
         }
     }
     fn pct(sorted: &[f64], p: f64) -> f64 {

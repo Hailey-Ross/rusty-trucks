@@ -81,6 +81,8 @@ pub(crate) struct Awards {
     execute: Option<(String, Vec<skate_core::career::graph::Event>)>,
     /// Deferred events released to play (as one group each, not waited on).
     release: Vec<Vec<skate_core::career::graph::Event>>,
+    /// Show101 lesson cards to put up (lesson_card.rs); the graph waits for their `hudcomplete`.
+    lessons: Vec<crate::lesson_card::Card>,
 }
 
 impl Awards {
@@ -336,6 +338,10 @@ fn settle(career: &mut Career, awards: &mut Awards, data: &Loaded, mut requests:
                 Request::MilestoneEarned => awards.event(serde_json::json!({"name": "career_milestone"})),
                 Request::UnlockTeammate => awards.event(serde_json::json!({"name": "career_teammate"})),
                 Request::BrandTier(tier) => awards.event(serde_json::json!({"name": "career_tier", "tier": tier})),
+                // 827D0040: the texts go on the card (FE 30); its close answers hudcomplete (lesson_card.rs).
+                Request::Show101 { title, description } => {
+                    awards.lessons.push(crate::lesson_card::Card { title: title.clone(), description: description.clone() })
+                }
                 Request::Events { graph, state, mode, .. } => {
                     let events = graphs.get(graph).and_then(|g| g.states.get(state)).map(|s| s.events.clone()).unwrap_or_default();
                     match mode {
@@ -348,7 +354,6 @@ fn settle(career: &mut Career, awards: &mut Awards, data: &Loaded, mut requests:
                 _ => {}
             }
             let reply = match &r {
-                Request::Show101 { .. } => Some(("hudcomplete", None)),
                 Request::ShowYesNo { .. } => Some(("hudyes", None)),
                 Request::LoadCareerPhoto { request, .. } => Some(("challengeteambrandimagecomplete", Some(*request))),
                 _ => None,
@@ -746,7 +751,8 @@ fn update(mut res: ResMut<CareerState>, config: Res<crate::config::Config>, mut 
           mut discovered: MessageReader<ChallengeDiscovered>,
           menus: Option<ResMut<crate::retail_menus::RetailMenus>>, mut profile: ResMut<CareerProfile>,
           challenges: Option<ResMut<crate::challenges::Challenges>>, mut screens: ResMut<RewardScreens>,
-          mut presenter: Option<ResMut<crate::presentation_run::Presenter>>) {
+          mut presenter: Option<ResMut<crate::presentation_run::Presenter>>,
+          mut lessons: ResMut<crate::lesson_card::LessonCards>) {
     let state: &mut CareerState = &mut res;
     if !state.tried {
         state.tried = true;
@@ -792,10 +798,21 @@ fn update(mut res: ResMut<CareerState>, config: Res<crate::config::Config>, mut 
         changed = true;
     }
     changed |= std::mem::take(&mut state.dirty);
-    let requests = state.career.update(&data.progression, &data.graphs);
+    let mut requests = state.career.update(&data.progression, &data.graphs);
+    for _ in 0..lessons.take_closed() {
+        info!("SKATE_CAREER lesson card closed: hudcomplete");
+        requests.extend(state.career.deliver("hudcomplete", None, &data.progression, &data.graphs));
+    }
     if !requests.is_empty() {
         settle(&mut state.career, &mut state.awards, &data, requests);
         changed = true;
+    }
+    lessons.queue.extend(state.awards.lessons.drain(..));
+    if !crate::retail_menu_stage::enabled() {
+        // No front end to show the card on: it closes at once (the graph is not left waiting).
+        while lessons.shown().is_some() {
+            lessons.close();
+        }
     }
     let runner_idle = challenges.as_ref().is_none_or(|c| c.run.is_none() && c.tutorial.is_none());
     changed |= present(state, &data, &mut screens, runner_idle);
@@ -1264,6 +1281,7 @@ pub(crate) fn install(app: &mut App) {
     app.init_resource::<CareerState>()
         .init_resource::<CareerProfile>()
         .init_resource::<RewardScreens>()
+        .init_resource::<crate::lesson_card::LessonCards>()
         .init_resource::<BootFlowRun>()
         .init_resource::<crate::welcome_host::WelcomeScreen>()
         .init_resource::<crate::welcome_host::BootTextEntry>()

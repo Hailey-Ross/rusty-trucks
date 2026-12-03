@@ -29,6 +29,7 @@ fn frame(tick: u32, category: FilteredCategory, descriptor: Option<AttributeName
         teleported: false,
         reverting: false,
         pump_acceleration: 0.,
+        wheels: 4,
     }
 }
 
@@ -522,8 +523,9 @@ fn takeoff_on_the_ground_starts_a_sequence_and_plain_rolling_does_not() {
     }
     assert!(!r.sequence_active(), "the sequence did not bank after the landing");
     assert_eq!(r.take_banked().len(), 1);
-    // A running ground sequence holds while pumping or on a steep deck, and banks once neither is true.
-    for (pump, up_y) in [(0.5, 1.0), (0.0, 0.5)] {
+    // A running ground sequence holds while pumping, on a steep deck or on fewer than 3 wheels (no trick completed
+    // yet), and banks once none is true.
+    for (pump, up_y, wheels) in [(0.5, 1.0, 4), (0.0, 0.5, 4), (0.0, 1.0, 2)] {
         let mut f = frame(50, FilteredCategory::Ground, None);
         f.flags = 0x0100_0000;
         r.advance(f).unwrap();
@@ -531,15 +533,23 @@ fn takeoff_on_the_ground_starts_a_sequence_and_plain_rolling_does_not() {
             let mut f = frame(tick, FilteredCategory::Ground, None);
             f.pump_acceleration = pump;
             f.board_basis[1][1] = up_y;
+            f.wheels = wheels;
             r.advance(f).unwrap();
-            assert!(r.sequence_active(), "hold (pump {pump}, up y {up_y}) dropped at tick {tick}");
+            assert!(r.sequence_active(), "hold (pump {pump}, up y {up_y}, wheels {wheels}) dropped at tick {tick}");
         }
         for tick in 80..90 {
             r.advance(frame(tick, FilteredCategory::Ground, None)).unwrap();
         }
-        assert!(!r.sequence_active(), "the sequence outlived the hold (pump {pump}, up y {up_y})");
+        assert!(!r.sequence_active(), "the sequence outlived the hold (pump {pump}, up y {up_y}, wheels {wheels})");
         assert_eq!(r.take_banked().len(), 1);
     }
+}
+
+#[test]
+fn ground_holds_follow_82dab2a8() {
+    // The default thresholds are the retail constants (0x820641A8, 0x820BB0EC, wheels < 3, +0x3A0 <= 2 / <= 7).
+    let h = SequenceHolds::default();
+    assert_eq!((h.pump, h.deck_up_y, h.wheels, h.updates, h.updates_after_trick), (0.1, 0.65, 3, 3, 8));
 }
 
 #[test]

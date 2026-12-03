@@ -116,9 +116,13 @@ MENU_ROOTS = (
 # Also Create-a-Skater (`cas/createskater`, its textures only in fedynamic.big) and its purchase receipt
 # (`cas/receipt`); ask 697. Their prefixes name the two movies only, so spawnskater keeps its archive.
 DYNAMIC_ROOTS = ('source/screens/extras/credits', 'source/screens/bootflow/welcomescreen',
-                 'source/screens/bootflow/coachfrank', 'source/screens/cas/createskater', 'source/screens/cas/receipt')
+                 'source/screens/bootflow/coachfrank', 'source/screens/cas/createskater', 'source/screens/cas/receipt',
+                 # The lesson card (template 37 Challenge101, FE 30, Notifications101.Show101) and the map tutorial
+                 # (template FMV_tutorial_map, FE 71, ShowMapTutorial / OpenMapTutorial); research b1076.
+                 'source/screens/tutorials/skate101', 'source/screens/tutorial_videos/map_tutorial')
 DYNAMIC_PREFIXES = ('data/fe/source/screens/extras/', 'data/fe/source/screens/bootflow/',
-                    'data/fe/source/screens/cas/createskater.', 'data/fe/source/screens/cas/receipt.')
+                    'data/fe/source/screens/cas/createskater.', 'data/fe/source/screens/cas/receipt.',
+                    'data/fe/source/screens/tutorials/', 'data/fe/source/screens/tutorial_videos/')
 # The credit lines the credits screen reads (cCreditsManager, `data\credits\credits.txt` in miscload.big), copied
 # into the set as `credits.txt` (retail_menu_stage.rs CREDITS_FILE).
 CREDITS_ARCHIVE = 'miscload.big'
@@ -141,7 +145,9 @@ IMAGE_PREFIXES_DYNAMIC = ('data/fe/source/images/map/',
                           # fe\source\images\sponsor_logos\<brand>).
                           'data/fe/source/images/sponsor_logos/',
                           # Team member photo backdrops (research b1013).
-                          'data/fe/source/images/photo/')
+                          'data/fe/source/images/photo/',
+                          # The photo effect layers' textures (op 2: magazine pages, billboard grunge; research b1074).
+                          'data/fe/source/images/magazine/')
 # Texture packs whose textures the engine draws by texture name (retail looks them up as FNV-1 64 of "<name>.Texture"
 # in the texture manager, research b263): the Challenge Map marker icons. Key: texture/<name>.
 TEXTURE_PACKS_DYNAMIC = ('data/fe/source/images/icons/minimap',)
