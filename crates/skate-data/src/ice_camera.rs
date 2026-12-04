@@ -326,6 +326,104 @@ pub fn take_focus(b: &[u8], scene_hash: u32) -> Result<Vec<Option<TakeFocus>>, S
     })).collect())
 }
 
+/// A take's fisheye keys (research b1077): FISHEYE_OVERRIDE per segment and FISHEYE_MULTIPLIER per key of the FishEye
+/// group, laid out like the camera keys (segment bounds, record map). FISHEYE_HORIZONTAL / VERTICAL are not read by
+/// the post FX update (827F3D20), and every keyed scene on the disc holds them at full.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TakeFisheye {
+    /// Segment k spans `bounds[k]..bounds[k + 1]` seconds of the take and blends records `records[k]`, `+ 1`.
+    pub bounds: Vec<f32>,
+    pub records: Vec<usize>,
+    /// FISHEYE_OVERRIDE per segment.
+    pub on: Vec<bool>,
+    /// FISHEYE_MULTIPLIER per key, 0..1 (8 bits).
+    pub multiplier: Vec<f32>,
+}
+
+/// The FishEye channel's scale of FISHEYE_MULTIPLIER into the render globals' lens strength (82679430 reads
+/// 0x822F9270, 1 / 0.21): a multiplier of 0.21 is the resting strength 1.
+pub const FISHEYE_MULTIPLIER_SCALE: f32 = 4.761_904_7;
+
+impl TakeFisheye {
+    /// The lens strength at take time `t` while the segment's override is on, else `None` (the resting strength 1).
+    /// Between a segment's two records the multiplier blends linearly (NOT RETAIL YET: the lane's blend shape is not
+    /// traced; every keyed lesson and race scene holds it constant within a segment or steps it at a hard key).
+    pub fn strength(&self, t: f32) -> Option<f32> {
+        let segments = self.records.len();
+        if segments == 0 || self.bounds.len() != segments + 1 {
+            return None;
+        }
+        let k = (0..segments).find(|&k| t < self.bounds[k + 1]).unwrap_or(segments - 1);
+        if !self.on.get(k).copied().unwrap_or(false) {
+            return None;
+        }
+        let (r, span) = (self.records[k], self.bounds[k + 1] - self.bounds[k]);
+        let u = if span > 1e-6 { ((t - self.bounds[k]) / span).clamp(0.0, 1.0) } else { 0.0 };
+        let a = self.multiplier.get(r).copied()?;
+        let b = self.multiplier.get(r + 1).copied().unwrap_or(a);
+        Some((a + (b - a) * u) * FISHEYE_MULTIPLIER_SCALE)
+    }
+}
+
+/// Per take (track) of a scene block, its fisheye keys when the FishEye group has any.
+pub fn take_fisheye(b: &[u8], scene_hash: u32) -> Result<Vec<Option<TakeFisheye>>, String> {
+    let element = |name: &str| ELEMENTS.iter().position(|e| e.0 == name).ok_or_else(|| format!("no element {name}"));
+    let (over, mult) = (element("FISHEYE_OVERRIDE")?, element("FISHEYE_MULTIPLIER")?);
+    let group = ELEMENTS[over].1 as usize;
+    let block = (0..b.len().saturating_sub(16)).step_by(4)
+        .find(|&o| u32_at(b, o) == Ok(1) && u32_at(b, o + 8) == Ok(scene_hash))
+        .ok_or_else(|| format!("no ICE scene block {scene_hash:#010x}"))?;
+    let count = u32_at(b, block + 12)? as usize;
+    let mut at = block + 16;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let s = at;
+        let length = f32_at(b, s + 12)?;
+        let pairs: Vec<(usize, usize)> = (0..GROUPS)
+            .map(|k| Ok((u16_at(b, s + 20 + 4 * k)? as usize, u16_at(b, s + 22 + 4 * k)? as usize)))
+            .collect::<Result<_, String>>()?;
+        let n2: usize = pairs.iter().map(|(seg, _)| seg.saturating_sub(2)).sum();
+        let n1: usize = pairs.iter().map(|(seg, _)| seg.saturating_sub(1)).sum();
+        let times_at = s + ((2 * n2 + VALUES + 1) & !1);
+        let values_at = s + ((times_at - s + 2 * n1 + 3) & !3);
+        let (segments, keys) = pairs[group];
+        if segments == 0 || keys < 2 {
+            out.push(None);
+            at = track(b, s)?.1;
+            continue;
+        }
+        // Both lists run group by group: the interior key times (segments - 1 each) and the record map (segments - 2).
+        let before1: usize = pairs[..group].iter().map(|(seg, _)| seg.saturating_sub(1)).sum();
+        let before2: usize = pairs[..group].iter().map(|(seg, _)| seg.saturating_sub(2)).sum();
+        let mut bounds = vec![0.0];
+        for i in 0..segments - 1 {
+            bounds.push(u16_at(b, times_at + 2 * (before1 + i))? as f32 / 65535.0 * length);
+        }
+        bounds.push(length);
+        let records = (0..segments).map(|k| Ok(match k {
+            0 => 0,
+            _ if k + 1 == segments => keys - 2,
+            _ => u16_at(b, s + VALUES + 2 * (before2 + k - 1))? as usize,
+        })).collect::<Result<Vec<_>, String>>()?;
+        let mut offset = values_at;
+        let (mut on, mut multiplier) = (Vec::new(), Vec::new());
+        for (i, &(_, g, per_seg, bits)) in ELEMENTS.iter().enumerate() {
+            let (seg, key) = pairs[g as usize];
+            let n = if per_seg { seg } else { key };
+            if i == over {
+                on = bit_values(b, offset, bits, n)?.into_iter().map(|v| v == 1).collect();
+            } else if i == mult {
+                multiplier = bit_values(b, offset, bits, n)?.into_iter().map(|v| dequantise(v, bits, 0.0, 1.0)).collect();
+            }
+            offset += ((bits as usize * n + 31) >> 3) & !3;
+        }
+        let valid = records.iter().all(|&r| r + 1 < keys) && bounds.windows(2).all(|w| w[0] <= w[1]);
+        out.push(valid.then_some(TakeFisheye { bounds, records, on, multiplier }));
+        at = track(b, s)?.1;
+    }
+    Ok(out)
+}
+
 /// The camera's DOF inputs from a take (826765C0, recomp skate3_recomp.25.cpp:35017): focus = (near + far) * 0.5,
 /// range = far - near, falloff * 2, clamp(intensity + photo edit, 0, 1) * 3. The scales are retail's constants.
 #[derive(Clone, Copy, Debug, PartialEq)]

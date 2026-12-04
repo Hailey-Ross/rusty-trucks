@@ -129,3 +129,49 @@ fn scenes_with_depth_of_field_takes() {
     }
     assert!(!with.is_empty());
 }
+
+#[test]
+fn fisheye_strength_follows_the_override_and_the_multiplier() {
+    use skate_data::ice_camera::{TakeFisheye, FISHEYE_MULTIPLIER_SCALE};
+    // Two segments with a hard key at 1 s (records 0 and 2): on at 0.21 (strength 1), then off.
+    let take = TakeFisheye { bounds: vec![0.0, 1.0, 2.0], records: vec![0, 2], on: vec![true, false], multiplier: vec![0.21, 0.21, 0.0, 0.0] };
+    assert!((take.strength(0.5).unwrap() - 0.21 * FISHEYE_MULTIPLIER_SCALE).abs() < 1e-6);
+    assert!((take.strength(0.5).unwrap() - 1.0).abs() < 1e-5);
+    assert_eq!(take.strength(1.5), None);
+    // A soft segment blends its two keys; a zero multiplier switches the lens off.
+    let take = TakeFisheye { bounds: vec![0.0, 2.0], records: vec![0], on: vec![true], multiplier: vec![0.0, 0.42] };
+    assert_eq!(take.strength(0.0), Some(0.0));
+    assert!((take.strength(1.0).unwrap() - 1.0).abs() < 1e-5);
+    assert_eq!(TakeFisheye::default().strength(0.0), None);
+}
+
+#[test]
+#[ignore = "needs the disc's scene_000.bin and ice_000.bin (SKATE3_ICE beside the scene table)"]
+fn scenes_with_fisheye_keys() {
+    let Some(bytes) = ice() else { panic!("set SKATE3_ICE") };
+    let ice_path = PathBuf::from(std::env::var_os("SKATE3_ICE").unwrap());
+    let table = std::fs::read(ice_path.with_file_name("scene_000.bin")).expect("scene_000.bin beside ice_000.bin");
+    let scenes = skate_data::scene_table::parse(&table).unwrap();
+    let take = |name: &str| {
+        let scene = scenes.iter().find(|s| s.name == name).unwrap();
+        skate_data::ice_camera::take_fisheye(&bytes, scene.hash).unwrap()
+    };
+    let keyed = scenes.iter().filter(|s| skate_data::ice_camera::take_fisheye(&bytes, s.hash)
+        .is_ok_and(|t| t.iter().flatten().any(|f| f.on.contains(&true)))).count();
+    println!("{keyed} of {} scenes key the fisheye", scenes.len());
+    assert_eq!(keyed, 45);
+    // The lessons run on the resting lens.
+    assert!(take("tut_sksc_01").iter().all(Option::is_none));
+    // The film enders switch it off.
+    let ender = take("08_Film_Ender_Outro");
+    assert_eq!(ender[0].as_ref().unwrap().strength(1.0), Some(0.0));
+    // A race start with three takes cut at hard keys: records 0, 2, 4 and raw multipliers 54, 36, 40 of 256.
+    let slap = take("Sk3_RaceStarts_2_Slap_02");
+    let slap = slap[0].as_ref().unwrap();
+    assert_eq!(slap.records, [0, 2, 4]);
+    for (k, raw) in [54.0f32, 36.0, 40.0].into_iter().enumerate() {
+        let t = 0.5 * (slap.bounds[k] + slap.bounds[k + 1]);
+        let want = raw / 256.0 * skate_data::ice_camera::FISHEYE_MULTIPLIER_SCALE;
+        assert!((slap.strength(t).unwrap() - want).abs() < 1e-4, "segment {k}: {:?}", slap.strength(t));
+    }
+}

@@ -183,7 +183,11 @@ pub fn map_icons(collections: &crate::collections::Collections) -> BTreeMap<Stri
 
 /// A record by name: most keys are stored hashed, so `name` also matches its hash (retail's script lookup, b571).
 pub fn map_icon<'a>(icons: &'a BTreeMap<String, MapIcon>, name: &str) -> Option<&'a MapIcon> {
-    icons.get(name).or_else(|| icons.get(&format!("Hash_{:016X}", hash(name))))
+    icons.get(name).or_else(|| icons.get(&format!("Hash_{:016X}", hash(name)))).or_else(|| {
+        // A `Hash_<key>` reference (setup could not name it) finds the named record.
+        let key = name.strip_prefix("Hash_").and_then(|h| u64::from_str_radix(h, 16).ok())?;
+        icons.iter().find(|(k, _)| key_hash(k) == key).map(|(_, v)| v)
+    })
 }
 
 /// What a location's Challenge Map marker needs besides its locator (research b264 / b265).
@@ -395,6 +399,38 @@ pub struct ChallengeItem {
     /// In the map's item pool (a skatercollections `challenges` row; the bank's family rows are not).
     #[serde(default)]
     pub pool: bool,
+    /// The HUD minimap icon: its fe_map_icons record key (field 0xE616ACDF5A36BFAC; research b574).
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+/// Which challenges the HUD minimap's challenge group shows (MiniMapManager group A; 8254DC68 add, 8254DF70 refill;
+/// research b574). Retail values as defaults; a mod can replace them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HudMinimapRule {
+    /// ChallengeTypes never added: 4, own the spot 9, 0x2A, 0x33.
+    pub excluded_types: Vec<u32>,
+    /// ChallengeTypes added only when a MapCategoryTags entry is one of the strings (0x20 1-Ups: "Pro" or "Map",
+    /// strings 0x82237888 / 0x8223788C).
+    pub tag_gated: Vec<(u32, Vec<String>)>,
+}
+
+impl Default for HudMinimapRule {
+    fn default() -> Self {
+        Self { excluded_types: vec![4, 9, 0x2A, 0x33], tag_gated: vec![(0x20, vec!["Pro".into(), "Map".into()])] }
+    }
+}
+
+impl HudMinimapRule {
+    /// The add test (8254DC68: type, then the icon record resolves) and the refill test (8254DF70: the start locator,
+    /// 82D53ED8 = Location, is set). `map` is the current map; retail compares the challenge's world with the current
+    /// location (82D53D70) [inferred: one world per map here].
+    pub fn shows(&self, item: &ChallengeItem, map: &str, icons: &BTreeMap<String, MapIcon>) -> bool {
+        let typed = !self.excluded_types.contains(&item.challenge_type)
+            && self.tag_gated.iter().filter(|(t, _)| *t == item.challenge_type).all(|(_, tags)| item.tags.iter().any(|g| tags.contains(g)));
+        typed && item.icon.as_deref().is_some_and(|i| map_icon(icons, i).is_some()) && item.location.is_some()
+            && item.map.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(map))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
@@ -820,5 +856,29 @@ mod tests {
         let empty: Vec<&str> = empty.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(empty, ["1up", "film"], "empty folders are dropped (b1054 §2)");
         assert!(leaves.iter().all(|n| n.entry.kind == EntryKind::Challenge));
+    }
+
+    #[test]
+    fn the_hud_minimap_shows_typed_located_challenges_of_this_map() {
+        let icons: BTreeMap<String, MapIcon> =
+            [("challenge_1up".to_owned(), MapIcon { texture: "mini_1up".into(), max_distance: 0.0 })].into();
+        let item = |kind: u32, tags: &[&str]| ChallengeItem {
+            id: "c".into(), challenge_type: kind, tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+            map: Some("DownTown".into()), location: Some(ItemLocation::default()), icon: Some("challenge_1up".into()),
+            ..Default::default()
+        };
+        let rule = HudMinimapRule::default();
+        assert!(rule.shows(&item(7, &[]), "downtown", &icons));
+        for excluded in [4, 9, 0x2A, 0x33] {
+            assert!(!rule.shows(&item(excluded, &[]), "DownTown", &icons), "type {excluded} (8254DC68)");
+        }
+        assert!(!rule.shows(&item(0x20, &[]), "DownTown", &icons), "a 1-Up needs a Pro or Map tag");
+        assert!(rule.shows(&item(0x20, &["Pro"]), "DownTown", &icons));
+        assert!(rule.shows(&item(0x20, &["GettingStarted", "Map"]), "DownTown", &icons));
+        assert!(!rule.shows(&item(7, &[]), "University", &icons), "another map");
+        assert!(!rule.shows(&ChallengeItem { location: None, ..item(7, &[]) }, "DownTown", &icons), "no start locator");
+        assert!(!rule.shows(&ChallengeItem { icon: Some("no_record".into()), ..item(7, &[]) }, "DownTown", &icons));
+        let by_hash = format!("Hash_{:016X}", hash("challenge_1up"));
+        assert!(rule.shows(&ChallengeItem { icon: Some(by_hash), ..item(7, &[]) }, "DownTown", &icons), "Hash_ keys resolve");
     }
 }

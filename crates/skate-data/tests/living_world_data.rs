@@ -178,7 +178,10 @@ fn skater_pool_and_lines_load() {
         let (unique, _) = aipath::district_paths(&tiles).unwrap();
         let lines = living_world::skater_lines(unique.iter().map(|d| &d.path));
         assert_eq!(lines.len(), unique.len());
-        total += lines.len();
+        // The total is the stock disc's three districts; DLC park packs only have to load.
+        if DISTRICTS.iter().any(|(d, ..)| path.file_stem().and_then(|s| s.to_str()) == Some(*d)) {
+            total += lines.len();
+        }
     }
     assert_eq!(total, 1_691);
 }

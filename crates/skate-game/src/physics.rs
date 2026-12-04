@@ -362,6 +362,12 @@ impl GamePhysics {
             self.animation_profile.wheel_hardness = wheel.clamp(0.0, 1.0);
         }
     }
+    /// What the two preference setters above write, so a reapplication that
+    /// changes nothing can skip change detection.
+    pub(crate) fn preferences(&self) -> (f32, f32, Option<[u32; 4]>) {
+        let profile = &self.animation_profile;
+        (profile.truck_tightness, profile.wheel_hardness, profile.gesture_selections)
+    }
     /// The pin bit (actor +0x770 bit 26, set by AI.PinAI / cMsgPinPlayer): 82593640 copies it into the physics
     /// packet's force-brake byte (+0x2A2C), which brakes a nearly stopped skater riding on 3+ wheels.
     pub(crate) fn set_pinned(&mut self, pinned: bool) {

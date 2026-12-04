@@ -40,6 +40,8 @@ struct Running {
     take: usize,
     /// Per take, its depth of field (nis_dof.rs).
     focus: Vec<Option<skate_data::ice_camera::TakeFocus>>,
+    /// Per take, its fisheye keys (nis_fisheye.rs).
+    fisheye: Vec<Option<skate_data::ice_camera::TakeFisheye>>,
     /// The gameplay camera's field of view before the scene.
     fov: Option<f32>,
     /// The scene's other marquee actors, each on its own rig (despawned at the end).
@@ -86,7 +88,8 @@ fn scene_frame(scene: &Scene) -> Mat4 {
 }
 
 /// The scene's camera takes and cuts from `ice_000.bin` (none: the gameplay camera stays).
-type Takes = (Vec<skate_core::camera_track::CameraTrack>, Option<(Vec<skate_data::ice_camera::Shot>, f32)>, Vec<Option<skate_data::ice_camera::TakeFocus>>);
+type Takes = (Vec<skate_core::camera_track::CameraTrack>, Option<(Vec<skate_data::ice_camera::Shot>, f32)>, Vec<Option<skate_data::ice_camera::TakeFocus>>,
+    Vec<Option<skate_data::ice_camera::TakeFisheye>>);
 
 fn cameras(root: &std::path::Path, scene: &Scene) -> Takes {
     let Ok(ice) = std::fs::read(root.join("ice_000.bin")) else { return Default::default() };
@@ -94,7 +97,8 @@ fn cameras(root: &std::path::Path, scene: &Scene) -> Takes {
         .inspect_err(|e| warn!("NIS {} camera: {e}", scene.name)).unwrap_or_default();
     let edit = skate_data::ice_camera::scene_edit(&ice, scene.hash).ok().flatten();
     let focus = skate_data::ice_camera::take_focus(&ice, scene.hash).unwrap_or_default();
-    (tracks, edit, focus)
+    let fisheye = skate_data::ice_camera::take_fisheye(&ice, scene.hash).unwrap_or_default();
+    (tracks, edit, focus, fisheye)
 }
 
 pub(crate) struct NisPlayerPlugin;
@@ -179,13 +183,13 @@ fn drive(world: &mut World, mut player: Local<Player>) {
                 info!("NIS play {name}: {:.2} s, actor {character} ({}), clip {} frames at {} fps, hips at {at:?}, player at {:?}",
                     scene.length(), scene.actors[actor].kind, clip.frames.len(), clip.fps,
                     world.get::<GlobalTransform>(rig).map(|t| t.translation()));
-                let (tracks, edit, focus) = cameras(&root, scene);
+                let (tracks, edit, focus, fisheye) = cameras(&root, scene);
                 let (edit, end) = edit.unwrap_or_else(|| (Vec::new(), scene.length()));
                 let first = tracks.first().and_then(|t| t.sample(0.0)).map(|s| ([s.eye[1], s.eye[2], s.eye[0]], [s.look[1], s.look[2], s.look[0]]));
                 info!("NIS {name} camera: {} takes, edit {edit:?} ending at {end:.2} s, first eye / look {first:?}, actor hips in the map {:?}",
                     tracks.len(), at.map(|p| scene_frame(scene).transform_point3(p)));
                 let mut running = Running { scene: scene.clone(), clip, time: 0.0, saved: None, swapped: false, bindings: None,
-                    skins: 0, tracks, edit, end, source: 0.0, take: 0, focus, fov: None, skippable: true, extras: Vec::new(), aim: None };
+                    skins: 0, tracks, edit, end, source: 0.0, take: 0, focus, fisheye, fov: None, skippable: true, extras: Vec::new(), aim: None };
                 running.extras = spawn_extras(world, &root, scene, actor);
                 // `current_player` keeps the player's own character.
                 if character != "current_player" {
@@ -396,6 +400,12 @@ fn camera(world: &mut World, running: &mut Running) {
             f.0 = focus;
         }
     }
+    let lens = running.fisheye.get(take).and_then(|f| f.as_ref()).and_then(|f| f.strength(running.source));
+    if let Some(mut l) = world.get_resource_mut::<crate::nis_fisheye::NisTakeLens>() {
+        if l.0 != lens {
+            l.0 = lens;
+        }
+    }
     let Some(sample) = running.tracks.get(take).and_then(|t| t.sample(running.source)) else { return };
     let point = |[x, y, z]: [f32; 3]| Vec3::new(y, z, x);
     // The keys are map space (an offset by the scene frame put 04_ProChallenge_ChrisCole's camera ~30 m up).
@@ -428,6 +438,9 @@ fn end(world: &mut World, player: &mut Player, why: &str) {
     PLAYING.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some(mut f) = world.get_resource_mut::<crate::nis_dof::NisTakeFocus>() {
         f.0 = None;
+    }
+    if let Some(mut l) = world.get_resource_mut::<crate::nis_fisheye::NisTakeLens>() {
+        l.0 = None;
     }
     for extra in &running.extras {
         if let Ok(e) = world.get_entity_mut(extra.root) {

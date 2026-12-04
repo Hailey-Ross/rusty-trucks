@@ -190,7 +190,7 @@ fn take_photo(
     target: Option<Res<crate::graphics_menu::SceneTarget>>,
     mut popups: ResMut<crate::popup_host::PopupMods>,
 ) {
-    if let Some((path, layers)) = replay.career_capture.take() {
+    if let Some((path, layers, skater)) = replay.career_capture.take() {
         match target.as_ref() {
             Some(target) => {
                 info!("SKATE_PHOTO career photo saving {} at {:.2}s", path.display(), replay.cursor);
@@ -198,9 +198,11 @@ fn take_photo(
                 commands.spawn(bevy::render::view::screenshot::Screenshot::image(target.0.clone())).observe(
                     move |ev: On<bevy::render::view::screenshot::ScreenshotCaptured>,
                           movies: Option<Res<crate::retail_menu_movies::RetailMenuMovies>>,
-                          config: Option<Res<crate::config::Config>>| {
+                          config: Option<Res<crate::config::Config>>, career: Option<Res<crate::career::CareerState>>,
+                          net: Option<Res<crate::multiplayer::Multiplayer>>| {
+                        let texts = crate::photo_compose::photo_texts(career.as_deref(), net.as_deref(), skater);
                         let image = match config.as_deref() {
-                            Some(config) => crate::photo_compose::composed(&ev.image, &layers, movies.as_deref(), config, "career"),
+                            Some(config) => crate::photo_compose::composed(&ev.image, &layers, movies.as_deref(), config, "career", &texts),
                             None => ev.image.clone(),
                         };
                         let saved = image.try_into_dynamic().map_err(|e| e.to_string()).and_then(|d| d.to_rgb8().save(&path).map_err(|e| e.to_string()));
@@ -515,7 +517,8 @@ pub(crate) struct Replay {
     /// The shot picker's avatar move (yaw, pitch degrees): `ReelShot::camera_turned` on the held photo NIS.
     pub photo_avatar_degrees: [f32; 2],
     /// A career photo to capture from the world image (`take_photo`), then taken.
-    pub career_capture: Option<(std::path::PathBuf, Vec<skate_core::challenges::photo_effects::Layer>)>,
+    /// The career photo's path, layers and skater byte (0AF3) while its capture is pending.
+    pub career_capture: Option<(std::path::PathBuf, Vec<skate_core::challenges::photo_effects::Layer>, u8)>,
     pub free_camera: Option<Transform>,
     /// The panel is hidden (retail L3: kHideEditor / kShowEditor), the help screen is open (retail Start: FE 13) and
     /// how many help page turns were asked (A); all reset when the replay opens.

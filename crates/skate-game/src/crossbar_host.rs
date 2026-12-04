@@ -216,6 +216,8 @@ pub struct FrontEnd<'a> {
     pub photo_select: Option<crate::photo_picker::PhotoScreen>,
     /// The Skate 101 lesson card while one is up (lesson_card::natives).
     pub lesson: Option<crate::lesson_card::Card>,
+    /// The map tutorial video's line request while the video is up (map_tutorial::natives).
+    pub map_tutorial: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The sign-up poster while it shows (FE 0x1B page 0).
     pub poster: Option<crate::poster_host::PosterHost>,
     /// The Extras screen (extras_host).
@@ -276,6 +278,7 @@ impl<'a> FrontEnd<'a> {
             end_dialog: None,
             photo_select: None,
             lesson: None,
+            map_tutorial: None,
             poster: None,
             extras: Default::default(),
             tos: Default::default(),
@@ -343,6 +346,9 @@ impl crate::apt_stage::StageNatives for FrontEnd<'_> {
             }
         }
         if let Some(value) = self.lesson.as_ref().and_then(|c| crate::lesson_card::natives(c, object, method)) {
+            return Ok(value);
+        }
+        if let Some(value) = self.map_tutorial.as_deref().and_then(|s| crate::map_tutorial::natives(object, method, s)) {
             return Ok(value);
         }
         if let Some(value) = self.photo_select.as_ref().and_then(|s| crate::photo_picker::natives(s, object, method)) {

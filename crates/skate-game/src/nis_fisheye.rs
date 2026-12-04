@@ -1,10 +1,12 @@
 //! The fisheye lens and vignette of NIS scenes (research b1077).
 //!
 //! Retail draws `postfx_basictex_fisheyePS` as the last pass to the screen while an ICE scene plays (the lesson
-//! demos, Coach Frank, the Trick Guide), never in gameplay. A scene's FishEye channel (82679430) can override the values;
-//! the lesson scenes have no keys there, so they run on the render globals' resting values, which the recomp's draw-time
-//! capture read as c0 = (0, 0.25, 0, 0), c1 = (0.72, 0.9, 1, 0), c2 = (0, 1, 0, 0), with `vignette_gradient` (512 x 2,
-//! miscboot.big globaltextures.rx2) on slot 2. The shader, in the display's gamma space:
+//! demos, Coach Frank, the Trick Guide), never in gameplay. The recomp's draw-time capture read c0 = (0, 0.25, 0, 0),
+//! c1 = (0.72, 0.9, 1, 0), c2 = (0, 1, 0, 0), with `vignette_gradient` (512 x 2, miscboot.big globaltextures.rx2) on
+//! slot 2. c1 (`f_Fisheye_Warp`) is set by PostFx_Update (827F3D20) from the `postfx` attribute record's three fields
+//! (0.72, 0.9, 1), and while a scene plays it is m * those + (1 - m) * (0, 1, 0, 0), m the take's lens strength: the
+//! FishEye channel's MULTIPLIER * 4.7619 while the take overrides it, else the resting 1 (the lesson scenes have no keys;
+//! the film enders key 0, no lens). The shader, in the display's gamma space:
 //!   q = uv - 0.5, d2 = |q|^2, r = |(q.x * 16/9, q.y)|, frame sampled at q * (c1.x d2^2 + c1.y) + 0.5,
 //!   vignette = gradient(c0.x + 1 - r * c1.z, c1.x * d2), out = frame * (1 + (sat(vignette + c0.w) - 1) * c2.y).
 //! Ours: one full-screen pass after the retail tone pass with the same math (`NisFisheyeLook`, retail defaults; a mod
@@ -31,6 +33,10 @@ use bevy::{
     },
 };
 use skate_mods::presentation::NisFisheyePatch;
+
+/// The `postfx` attribute record PostFx_Update reads the warp from (827F3D20), and its three fields.
+const POSTFX_RECORD: &str = "Hash_316A03931530B5E6";
+const POSTFX_WARP: [&str; 3] = ["Hash_03D419B25E35E90C", "Hash_C83E225B09FC3D00", "Hash_D35E9A015DF6C989"];
 
 /// Retail's staged constants (rows c0..c2 of the fisheye pass).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +73,14 @@ impl FisheyeValues {
         set(&mut self.vignette_offset, p.vignette_offset);
         set(&mut self.vignette_lift, p.vignette_lift);
         set(&mut self.vignette_strength, p.vignette_strength);
+        self
+    }
+
+    /// The warp at lens strength `m` (827F3D20): m * (curve, zoom, radius) + (1 - m) * (0, 1, 0).
+    pub(crate) fn at_strength(mut self, m: f32) -> Self {
+        self.curve *= m;
+        self.zoom = self.zoom * m + (1.0 - m);
+        self.vignette_radius *= m;
         self
     }
 
@@ -134,6 +148,10 @@ impl NisFisheyeLook {
     }
 }
 
+/// The NIS player's take on screen: its lens strength while the take overrides the FishEye channel (None: resting 1).
+#[derive(Resource, Default, Debug)]
+pub(crate) struct NisTakeLens(pub Option<f32>);
+
 /// The lens this frame: `on` while the NIS player runs a scene.
 #[derive(Resource, Clone, Debug, Default, ExtractResource)]
 struct NisFisheye {
@@ -167,15 +185,36 @@ fn load_gradient(mut commands: Commands, config: Res<crate::config::Config>, mut
     commands.insert_resource(Gradient(handle));
 }
 
-fn update(look: Res<NisFisheyeLook>, gradient: Res<Gradient>, mut lens: ResMut<NisFisheye>, mut commands: Commands,
+/// The resting warp from the setup's `postfx` record (kept at retail's values when the install lacks it).
+fn load_warp(look: &mut NisFisheyeLook, data: &skate_data::collections::Collections) {
+    let read = |field: &str| data.float("postfx", POSTFX_RECORD, field);
+    match (read(POSTFX_WARP[0]), read(POSTFX_WARP[1]), read(POSTFX_WARP[2])) {
+        (Ok(curve), Ok(zoom), Ok(radius)) => {
+            (look.base.curve, look.base.zoom, look.base.vignette_radius) = (curve, zoom, radius);
+            info!("NIS fisheye warp from the postfx record: {curve} {zoom} {radius}");
+        }
+        (a, b, c) => info!("NIS fisheye warp: retail defaults ({:?})", [a.err(), b.err(), c.err()]),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update(mut look: ResMut<NisFisheyeLook>, take: Res<NisTakeLens>, gradient: Res<Gradient>, mut lens: ResMut<NisFisheye>,
+    mut commands: Commands, physics: Option<Res<crate::physics::GamePhysics>>, mut warp_read: Local<bool>,
     cameras: Query<Entity, (With<crate::camera::GameplayCamera>, Without<NisFisheyeView>)>) {
     for camera in &cameras {
         commands.entity(camera).insert(NisFisheyeView);
     }
-    let values = look.active();
+    if !*warp_read && let Some(physics) = physics {
+        *warp_read = true;
+        load_warp(look.bypass_change_detection(), physics.collections());
+    }
+    let strength = take.0.unwrap_or(1.0);
+    let values = look.active().at_strength(strength);
     let on = values.enabled && crate::nis_player::playing();
     if on != lens.on {
         info!("NIS_FISHEYE {}", if on { format!("on {values:?}") } else { "off".into() });
+    } else if on && take.is_changed() {
+        info!("NIS_FISHEYE strength {strength:.3}");
     }
     lens.on = on;
     lens.rows = values.rows();
@@ -189,7 +228,7 @@ pub(crate) struct NisFisheyePlugin;
 impl Plugin for NisFisheyePlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "nis_fisheye.wgsl");
-        app.init_resource::<NisFisheyeLook>().init_resource::<NisFisheye>()
+        app.init_resource::<NisFisheyeLook>().init_resource::<NisFisheye>().init_resource::<NisTakeLens>()
             .add_plugins((ExtractResourcePlugin::<NisFisheye>::default(), ExtractComponentPlugin::<NisFisheyeView>::default()))
             .add_systems(Startup, load_gradient)
             .add_systems(PostUpdate, update.run_if(resource_exists::<Gradient>));
@@ -300,6 +339,20 @@ mod tests {
         assert_eq!(center, Vec2::new(1.0, 0.0), "the center reads the white end of the gradient");
         let far = v.vignette_uv(Vec2::ZERO);
         assert!(far.x < 0.0 && (far.y - 0.36).abs() < 1e-6, "the corners read the dark end: {far}");
+    }
+
+    #[test]
+    fn a_takes_strength_blends_the_warp_toward_no_lens() {
+        let v = FisheyeValues::default();
+        assert_eq!(v.at_strength(1.0), v, "the resting strength keeps the record's warp");
+        let off = v.at_strength(0.0);
+        assert_eq!(off.rows()[1], Vec4::new(0.0, 1.0, 0.0, 0.0), "strength 0 (the film enders): no warp");
+        assert_eq!(off.source_uv(Vec2::ZERO), Vec2::ZERO);
+        assert_eq!(off.vignette_uv(Vec2::ZERO), Vec2::new(1.0, 0.0), "and the vignette reads white everywhere");
+        // A race start take keys MULTIPLIER 36 / 256: about two thirds of the lens.
+        let m = 36.0 / 256.0 * skate_data::ice_camera::FISHEYE_MULTIPLIER_SCALE;
+        let race = v.at_strength(m).rows()[1];
+        assert!((race.x - 0.72 * m).abs() < 1e-6 && (race.y - (0.9 * m + 1.0 - m)).abs() < 1e-6 && (race.z - m).abs() < 1e-6);
     }
 
     #[test]

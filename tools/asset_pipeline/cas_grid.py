@@ -7,9 +7,10 @@ from pathlib import Path
 VERSION = 2
 # cas.* fields the part filters, the list sort and the info panel use (b1035: Gender, TopType, SockStyle,
 # Location; b1034: Unlock, SponsorUnlock, ManufacturerID (brand), Cost, DlcID; the hidden flag IsUsedInGame and the
-# wear style groups StyleSubcategory / IsDefaultWearStyle, docs/hails-additions/43-career.md#create-a-skater).
+# wear style groups StyleSubcategory / IsDefaultWearStyle; IsDefault = a slot's default part (82DDBBB8),
+# docs/hails-additions/43-career.md#create-a-skater).
 FIELDS = ('Gender', 'TopType', 'SockStyle', 'Location', 'Unlock', 'SponsorUnlock', 'ManufacturerID', 'Cost', 'DlcID',
-          'IsUsedInGame', 'IsDefaultWearStyle', 'StyleSubcategory')
+          'IsUsedInGame', 'IsDefaultWearStyle', 'StyleSubcategory', 'IsDefault')
 
 
 def parts(catalog: dict) -> list:

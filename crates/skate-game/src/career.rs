@@ -1278,6 +1278,7 @@ fn queue_first_challenge(
 }
 
 pub(crate) fn install(app: &mut App) {
+    crate::map_tutorial::register(app);
     app.init_resource::<CareerState>()
         .init_resource::<CareerProfile>()
         .init_resource::<RewardScreens>()

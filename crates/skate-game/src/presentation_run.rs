@@ -39,6 +39,8 @@ pub struct Presenter {
     pub replay: Arc<Mutex<ReplayHost>>,
     /// The trick display parts the minimal scoring HUD hides (`scoring_hud`).
     pub trick_display: Arc<Mutex<TrickDisplayParts>>,
+    /// ShowMapTutorial requests not yet taken by the map tutorial screen (`map_tutorial`).
+    pub map_tutorial: Arc<Mutex<u32>>,
     /// Groups that finished or were removed (`presentationeventgroupfinished`), for owners that wait on a group
     /// (the career's Execute); the newest 64 kept.
     finished: Vec<String>,
@@ -91,12 +93,31 @@ impl Default for Presenter {
         for (kind, minimal) in [("ActivateMinimalScoringHUD", true), ("DeactivateMinimalScoringHUD", false)] {
             handlers.set_engine(kind, Box::new(MinimalScoringHandler { host: trick_display.clone(), minimal }));
         }
+        let map_tutorial = Arc::new(Mutex::new(0));
+        handlers.set_engine("ShowMapTutorial", Box::new(MapTutorialHandler { requests: map_tutorial.clone() }));
         Self { manager: Manager::default(), handlers, fade, callout, sim, grants, speech, speech_out, cast_out, nis, sfx, teleport,
-            player, replay, trick_display, finished: Vec::new(), driven: false }
+            player, replay, trick_display, map_tutorial, finished: Vec::new(), driven: false }
     }
 }
 
 impl Presenter {
+    /// Plays one speech line (speaker, id) on the presentation stream unless a line is playing (the FE natives that
+    /// play a line, e.g. TriggerMapTutorialSpeech).
+    pub fn play_line(&self, line: (u32, u32)) -> bool {
+        let Ok(mut lines) = self.speech.lock() else { return false };
+        if lines.playing > 0.0 {
+            return false;
+        }
+        let Some(file) = lines.pick(line) else { return false };
+        let path = lines.audio.join(format!("{file}.wav"));
+        let seconds = wav_seconds(&path).unwrap_or(0.0);
+        lines.playing = seconds;
+        if let Ok(mut out) = self.speech_out.lock() {
+            out.push(SpeechPlay { file: path, character: line.0, id: line.1, seconds });
+        }
+        true
+    }
+
     /// One update: the fade object steps its 60 Hz ticks first (the owner's update 825523E0), then the manager.
     pub fn update(&mut self, dt: f32) -> Vec<Out> {
         if let Ok(mut f) = self.fade.lock() {
@@ -836,6 +857,24 @@ pub struct NisHost {
 
 /// NIS (type 5, start 8257ACA0, research b874): plays scene arg1; done when the player reports the scene's end; stop
 /// (8257AE68) stops the player; undo does nothing.
+/// ShowMapTutorial (event 68, PresHudGroup_Start, b1076): pushes FE 71, the map tutorial video; the event ends at once
+/// [inferred: the screen, not the event, holds the player].
+pub struct MapTutorialHandler {
+    requests: Arc<Mutex<u32>>,
+}
+
+impl Handler for MapTutorialHandler {
+    fn start(&mut self, _event: &Event) {
+        info!("PRESENTATION ShowMapTutorial: FE 71 requested");
+        if let Ok(mut n) = self.requests.lock() {
+            *n += 1;
+        }
+    }
+    fn is_done(&mut self, _event: &Event) -> bool {
+        true
+    }
+}
+
 pub struct NisHandler {
     host: Arc<Mutex<NisHost>>,
 }

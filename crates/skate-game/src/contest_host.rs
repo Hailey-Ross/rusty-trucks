@@ -405,23 +405,15 @@ fn update(
     }
     state.player_sequence = player_active;
     // The lines: (competitor, points, tricks, flipped).
-    let mut lines: Vec<(usize, f32, [u16; crate::scoring_runtime::SEQUENCE_CATEGORIES], bool)> =
-        challenges.banked_this_frame.iter().filter(|s| !s.wiped_out).map(|s| (0, s.score as f32, s.tricks, s.flipped)).collect();
     for e in &npc_list {
-        match e {
-            NpcSkaterEvent::SequenceBegin { id } if running => {
-                if let Some(c) = rider_of(state, *id).filter(|c| *c < state.gates.len()) {
-                    state.gates[c].sequence_begin(variant);
-                }
-            }
-            NpcSkaterEvent::SequenceComplete { id, score, wiped_out: false, tricks, flipped } => {
-                if let Some(c) = rider_of(state, *id) {
-                    lines.push((c, *score as f32, *tricks, *flipped));
-                }
-            }
-            _ => {}
+        if let NpcSkaterEvent::SequenceBegin { id } = e
+            && running
+            && let Some(c) = rider_of(state, *id).filter(|c| *c < state.gates.len())
+        {
+            state.gates[c].sequence_begin(variant);
         }
     }
+    let lines = frame_lines(&challenges.banked_this_frame, &npc_list, |id| rider_of(state, id));
     let spot_count = round.map_or(0, |r| r.spot_volume_shapes.len());
     for (c, raw, tricks, flipped) in lines {
         let gates = state.gates.get(c).copied().unwrap_or_default();
@@ -600,7 +592,7 @@ fn open_round_results(state: &ContestState, d: &mut crate::end_dialog_host::EndD
 /// end_options.stateenter (single player, no elimination, no teams; contest_shared @0-80, 192-212, 399-440, 659-757,
 /// read 2026-11-11): block FinalResults, slots Continue_Retry / Retry_Quit / ChangeDifficulty after a loss, title
 /// CONTEST_STANDINGS, rows by total (BestTrickNonElimInt), the last round's columns, no rows for a demo;
-/// OpenContinueRetryDialog(won). NOT RETAIL YET: a win with an OutroNIS plays the NIS first (not ported).
+/// OpenContinueRetryDialog(won). NOT RETAIL YET: a win plays the row's OutroNIS first (parameters field OutroNIS, Sk8::tNISPlaybackDefinition: scene index, flags 0x100, position, direction; set on all 24 disc contests and 9 of 10 races, checked 2026-12-03; not exported or played yet).
 fn open_end_options(state: &ContestState, d: &mut crate::end_dialog_host::EndDialogScreen, won: bool) {
     use skate_core::challenges::end_dialog::{CHANGE_DIFFICULTY, CONTINUE_RETRY, NONE, RETRY_QUIT};
     use skate_core::challenges::results::{contest_results, ContestScore, MENU_FINAL_RESULTS};
@@ -680,6 +672,24 @@ fn contest_hud(state: &mut ContestState, hud: &mut ChallengeHudState, dt: f32) {
     }
 }
 
+/// One banked line: (competitor, raw points, tricks by category, flipped).
+type Line = (usize, f32, [u16; crate::scoring_runtime::SEQUENCE_CATEGORIES], bool);
+
+/// The frame's banked lines: the player's (competitor 0) and each riding rider's own cMsgSequenceComplete (82DF18B0 ->
+/// 82DF0878 for every skater, b1009 0); a line that ended in a bail is not listed (UpdateScore gets nothing).
+fn frame_lines(player: &[crate::scoring_runtime::BankedSequence], npc: &[crate::living_world::npc_skaters::NpcSkaterEvent],
+    rider: impl Fn(skate_core::living_world::LivingWorldId) -> Option<usize>) -> Vec<Line> {
+    let mut lines: Vec<Line> = player.iter().filter(|s| !s.wiped_out).map(|s| (0, s.score as f32, s.tricks, s.flipped)).collect();
+    for e in npc {
+        if let crate::living_world::npc_skaters::NpcSkaterEvent::SequenceComplete { id, score, wiped_out: false, tricks, flipped } = e
+            && let Some(c) = rider(*id)
+        {
+            lines.push((c, *score as f32, *tricks, *flipped));
+        }
+    }
+    lines
+}
+
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<Contests>()
         .init_resource::<AiScoreStandIn>()
@@ -690,6 +700,20 @@ pub(crate) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_riders_banked_line_scores_for_its_competitor_and_a_bailed_line_scores_nothing() {
+        use skate_core::living_world::{Kind, LivingWorldId};
+        let rider = LivingWorldId { kind: Kind::Skater, serial: 7 };
+        let stranger = LivingWorldId { kind: Kind::Skater, serial: 9 };
+        let done = |id, score, wiped_out| crate::living_world::npc_skaters::NpcSkaterEvent::SequenceComplete { id, score, wiped_out, tricks: [0; 14], flipped: false };
+        let player = [crate::scoring_runtime::BankedSequence { score: 500, wiped_out: false, tricks: [0; 14], flipped: false },
+            crate::scoring_runtime::BankedSequence { score: 900, wiped_out: true, tricks: [0; 14], flipped: false }];
+        let npc = [done(rider, 1200, false), done(rider, 3000, true), done(stranger, 800, false)];
+        let lines = frame_lines(&player, &npc, |id| (id == rider).then_some(2));
+        let scored: Vec<(usize, f32)> = lines.iter().map(|l| (l.0, l.1)).collect();
+        assert_eq!(scored, [(0, 500.0), (2, 1200.0)], "bailed lines and skaters that ride for no competitor drop");
+    }
 
     #[test]
     fn int_score_variants_and_tied_places_follow_setup_round() {

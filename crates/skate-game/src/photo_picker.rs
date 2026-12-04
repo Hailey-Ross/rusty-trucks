@@ -366,13 +366,16 @@ pub(crate) fn photo_picker(
                 // The page shows the photo composed with its layout's effect layers (827E2020, research b1074).
                 let layers = crate::photo_compose::layers(&state.data.photo_effects);
                 let photo_id = id.clone();
+                let skater = state.data.photo_skater;
                 commands.spawn(bevy::render::view::screenshot::Screenshot::image(target.0.clone())).observe(
                     move |ev: On<bevy::render::view::screenshot::ScreenshotCaptured>, mut images: ResMut<Assets<Image>>,
                           mut magazine: ResMut<MagazineScreen>, movies: Option<Res<crate::retail_menu_movies::RetailMenuMovies>>,
-                          config: Option<Res<crate::config::Config>>| {
+                          config: Option<Res<crate::config::Config>>, career: Option<Res<crate::career::CareerState>>,
+                          net: Option<Res<crate::multiplayer::Multiplayer>>| {
                         if magazine.open {
+                            let texts = crate::photo_compose::photo_texts(career.as_deref(), net.as_deref(), skater);
                             let image = match config.as_deref() {
-                                Some(config) => crate::photo_compose::composed(&ev.image, &layers, movies.as_deref(), config, &photo_id),
+                                Some(config) => crate::photo_compose::composed(&ev.image, &layers, movies.as_deref(), config, &photo_id, &texts),
                                 None => ev.image.clone(),
                             };
                             magazine.image = Some(images.add(image));
@@ -399,7 +402,7 @@ pub(crate) fn photo_picker(
         // 82618290: a row with a career slot stores the picked shot (b952); the finish follows once it is written.
         match (career_photo_path(&asset_root, state.data.photo_slot, &id), replay.as_deref_mut()) {
             (Some(path), Some(r)) => {
-                r.career_capture = Some((path, crate::photo_compose::layers(&state.data.photo_effects)));
+                r.career_capture = Some((path, crate::photo_compose::layers(&state.data.photo_effects), state.data.photo_skater));
                 pad.finish_in = Some(CAPTURE_FRAMES);
             }
             _ => info!("SKATE_PHOTO {id} no career photo (slot {})", state.data.photo_slot),

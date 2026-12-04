@@ -10,3 +10,10 @@ rustflags = ["-C", "target-feature=+fma"]
 # File, folder and release asset names keep the engine's names (the updater finds releases by asset name).
 [env]
 SKATE_BRAND = "Rusty Trucks"
+
+# Keep DWARF in the object files instead of the linked binary. The dev binary
+# otherwise carries ~520 MB of debug info that LLD re-links on every rebuild;
+# backtraces still resolve file:line from target/. Linux only: MSVC already
+# splits debug info into PDBs and rejects `unpacked`.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "split-debuginfo=unpacked"]
