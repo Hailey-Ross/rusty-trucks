@@ -41,6 +41,9 @@ jobs:
       # Cargo's dependency cache excludes our vendored Bevy crates. Cache their
       # compiler outputs by content as well, independent of checkout timestamps.
       - uses: mozilla-actions/sccache-action@v0.0.11
+        # Pinned to the patched build's version: a newer client fails the post step's stats call (2026-12-10).
+        with:
+          version: v0.19.0
       # sccache 0.19.0 expands cargo's @argfile and spawns rustc with the whole line, which for bevy_internal (312 -L
       # paths, about 38,400 characters) is past Windows' 32,767 limit (os error 206, mozilla/sccache#2397). Until a
       # release has the fix (mozilla/sccache#3026), the build uses 0.19.0 with .github/sccache's patch, which hands
