@@ -114,6 +114,9 @@ pub(crate) struct Contest {
     #[serde(flatten)]
     pub sign_up: crate::challenges::SignUpFields,
     pub rounds: Vec<ContestRound>,
+    /// C.OutroNIS: the scene a single player win plays (research b1078).
+    #[serde(default)]
+    pub outro_nis: Option<crate::challenge_objectives::SceneJson>,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +195,8 @@ pub(crate) struct ContestState {
     /// The round results dialog is open (the run waits for its Continue).
     dialog_open: bool,
     dialog_seconds: f32,
+    /// The win's OutroNIS is playing (the run waits for its end, b1078).
+    outro: bool,
     /// Per competitor (player 0): run_round's volume state, reset at setup_round.
     gates: Vec<skate_core::challenges::contest_run::Gates>,
     /// Per competitor: inside the round boundary, and which spot volumes hold it (bit per volume), last tick.
@@ -274,7 +279,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
         crate::contest_ai_host::ContestAi::load(&config.asset_root, &contest.id, &rows, crate::race_ai_host::start_seed(map.generation))
     };
     let n = contest.competitors.len() + 1;
-    contests.run = Some(ContestState { contest, run, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0,
+    contests.run = Some(ContestState { contest, run, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false,
         gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false });
     contests.pending = commands;
 }
@@ -311,10 +316,32 @@ fn update(
         Query<&mut crate::living_world::npc_skaters::NpcRaceClock>,
         Commands,
     ),
-    mut career: MessageWriter<crate::career::ChallengeResult>,
+    (mut career, presenter): (MessageWriter<crate::career::ChallengeResult>, Option<Res<crate::presentation_run::Presenter>>),
 ) {
     let mut commands = contests.take_pending();
     let Some(state) = contests.run.as_mut() else { return };
+    // The outro's end (cMsgNISChallengeNotify, b1078): played out, the single player handler goes on to
+    // cleanup_challenge (complete); a skip is the post-challenge screen's choice (82618428), which kills the scene
+    // and opens Continue / Retry.
+    if state.outro {
+        let ended = presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| (h.finished, h.skipped)));
+        match ended {
+            Some((true, skipped)) => {
+                state.outro = false;
+                info!("SKATE_CONTEST {} outro ended skipped={skipped}", state.contest.id);
+                match end_dialog.as_deref_mut().filter(|d| skipped && d.available) {
+                    Some(d) => {
+                        open_end_options(state, d, true);
+                        state.dialog_open = true;
+                        state.dialog_seconds = 0.0;
+                    }
+                    None => commands.extend(state.run.handle(Event::Continue)),
+                }
+            }
+            Some((false, _)) => return,
+            None => state.outro = false,
+        }
+    }
     if state.dialog_open {
         use skate_core::challenges::end_dialog::Action;
         state.dialog_seconds += time.delta_secs();
@@ -520,6 +547,19 @@ fn update(
             // end_options: the final standings with Continue / Retry (Retry / Quit after a loss) in the end dialog.
             Command::EndOptions { won } => {
                 info!("SKATE_CONTEST {id} end won={won}");
+                if won && !state.contest.demo {
+                    if let (Some(outro), Some(p)) = (state.contest.outro_nis.as_ref(), presenter.as_deref()) {
+                        // Competitor ids in TotalStandings order (end_options.stateenter@659-733); the winner first.
+                        let mut order: Vec<usize> = (0..state.run.totals().len()).collect();
+                        let totals = state.run.totals().to_vec();
+                        order.sort_by(|a, b| totals[*b].partial_cmp(&totals[*a]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(b)));
+                        if play_outro(p, outro, order.iter().map(|&c| c as i32).collect()) {
+                            info!("SKATE_CONTEST {id} outro {}", outro.scene);
+                            state.outro = true;
+                            continue;
+                        }
+                    }
+                }
                 match end_dialog.as_deref_mut().filter(|d| d.available) {
                     Some(d) => {
                         open_end_options(state, d, won);
@@ -611,6 +651,22 @@ fn open_end_options(state: &ContestState, d: &mut crate::end_dialog_host::EndDia
     d.choice = None;
     // The dialog can still be open from the last pick (same movie, no reopen this frame): refill it (SetState 6).
     d.refill = true;
+}
+
+/// EnterNISUsingDefinition (828490C8, b1078): the definition's scene, placed at its position and facing when located
+/// (flags 0x100); false without a scene (retail then posts the end at once).
+pub(crate) fn play_outro(presenter: &crate::presentation_run::Presenter, outro: &crate::challenge_objectives::SceneJson, cast: Vec<i32>) -> bool {
+    if outro.scene.is_empty() {
+        return false;
+    }
+    let Ok(mut h) = presenter.nis.lock() else { return false };
+    h.request = Some(outro.scene.clone());
+    h.placement = outro.located.then_some((outro.position, outro.direction));
+    h.cast = cast;
+    h.stop = false;
+    h.finished = false;
+    h.skipped = false;
+    true
 }
 
 /// setup_round's LeaderboardHUDReset + Init (layout by UseIntScore) with every round score 0 and rank 1.
@@ -723,11 +779,29 @@ mod tests {
     }
 
     #[test]
+    fn a_win_outro_requests_its_scene_at_the_located_place() {
+        use crate::challenge_objectives::SceneJson;
+        let presenter = crate::presentation_run::Presenter::default();
+        let row = |scene: &str, located| SceneJson { scene: scene.into(), located, position: [1.0, 2.0, 3.0], direction: [0.0, 0.0, 1.0] };
+        assert!(!play_outro(&presenter, &row("", true), Vec::new()), "no scene: the end follows at once");
+        presenter.nis.lock().unwrap().finished = true;
+        assert!(play_outro(&presenter, &row("Sk3_Win_Med_3_Stoked", true), vec![0, 2, 1]));
+        let h = presenter.nis.lock().unwrap();
+        assert_eq!(h.request.as_deref(), Some("Sk3_Win_Med_3_Stoked"));
+        assert_eq!(h.placement, Some(([1.0, 2.0, 3.0], [0.0, 0.0, 1.0])));
+        assert_eq!(h.cast, vec![0, 2, 1]);
+        assert!(!h.finished && !h.skipped);
+        drop(h);
+        assert!(play_outro(&presenter, &row("Win_med_4", false), vec![0]));
+        assert_eq!(presenter.nis.lock().unwrap().placement, None, "unlocated: the record's own origin");
+    }
+
+    #[test]
     fn rows_become_params_with_solo_runs_and_timed_runs() {
         let row = |run_type, solo_runs| ContestRound { run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
             solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new() };
         let c = Contest { id: "street_univ_01".into(), map: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
-            music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)] };
+            music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None };
         let p = params(&c, 7);
         assert_eq!(p.ai, 3);
         assert_eq!(p.rounds[0].run_type, RunType::SoloRun { runs: 1, ai_min: 3500.0, ai_max: 2000.0 });

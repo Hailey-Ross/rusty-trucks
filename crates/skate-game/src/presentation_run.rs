@@ -846,10 +846,18 @@ pub trait Handler: Send + Sync {
 pub struct NisHost {
     /// A scene the player has not taken yet.
     pub request: Option<String>,
+    /// A located playback definition's world position and facing for the request (b1050 / b1078): the scene plays
+    /// there instead of at its record's origin. None: the record's origin.
+    pub placement: Option<([f32; 3], [f32; 3])>,
+    /// The submitted player slots (ResetNISPlayerIndexes + submits; b1082): actor i of kind `dynamic` plays slot
+    /// cast[i], -1 or past the end leaves it out. Empty: none submitted.
+    pub cast: Vec<i32>,
     /// The player should end the running scene (the event's stop: skip / group removal).
     pub stop: bool,
     /// The running scene ended (retail cMsgNISChallengeNotify with +0x10 == 1, 8257AE30).
     pub finished: bool,
+    /// It ended by a skip (during a win outro: the post-challenge screen's choice, 82618428, b1078).
+    pub skipped: bool,
     /// A skip request (retail PostMsg_NISSkip 8285F0E8: the skip button, or a mod); the player decides whether the
     /// running scene may be skipped.
     pub skip: bool,
@@ -885,6 +893,8 @@ impl Handler for NisHandler {
         info!("PRESENTATION NIS {scene}");
         if let Ok(mut h) = self.host.lock() {
             h.request = Some(scene);
+            h.placement = None;
+            h.cast.clear();
             h.stop = false;
             h.finished = false;
         }

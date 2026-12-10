@@ -37,6 +37,8 @@ def _field(name):
 SKATER_COLLECTIONS = 'data/db/skatercollections'
 TRIGGER_BOUNDARY = _field('OTSTriggerBoundary')
 HIGHLIGHT = _field('HighlightDefinition')
+OUTRO_NIS = _field('OutroNIS')                      # contest_shared end_options.stateenter@659 (b1078)
+HEAT_OUTRO_NIS = _field('NISOutroDefinition')       # race_shared outro_nis.stateenter@19 (b1078)
 AUTO_HIGHLIGHT = _field('AllowAutoHighlightTiming')  # objectives_shared objectivecomplete@240 / 260 (useAutoTime)
 SCORING_BOUNDARY = _field('OTSScoringBoundary')
 START = _field('StartLocation')
@@ -350,13 +352,27 @@ def highlight_definition(raw, binary):
         return None
     pre, post = struct.unpack_from('>ff', raw, 0)
 
-    def half(at):
-        offset = struct.unpack_from('>I', raw, at)[0]
-        scene = cstring(binary, offset).decode('utf-8') if offset and binary is not None and offset < len(binary) else ''
-        return dict(scene=scene, located=raw[at + 6] != 0,
-                    position=[round(v, 6) for v in struct.unpack_from('>3f', raw, at + 0x10)],
-                    direction=[round(v, 6) for v in struct.unpack_from('>3f', raw, at + 0x20)])
-    return dict(pre=round(pre, 6), post=round(post, 6), owned=half(0x10), killed=half(0x50))
+    return dict(pre=round(pre, 6), post=round(post, 6), owned=nis_scene(raw, binary, 0x10),
+                killed=nis_scene(raw, binary, 0x50))
+
+
+def nis_scene(raw, binary, at=0):
+    """A tNISPlaybackDefinition at `at` (research b1050, b1078): the scene name (text offset into the vault .bin), the
+    located byte (+6), a world position (+0x10) and a direction (+0x20)."""
+    offset = struct.unpack_from('>I', raw, at)[0]
+    scene = cstring(binary, offset).decode('utf-8') if offset and binary is not None and offset < len(binary) else ''
+    return dict(scene=scene, located=raw[at + 6] != 0,
+                position=[round(v, 6) for v in struct.unpack_from('>3f', raw, at + 0x10)],
+                direction=[round(v, 6) for v in struct.unpack_from('>3f', raw, at + 0x20)])
+
+
+def outro_nis(value, binary):
+    """C.OutroNIS / a race heat's NISOutroDefinition (b1078): the scene a single player win plays, None without one."""
+    raw = bytes.fromhex((value or {}).get('data') or '')
+    if len(raw) < 0x30:
+        return None
+    found = nis_scene(raw, binary)
+    return found if found['scene'] else None
 
 
 def presentation_events_in(data):
@@ -896,7 +912,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 ai_paths=dict(names=names,
                               all_paths=struct.unpack_from('>I', paths, 0x320)[0] == 1 if len(paths) >= 0x328 else True,
                               param=struct.unpack_from('>I', paths, 0x324)[0] if len(paths) >= 0x328 else 0),
-                legs=legs))
+                legs=legs, outro_nis=outro_nis(heat.get(HEAT_OUTRO_NIS), binary)))
         if not heats:
             raise ValueError('no RaceHeats')
 
@@ -968,6 +984,21 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 return None
 
         params = merged((PARAMS, hash64(key)))
+        # C.OutroNIS: the local rows', else the framework parent's (its scene name points into that row's .bin).
+        outro = outro_nis(params.get(OUTRO_NIS), binary)
+        ref, seen = (PARAMS, hash64(key)), set()
+        while ref in by_hash and ref not in seen:
+            seen.add(ref)
+            parent = by_hash[ref].get('parent')
+            ref = (PARAMS, key_hash(parent)) if parent else None
+        parent = ref[1] if ref and not params.get(OUTRO_NIS) else None
+        while outro is None and parent in framework and parent not in seen:
+            seen.add(parent)
+            grand, own = framework[parent]
+            if own.get(OUTRO_NIS):
+                outro = outro_nis(own[OUTRO_NIS], framework_binary.get(parent))
+                break
+            parent = key_hash(grand) if grand else None
         rounds = []
         for item in ((params.get(CONTEST_ROUNDS) or {}).get('array') or {}).get('items') or []:
             ref = (f'Hash_{item[:16]}', int(item[16:32], 16))
@@ -1055,7 +1086,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             location=sign_up_location(fields, bank_binary, district, hull),
             sign_up_radius=radius(fields, SIGN_UP_RADIUS), discovery_radius=radius(fields, DISCOVERY_RADIUS),
             challenge_type=_u32(fields.get(CHALLENGE_TYPE)), music_type=num(params, MUSIC_TYPE, 'i32', num(fields, MUSIC_TYPE, 'i32')),
-            competitors=competitors(COMPETITORS), rounds=rounds)
+            competitors=competitors(COMPETITORS), rounds=rounds, outro_nis=outro)
 
     def follow(key, fields, bank_binary, family=FOLLOW):
         """A row of the objectives_shared graph: follow the leader (b875 / b1006: the start with its slots, the player 0

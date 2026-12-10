@@ -812,8 +812,8 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     same at any frame rate), `post_camera` resets the angle, `cas_look` feeds the pad's triggers while FE 15 is up
     with no popup, `MarqueeView::turntable` turns the character on the set. Test aid: `SKATE3_RETAIL_MENUS_KEYS`
     takes `lt` / `rt` / `rtxN` (a held trigger for N frames). Test
-    `the_triggers_turn_the_skater_frame_rate_independent_and_a_new_camera_resets_it`. NOT RETAIL YET: the base yaw
-    and pose per body target (the next step).
+    `the_triggers_turn_the_skater_frame_rate_independent_and_a_new_camera_resets_it`. The base yaw and pose per body
+    target followed (below).
 - **Body targets** (2026-11-18): cMsgPresCASBodyTarget (8253B7B0) -> 82532800 CreateAnimator opens the row of class
   0x95E142284549717F named by the option's +0x28 key (the top and Merchandise menus post the whole body
   0xAD454A0ECD0E2EDF with their camera, 82600AF8 lines 190-239) and sets the character from it [code]: the clip name
