@@ -535,11 +535,26 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   camera's segment layout (bounds, record map) and `TakeFisheye::strength`; the NIS player hands the shown take's
   strength to `nis_fisheye::NisTakeLens`, and `FisheyeValues::at_strength` blends the warp; the resting warp is read
   from the `postfx` record through the physics' attribute export (retail values when the install lacks it), and a
-  mod's patch replaces the resting values the blend starts from. NOT RETAIL YET: between a segment's two keys the
-  multiplier blends linearly (the lane's blend shape is not traced; every keyed scene holds it within a segment or
-  steps it at a hard key). Tests: skate-data `fisheye_strength_follows_the_override_and_the_multiplier`,
+  mod's patch replaces the resting values the blend starts from. Between a segment's two keys the multiplier blends
+  linearly, as retail (2026-12-09 [code]): the ICE sampler (828F0BB0) evaluates each element as a cubic Hermite over
+  the segment's time fraction, and its tangent reader (828F0990) returns the segment's slope unless the element has a
+  CUBIC partner element set at the key (scaled by a TANGENT element when there is one); with slope tangents the cubic
+  is the straight line. The CUBIC elements exist only for the eye, look, lens, focus, raw focus, bloom, scanline and
+  radial blur groups, none for the fisheye group. Tests: skate-data `fisheye_strength_follows_the_override_and_the_multiplier`,
   data-gated `scenes_with_fisheye_keys` (45 keyed scenes, the lessons on the resting lens, the ender at 0, the race
   start's three takes 54 / 36 / 40); skate-game `a_takes_strength_blends_the_warp_toward_no_lens`.
+- **Where the vignette lift comes from** (2026-12-09, research b1077) [code + data]: only the w lane of
+  `f_VignetteUVOffset` (manager +0x300, the shader's lift) changes at run time. PostFx_Update hands
+  PostFx_UpdateBloomConstants (827EF1F0) f = s * (1 - m) - 2 * b, with s = the scene settings' +0x94 (ICE param 0x25
+  BLOOM_THRESHOLD, globals +0x7B24 at rest, +0x7C94 while a take overrides), m the lens strength above and
+  b = +0x18 of the 0x20 sub-block that 827E0E10 picks (globals +0x7DB0 at rest, +0x7D90 under an override). That
+  function builds the bloom block +0x570 = (max(-f, 0), 0, 1 / clamp(1 - f), f) with the insert-lane masks at
+  830BDBD0 (+0x00 / +0x40 / +0x80 / +0xC0 put B.x into x / y / z / w; filled by 82F83480), and both draw passes
+  that use the constant (827EE180, 827EEC28) set the lift to +0x570.x when it is above 0, else 0. So lift =
+  max(2 * b - s * (1 - m), 0): 0 whenever b is 0 and s is not negative, which is what the Trick Guide capture shows.
+  No code writes b (a store search over the code finds only a static initializer), so ours keeps the lift at the
+  captured 0 (`vignette_lift`, mod-overridable). The 0.25 in the y lane is never written by these passes, and the
+  shader does not read it.
 - **Change.** `presentation_run::NisHandler` (NIS is no longer a stub): start asks the player for the scene, the event
   holds its group until the player reports the end, stop ends the running scene. `nis_player.rs`: the scene table
   by name, the first actor with a clip wears its character on the player rig (`CustomModels::request_preview`, as

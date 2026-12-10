@@ -346,8 +346,8 @@ pub const FISHEYE_MULTIPLIER_SCALE: f32 = 4.761_904_7;
 
 impl TakeFisheye {
     /// The lens strength at take time `t` while the segment's override is on, else `None` (the resting strength 1).
-    /// Between a segment's two records the multiplier blends linearly (NOT RETAIL YET: the lane's blend shape is not
-    /// traced; every keyed lesson and race scene holds it constant within a segment or steps it at a hard key).
+    /// Between a segment's two records the multiplier blends linearly, as retail's Hermite with slope tangents
+    /// (the fisheye group has no CUBIC element; research b1077).
     pub fn strength(&self, t: f32) -> Option<f32> {
         let segments = self.records.len();
         if segments == 0 || self.bounds.len() != segments + 1 {
