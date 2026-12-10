@@ -51,6 +51,10 @@ struct Running {
     skippable: bool,
     /// The camera eye and look this frame (NIS_TRACE: how far the shot points off the actor).
     aim: Option<(Vec3, Vec3)>,
+    /// The scene frame: the record's origin, or a located playback definition's place (`NisHost::placement`).
+    frame: Mat4,
+    /// The located place (SPACE 3 camera keys sit in it).
+    located: Option<(Vec3, Vec3)>,
 }
 
 /// A further actor: its look under `root` (at the map origin), posed with its own clip in the scene frame.
@@ -82,9 +86,22 @@ const PAD_A: u16 = 0x1000;
 /// The scene frame in the map (scene record floats 0..6): the clip and the camera keys are authored in it.
 fn scene_frame(scene: &Scene) -> Mat4 {
     let (at, facing) = scene.origin();
-    let facing = Vec3::from_array(facing);
+    frame_at(Vec3::from_array(at), Vec3::from_array(facing))
+}
+
+/// A located playback definition's frame (guess_NIS_SnapVecBody 825316E8, research b1078 §7): a look-at frame, scene
+/// -Z along the normalized facing (pitch kept), X level with up. [inferred: up = world Y; the caller is not read.]
+fn located_frame(at: Vec3, facing: Vec3) -> Mat4 {
+    if facing.length_squared() <= 1e-6 || facing.normalize().cross(Vec3::Y).length_squared() <= 1e-6 {
+        return frame_at(at, facing);
+    }
+    Transform::from_translation(at).looking_to(facing, Vec3::Y).to_matrix()
+}
+
+/// A frame at `at` turned from (0, 0, -1) to `facing` (no turn for a zero facing).
+fn frame_at(at: Vec3, facing: Vec3) -> Mat4 {
     let turn = if facing.length_squared() > 1e-6 { Quat::from_rotation_arc(Vec3::NEG_Z, facing.normalize()) } else { Quat::IDENTITY };
-    Mat4::from_rotation_translation(turn, Vec3::from_array(at))
+    Mat4::from_rotation_translation(turn, at)
 }
 
 /// The scene's camera takes and cuts from `ice_000.bin` (none: the gameplay camera stays).
@@ -145,16 +162,17 @@ fn actor_clip(root: &std::path::Path, scene: &Scene) -> Option<(usize, Arc<Scene
     })
 }
 
-fn report_finished(world: &World) {
+fn report_finished(world: &World, skipped: bool) {
     if let Ok(mut h) = world.resource::<Presenter>().nis.lock() {
         h.finished = true;
+        h.skipped = skipped;
     }
 }
 
 fn drive(world: &mut World, mut player: Local<Player>) {
     let Some(rig) = world.query_filtered::<Entity, With<PlayerRoot>>().iter(world).next() else { return };
-    let (request, stop, skip) = match world.get_resource::<Presenter>().and_then(|p| p.nis.lock().ok()
-        .map(|mut h| (h.request.take(), std::mem::take(&mut h.stop), std::mem::take(&mut h.skip)))) {
+    let (request, placement, cast, stop, skip) = match world.get_resource::<Presenter>().and_then(|p| p.nis.lock().ok()
+        .map(|mut h| (h.request.take(), h.placement.take(), std::mem::take(&mut h.cast), std::mem::take(&mut h.stop), std::mem::take(&mut h.skip)))) {
         Some(v) => v,
         None => return,
     };
@@ -177,7 +195,12 @@ fn drive(world: &mut World, mut player: Local<Player>) {
         let scene = scenes.as_ref().and_then(|s| s.get(&name)).cloned();
         match scene.as_ref().map(|s| (s, actor_clip(&root, s))) {
             Some((scene, Some((actor, clip)))) => {
-                let character = scene.actors[actor].character.clone();
+                // A `dynamic` actor with a submitted slot wears that competitor's own look (NISMan_FindDynamicPlayerEntry
+                // 82823F88: actor i takes cast[i], research b1082); slot 0 is the player (offline, inferred).
+                let character = match (scene.actors[actor].kind.as_str(), cast.get(actor)) {
+                    ("dynamic", Some(0)) => "current_player".to_string(),
+                    _ => scene.actors[actor].character.clone(),
+                };
                 let hips = clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
                 let at = crate::trick_guide_scene::pose(&clip, 0.0).map(|g| crate::animation::native_matrix(g[hips]).w_axis.truncate());
                 info!("NIS play {name}: {:.2} s, actor {character} ({}), clip {} frames at {} fps, hips at {at:?}, player at {:?}",
@@ -188,8 +211,14 @@ fn drive(world: &mut World, mut player: Local<Player>) {
                 let first = tracks.first().and_then(|t| t.sample(0.0)).map(|s| ([s.eye[1], s.eye[2], s.eye[0]], [s.look[1], s.look[2], s.look[0]]));
                 info!("NIS {name} camera: {} takes, edit {edit:?} ending at {end:.2} s, first eye / look {first:?}, actor hips in the map {:?}",
                     tracks.len(), at.map(|p| scene_frame(scene).transform_point3(p)));
+                let located = placement.map(|(at, facing)| (Vec3::from_array(at), Vec3::from_array(facing)));
+                let frame = located.map_or_else(|| scene_frame(scene), |(at, facing)| located_frame(at, facing));
+                if let Some((at, facing)) = located {
+                    info!("NIS {name} located at {at:?} facing {facing:?}");
+                }
                 let mut running = Running { scene: scene.clone(), clip, time: 0.0, saved: None, swapped: false, bindings: None,
-                    skins: 0, tracks, edit, end, source: 0.0, take: 0, focus, fisheye, fov: None, skippable: true, extras: Vec::new(), aim: None };
+                    skins: 0, tracks, edit, end, source: 0.0, take: 0, focus, fisheye, fov: None, skippable: true, extras: Vec::new(), aim: None,
+                    frame, located };
                 running.extras = spawn_extras(world, &root, scene, actor);
                 // `current_player` keeps the player's own character.
                 if character != "current_player" {
@@ -211,11 +240,11 @@ fn drive(world: &mut World, mut player: Local<Player>) {
             }
             Some((scene, None)) => {
                 info!("NIS {name}: no actor clip ({} actors): done at once", scene.actors.len());
-                report_finished(world);
+                report_finished(world, false);
             }
             None => {
                 warn!("NIS {name}: not in the scene table: done at once");
-                report_finished(world);
+                report_finished(world, false);
             }
         }
     }
@@ -249,10 +278,10 @@ fn drive(world: &mut World, mut player: Local<Player>) {
     let Some(globals) = crate::trick_guide_scene::pose(&running.clip, running.source.min(running.clip.duration())) else { return };
     // The clip is in the scene frame (record floats 0..6), drawn through the player rig.
     let root = world.get::<GlobalTransform>(rig).copied().unwrap_or_default().to_matrix();
-    let place = root.inverse() * scene_frame(&running.scene);
+    let place = root.inverse() * running.frame;
     if trace_tick(running.time, world.resource::<Time>().delta_secs()) {
         let hips = running.clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
-        let at = globals.get(hips).map(|g| scene_frame(&running.scene).transform_point3(crate::animation::native_matrix(*g).w_axis.truncate()));
+        let at = globals.get(hips).map(|g| running.frame.transform_point3(crate::animation::native_matrix(*g).w_axis.truncate()));
         let off = at.zip(running.aim).map(|(at, (eye, look))| (look - eye).angle_between(at - eye).to_degrees());
         info!("NIS_TRACE t {:.2} actor {} hips {at:?} rig at {:?} camera off the actor {off:?} deg", running.time,
             running.scene.actors.first().map_or("", |a| a.character.as_str()), root.w_axis.truncate());
@@ -319,7 +348,7 @@ fn extra_look(a: &skate_data::scene_table::SceneActor) -> Option<bool> {
 
 /// Binds each further actor once its look is loaded, then poses it with its clip in the scene frame.
 fn pose_extras(world: &mut World, running: &mut Running) {
-    let frame = scene_frame(&running.scene);
+    let frame = running.frame;
     for extra in &mut running.extras {
         if extra.bindings.is_none() {
             let ready = world.get::<bevy::scene::SceneInstance>(extra.scene)
@@ -408,8 +437,13 @@ fn camera(world: &mut World, running: &mut Running) {
     }
     let Some(sample) = running.tracks.get(take).and_then(|t| t.sample(running.source)) else { return };
     let point = |[x, y, z]: [f32; 3]| Vec3::new(y, z, x);
-    // The keys are map space (an offset by the scene frame put 04_ProChallenge_ChrisCole's camera ~30 m up).
-    let (mut eye, mut look) = (point(sample.eye), point(sample.look));
+    // The keys are map space (an offset by the scene frame put 04_ProChallenge_ChrisCole's camera ~30 m up); SPACE 3
+    // keys sit in a located definition's place (828F36B0, as the highlight reel's ReelShot).
+    let placed = |p: [f32; 3], space: skate_core::camera_track::CameraSpace| match (space.mode, running.located) {
+        (3, Some(_)) => running.frame.transform_point3(point(p)),
+        _ => point(p),
+    };
+    let (mut eye, mut look) = (placed(sample.eye, sample.eye_space), placed(sample.look, sample.look_space));
     // Test aid: SKATE_NIS_LOOK_AT=<actor> frames that actor from 3 m (a shot of each look up close).
     if let Some(at) = std::env::var("SKATE_NIS_LOOK_AT").ok().and_then(|n| running.extras.iter().find(|x| x.character == n)?.hips) {
         let back = (eye - at).with_y(0.0).normalize_or(Vec3::X);
@@ -466,7 +500,7 @@ fn end(world: &mut World, player: &mut Player, why: &str) {
             }
         }
     }
-    report_finished(world);
+    report_finished(world, why == "skipped");
 }
 
 #[cfg(test)]
@@ -493,6 +527,19 @@ mod tests {
         assert!(pro.transform_point3(Vec3::new(-8.7, 0.9, -1.6)).abs_diff_eq(Vec3::new(-178.2, 31.4, 270.1), 1e-3));
         let turned = scene_frame(&scene([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]));
         assert!(turned.transform_vector3(Vec3::NEG_Z).abs_diff_eq(Vec3::X, 1e-6), "the facing turns the scene");
+    }
+
+    #[test]
+    fn a_located_definition_places_the_scene_frame() {
+        let placed = located_frame(Vec3::new(-106.6, -2.1, -38.15), Vec3::X);
+        assert!(placed.transform_point3(Vec3::ZERO).abs_diff_eq(Vec3::new(-106.6, -2.1, -38.15), 1e-4));
+        assert!(placed.transform_vector3(Vec3::NEG_Z).abs_diff_eq(Vec3::X, 1e-6));
+        assert!(frame_at(Vec3::ONE, Vec3::ZERO).transform_vector3(Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_Z, 1e-6), "no facing: no turn");
+        // street_indu_03's short, pitched facing: normalized, -Z along it, X stays level.
+        let pitched = located_frame(Vec3::ZERO, Vec3::new(-0.346, -0.097, -0.058));
+        let dir = Vec3::new(-0.346, -0.097, -0.058).normalize();
+        assert!(pitched.transform_vector3(Vec3::NEG_Z).abs_diff_eq(dir, 1e-5));
+        assert!(pitched.transform_vector3(Vec3::X).y.abs() < 1e-6, "no roll");
     }
 
     #[test]

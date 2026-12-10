@@ -63,6 +63,9 @@ pub(crate) struct Heat {
     /// The heat's AIPaths (AI.FilterPaths): which lines its racers may take.
     #[serde(default)]
     pub ai_paths: crate::contest_host::RoundPathsJson,
+    /// The heat's NISOutroDefinition: the scene a single player win plays (research b1078).
+    #[serde(default)]
+    pub outro_nis: Option<crate::challenge_objectives::SceneJson>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -146,6 +149,10 @@ pub(crate) struct RaceState {
     /// The end dialog's results (build_results) and its pass flag (ShowWinHUD), waiting for `update` to open it; and
     /// whether the dialog is open for this race (its choice comes back as a race event).
     end_results: Option<(skate_core::challenges::results::ResultsView, bool)>,
+    /// The player finished first: outro_nis plays the heat's NISOutroDefinition (b1078).
+    first: bool,
+    /// The outro is playing; the end dialog's results wait for its end.
+    outro: Option<(skate_core::challenges::results::ResultsView, bool)>,
     dialog_open: bool,
     /// Seconds the dialog has been open (the autopilot answers it after `AUTOPILOT_DIALOG_SECONDS`).
     dialog_seconds: f32,
@@ -214,7 +221,7 @@ fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes
     let mut run = RaceRun::new(p, best);
     let commands = run.start();
     let player_name = crate::multiplayer::local_player_name(assets);
-    races.run = Some(RaceState { race, run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, dialog_open: false, dialog_seconds: 0.0, killed: false });
+    races.run = Some(RaceState { race, run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false });
     commands
 }
 
@@ -294,7 +301,7 @@ fn update(
     mut minimap: Option<ResMut<crate::hud_minimap::MinimapIcons>>,
     mut ribbons: Option<ResMut<crate::visual_indicators::RaceIndicators>>,
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
-    autopilot: Option<Res<crate::autopilot::Autopilot>>,
+    (autopilot, presenter): (Option<Res<crate::autopilot::Autopilot>>, Option<Res<crate::presentation_run::Presenter>>),
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
@@ -335,6 +342,44 @@ fn update(
                 &mut clocks, &mut commands_ecs);
             for _ in 0..finished {
                 commands.extend(state.run.handle(Event::OpponentFinished));
+            }
+        }
+    }
+    // outro_nis.stateenter@0-57 (b1078): first place plays the heat's outro; played out it goes on (Continue), a skip
+    // (the post-challenge screen's choice, 82618428) opens the end dialog.
+    if let Some(state) = races.run.as_mut() {
+        if state.end_results.is_some() && state.first && state.outro.is_none() {
+            let outro = state.race.heats.first().and_then(|h| h.outro_nis.clone());
+            if let (Some(outro), Some(p)) = (outro, presenter.as_deref()) {
+                // RoundStandings[i].Player - 1 in finish order (outro_nis.stateenter@19-57, b1078).
+                // Slots: the player 0, AI racer k at k + 1 (the start slot order).
+                let mut rows = standings(state);
+                rows.sort_by(|a, b| a.finish.unwrap_or(f32::MAX).total_cmp(&b.finish.unwrap_or(f32::MAX)).then(a.id.cmp(&b.id)));
+                let slot = |id: u32| if id == PLAYER { 0 } else {
+                    state.ai.as_ref().and_then(|ai| ai.racers.iter().position(|r| r.ai.id == id)).map_or(-1, |k| k as i32 + 1)
+                };
+                let cast = rows.iter().map(|r| slot(r.id)).collect();
+                if crate::contest_host::play_outro(p, &outro, cast) {
+                    info!("SKATE_RACE {} outro {}", state.race.id, outro.scene);
+                    state.outro = state.end_results.take();
+                }
+            }
+        }
+        if let Some(held) = state.outro.as_ref() {
+            match presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| (h.finished, h.skipped))) {
+                Some((false, _)) => {}
+                Some((true, true)) | None => {
+                    info!("SKATE_RACE {} outro ended skipped", state.race.id);
+                    state.end_results = Some(held.clone());
+                    state.outro = None;
+                    state.first = false;
+                }
+                Some((true, false)) => {
+                    info!("SKATE_RACE {} outro ended", state.race.id);
+                    state.outro = None;
+                    state.first = false;
+                    commands.extend(state.run.handle(Event::Continue));
+                }
             }
         }
     }
@@ -706,6 +751,7 @@ fn apply(
                 // end_heat posts Win (8) or Lose (9) (research music-challenges §6).
                 races.music.push(if passed { 8 } else { 9 });
                 state.end_results = Some((view, passed));
+                state.first = place == Some(1) && time.is_some();
             }
             Command::Complete(c) => {
                 // StopChallengeMusic (12). NOT RETAIL YET: its exact moment (825F12E8 / 82616EC0 not read).
