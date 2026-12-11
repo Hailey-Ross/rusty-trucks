@@ -320,26 +320,16 @@ fn update(
 ) {
     let mut commands = contests.take_pending();
     let Some(state) = contests.run.as_mut() else { return };
-    // The outro's end (cMsgNISChallengeNotify, b1078): played out, the single player handler goes on to
-    // cleanup_challenge (complete); a skip is the post-challenge screen's choice (82618428), which kills the scene
-    // and opens Continue / Retry.
+    // The outro's end (NISMan_Complete -> cMsgNISChallengeNotify, b1078 / b1084): played out or skipped alike, the
+    // single player handler goes on to cleanup_challenge, so the contest completes without the end dialog.
     if state.outro {
-        let ended = presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| (h.finished, h.skipped)));
-        match ended {
-            Some((true, skipped)) => {
+        match presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| h.finished)) {
+            Some(false) => return,
+            _ => {
                 state.outro = false;
-                info!("SKATE_CONTEST {} outro ended skipped={skipped}", state.contest.id);
-                match end_dialog.as_deref_mut().filter(|d| skipped && d.available) {
-                    Some(d) => {
-                        open_end_options(state, d, true);
-                        state.dialog_open = true;
-                        state.dialog_seconds = 0.0;
-                    }
-                    None => commands.extend(state.run.handle(Event::Continue)),
-                }
+                info!("SKATE_CONTEST {} outro ended", state.contest.id);
+                commands.extend(state.run.handle(Event::Continue));
             }
-            Some((false, _)) => return,
-            None => state.outro = false,
         }
     }
     if state.dialog_open {
@@ -373,7 +363,7 @@ fn update(
     // banked line (the player's from the scoring runtime, a rider's own NpcSkaterEvent) is gated, then
     // UpdateScore(CIndex, points) (the run applies AIScoreAdjustment). A bailed line scores nothing.
     use crate::living_world::npc_skaters::NpcSkaterEvent;
-    use skate_core::challenges::contest_run::{gate_line, wrong_type_modifier, Gate, LineFacts};
+    use skate_core::challenges::contest_run::{air_contest, air_points, gate_line, grind_points, uses_sequence, variant as kind, wrong_type_modifier, Gate, LineFacts};
     let round = state.contest.rounds.get(state.run.round().saturating_sub(1));
     let variant = round.map_or(0, |r| r.variant);
     let running = state.run.state() == State::RunRound;
@@ -442,19 +432,45 @@ fn update(
     }
     let lines = frame_lines(&challenges.banked_this_frame, &npc_list, |id| rider_of(state, id));
     let spot_count = round.map_or(0, |r| r.spot_volume_shapes.len());
+    // run_round.sequencecomplete scores lines only with UseSequence. NOT RETAIL YET: Speed (8) still scores lines (its
+    // own handler is not ported).
+    let lines: Vec<_> = if uses_sequence(variant) || variant == kind::SPEED { lines } else { Vec::new() };
     for (c, raw, tricks, flipped) in lines {
         let gates = state.gates.get(c).copied().unwrap_or_default();
         let gate = gate_line(variant, spot_count, &gates, LineFacts { tricks: &tricks[..], flipped });
         let points = if gate == Gate::Scored { raw } else { 0.0 };
         if c == 0 && running && state.wrong.line(gate, points) {
-            info!("SKATE_CONTEST wrong trick type warning (ID_CONTEST_WRONG_TYPE {}, speech 307)", wrong_type_modifier(variant));
-            // NOT RETAIL YET: what the modifier does to the text (82850770's second argument) and speech line 307.
+            info!("SKATE_CONTEST wrong trick type warning (ID_CONTEST_WRONG_TYPE, speech 307 modifier {})", wrong_type_modifier(variant));
+            // The message takes the text id alone (default style, no format strings). NOT RETAIL YET: announcer line
+            // 307 with the variant's modifier (PlayAnnouncerSpeech arg 2) is not played.
             central.write(crate::hud_central::CentralMessage::modified("ID_CONTEST_WRONG_TYPE"));
         }
         if c > 0 || gate != Gate::Scored {
             info!("SKATE_CONTEST competitor {c} line {raw} -> {points} ({gate:?})");
         }
         commands.extend(state.run.handle(Event::Score { competitor: c, points }));
+    }
+    // run_round.grindcompleted / aircompleted: every competitor's counted grinds (Grind_Length) and clean airs (the air
+    // rounds) score by their measure after that competitor's gates: the player's, and each riding rider's own.
+    let (grinds, airs) = frame_moves(skater.physical_state_id() != 300, &challenges.grinds_this_frame, &challenges.airs_this_frame,
+        &npc_list, |id| rider_of(state, id));
+    if variant == kind::GRIND_LENGTH {
+        for (c, length) in grinds {
+            let gates = state.gates.get(c).copied().unwrap_or_default();
+            let (points, gate) = grind_points(&gates, length);
+            info!("SKATE_CONTEST competitor {c} grind {length} -> {points} ({gate:?})");
+            commands.extend(state.run.handle(Event::Score { competitor: c, points }));
+        }
+    }
+    if air_contest(variant) {
+        for (c, air) in airs {
+            let gates = state.gates.get(c).copied().unwrap_or_default();
+            let raw = air_points(variant, &air).unwrap_or(0.0);
+            let gate = gate_line(variant, spot_count, &gates, LineFacts::default());
+            let points = if gate == Gate::Scored { raw } else { 0.0 };
+            info!("SKATE_CONTEST competitor {c} air {raw} -> {points} ({gate:?})");
+            commands.extend(state.run.handle(Event::Score { competitor: c, points }));
+        }
     }
     if state.run.state() == State::RunRound && !state.ai_scored && state.run.round_ticks().is_some_and(|t| t <= TICKS_PER_SECOND as i32) {
         state.ai_scored = true;
@@ -553,7 +569,9 @@ fn update(
                         let mut order: Vec<usize> = (0..state.run.totals().len()).collect();
                         let totals = state.run.totals().to_vec();
                         order.sort_by(|a, b| totals[*b].partial_cmp(&totals[*a]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(b)));
-                        if play_outro(p, outro, order.iter().map(|&c| c as i32).collect()) {
+                        let looks = (0..totals.len()).map(|c| state.ai.as_ref()
+                            .and_then(|ai| ai.riders.iter().find(|r| r.id as usize == c && c > 0)).map(|r| r.look.clone())).collect();
+                        if play_outro(p, outro, order.iter().map(|&c| c as i32).collect(), looks) {
                             info!("SKATE_CONTEST {id} outro {}", outro.scene);
                             state.outro = true;
                             continue;
@@ -655,7 +673,8 @@ fn open_end_options(state: &ContestState, d: &mut crate::end_dialog_host::EndDia
 
 /// EnterNISUsingDefinition (828490C8, b1078): the definition's scene, placed at its position and facing when located
 /// (flags 0x100); false without a scene (retail then posts the end at once).
-pub(crate) fn play_outro(presenter: &crate::presentation_run::Presenter, outro: &crate::challenge_objectives::SceneJson, cast: Vec<i32>) -> bool {
+pub(crate) fn play_outro(presenter: &crate::presentation_run::Presenter, outro: &crate::challenge_objectives::SceneJson, cast: Vec<i32>,
+    slot_looks: Vec<Option<String>>) -> bool {
     if outro.scene.is_empty() {
         return false;
     }
@@ -663,9 +682,9 @@ pub(crate) fn play_outro(presenter: &crate::presentation_run::Presenter, outro: 
     h.request = Some(outro.scene.clone());
     h.placement = outro.located.then_some((outro.position, outro.direction));
     h.cast = cast;
+    h.slot_looks = slot_looks;
     h.stop = false;
     h.finished = false;
-    h.skipped = false;
     true
 }
 
@@ -673,14 +692,23 @@ pub(crate) fn play_outro(presenter: &crate::presentation_run::Presenter, outro: 
 fn leaderboard_setup(hud: &mut ChallengeHudState, names: &[String], variant: i32) {
     let int = uses_int_score(variant);
     let rows = names.iter().enumerate().map(|(i, n)| LeaderboardRow { id: i as u32, rank: 1, score: 0.0,
-        score_text: if int { "0".into() } else { "0.00".into() }, name: n.clone(), highlight: i == 0 }).collect();
+        score_text: score_text(int, 0.0), name: n.clone(), highlight: i == 0 }).collect();
     hud.leaderboard = LeaderboardHud { layout: if int { LEADERBOARD_RANK_NAME_SCORE } else { LEADERBOARD_RANK_NAME_FLOATSCORE },
         title: String::new(), variant: LEADERBOARD_NO_VARIANT.into(), rows };
     hud.show(Component::Leaderboard, true);
 }
 
-/// LeaderboardHUDSetRank / SetInt / SetFloat after a score change. NOT RETAIL YET: the float text format (two
-/// decimals) is a guess until the movie's float path is read.
+/// A row's score text as the data block 8265DFD8 writes it: an int score grouped (Text_FormatIntGrouped 8290E178,
+/// `1,234`), a float score as `%.1f` of the score clamped at 0 (8265DF38), which the HUD puts into the distance text.
+fn score_text(int: bool, score: f32) -> String {
+    if int {
+        crate::fe_language::NumberFormat::default().int(score as i64)
+    } else {
+        format!("{:.1}", score.max(0.0))
+    }
+}
+
+/// LeaderboardHUDSetRank / SetInt / SetFloat after a score change.
 fn leaderboard_scores(hud: &mut ChallengeHudState, round: &[f32]) {
     let int = hud.leaderboard.layout == LEADERBOARD_RANK_NAME_SCORE;
     let ranks = round_ranks(round);
@@ -690,7 +718,7 @@ fn leaderboard_scores(hud: &mut ChallengeHudState, round: &[f32]) {
         let (Some(score), Some(rank)) = (round.get(i), ranks.get(i)) else { continue };
         row.rank = *rank;
         row.score = *score;
-        row.score_text = if int { format!("{}", *score as i64) } else { format!("{score:.2}") };
+        row.score_text = score_text(int, *score);
     }
     if rows != hud.leaderboard.rows {
         hud.leaderboard.rows = rows;
@@ -746,6 +774,24 @@ fn frame_lines(player: &[crate::scoring_runtime::BankedSequence], npc: &[crate::
     lines
 }
 
+/// The frame's completed grinds and airs as (competitor, measure): the player's (competitor 0, not while wiping out)
+/// and each riding rider's own (its scoring runtime's GrindCompleted / completed-air record).
+fn frame_moves(player_ok: bool, grinds: &[f32], airs: &[skate_core::challenges::contest_run::CompletedAir],
+    npc: &[crate::living_world::npc_skaters::NpcSkaterEvent], rider: impl Fn(skate_core::living_world::LivingWorldId) -> Option<usize>)
+    -> (Vec<(usize, f32)>, Vec<(usize, skate_core::challenges::contest_run::CompletedAir)>) {
+    use crate::living_world::npc_skaters::NpcSkaterEvent;
+    let mut g: Vec<(usize, f32)> = if player_ok { grinds.iter().map(|l| (0, *l)).collect() } else { Vec::new() };
+    let mut a: Vec<_> = if player_ok { airs.iter().map(|x| (0, *x)).collect() } else { Vec::new() };
+    for e in npc {
+        match e {
+            NpcSkaterEvent::GrindCompleted { id, length } => g.extend(rider(*id).map(|c| (c, *length))),
+            NpcSkaterEvent::AirCompleted { id, air } => a.extend(rider(*id).map(|c| (c, *air))),
+            _ => {}
+        }
+    }
+    (g, a)
+}
+
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<Contests>()
         .init_resource::<AiScoreStandIn>()
@@ -756,6 +802,14 @@ pub(crate) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_score_is_a_grouped_int_or_one_decimal_for_the_distance_text() {
+        assert_eq!(score_text(true, 12345.0), "12,345");
+        assert_eq!(score_text(true, 0.0), "0");
+        assert_eq!(score_text(false, 12.34), "12.3");
+        assert_eq!(score_text(false, -2.0), "0.0");
+    }
 
     #[test]
     fn a_riders_banked_line_scores_for_its_competitor_and_a_bailed_line_scores_nothing() {
@@ -772,6 +826,23 @@ mod tests {
     }
 
     #[test]
+    fn riders_airs_and_grinds_score_for_their_competitor_and_the_players_wait_out_a_bail() {
+        use crate::living_world::npc_skaters::NpcSkaterEvent;
+        use skate_core::challenges::contest_run::CompletedAir;
+        use skate_core::living_world::{Kind, LivingWorldId};
+        let rider = LivingWorldId { kind: Kind::Skater, serial: 7 };
+        let stranger = LivingWorldId { kind: Kind::Skater, serial: 9 };
+        let air = |height| CompletedAir { height, ..Default::default() };
+        let npc = [NpcSkaterEvent::GrindCompleted { id: rider, length: 6.0 }, NpcSkaterEvent::AirCompleted { id: rider, air: air(2.0) },
+            NpcSkaterEvent::GrindCompleted { id: stranger, length: 9.0 }, NpcSkaterEvent::AirCompleted { id: stranger, air: air(5.0) }];
+        let (grinds, airs) = frame_moves(true, &[4.0], &[air(1.5)], &npc, |id| (id == rider).then_some(3));
+        assert_eq!(grinds, [(0, 4.0), (3, 6.0)]);
+        assert_eq!(airs.iter().map(|(c, a)| (*c, a.height)).collect::<Vec<_>>(), [(0, 1.5), (3, 2.0)]);
+        let (grinds, airs) = frame_moves(false, &[4.0], &[air(1.5)], &npc, |id| (id == rider).then_some(3));
+        assert_eq!((grinds, airs.len()), (vec![(3, 6.0)], 1), "the player's wait while wiping out, the rider's still count");
+    }
+
+    #[test]
     fn int_score_variants_and_tied_places_follow_setup_round() {
         assert!([0, 3, 6, 12, 14, 15, 16].iter().all(|v| uses_int_score(*v)));
         assert!([7, 8, 9, 10, 11, 13].iter().all(|v| !uses_int_score(*v)));
@@ -783,16 +854,17 @@ mod tests {
         use crate::challenge_objectives::SceneJson;
         let presenter = crate::presentation_run::Presenter::default();
         let row = |scene: &str, located| SceneJson { scene: scene.into(), located, position: [1.0, 2.0, 3.0], direction: [0.0, 0.0, 1.0] };
-        assert!(!play_outro(&presenter, &row("", true), Vec::new()), "no scene: the end follows at once");
+        assert!(!play_outro(&presenter, &row("", true), Vec::new(), Vec::new()), "no scene: the end follows at once");
         presenter.nis.lock().unwrap().finished = true;
-        assert!(play_outro(&presenter, &row("Sk3_Win_Med_3_Stoked", true), vec![0, 2, 1]));
+        assert!(play_outro(&presenter, &row("Sk3_Win_Med_3_Stoked", true), vec![0, 2, 1], vec![None, Some("rob_dyrdek".into()), Some("danny_way".into())]));
         let h = presenter.nis.lock().unwrap();
         assert_eq!(h.request.as_deref(), Some("Sk3_Win_Med_3_Stoked"));
         assert_eq!(h.placement, Some(([1.0, 2.0, 3.0], [0.0, 0.0, 1.0])));
         assert_eq!(h.cast, vec![0, 2, 1]);
-        assert!(!h.finished && !h.skipped);
+        assert_eq!(h.slot_looks[2].as_deref(), Some("danny_way"));
+        assert!(!h.finished);
         drop(h);
-        assert!(play_outro(&presenter, &row("Win_med_4", false), vec![0]));
+        assert!(play_outro(&presenter, &row("Win_med_4", false), vec![0], vec![None]));
         assert_eq!(presenter.nis.lock().unwrap().placement, None, "unlocated: the record's own origin");
     }
 

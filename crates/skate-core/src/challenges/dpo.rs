@@ -60,17 +60,10 @@ pub fn denominator(format: DpoFormat, value: f32) -> DpoText {
     }
 }
 
-/// The race time as `M:SS.hh` (8290EB38 with the ':' ':' '.' separators; hours only from one hour on). The digit
-/// counts are filled at runtime and were not read (b997: medium confidence); this is the layout the separators give.
+/// A time as retail's rows, results cells and DPOs write it: [`super::timers::DurationFormat::time_text`] (`05.32`,
+/// `01:05.32`, `01:02:05`); retail's leading `#` only marks the text as a literal.
 pub fn time_text(seconds: f32) -> String {
-    let t = seconds.max(0.0);
-    let hundredths = (t * 100.0).floor() as u64;
-    let (h, m, s, c) = (hundredths / 360_000, hundredths / 6_000 % 60, hundredths / 100 % 60, hundredths % 100);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}.{c:02}")
-    } else {
-        format!("{m}:{s:02}.{c:02}")
-    }
+    super::timers::DurationFormat::default().time_text(seconds)
 }
 
 #[cfg(test)]
@@ -85,11 +78,14 @@ mod tests {
     }
 
     #[test]
-    fn the_time_text_is_minutes_seconds_hundredths() {
-        assert_eq!(time_text(85.0), "1:25.00");
-        assert_eq!(time_text(65.07), "1:05.07");
-        assert_eq!(time_text(9.5), "0:09.50");
-        assert_eq!(time_text(3725.25), "1:02:05.25");
-        assert_eq!(numerator(DpoFormat::Time, 70.0), DpoText::Plain("1:10.00".into()));
+    fn the_time_text_starts_at_the_first_nonzero_field() {
+        assert_eq!(time_text(85.0), "01:25.00");
+        assert_eq!(time_text(65.25), "01:05.25");
+        assert_eq!(time_text(9.5), "09.50");
+        assert_eq!(time_text(0.05), "00.05");
+        assert_eq!(time_text(120.0), "02:00.00");
+        assert_eq!(time_text(3725.25), "01:02:05");
+        assert_eq!(time_text(0.0), "");
+        assert_eq!(numerator(DpoFormat::Time, 70.0), DpoText::Plain("01:10.00".into()));
     }
 }

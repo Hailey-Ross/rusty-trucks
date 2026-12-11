@@ -8,7 +8,7 @@ pub const FRAME: [f32; 2] = [1280.0, 720.0];
 /// One layer (the export: `challenges.py` `photo_effects`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layer {
-    /// crop, texture, rect, text, team_logo, player_name, team_name, output_size.
+    /// crop, texture, rect, text, team_logo, brand_team, brand_teammate, output_size.
     pub op: String,
     pub font: u32,
     pub align: u32,

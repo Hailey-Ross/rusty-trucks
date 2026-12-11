@@ -1707,6 +1707,12 @@ pub(crate) fn simulate(
                 for s in sim.body.runtime.scoring.take_banked() {
                     events.write(super::npc_skaters::NpcSkaterEvent::SequenceComplete { id: npc.id, score: s.score, wiped_out: s.wiped_out, tricks: s.tricks, flipped: s.flipped });
                 }
+                for air in sim.body.runtime.scoring.take_completed_airs() {
+                    events.write(super::npc_skaters::NpcSkaterEvent::AirCompleted { id: npc.id, air });
+                }
+                for length in sim.body.runtime.scoring.take_completed_grinds() {
+                    events.write(super::npc_skaters::NpcSkaterEvent::GrindCompleted { id: npc.id, length });
+                }
                 let sequence_active = sim.body.runtime.scoring.sequence_active();
                 if sequence_active && !sim.sequence_active {
                     events.write(super::npc_skaters::NpcSkaterEvent::SequenceBegin { id: npc.id });

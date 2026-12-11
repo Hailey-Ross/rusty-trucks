@@ -124,8 +124,12 @@ desktop verify (tut_sksc_01 forced pass + a dev mod's `grant_reward`): the summa
 got new adidas stuff!"); stage tests `retail_reward_summary_draws`, `retail_milestone_and_teammate_cards_draw`. The
 summary opens only with retail's content (827C58B8: money, sales or other rows, research b899); big rewards alone no
 longer open an empty summary. Without the movies (sets exported before them) each screen is accepted the frame it
-opens. NOT RETAIL YET: gameplay is not suspended under the cards (FE 65 / 66 suspend it in
-retail's screen table); the teammate card offers only Continue (create / preset choices are M6).
+opens. Gameplay suspension (2026-12-10): the screen records by key (hash64 of the lowercase template name; the disc
+table has 70 records, TU3 72, so the disc indices are 62 / 63 / 64) say the summary (TU3 FE 64) suspends gameplay and
+the milestone and teammate cards (FE 65 / 66) do not; ours reads the flag from the exported table
+(`fe_backdrop::REWARD_SCREEN_IDS`) and suspends the world (`fe_suspended`) while the summary is open, restoring the
+state from before at its close. An earlier note had FE 65 / 66 suspending, read at the disc indices 65 / 66 (other
+screens). NOT RETAIL YET: the teammate card offers only Continue (create / preset choices are M6).
 
 Summary data: each pass adds its owned / killed cash and board sales to `Career.summary` (retail summary +0x3C..+0x4C;
 online sales stay 0), cleared when the summary closes. When a screen chain opens, `career.rs` builds a `SummaryView`

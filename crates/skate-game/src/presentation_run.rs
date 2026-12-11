@@ -197,9 +197,15 @@ impl Presenter {
         }
     }
 
-    /// The fade overlay alpha (0 clear, 1 covered). Not drawn yet: the look is open (research b904).
+    /// The fade overlay alpha (0 clear, 1 covered); retail draws no overlay from it (research b1081).
     pub fn fade_alpha(&self) -> f32 {
         self.fade.lock().map(|f| f.alpha).unwrap_or(0.0)
+    }
+
+    /// The amount the last fade tick posted (cMsgFadeAmount NormalizedAmount), None when that tick posted none: what
+    /// the post_fx grade reads (827A9CA0 -> 827AAF10, reset to -1 after each record).
+    pub fn fade_amount(&self) -> Option<f32> {
+        self.fade.lock().ok().and_then(|f| f.posted)
     }
 }
 
@@ -208,15 +214,21 @@ impl Presenter {
 pub struct FadeHost {
     pub fade: Fade,
     pub alpha: f32,
+    /// The amount the last tick posted, None when it posted none (kept over frames that run no tick).
+    pub posted: Option<f32>,
     finished: [bool; 4],
     carry: f32,
 }
 
 impl FadeHost {
     fn take(&mut self, msgs: Vec<FadeMsg>) {
+        self.posted = None;
         for m in msgs {
             match m {
-                FadeMsg::Alpha(a) => self.alpha = a,
+                FadeMsg::Alpha(a) => {
+                    self.alpha = a;
+                    self.posted = Some(a);
+                }
                 FadeMsg::Other(_) => {}
                 FadeMsg::Finished(mode) => self.finished[mode as usize] = true,
             }
@@ -254,7 +266,7 @@ impl Handler for FadeHandler {
             let msgs = h.fade.start(self.mode, seconds);
             h.take(msgs);
         }
-        info!("PRESENTATION {} {seconds} s (fade alpha only, not drawn: NOT RETAIL YET)", event.kind);
+        info!("PRESENTATION {} {seconds} s (the amount feeds the post_fx grade; with disc data the picture does not change)", event.kind);
     }
     fn is_done(&mut self, _event: &Event) -> bool {
         self.host.lock().map(|h| h.finished[self.mode as usize]).unwrap_or(true)
@@ -852,12 +864,13 @@ pub struct NisHost {
     /// The submitted player slots (ResetNISPlayerIndexes + submits; b1082): actor i of kind `dynamic` plays slot
     /// cast[i], -1 or past the end leaves it out. Empty: none submitted.
     pub cast: Vec<i32>,
+    /// Per player slot, the look its competitor wears (retail's slot table 83067068 +0x98 character key; b1082):
+    /// a characters_marquee key; None for the player (slot 0) or an empty slot.
+    pub slot_looks: Vec<Option<String>>,
     /// The player should end the running scene (the event's stop: skip / group removal).
     pub stop: bool,
     /// The running scene ended (retail cMsgNISChallengeNotify with +0x10 == 1, 8257AE30).
     pub finished: bool,
-    /// It ended by a skip (during a win outro: the post-challenge screen's choice, 82618428, b1078).
-    pub skipped: bool,
     /// A skip request (retail PostMsg_NISSkip 8285F0E8: the skip button, or a mod); the player decides whether the
     /// running scene may be skipped.
     pub skip: bool,
@@ -895,6 +908,7 @@ impl Handler for NisHandler {
             h.request = Some(scene);
             h.placement = None;
             h.cast.clear();
+            h.slot_looks.clear();
             h.stop = false;
             h.finished = false;
         }
@@ -1239,12 +1253,16 @@ mod tests {
         // the start update posts nothing; the fade reaches black after 30 to 31 ticks
         assert!((30..=32).contains(&finished), "{finished}");
         assert_eq!(p.fade_alpha(), 1.0);
+        p.update(1.0 / 60.0);
+        assert_eq!(p.fade_amount(), Some(1.0), "a held FadeOut posts 1 every tick (the grade's input)");
         p.manager.start(group("b", vec![ev("FadeIn", Some("x0.25"))]));
         let mut done = false;
         for _ in 0..40 {
             done |= !p.update(1.0 / 60.0).is_empty();
         }
         assert!(done && p.fade_alpha() < 1e-3 && !p.fade.lock().unwrap().fade.overlay);
+        p.update(1.0 / 60.0);
+        assert_eq!(p.fade_amount(), None, "no slot posts: the grade has no fade input");
         assert_eq!(lenient_float("abc-1.5e1z"), -15.0);
     }
 

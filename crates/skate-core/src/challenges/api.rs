@@ -50,8 +50,8 @@ pub struct SkaterFacts {
     /// A sequence ended this frame with a clean landing (a banked, not wiped out line).
     pub sequence_completed: bool,
     pub wiping_out: bool,
-    /// Wipeout.IsWipeoutOver (82C64890, b967 §1.2): in the bail and the pose output's over flag (+599) set. NOT RETAIL
-    /// YET: its other two bail-end flags (+0x44 / +0x45) are not mapped.
+    /// Wipeout.IsWipeoutOver (82C64890, b967 §1.2): in the bail and the pose output's over flag (+599) set, or the
+    /// wipeout's auto-reset started (+0x44 / +0x45, b1026); the game side computes it (`challenge_objectives::wipeout_over`).
     pub wipeout_over: bool,
     /// The body tweak pose the last bail closed in (Hall of Meat P+0x3540; ObjectiveHOM.DidSpecificBodyTweakThisFrame
     /// 82C68880 compares its argument with it).
@@ -160,7 +160,8 @@ pub const PORTED: &[&str] = &["IsGesturing", "GetBoneState", "DidPushOffThisFram
     "DidSpecificTrick", "DidSpecificTrickGroup", "DidSpecificTrickThisFrame", "DidSpecificTrickGroupThisFrame",
     "GetNumTricksDoneInTrickGroup", "IsGrinding", "IsOnBoard", "IsOnGround", "AirCompleted", "IsInAir",
     "GetRawRightStickYValue", "IsLeftTriggerHeld", "IsRightTriggerHeld", "TailManualTime", "NoseManualTime",
-    "ManualTime", "IsManualing", "IsNoseManualing", "IsTailManualing", "GetNumPushes", "GetPumpingAcceleration", "IsLastPumpUserControlled", "IsGrindingGUID"];
+    "ManualTime", "IsManualing", "IsNoseManualing", "IsTailManualing", "GetNumPushes", "GetPumpingAcceleration", "IsLastPumpUserControlled", "IsGrindingGUID",
+    "GetLastGrindLength", "GetTotalGrindLength", "GetMaxGrindLengthInSequence", "GetTotalGrindLengthInSequence", "DidSpecificGrind"];
 
 fn name_arg(args: &[Value]) -> Result<&str, Error> {
     match args.first() {
@@ -289,6 +290,11 @@ impl Api for ObjectiveApi<'_> {
                 let id = name_arg(args)?.trim().parse::<u64>().map_err(|_| Error::Type("a rail id"))?;
                 Value::Bool(self.skater.grind_rail.is_some_and(|g| g.contains(&id)))
             }
+            // 82C65A68: the argument as a number (anything else 0), compared with each ground id as a double.
+            "DidSpecificGrind" => {
+                let id = match args.first() { Some(Value::Num(n)) => *n as f64, _ => 0.0 };
+                Value::Bool(self.objective.records.grinded.iter().any(|&g| g as f64 == id))
+            }
             "IsLeftTriggerHeld" | "IsRightTriggerHeld" => {
                 let threshold = match args.first() { Some(Value::Num(t)) => *t, _ => 0.0 };
                 let value = self.skater.triggers[usize::from(short == "IsRightTriggerHeld")];
@@ -356,6 +362,10 @@ impl Api for ObjectiveApi<'_> {
             "ManualDistance" => num_f(self.skater.manual.map_or(0.0, |_| self.skater.manual_distance)),
             // obj+0x2B8: the last clean line's score while active, 0 from the next line's begin (82C64FE0).
             "GetSequencePoints" => num(self.objective.records.sequence_points),
+            "GetLastGrindLength" => num_f(self.objective.records.last_grind_length),
+            "GetTotalGrindLength" => num_f(self.objective.records.total_grind_length),
+            "GetMaxGrindLengthInSequence" => num_f(self.objective.records.max_grind_in_sequence),
+            "GetTotalGrindLengthInSequence" => num_f(self.objective.records.total_grind_in_sequence),
             "GetFinishedSequenceScore" => num(self.skater.finished_sequence_score),
             "AwardSequencePointsImmediately" => {
                 if !matches!(args.first(), Some(Value::Bool(false))) {

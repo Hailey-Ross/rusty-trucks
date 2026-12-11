@@ -8369,7 +8369,7 @@ guess_FEScreen_ShowPopup11DOnce 0x825DDBF0 f
 guess_FE_PopScreen1IfOpen 0x825DDC48 f
 guess_FE_PushOrPopScreen 0x825DDC88 f
 guess_FE_ShowMessageScreen50 0x825DDDF8 f
-guess_FE_PopPostChallengeScreen 0x825DDEA0 f
+guess_FE_PopNisScreen 0x825DDEA0 f
 guess_FE_RebuildAfterChallenge 0x825DDF78 f
 PostMsg_ResultScreenEffect 0x825DE0B8 f
 guess_FE_PostTopFlowMessage 0x825DE1D8 f
@@ -8999,7 +8999,7 @@ AttribRef_GetCount43FA37C2C8D671C4 0x82616C30 f
 AttribRef_GetCountCE69 0x82616CA0 f
 AttribRef_GetCountF35B 0x82616D10 f
 AttribRef_GetCountB5CD 0x82616D80 f
-guess_FEScreen_ForwardPostChallengeChoice 0x82616DF0 f
+guess_PhotoSelect_ForwardFinish 0x82616DF0 f
 guess_FE_PhotoSelectScreen_DeletingDtor 0x82616E20 f
 guess_FE_Screen82303830_Slot27 0x82616E90 f
 FE_PhotoSelectScreen_Init 0x82616EC0 f
@@ -9010,7 +9010,7 @@ PhotoSelect_ResetEdits 0x82617BD8 f
 guess_NISPhoto_CycleLayout 0x82617FE8 f
 guess_NISPhoto_EnterSelect 0x826181C8 f
 guess_NISPhoto_StoreToMemcard 0x82618290 f
-guess_PostChallenge_HandleChoice 0x82618428 f
+guess_PhotoSelect_Finish 0x82618428 f
 Mission_GetChallengePhotoLayout_826186D8 0x826186D8 f
 guess_Menu_TrickList_InitCollection 0x826187E8 f
 AttribRef_InitClass187447EFFFDF8563 0x82618850 f
@@ -18253,6 +18253,7 @@ Text_FormatIntGrouped 0x8290E178 f
 Text_FormatFloatGrouped 0x8290E370 f
 guess_Loc_CachedStringA 0x8290E680 f
 guess_Loc_CachedStringB 0x8290E800 f
+guess_Loc_TimePatternToken 0x8290E8F0 f
 guess_Loc_LookupString 0x8290E9F0 f
 Text_FormatDuration 0x8290EB38 f
 Text_CollateCompare 0x8290F0A8 f

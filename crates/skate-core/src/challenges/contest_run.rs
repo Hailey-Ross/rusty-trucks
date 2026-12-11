@@ -490,7 +490,68 @@ pub fn gate_line(variant: i32, spot_volumes: usize, gates: &Gates, line: LineFac
     }
 }
 
-/// The modifier of `ID_CONTEST_WRONG_TYPE` per variant (@233-289): 2 for the air rounds, 3 grab, 4 grind, 5 spin, else 1.
+/// setup_round `UseSequence` (@651-686): the rounds whose banked lines score. Grind_Length and Speed score their own
+/// completion messages, the air rounds ([`air_contest`]) each landed air.
+pub fn uses_sequence(v: i32) -> bool {
+    matches!(v, variant::SEQUENCE | variant::BEST_LINE | variant::SEQUENCE_FLIP | variant::AIR_ONLY | variant::GRIND_ONLY)
+        || variant_category(v).is_some()
+}
+
+/// setup_round `AirContest` (@566-605): Air_Distance .. Air_Time score every clean air (run_round.aircompleted).
+pub fn air_contest(v: i32) -> bool {
+    (variant::AIR_DISTANCE..=variant::AIR_TIME).contains(&v)
+}
+
+/// The last landed air: the score state's completed-air record (P+0x2648..0x2674, valid at P+0x3932), the air
+/// collector's measurements snapshotted by 82DA8360 when the air ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CompletedAir {
+    /// Air collector updates (+0x930, one per unsuspended update).
+    pub ticks: u32,
+    /// Takeoff to landing with the height left out (+0x318).
+    pub horizontal_distance: f32,
+    /// Peak height above the takeoff (+0x31C).
+    pub height: f32,
+    /// Seconds with a grab as the current trick (+0x328).
+    pub grab_time: f32,
+    /// Signed half turns of spin (+0x928).
+    pub spin_half_turns: i32,
+    /// Signed body flips (+0x92C).
+    pub flips: i32,
+}
+
+impl CompletedAir {
+    /// GetCompletedAirTime (8283D0D0): ticks times 1/60 (0x820849C8).
+    pub fn time(&self) -> f32 {
+        self.ticks as f32 * f32::from_bits(0x3C88_8889)
+    }
+
+    /// GetCompletedAirDegreesOfSpin (8283CF28).
+    pub fn degrees_of_spin(&self) -> f32 {
+        (self.spin_half_turns * 180) as f32
+    }
+}
+
+/// run_round.aircompleted: the points of one clean air in an air round, by variant (None outside the air rounds).
+pub fn air_points(v: i32, air: &CompletedAir) -> Option<f32> {
+    match v {
+        variant::AIR_DISTANCE => Some(air.horizontal_distance),
+        variant::AIR_GRAB_TIME => Some(air.grab_time),
+        variant::AIR_HEIGHT => Some(air.height),
+        variant::AIR_SPIN => Some(air.degrees_of_spin().abs()),
+        variant::AIR_TIME => Some(air.time()),
+        _ => None,
+    }
+}
+
+/// run_round.grindcompleted: a Grind_Length round scores each counted grind's length (`M.GrindLength`), zeroed out of
+/// the boundary (no spot volume gate).
+pub fn grind_points(gates: &Gates, length: f32) -> (f32, Gate) {
+    if gates.in_boundary { (length, Gate::Scored) } else { (0.0, Gate::OutOfBounds) }
+}
+
+/// The wrong-type warning's announcer modifier per variant (@233-289, PlayAnnouncerSpeech(307, n)): 2 for the air
+/// rounds, 3 grab, 4 grind, 5 spin, else 1.
 pub fn wrong_type_modifier(v: i32) -> u32 {
     match v {
         variant::AIR_DISTANCE | variant::AIR_GRAB_TIME | variant::AIR_ONLY | variant::AIR_TIME => 2,
@@ -533,6 +594,28 @@ impl WrongTricks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn air_rounds_score_each_air_by_their_measure_and_skip_lines() {
+        let air = CompletedAir { ticks: 90, horizontal_distance: 7.5, height: 2.25, grab_time: 0.8, spin_half_turns: -3, flips: 1 };
+        assert_eq!(air_points(variant::AIR_DISTANCE, &air), Some(7.5));
+        assert_eq!(air_points(variant::AIR_GRAB_TIME, &air), Some(0.8));
+        assert_eq!(air_points(variant::AIR_HEIGHT, &air), Some(2.25));
+        assert_eq!(air_points(variant::AIR_SPIN, &air), Some(540.0));
+        assert!((air_points(variant::AIR_TIME, &air).unwrap() - 1.5).abs() < 1e-5);
+        assert_eq!(air_points(variant::AIR_ONLY, &air), None);
+        assert!((9..=13).all(air_contest) && !air_contest(variant::AIR_ONLY) && !air_contest(variant::SEQUENCE));
+        assert!([0, 1, 2, 3, 4, 5, 6, 14, 15, 16].into_iter().all(uses_sequence));
+        assert!(!(7..=13).any(uses_sequence));
+    }
+
+    #[test]
+    fn a_grind_length_round_scores_the_grind_inside_the_boundary_only() {
+        let mut g = Gates { hit_spot: false, ..Gates::default() };
+        assert_eq!(grind_points(&g, 12.5), (12.5, Gate::Scored), "no spot volume gate");
+        g.boundary(false);
+        assert_eq!(grind_points(&g, 12.5), (0.0, Gate::OutOfBounds));
+    }
 
     #[test]
     fn line_gates_follow_the_contest_graph() {

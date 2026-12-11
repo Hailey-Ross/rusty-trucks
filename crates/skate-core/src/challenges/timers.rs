@@ -76,21 +76,24 @@ mod tests {
 /// Below this many seconds the HUD timer draws red, flashes and ticks (retail 0x821963E4, research b845).
 pub const LOW_TIME_SECONDS: f32 = 10.0;
 
-/// The HUD timer's duration format (the descriptor 0x82FDE25E the formatter 0x8290EB38 reads): digit widths for hours,
-/// minutes, seconds, then the separators after hours and minutes. Retail values read at runtime from the recomp
+/// The duration format (the descriptor 0x82FDE25E the formatter 0x8290EB38 reads, parsed from the localized
+/// `ID_COMMON_TIME_FORMAT`, `hh:mm:ss.ff` in English): digit widths for hours, minutes, seconds and the fraction
+/// (hundredths), then the separators after hours, minutes and seconds. Retail values read at runtime from the recomp
 /// (2026-11-11: `02 02 02 02 00 ':' ':' '.'`; the static image holds zero widths). Data, so a mod can change it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DurationFormat {
     pub hours: u8,
     pub minutes: u8,
     pub seconds: u8,
+    pub fraction: u8,
     pub after_hours: char,
     pub after_minutes: char,
+    pub after_seconds: char,
 }
 
 impl Default for DurationFormat {
     fn default() -> Self {
-        Self { hours: 2, minutes: 2, seconds: 2, after_hours: ':', after_minutes: ':' }
+        Self { hours: 2, minutes: 2, seconds: 2, fraction: 2, after_hours: ':', after_minutes: ':', after_seconds: '.' }
     }
 }
 
@@ -116,6 +119,38 @@ impl DurationFormat {
         field(h, self.hours, Some(self.after_hours), &mut out);
         field(m, self.minutes, Some(self.after_minutes), &mut out);
         field(s, self.seconds, None, &mut out);
+        out
+    }
+
+    /// 0x8290EB38 without flags, as race rows, results cells and DPOs call it (b1083): `u = trunc(t)`, hundredths
+    /// `trunc((t - u) * 100)`; seconds print also for a non-zero fraction, the fraction (its separator first, always
+    /// `fraction` digits) only under an hour and when non-zero or after a printed field. 9.5 s -> `09.50`, 65.25 ->
+    /// `01:05.25`, 3725.25 -> `01:02:05`, 0 -> empty.
+    pub fn time_text(&self, seconds: f32) -> String {
+        let t = seconds.max(0.0);
+        let whole = t as u32;
+        let hundredths = ((t - whole as f32) * 100.0) as u32;
+        let (h, m, s) = (whole / 3600, whole / 60 % 60, whole % 60);
+        let mut out = String::new();
+        let field = |value: u32, width: u8, shown: bool, out: &mut String| {
+            if width == 0 || !shown {
+                return false;
+            }
+            let width = if out.is_empty() { width } else { width.max(2) } as usize;
+            out.push_str(&format!("{value:0width$}"));
+            true
+        };
+        if field(h, self.hours, h != 0, &mut out) {
+            out.push(self.after_hours);
+        }
+        if field(m, self.minutes, m != 0 || !out.is_empty(), &mut out) {
+            out.push(self.after_minutes);
+        }
+        let printed = field(s, self.seconds, s != 0 || hundredths != 0 || !out.is_empty(), &mut out);
+        if self.fraction != 0 && h == 0 && (hundredths != 0 || printed) {
+            out.push(self.after_seconds);
+            out.push_str(&format!("{hundredths:02}"));
+        }
         out
     }
 }

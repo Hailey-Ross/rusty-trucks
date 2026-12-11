@@ -128,6 +128,14 @@ pub(crate) struct Runtime {
     air_repetition_set: bool,
     grab_chain: u32,
     air_metrics: [f32; 5],
+    /// The air collector's raw measurements (82DA8FF8: +0x318 horizontal distance, +0x31C height; 82DA93D8: +0x328
+    /// grab time), snapshotted into the completed-air record when the air ends (82DA8360).
+    air_horizontal: f32,
+    air_height: f32,
+    air_grab_time: f32,
+    completed_airs: Vec<skate_core::challenges::contest_run::CompletedAir>,
+    /// Grind lengths committed this frame (82DA9B08 counted branch: P+0x3927, the grind tracker's distance P+0x38F0).
+    completed_grinds: Vec<f32>,
     landing_countdown: u32,
     idle_ticks: u32,
     collector_ticks: u32,
@@ -206,6 +214,11 @@ impl Runtime {
             air_repetition_set: false,
             grab_chain: 0,
             air_metrics: [0.; 5],
+            air_horizontal: 0.,
+            air_height: 0.,
+            air_grab_time: 0.,
+            completed_airs: Vec::new(),
+            completed_grinds: Vec::new(),
             landing_countdown: 0,
             idle_ticks: 0,
             collector_ticks: 0,
@@ -250,6 +263,15 @@ impl Runtime {
     /// The sequences banked since the last call (retail cMsgSequenceComplete, research b841; challenges.rs).
     pub(crate) fn take_banked(&mut self) -> Vec<BankedSequence> {
         std::mem::take(&mut self.banked)
+    }
+    /// The airs that ended landed since the last call (the completed-air record; contest air rounds).
+    pub(crate) fn take_completed_airs(&mut self) -> Vec<skate_core::challenges::contest_run::CompletedAir> {
+        std::mem::take(&mut self.completed_airs)
+    }
+    /// The grinds that ended counted since the last call, by length (cMsgGrindCompleted GrindLength; contest
+    /// Grind_Length rounds).
+    pub(crate) fn take_completed_grinds(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.completed_grinds)
     }
     pub(crate) fn manual(&self) -> Option<(bool, f32)> {
         self.manual
@@ -501,6 +523,10 @@ impl Runtime {
                     Collector::Offboard => Some(0x140),
                     _ => None,
                 };
+                if slot == 0 && curve == Some(0x460) {
+                    // 82DA97D4: the grab time adds the frame time in the same branch.
+                    self.air_grab_time += f.dt;
+                }
                 if let Some(curve) = curve {
                     c.reward += (self.data.collector.curve(curve, self.held[slot]) * f.dt)
                         * c.announcement_threshold;
@@ -587,6 +613,9 @@ impl Runtime {
                 .flatten()
                 .last()
                 .map(|c| c.scorable.score_type);
+            if self.collector == Collector::Grind && complete {
+                self.completed_grinds.push(self.distance[0]);
+            }
             for slot in 0..4 {
                 self.finish(slot, complete, false);
             }
@@ -596,6 +625,14 @@ impl Runtime {
                     self.seq_flipped = true;
                 }
                 if complete {
+                    self.completed_airs.push(skate_core::challenges::contest_run::CompletedAir {
+                        ticks: self.collector_ticks,
+                        horizontal_distance: self.air_horizontal,
+                        height: self.air_height,
+                        grab_time: self.air_grab_time,
+                        spin_half_turns: self.spin_turns,
+                        flips: self.body_flip_count,
+                    });
                     for (i, reward) in self.air_metrics.into_iter().enumerate() {
                         // Skate 3 ExitAir82DA86B4..86F4 credits built-in metric
                         // IDs directly. These have enum metadata, but no VLT
@@ -619,6 +656,7 @@ impl Runtime {
             self.spin_turns = 0;
             self.body_flip_count = 0;
             self.air_metrics = [0.; 5];
+            (self.air_horizontal, self.air_height, self.air_grab_time) = (0., 0., 0.);
             self.air_repetition = 1.;
             self.air_repetition_set = false;
             self.air_factor = 1.;
@@ -724,8 +762,10 @@ impl Runtime {
             let dx = f.position[0] - self.start[0];
             let dz = f.position[2] - self.start[2];
             let scale = self.air_factor * self.air_repetition;
+            self.air_horizontal = (dx * dx + dz * dz).sqrt();
+            self.air_height = self.peak - self.start[1];
             self.air_metrics[0] =
-                self.data.collector.curve(0x3c0, (dx * dx + dz * dz).sqrt()) * scale;
+                self.data.collector.curve(0x3c0, self.air_horizontal) * scale;
             self.air_metrics[1] =
                 self.data.collector.curve(0x410, self.peak - self.start[1]) * scale;
             self.air_metrics[2] = self

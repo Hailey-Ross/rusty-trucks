@@ -90,7 +90,8 @@ fn scene_frame(scene: &Scene) -> Mat4 {
 }
 
 /// A located playback definition's frame (guess_NIS_SnapVecBody 825316E8, research b1078 §7): a look-at frame, scene
-/// -Z along the normalized facing (pitch kept), X level with up. [inferred: up = world Y; the caller is not read.]
+/// -Z along the normalized facing (pitch kept), X level with world up (guess_NISMan_UpdateLoad 8281EF88 passes the
+/// request's position and direction as they are and up (0, 1, 0) for a located definition).
 fn located_frame(at: Vec3, facing: Vec3) -> Mat4 {
     if facing.length_squared() <= 1e-6 || facing.normalize().cross(Vec3::Y).length_squared() <= 1e-6 {
         return frame_at(at, facing);
@@ -162,17 +163,17 @@ fn actor_clip(root: &std::path::Path, scene: &Scene) -> Option<(usize, Arc<Scene
     })
 }
 
-fn report_finished(world: &World, skipped: bool) {
+fn report_finished(world: &World) {
     if let Ok(mut h) = world.resource::<Presenter>().nis.lock() {
         h.finished = true;
-        h.skipped = skipped;
     }
 }
 
 fn drive(world: &mut World, mut player: Local<Player>) {
     let Some(rig) = world.query_filtered::<Entity, With<PlayerRoot>>().iter(world).next() else { return };
-    let (request, placement, cast, stop, skip) = match world.get_resource::<Presenter>().and_then(|p| p.nis.lock().ok()
-        .map(|mut h| (h.request.take(), h.placement.take(), std::mem::take(&mut h.cast), std::mem::take(&mut h.stop), std::mem::take(&mut h.skip)))) {
+    let (request, placement, cast, slot_looks, stop, skip) = match world.get_resource::<Presenter>().and_then(|p| p.nis.lock().ok()
+        .map(|mut h| (h.request.take(), h.placement.take(), std::mem::take(&mut h.cast), std::mem::take(&mut h.slot_looks),
+            std::mem::take(&mut h.stop), std::mem::take(&mut h.skip)))) {
         Some(v) => v,
         None => return,
     };
@@ -219,7 +220,7 @@ fn drive(world: &mut World, mut player: Local<Player>) {
                 let mut running = Running { scene: scene.clone(), clip, time: 0.0, saved: None, swapped: false, bindings: None,
                     skins: 0, tracks, edit, end, source: 0.0, take: 0, focus, fisheye, fov: None, skippable: true, extras: Vec::new(), aim: None,
                     frame, located };
-                running.extras = spawn_extras(world, &root, scene, actor);
+                running.extras = spawn_extras(world, &root, scene, actor, &cast, &slot_looks);
                 // `current_player` keeps the player's own character.
                 if character != "current_player" {
                     if let Some(mut models) = world.get_resource_mut::<crate::custom_models::CustomModels>() {
@@ -240,11 +241,11 @@ fn drive(world: &mut World, mut player: Local<Player>) {
             }
             Some((scene, None)) => {
                 info!("NIS {name}: no actor clip ({} actors): done at once", scene.actors.len());
-                report_finished(world, false);
+                report_finished(world);
             }
             None => {
                 warn!("NIS {name}: not in the scene table: done at once");
-                report_finished(world, false);
+                report_finished(world);
             }
         }
     }
@@ -299,16 +300,32 @@ fn drive(world: &mut World, mut player: Local<Player>) {
 /// The scene's other marquee actors (82824610 queues a load of each marquee character): their look as the living
 /// world's NPC skaters wear it (`npc_skaters::look_path`); `livingworld` actors as the ped look of that recipe
 /// (`peds::glb_path`; the `zprop_` world props are livingworld models on the same skeleton). NOT RETAIL YET: the ped tint.
-fn spawn_extras(world: &mut World, root: &std::path::Path, scene: &Scene, first: usize) -> Vec<Extra> {
+fn spawn_extras(world: &mut World, root: &std::path::Path, scene: &Scene, first: usize, cast: &[i32], slot_looks: &[Option<String>])
+    -> Vec<Extra> {
     let mut extras = Vec::new();
     for (i, a) in scene.actors.iter().enumerate() {
-        if i == first || a.character == "current_player" {
+        // A `dynamic` actor's own name (even `current_player`) is not used: its slot decides (b1082).
+        if i == first || (a.character == "current_player" && a.kind != "dynamic") {
             continue;
         }
-        let Some(ped) = extra_look(a) else {
+        // A `dynamic` actor plays its submitted slot's competitor in that competitor's look (82823F88 / 8282C788,
+        // b1082); no slot, -1 or an empty slot leaves it out.
+        let worn = if a.kind == "dynamic" {
+            match dynamic_look(cast, slot_looks, i) {
+                Some(look) => Some(look),
+                None => {
+                    info!("NIS {} actor {} (dynamic): no competitor in slot {:?}, left out", scene.name, a.character, cast.get(i));
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let Some(ped) = worn.as_ref().map(|_| false).or_else(|| extra_look(a)) else {
             info!("NIS {} actor {} ({}): NOT RETAIL YET, not drawn", scene.name, a.character, a.kind);
             continue;
         };
+        let character = worn.unwrap_or_else(|| a.character.clone());
         let Some(file) = a.clip.rsplit('/').next() else { continue };
         let clip = match std::fs::read(root.join("anim").join(file)).map_err(|e| e.to_string()).and_then(SceneClip::parse) {
             Ok(c) => Arc::new(c),
@@ -319,22 +336,29 @@ fn spawn_extras(world: &mut World, root: &std::path::Path, scene: &Scene, first:
         };
         let path = if ped {
             match world.get_resource::<crate::living_world::peds::PedLooks>() {
-                Some(looks) => crate::living_world::peds::glb_path(looks, &a.character),
-                None => crate::living_world::peds::glb_path(&Default::default(), &a.character),
+                Some(looks) => crate::living_world::peds::glb_path(looks, &character),
+                None => crate::living_world::peds::glb_path(&Default::default(), &character),
             }
         } else {
             match (world.get_resource::<crate::living_world::npc_skaters::NpcSkaterLooks>(), world.get_resource::<crate::custom_models::CustomModels>()) {
-                (Some(looks), Some(models)) => crate::living_world::npc_skaters::look_path(looks, models, &a.character),
+                (Some(looks), Some(models)) => crate::living_world::npc_skaters::look_path(looks, models, &character),
                 _ => "private/skater.glb".to_owned(),
             }
         };
         let handle = world.resource::<AssetServer>().load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(path.clone()));
-        let actor_root = world.spawn((Transform::default(), Visibility::Visible, Name::new(format!("NIS actor {}", a.character)))).id();
+        let actor_root = world.spawn((Transform::default(), Visibility::Visible, Name::new(format!("NIS actor {character}")))).id();
         let look = world.spawn((SceneRoot(handle), Transform::default(), Visibility::Hidden, ChildOf(actor_root))).id();
-        info!("NIS {} actor {} ({}): look {path}", scene.name, a.character, a.kind);
-        extras.push(Extra { character: a.character.clone(), clip, root: actor_root, scene: look, bindings: None, ped: ped.then_some(Mat4::IDENTITY), hips: None });
+        info!("NIS {} actor {} ({}): look {character} {path}", scene.name, a.character, a.kind);
+        extras.push(Extra { character, clip, root: actor_root, scene: look, bindings: None, ped: ped.then_some(Mat4::IDENTITY), hips: None });
     }
     extras
+}
+
+/// The look of the competitor in a `dynamic` actor's slot: actor `i` takes `cast[i]`; a negative slot, a slot past the
+/// cast, the player's slot 0 (its look is on the player's rig) or an empty slot has none.
+fn dynamic_look(cast: &[i32], slot_looks: &[Option<String>], i: usize) -> Option<String> {
+    let slot = usize::try_from(*cast.get(i)?).ok().filter(|s| *s > 0)?;
+    slot_looks.get(slot).cloned().flatten()
 }
 
 /// How a further actor is drawn: `Some(false)` a skater look, `Some(true)` a ped look, `None` not drawn.
@@ -500,7 +524,7 @@ fn end(world: &mut World, player: &mut Player, why: &str) {
             }
         }
     }
-    report_finished(world, why == "skipped");
+    report_finished(world);
 }
 
 #[cfg(test)]
@@ -540,6 +564,17 @@ mod tests {
         let dir = Vec3::new(-0.346, -0.097, -0.058).normalize();
         assert!(pitched.transform_vector3(Vec3::NEG_Z).abs_diff_eq(dir, 1e-5));
         assert!(pitched.transform_vector3(Vec3::X).y.abs() < 1e-6, "no roll");
+    }
+
+    #[test]
+    fn a_dynamic_actor_wears_its_slots_competitor() {
+        let looks = vec![None, Some("rob_dyrdek".to_string()), None];
+        let cast = [0, 1, -1, 2];
+        assert_eq!(dynamic_look(&cast, &looks, 0), None, "slot 0: the player's rig");
+        assert_eq!(dynamic_look(&cast, &looks, 1).as_deref(), Some("rob_dyrdek"));
+        assert_eq!(dynamic_look(&cast, &looks, 2), None, "-1 leaves the actor out");
+        assert_eq!(dynamic_look(&cast, &looks, 3), None, "an empty slot");
+        assert_eq!(dynamic_look(&cast, &looks, 4), None, "past the cast");
     }
 
     #[test]

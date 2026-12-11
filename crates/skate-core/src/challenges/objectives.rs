@@ -109,6 +109,14 @@ pub struct Records {
     pub air_spin_degrees: u32,
     /// The last clean line's score while active, 0 from the next line's begin (obj+0x2B8, GetSequencePoints).
     pub sequence_points: i32,
+    /// Grind lengths (b894 §1, 82C74528): the last completed grind (obj+0x47C), the clean lines' sum (obj+0x480),
+    /// and this line's longest (obj+0x484) and sum (obj+0x488), both 0 from the next line's begin.
+    pub last_grind_length: f32,
+    pub total_grind_length: f32,
+    pub max_grind_in_sequence: f32,
+    pub total_grind_in_sequence: f32,
+    /// The rails ground while active, each id once (obj+0xB10; DidSpecificGrind 82C65A68).
+    pub grinded: VecDeque<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -317,6 +325,21 @@ impl Group {
         self.all_reported = false;
     }
 
+    /// A completed grind's length into every active objective (82C74528), before the GrindCompleted evaluation.
+    pub fn record_grind(&mut self, length: f32, rail: Option<[u64; 2]>) {
+        for o in self.objectives.iter_mut().filter(|o| o.state == State::Active) {
+            let r = &mut o.records;
+            for id in rail.into_iter().flatten() {
+                if !r.grinded.contains(&id) {
+                    push(&mut r.grinded, id);
+                }
+            }
+            r.last_grind_length = length;
+            r.total_grind_in_sequence += length;
+            r.max_grind_in_sequence = r.max_grind_in_sequence.max(length);
+        }
+    }
+
     /// Reset.FailAllObjectives.
     pub fn fail_all(&mut self, out: &mut Vec<Event>) {
         for (i, o) in self.objectives.iter_mut().enumerate() {
@@ -396,6 +419,8 @@ impl Group {
                 for o in &mut self.objectives {
                     o.records.entered_in_sequence.clear();
                     o.records.sequence_points = 0;
+                    o.records.max_grind_in_sequence = 0.0;
+                    o.records.total_grind_in_sequence = 0.0;
                 }
                 self.activate_mode(Activation::Sequence, &mut out);
             }
@@ -404,6 +429,7 @@ impl Group {
             Message::SequenceComplete { score, clean: true } => {
                 for o in self.objectives.iter_mut().filter(|o| o.state == State::Active) {
                     o.records.sequence_points = score;
+                    o.records.total_grind_length += o.records.total_grind_in_sequence;
                 }
                 self.unique.pick();
             }
@@ -693,6 +719,32 @@ mod tests {
         let mut cond = |_: usize, _: &Objective| true;
         assert!(g.handle(Message::GrindCompleted, &mut cond).is_empty(), "byte 10 is not in either mask");
         assert_eq!(g.handle(Message::AirCompleted, &mut cond), [Event::Completed(0), Event::Completed(1), Event::AllComplete]);
+    }
+
+    /// b894 §1: a grind sets last, adds to the line's sum and max; a clean line moves its sum into the total, a dirty
+    /// one drops it; the next line's begin clears the line's values.
+    #[test]
+    fn grind_lengths_fill_last_line_and_clean_total() {
+        let mut g = Group::new([def(Activation::Immediate, &[])]);
+        g.activate_all(&mut Vec::new());
+        let mut never = |_: usize, _: &Objective| false;
+        let r = |g: &Group| { let r = &g.objectives[0].records; (r.last_grind_length, r.max_grind_in_sequence, r.total_grind_in_sequence, r.total_grind_length) };
+        g.record_grind(4.0, Some([7, 8]));
+        g.record_grind(9.0, None);
+        g.record_grind(2.0, Some([8, 11]));
+        assert_eq!(r(&g), (2.0, 9.0, 15.0, 0.0));
+        assert_eq!(g.objectives[0].records.grinded, [7, 8, 11], "each rail id once");
+        g.handle(Message::SequenceComplete { score: 10, clean: true }, &mut never);
+        g.handle(Message::SequenceBegin, &mut never);
+        assert_eq!(r(&g), (2.0, 0.0, 0.0, 15.0));
+        g.record_grind(6.0, None);
+        g.handle(Message::SequenceComplete { score: 10, clean: false }, &mut never);
+        g.handle(Message::SequenceBegin, &mut never);
+        assert_eq!(r(&g), (6.0, 0.0, 0.0, 15.0), "a dirty line never reaches the total");
+        g.reset_all();
+        g.record_grind(3.0, Some([5, 6]));
+        assert_eq!(r(&g), (0.0, 0.0, 0.0, 0.0), "inactive objectives record nothing");
+        assert!(g.objectives[0].records.grinded.is_empty());
     }
 
     /// b953 / b1056: a clean line picks its first tracked trick not committed yet, the count already includes it in

@@ -53,6 +53,12 @@ pub(crate) fn payloads(
                 "flipped": flipped,
             })),
             NpcSkaterEvent::SequenceBegin { id } => out.push(json!({"name": "living_world", "event": "npc_sequence_begin", "id": id.to_u64()})),
+            NpcSkaterEvent::AirCompleted { id, air } => out.push(json!({
+                "name": "living_world", "event": "npc_air_completed", "id": id.to_u64(), "time": air.time(),
+                "horizontal_distance": air.horizontal_distance, "height": air.height, "grab_time": air.grab_time,
+                "spin_degrees": air.degrees_of_spin(), "flips": air.flips,
+            })),
+            NpcSkaterEvent::GrindCompleted { id, length } => out.push(json!({"name": "living_world", "event": "npc_grind_completed", "id": id.to_u64(), "length": length})),
             _ => {}
         }
     }
