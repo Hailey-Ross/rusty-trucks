@@ -202,6 +202,10 @@ pub(crate) enum NpcSkaterEvent {
     SequenceComplete { id: LivingWorldId, score: i32, wiped_out: bool, tricks: [u16; crate::scoring_runtime::SEQUENCE_CATEGORIES], flipped: bool },
     /// A simulated NPC skater started a sequence (retail cMsgSequenceBegin from its own score state).
     SequenceBegin { id: LivingWorldId },
+    /// A simulated NPC skater's air ended landed (its own completed-air record; contest air rounds).
+    AirCompleted { id: LivingWorldId, air: skate_core::challenges::contest_run::CompletedAir },
+    /// A simulated NPC skater's counted grind ended (cMsgGrindCompleted GrindLength; contest Grind_Length rounds).
+    GrindCompleted { id: LivingWorldId, length: f32 },
 }
 
 /// The stock clip a replay NPC shows per phase ([data]: names checked against the decoded stock

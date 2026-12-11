@@ -219,7 +219,7 @@ mod tests {
         let b = v.data_block();
         assert_eq!(b.len(), 16);
         assert_eq!(b[0], Cell::Number(1.0));
-        assert_eq!(b[4], Cell::Text("1:10.50".into()));
+        assert_eq!(b[4], Cell::Text("01:10.50".into()));
         assert_eq!(b[5], Cell::Bool(true));
         assert_eq!(b[7], Cell::Text("r0".into()));
         assert_eq!(b[14], Cell::Number(1.0));

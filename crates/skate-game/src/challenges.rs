@@ -435,6 +435,10 @@ impl ModControl {
 pub(crate) struct Challenges {
     /// The sequences the player banked this frame (taken once here; the contest host reads them).
     pub banked_this_frame: Vec<crate::scoring_runtime::BankedSequence>,
+    /// The player's airs that ended landed this frame (cMsgAirCompleted; the contest host's air rounds).
+    pub airs_this_frame: Vec<skate_core::challenges::contest_run::CompletedAir>,
+    /// The player's grinds that ended counted this frame, by length (cMsgGrindCompleted GrindLength).
+    pub grinds_this_frame: Vec<f32>,
     /// The frame's tricks done / begun, session marker uses (true) and sets (false) and new pushes, taken once here
     /// like the banked sequences, for every objective feed (tutorials here, the objectives_shared host after).
     pub tricks_done_this_frame: Vec<u64>,
@@ -833,6 +837,8 @@ fn update(
     }
     let banked = skater.scoring.take_banked();
     challenges.banked_this_frame = banked.clone();
+    challenges.airs_this_frame = skater.scoring.take_completed_airs();
+    challenges.grinds_this_frame = skater.scoring.take_completed_grinds();
     let began = skater.scoring.take_announced();
     let done = skater.scoring.take_done();
     // taken every frame: a count left untaken piled up while no tutorial ran and reached the next one's first frame
@@ -854,12 +860,13 @@ fn update(
         let lines: Vec<(i32, bool)> = banked.iter().map(|s| (s.score, s.wiped_out)).collect();
         let feet = crate::trigger_volumes::player_points(&skater)[0];
         let raw = pad.as_ref().map(|p| p.raw_input()).unwrap_or_default();
+        let grinds = challenges.grinds_this_frame.clone();
         let input = crate::tutorial_run::Inputs { volumes: &map_volumes, entered: &entered_ids, exited: &exited_ids,
             banked: &lines, ticks, teleport_pending: skater.teleport_pending(),
             distance: distance(feet, tutorial.data.start.matrix[3]), state_id: skater.physical_state_id(),
             in_sequence: skater.scoring.sequence_active(), markers: &marker_flags, tricks: &done, began: &began,
             right_stick_y: raw.right[1], triggers: raw.triggers, manual: skater.scoring.manual(),
-            pushes, pump_acceleration: skater.ground.pumping.pump_acceleration,
+            pushes, grinds: &grinds, pump_acceleration: skater.ground.pumping.pump_acceleration,
             pump_user: skater.ground.pumping.intentional_pumping != 0,
             grind_rail: (400..=405).contains(&skater.physical_state_id())
                 .then_some(skater.player_input.grind.rail_owner).flatten()
@@ -869,12 +876,16 @@ fn update(
                 if air.flag_443 != 0 { air.collision_time_180 - air.time_in_state_176 } else { skate_core::challenges::api::NO_GRIND_TIME }
             },
             board_adjust: skater.animation_input.fields.board_adjust,
-            wipeout_over: skater.player_input.physical.skeleton.over_599 != 0,
+            wipeout_over: crate::challenge_objectives::wipeout_over(&skater),
             bail_pose: challenges.last_bail_pose,
             bail_score: challenges.last_bail_score.map_or(0, |s| s.total),
             bail: challenges.last_bail,
             live: crate::challenge_objectives::live_facts(&skater, &raw),
             end_choice: end_dialog.choice.take() };
+        // PlayerStance_IsRegular (826635A0): the player's natural stance, CAS byte +120.
+        if let Ok(mut c) = presenter.callout.lock() {
+            c.goofy = !skater.animation.regular_stance();
+        }
         let actions = if std::mem::take(&mut challenges.mods.abort) { tutorial.abandon(&mut presenter) } else { tutorial.step(&input, &mut presenter) };
         crate::hud_challenge::take_callout(&mut hud, &presenter, guide.as_deref());
         // TeleportLocalPlayer: the locator from the tutorial's export; done once the move is no longer pending (the

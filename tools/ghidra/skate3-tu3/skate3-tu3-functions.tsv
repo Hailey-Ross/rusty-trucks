@@ -8370,7 +8370,7 @@
 825DDC48	guess_FE_PopScreen1IfOpen	Guess: asks the FE state manager to pop when screen 1 is open
 825DDC88	guess_FE_PushOrPopScreen	Guess: pushes the screen when not open (else pops) and posts a "FlowMessage" (+0x170)
 825DDDF8	guess_FE_ShowMessageScreen50	Guess: formats the title and body text into the FE message object and pushes FE screen 0x32
-825DDEA0	guess_FE_PopPostChallengeScreen	When the mode is not 2 and screen 1 is open, requests a pop of the front end state
+825DDEA0	guess_FE_PopNisScreen	Guess: when the mode is not 2 and FE screen 1 (the in-world NIS screen) is open, requests a pop of the front end state; called from guess_NISMan_Complete on every NIS end
 825DDF78	guess_FE_RebuildAfterChallenge	Guess: rebuilds the FE screen stack after a challenge and lazy inits the memory system
 825DE0B8	PostMsg_ResultScreenEffect	Posts cMsgResultScreenEffect (0xBF6ABED7) through MsgBus_Post; before that, when the memcard manager flag is set, queues a memcard request and pumps the queue (248 bytes).
 825DE1D8	guess_FE_PostTopFlowMessage	Guess: posts a "FlowMessage" when the top FE entry flag is set
@@ -9000,7 +9000,7 @@
 82616CA0	AttribRef_GetCountCE69	Structural: element count of the array field 0xCE69A39D6B442E64 of a collection, 0 when absent
 82616D10	AttribRef_GetCountF35B	Structural: element count of the array field 0xF35B9698B1AD85CB of a collection, 0 when absent
 82616D80	AttribRef_GetCountB5CD	Structural: element count of the array field 0xB5CDB584810D2AF9 of a collection, 0 when absent
-82616DF0	guess_FEScreen_ForwardPostChallengeChoice	Guess: FE vtable 8230367C slots 106 / 108: passes the flow object [state manager +8] +8 to guess_PostChallenge_HandleChoice
+82616DF0	guess_PhotoSelect_ForwardFinish	Guess: FE 2 (PhotoSelect) callback table 82303824 / 8230382C: passes the flow object [state manager +8] +8 to guess_PhotoSelect_Finish
 82616E20	guess_FE_PhotoSelectScreen_DeletingDtor	Guess: slot +0 of FE 2 PhotoSelect vtable 0x82303830 (fe-id-templates.md row 2; run-52 vt.txt)
 82616E90	guess_FE_Screen82303830_Slot27	Guess: Slot 27 of 82303830: when +0x75 is set, registers the button id +0x54.
 82616EC0	FE_PhotoSelectScreen_Init	decompile: run-59/d7.txt 82616EC0; FE 2 init opens template 0x59 = 89 through vt+0x38; template table 8302F1A8 entry 89 names PhotoSelect (run-59/t3.txt, t4.txt)
@@ -9011,7 +9011,7 @@
 82617FE8	guess_NISPhoto_CycleLayout	Guess: plays an FE sound and switches photo layout by fields 0x52FC1A3F4D7EF1D8 and 0xA4473FA9B19FAEC9.
 826181C8	guess_NISPhoto_EnterSelect	Unless the mode is 2 calls the player slot 0x34 with 0xC, then sets +0x220 and unit values
 82618290	guess_NISPhoto_StoreToMemcard	Guess: reads field 0xA4473FA9B19FAEC9 and queues a memcard record op 2.
-82618428	guess_PostChallenge_HandleChoice	Name from the messages it posts (cMsgHUDContinue, cMsgHUDRetry, cMsgNISComplete, cMsgPresTeamBrandRefresh; 2 MsgBus_Post calls, 684 bytes); the rest of the body not read.
+82618428	guess_PhotoSelect_Finish	Guess: PhotoSelect finish (posts cMsgHUDContinue / cMsgHUDRetry / cMsgNISComplete), only caller guess_PhotoSelect_ForwardFinish; not an outro choice
 826186D8	Mission_GetChallengePhotoLayout_826186D8	The picker movie's layout label: base 0 (display flag set) or 3, + 1 single-page / + 2 two-page magazine layout, base alone without one
 826187E8	guess_Menu_TrickList_InitCollection	Guess: Binds an Attrib ref to the collection 0x8BD17173D2F48577 (empty default when missing).
 82618850	AttribRef_InitClass187447EFFFDF8563	Structural: binds an AttribRef to the collection of Attrib class 0x187447EFFFDF8563 whose key is argument 2 with the shared default 830D0850
@@ -18253,7 +18253,8 @@
 8290E178	Text_FormatIntGrouped	research/felanguage.md:37 (integer to text sub_8290E178(buf, int, currency_flag) with digit grouping; code)
 8290E370	Text_FormatFloatGrouped	research/felanguage.md:41 (float to text sub_8290E370(buf, f, currency_flag, group_char, group_size, decimal_char, decimals); code)
 8290E680	guess_Loc_CachedStringA	Guess: returns a cached localised string, looking it up once.
-8290E800	guess_Loc_CachedStringB	Guess: returns a cached localised string, looking it up once.
+8290E800	guess_Loc_CachedStringB	Guess: returns a cached localized string, looking it up once.
+8290E8F0	guess_Loc_TimePatternToken	Guess: reads one field of a localized time pattern (hh / mm / ss / ff): its kind and digit count
 8290E9F0	guess_Loc_LookupString	Guess: looks up a localised string into a small result record.
 8290EB38	Text_FormatDuration	formats a duration with a digit descriptor (0x82FDE25E) and separators
 8290F0A8	Text_CollateCompare	rusty-trucks/crates/skate-data/src/challenge_map.rs:250 (label collation order: 8290F0A8 ranks each character by its position in the language sort string); run-47 b18.txt: for each character pair finds its index in th...

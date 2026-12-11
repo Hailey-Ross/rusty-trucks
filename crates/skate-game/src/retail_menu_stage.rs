@@ -281,6 +281,8 @@ pub(crate) struct MenuStage {
     /// The reward screen open on the stage (screen index, card index) and whether its intro completed.
     reward_open: Option<(usize, u32)>,
     reward_shown: bool,
+    /// The PC overlay's suspend before a reward screen whose record suspends gameplay opened (restored at its close).
+    reward_suspend_before: Option<bool>,
     /// The end dialog movies' AS ids, and the one open with whether its intro completed.
     end_ids: [Option<i32>; 3],
     end_open: Option<usize>,
@@ -869,6 +871,7 @@ fn setup(
                 }),
                 reward_open: None,
                 reward_shown: false,
+                reward_suspend_before: None,
                 end_ids: END_DIALOGS.map(|(movie, _, template)| {
                     templates.iter().position(|n| n == template).filter(|_| movies.movies.contains_key(movie)).map(|i| 600 + i as i32)
                 }),
@@ -1323,6 +1326,22 @@ fn update(
             if let Some((s, i)) = wanted.filter(|(s, _)| ms.reward_ids[*s].is_some()) {
                 info!("RETAIL_MENUS open {} {i}", REWARD_SCREENS[s].2);
                 open_screen(&mut ms.stage, REWARD_SCREENS[s].1, REWARD_SCREENS[s].2, &mut fe)?;
+            }
+            // Screen record +0 (context 3): the summary suspends gameplay, the milestone and teammate cards do not
+            // (menu tables, disc 62..64), so the world runs under the cards as in retail.
+            let suspends = wanted.and_then(|(s, _)| backdrop.index(crate::fe_backdrop::REWARD_SCREEN_IDS[s]))
+                .is_some_and(|i| backdrop.info(i).suspends_gameplay);
+            if let Some(overlay) = overlay.as_mut().filter(|_| !ms.cas_open) {
+                if suspends && ms.reward_suspend_before.is_none() {
+                    ms.reward_suspend_before = Some(overlay.fe_suspended);
+                    overlay.fe_suspended = true;
+                    info!("RETAIL_MENUS gameplay suspended (reward screen)");
+                } else if !suspends {
+                    if let Some(before) = ms.reward_suspend_before.take() {
+                        overlay.fe_suspended = before;
+                        info!("RETAIL_MENUS gameplay {} (reward screen closed)", if before { "stays suspended" } else { "resumed" });
+                    }
+                }
             }
             ms.reward_open = wanted;
             ms.reward_shown = false;

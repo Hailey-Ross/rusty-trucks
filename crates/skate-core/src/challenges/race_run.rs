@@ -32,6 +32,9 @@ pub struct Params {
     pub pass_refresh_time: f32,
     /// Racers in the heat with the player (NumCompetitors, the position DPO's "of N").
     pub competitors: u32,
+    /// TeamsEnabled (race_shared setup_code; single player: the row's Teams flag): only then does setup_heat set up
+    /// the position DPO.
+    pub teams: bool,
     pub end_round_time: f32,
     pub owned_display_time: f32,
     pub killed_display_time: f32,
@@ -55,6 +58,7 @@ impl Params {
             go_display_time: GO_DISPLAY_TIME,
             pass_refresh_time: 1.5,
             competitors: 1,
+            teams: false,
             end_round_time: 3.0,
             owned_display_time: 3.1,
             killed_display_time: 3.3,
@@ -110,8 +114,9 @@ pub enum Command {
     StartTimerHud { ticks: i32 },
     /// setup_heat DPO 1 (when the heat has a KilledItTime): ID_CHALLENGE_RACE_KILLED_IT_TIME, icon KilledIt, Time.
     DpoKilledItTime(f32),
-    /// setup_heat DPO 2: ID_DPO_POSITION, Ints, (1, of).
-    DpoPosition { of: u32 },
+    /// setup_heat's position DPO (TeamsEnabled only): ID_DPO_POSITION, Ints, (1, of); `second`: after the KilledIt
+    /// DPO, in slot 1 (DPOUseSecondDPO), else the only DPO in slot 0.
+    DpoPosition { of: u32, second: bool },
     /// run_heat RacePassTimerUpdate (every `pass_refresh_time`): the host puts the player's place in the position DPO.
     RacePassTimerUpdate,
     /// cleanup_heat: the DPOs go with the leaderboard.
@@ -269,7 +274,11 @@ impl RaceRun {
                 if self.params.killed_it_time > 0.0 {
                     out.push(Command::DpoKilledItTime(self.params.killed_it_time));
                 }
-                out.push(Command::DpoPosition { of: self.params.competitors });
+                // setup_heat: the position DPO only with TeamsEnabled, in slot 1 after a KilledIt DPO
+                // (DPOUseSecondDPO), else in slot 0; with neither the DPO stays hidden.
+                if self.params.teams {
+                    out.push(Command::DpoPosition { of: self.params.competitors, second: self.params.killed_it_time > 0.0 });
+                }
                 self.enter(State::Countdown, out);
             }
             State::Countdown => {
@@ -440,10 +449,18 @@ mod tests {
     fn setup_heat_sets_the_two_dpos_and_racing_refreshes_the_position_every_one_and_a_half_seconds() {
         let mut p = params();
         p.competitors = 5;
-        let mut run = RaceRun::new(p, 0.0);
+        p.teams = true;
+        let mut run = RaceRun::new(p.clone(), 0.0);
         let setup = run.start();
         assert!(setup.contains(&Command::DpoKilledItTime(10.0)), "{setup:?}");
-        assert!(setup.contains(&Command::DpoPosition { of: 5 }));
+        assert!(setup.contains(&Command::DpoPosition { of: 5, second: true }));
+        p.teams = false;
+        let solo = RaceRun::new(p.clone(), 0.0).start();
+        assert!(!solo.iter().any(|c| matches!(c, Command::DpoPosition { .. })), "no TeamsEnabled, no position DPO");
+        p.teams = true;
+        p.killed_it_time = 0.0;
+        let only = RaceRun::new(p, 0.0).start();
+        assert!(only.contains(&Command::DpoPosition { of: 5, second: false }), "the only DPO, slot 0");
         expire(&mut run, 1.5);
         expire(&mut run, 3.0);
         assert_eq!(run.state(), State::RunHeat);

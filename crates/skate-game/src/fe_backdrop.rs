@@ -58,6 +58,9 @@ pub(crate) const LOADING_SCREEN: &str = "e1fa207da2bdf61a";
 /// The Music Player screen's id (TU3 FE id 26, template 31 `musicplayer/musicplayertest.swf`; vtable 0x82303418, init
 /// 0x8260B400, input 0x8260B6F0).
 pub(crate) const MUSIC_PLAYER_SCREEN: &str = "74d4d64c4784bca1";
+/// The reward presentation screens' ids (TU3 FE 64 / 65 / 66, disc indices 62 / 63 / 64; key = hash64 of the
+/// lowercase template name: rewardsummary, milestoneunlock, teammateunlock), in `presentation::Screen` order.
+pub(crate) const REWARD_SCREEN_IDS: [&str; 3] = ["b90ba4b9fcf793f3", "7ad4e251d46271ac", "d488b23de34a4e18"];
 
 #[derive(Resource, Default)]
 pub(crate) struct FeBackdrop {

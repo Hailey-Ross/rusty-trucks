@@ -657,7 +657,9 @@ fn advance(
     time: Res<Time>,
     challenge: Res<hud_challenge::ChallengeHudState>,
     presenter: Option<Res<crate::presentation_run::Presenter>>,
+    menus: Option<Res<crate::retail_menus::RetailMenus>>,
 ) {
+    let imperial = menus.as_deref().is_some_and(crate::retail_menus::imperial);
     let Some(mut hud) = hud else {
         messages.clear();
         return;
@@ -680,6 +682,7 @@ fn advance(
                 continue;
             }
             let was = m.runtime.shown();
+            m.runtime.bindings.imperial = imperial;
             m.runtime.advance_clock(time.delta_secs(), hud_challenge::TIMER_REFRESH_SECONDS);
             let result = m.runtime.sync(&challenge).and_then(|_| m.runtime.update());
             let now = m.runtime.shown();

@@ -916,6 +916,7 @@ fn update(
         markers: shared.map_or(&[][..], |c| &c.markers_this_frame), tricks: shared.map_or(&[][..], |c| &c.tricks_done_this_frame),
         began: shared.map_or(&[][..], |c| &c.tricks_began_this_frame), right_stick_y: raw.right[1], triggers: raw.triggers,
         manual: skater.scoring.manual(), pushes: shared.map_or(0, |c| c.pushes_this_frame),
+        grinds: shared.map_or(&[][..], |c| &c.grinds_this_frame),
         pump_acceleration: skater.ground.pumping.pump_acceleration, pump_user: skater.ground.pumping.intentional_pumping != 0,
         grind_rail: (400..=405).contains(&state_id).then_some(skater.player_input.grind.rail_owner).flatten()
             .and_then(|owner| physics.as_ref().and_then(|p| p.rail_guids(owner))),
@@ -924,7 +925,7 @@ fn update(
             if air.flag_443 != 0 { air.collision_time_180 - air.time_in_state_176 } else { skate_core::challenges::api::NO_GRIND_TIME }
         },
         board_adjust: skater.animation_input.fields.board_adjust,
-        wipeout_over: skater.player_input.physical.skeleton.over_599 != 0,
+        wipeout_over: crate::challenge_objectives::wipeout_over(&skater),
         bail_pose: shared.and_then(|c| c.last_bail_pose),
         bail_score: shared.and_then(|c| c.last_bail_score).map_or(0, |s| s.total),
         bail: shared.map(|c| c.last_bail).unwrap_or_default(),

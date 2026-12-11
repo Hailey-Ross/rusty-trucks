@@ -84,6 +84,9 @@ pub(crate) struct Race {
     /// any disc race and is skipped.
     #[serde(default)]
     pub competitors: Vec<CompetitorRow>,
+    /// The row's Teams flag (its map item's `teams`): single player TeamsEnabled (race_shared setup_code).
+    #[serde(skip)]
+    pub teams: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -97,13 +100,26 @@ pub(crate) struct CompetitorRow {
 struct File {
     #[serde(default)]
     races: Vec<Race>,
+    #[serde(default)]
+    map_items: Vec<TeamsFlag>,
+}
+
+#[derive(Deserialize)]
+struct TeamsFlag {
+    id: String,
+    #[serde(default)]
+    teams: bool,
 }
 
 pub(crate) fn load(assets: &std::path::Path) -> Result<Vec<Race>, String> {
     let path = assets.join("private/challenges.json");
     let file: File = serde_json::from_slice(&std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(file.races)
+    let mut races = file.races;
+    for race in &mut races {
+        race.teams = file.map_items.iter().any(|i| i.id == race.id && i.teams);
+    }
+    Ok(races)
 }
 
 fn centre(v: &Volume) -> [f32; 3] {
@@ -126,6 +142,7 @@ pub(crate) fn params(race: &Race) -> Result<Params, String> {
     p.end_time_bonus = heat.legs.iter().map(|l| l.end_time_bonus as f32).collect();
     // The AI competitors (kind 0, as `start` spawns them) and the player.
     p.competitors = race.competitors.iter().filter(|c| c.kind == 0).count() as u32 + 1;
+    p.teams = race.teams;
     Ok(p)
 }
 
@@ -345,8 +362,8 @@ fn update(
             }
         }
     }
-    // outro_nis.stateenter@0-57 (b1078): first place plays the heat's outro; played out it goes on (Continue), a skip
-    // (the post-challenge screen's choice, 82618428) opens the end dialog.
+    // outro_nis.stateenter@0-57 (b1078): first place plays the heat's outro; its end (played out or skipped alike,
+    // b1084) goes on to cleanup (Continue) without the end dialog.
     if let Some(state) = races.run.as_mut() {
         if state.end_results.is_some() && state.first && state.outro.is_none() {
             let outro = state.race.heats.first().and_then(|h| h.outro_nis.clone());
@@ -359,27 +376,20 @@ fn update(
                     state.ai.as_ref().and_then(|ai| ai.racers.iter().position(|r| r.ai.id == id)).map_or(-1, |k| k as i32 + 1)
                 };
                 let cast = rows.iter().map(|r| slot(r.id)).collect();
-                if crate::contest_host::play_outro(p, &outro, cast) {
+                let mut looks = vec![None];
+                looks.extend(state.ai.iter().flat_map(|ai| ai.racers.iter().map(|r| Some(r.look.clone()))));
+                if crate::contest_host::play_outro(p, &outro, cast, looks) {
                     info!("SKATE_RACE {} outro {}", state.race.id, outro.scene);
                     state.outro = state.end_results.take();
                 }
             }
         }
-        if let Some(held) = state.outro.as_ref() {
-            match presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| (h.finished, h.skipped))) {
-                Some((false, _)) => {}
-                Some((true, true)) | None => {
-                    info!("SKATE_RACE {} outro ended skipped", state.race.id);
-                    state.end_results = Some(held.clone());
-                    state.outro = None;
-                    state.first = false;
-                }
-                Some((true, false)) => {
-                    info!("SKATE_RACE {} outro ended", state.race.id);
-                    state.outro = None;
-                    state.first = false;
-                    commands.extend(state.run.handle(Event::Continue));
-                }
+        if state.outro.is_some() {
+            if presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| h.finished)) != Some(false) {
+                info!("SKATE_RACE {} outro ended", state.race.id);
+                state.outro = None;
+                state.first = false;
+                commands.extend(state.run.handle(Event::Continue));
             }
         }
     }
@@ -563,8 +573,12 @@ fn row_time(rank: i32, finish_time: Option<f32>, gap: f32, elapsed: f32) -> f32 
 }
 
 /// A row's time text: a gap gets a leading `+` (retail's row text forces the sign for unfinished non-leader rows,
-/// `8265DFD8` -> `sub_8265DDF8` flag 1); the leader's race time and finish times have none.
+/// `8265DFD8` -> `sub_8265DDF8` flag 1); the leader's race time and finish times have none. A zero time is the leader
+/// text (8265DDF8: |t| <= FLT_EPSILON reads `ID_RACE_LEADER`, b1083).
 fn row_text(rank: i32, finished: bool, time: f32) -> String {
+    if time.abs() <= f32::EPSILON {
+        return "ID_RACE_LEADER".into();
+    }
     let text = skate_core::challenges::dpo::time_text(time);
     if finished || rank == 1 { text } else { format!("+{text}") }
 }
@@ -668,22 +682,27 @@ fn apply(
                 state.tracker.finish(PLAYER, time);
             }
             Command::StartTimerHud { .. } => hud.show(Component::Timer, true),
-            // setup_heat's DPOs (b995 items 2a / 2b): the KilledIt time first when the heat has one, then the position.
+            // setup_heat's DPOs (b995 items 2a / 2b): the KilledIt time when the heat has one; the position with TeamsEnabled.
             Command::DpoKilledItTime(t) => {
                 hud.dpo[0] = DpoSlot { title: "ID_CHALLENGE_RACE_KILLED_IT_TIME".into(), icon: dpo::icon::KILLED_IT,
                     value: Some(DpoValue { format: DpoFormat::Time.value(), numerator: 0.0, denominator: t }), ..Default::default() };
-                hud.two_dpos = true;
+                hud.two_dpos = false;
+                hud.show(Component::Dpo, true);
             }
-            Command::DpoPosition { of } => {
-                let slot = usize::from(hud.two_dpos);
+            Command::DpoPosition { of, second } => {
+                hud.two_dpos = second;
+                let slot = usize::from(second);
                 hud.dpo[slot] = DpoSlot { title: "ID_DPO_POSITION".into(), icon: dpo::icon::CHALLENGE,
                     value: Some(DpoValue { format: DpoFormat::Ints.value(), numerator: 1.0, denominator: of as f32 }), ..Default::default() };
                 hud.show(Component::Dpo, true);
             }
             Command::RacePassTimerUpdate => {
+                // NOT RETAIL YET: race_shared sets the position DPO once, (1, NumCompetitors); no race handler updates
+                // it, so what moves its numerator in retail (a native, or nothing) is open. Ours shows the place.
                 let place = state.tracker.rank(PLAYER);
                 let slot = usize::from(hud.two_dpos);
-                if let Some(v) = hud.dpo[slot].value.as_mut().filter(|_| place > 0) {
+                let position = hud.dpo[slot].title == "ID_DPO_POSITION";
+                if let Some(v) = hud.dpo[slot].value.as_mut().filter(|_| place > 0 && position) {
                     if v.numerator != place as f32 {
                         v.numerator = place as f32;
                     }
@@ -833,6 +852,8 @@ mod tests {
         assert!(row_text(2, false, 8.47).starts_with('+'));
         assert!(!row_text(1, false, 42.5).starts_with('+'));
         assert!(!row_text(2, true, 81.0).starts_with('+'));
+        assert_eq!(row_text(2, false, 0.0), "ID_RACE_LEADER");
+        assert_eq!(row_text(2, false, 8.5), "+08.50");
     }
 
     #[test]

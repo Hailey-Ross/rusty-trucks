@@ -54,8 +54,9 @@ impl Default for FollowerBand {
 }
 
 /// The follower band factor: the AI's distance to the player ramps `|factor|` from 0 at `near` to 1 at `far`; the sign
-/// comes from the AI's facing: the player behind it slows it, the player ahead of it speeds it up [inferred: b969
-/// leaves the sign open]. Feed it to `shaped_speed` as the band factor.
+/// comes from the AI's facing: negated when 0 > dot(facing, player - AI), so the player behind it slows it and the
+/// player ahead of it speeds it up (recomp 8246F300: vcmpgtfp128. 0 > dot, cr6 all-true -> fneg). Feed it to
+/// `shaped_speed` as the band factor.
 pub fn follower_band(ai: [f32; 3], ai_forward: [f32; 3], player: [f32; 3], b: &FollowerBand) -> f32 {
     let to = [player[0] - ai[0], player[1] - ai[1], player[2] - ai[2]];
     let distance = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();

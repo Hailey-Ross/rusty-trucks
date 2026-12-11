@@ -108,7 +108,7 @@ class ChallengeData(unittest.TestCase):
         origin = {(cls, 'photo_univ_04'): ('disc', binary)}
         ref = lambda key: {'data': '60510D20032AEBE9%016X0000000000000000' % hash64(key)}
         got = photo_effects(rows, origin, ref('child'))
-        self.assertEqual([l['op'] for l in got], ['crop', 'texture', 'team_name'], '827E2020 skips op 0')
+        self.assertEqual([l['op'] for l in got], ['crop', 'texture', 'brand_teammate'], '827E2020 skips op 0')
         self.assertEqual(got[0]['rect'], [360.0, 0.0, 560.0, 720.0])
         self.assertEqual(got[1]['texture'], 'magazine_photo_univ_04')
         self.assertEqual(got[2]['value'], 270.0)

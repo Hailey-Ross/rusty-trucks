@@ -50,6 +50,9 @@ pub(crate) struct ColourRecords {
     pub zombie: Option<ColourMatrixRecord>,
     /// `f_bloomColor.rgb` (827EF1F0: the `bloom` record's color + 1.0); None without the record (no bloom step).
     pub bloom_colour: Option<Vec3>,
+    /// The fade's look (827F5450, research b1081): `colour_matrix_success` and the `functions_success` curve of the
+    /// fade amount. None without the records (no fade step).
+    pub success: Option<(ColourMatrixRecord, skate_core::point_graph::PointGraph<4>)>,
 }
 
 pub(crate) fn load_records(config: Option<Res<crate::config::Config>>, mut records: ResMut<ColourRecords>) {
@@ -60,6 +63,8 @@ pub(crate) fn load_records(config: Option<Res<crate::config::Config>>, mut recor
             records.zombie = load(&c, ZOMBIE).map_err(|e| warn!("COLOUR_MATRIX {ZOMBIE}: {e}")).ok();
             records.bloom_colour = bloom_colour(&c).map(|v| Vec3::from_array(v) + 1.0)
                 .map_err(|e| warn!("COLOUR_MATRIX {BLOOM}: {e}")).ok();
+            records.success = load(&c, SUCCESS).and_then(|r| success_curve(&c).map(|g| (r, g)))
+                .map_err(|e| warn!("COLOUR_MATRIX {SUCCESS}: {e}")).ok();
         }
         Err(e) => warn!("COLOUR_MATRIX: stock collections: {e}"),
     }
@@ -72,6 +77,7 @@ pub(crate) fn update_grade(
     settings: Option<Res<crate::living_world::LivingWorldSettings>>,
     cameras: Query<&Projection, With<crate::camera::GameplayCamera>>,
     replay: Option<Res<crate::replay::Replay>>,
+    presenter: Option<Res<crate::presentation_run::Presenter>>,
     mut grade: ResMut<ColourGrade>,
 ) {
     let zombie = settings.is_some_and(|s| s.zombie);
@@ -97,6 +103,13 @@ pub(crate) fn update_grade(
         })
         .unwrap_or(0.1);
     let mut next = ColourGrade::of(record, near);
+    // A presentation fade's amount (827F5450): t = functions_success(amount), the matrices and distances lerped by t
+    // toward colour_matrix_success. Zombie mode and the replay's looks win over it. With the disc curve t is 0 for
+    // every amount 0..1, so the picture does not change; a mod's curve or record shows.
+    let fade = presenter.as_ref().and_then(|p| p.fade_amount()).filter(|_| !zombie && look.is_none());
+    if let (Some(amount), Some((success, curve))) = (fade, records.success.as_ref()) {
+        blend_success(&mut next, record, success, curve.evaluate(amount), near);
+    }
     // The replay's tint (b413, `827FE770`): one constant color alpha-blended over the whole graded frame, under the
     // HUD and menus; drawn as the tone pass's last step so the exported video carries it too.
     if let Some(look) = look.as_ref() {
@@ -112,6 +125,21 @@ pub(crate) fn update_grade(
     if *grade != next {
         *grade = next;
     }
+}
+
+/// The fade step of 827F5450: lerp the built near / far matrices and the two distances by `t` toward `success`.
+fn blend_success(grade: &mut ColourGrade, base: &ColourMatrixRecord, success: &ColourMatrixRecord, t: f32, camera_near: f32) {
+    if t == 0.0 {
+        return;
+    }
+    let target = ColourGrade::of(success, camera_near);
+    for i in 0..6 {
+        grade.rows[i] = grade.rows[i].lerp(target.rows[i], t);
+    }
+    let mut distances = *base;
+    distances.distance_near += (success.distance_near - base.distance_near) * t;
+    distances.distance_far += (success.distance_far - base.distance_far) * t;
+    grade.rows[6] = ColourGrade::of(&distances, camera_near).rows[6];
 }
 
 /// An NIS take's color lanes over a record (IceEnv_SetBrightness 82678F88 and its contrast / saturation twins write
@@ -156,6 +184,19 @@ pub(crate) const ZOMBIE: &str = "colour_matrix_zombiemode";
 /// The `post_fx` record bound as the bloom (827EB510) and its color field (b679: (0, 0.5, 1) on the disc).
 pub(crate) const BLOOM: &str = "bloom";
 pub(crate) const BLOOM_COLOUR: &str = "Hash_B967801EE8EFFEB8";
+/// The fade's target look and its curve record (bound at +0xB00 / +0xB50 by 827EB510, b904 / b1081).
+pub(crate) const SUCCESS: &str = "colour_matrix_success";
+pub(crate) const FUNCTIONS_SUCCESS: &str = "functions_success";
+/// functions_success's curve (Sk8::PointNegGraphData4: a 16-byte range head, x[4], y[4]).
+pub(crate) const SUCCESS_CURVE: &str = "Hash_ED113C540D32B72D";
+
+fn success_curve(c: &Collections) -> Result<skate_core::point_graph::PointGraph<4>, String> {
+    let w = c.words::<12>(CLASS, FUNCTIONS_SUCCESS, SUCCESS_CURVE)?.map(f32::from_bits);
+    if !w.iter().all(|v| v.is_finite()) {
+        return Err(format!("Non-finite {CLASS}/{FUNCTIONS_SUCCESS}/{SUCCESS_CURVE}"));
+    }
+    Ok(skate_core::point_graph::PointGraph { x: w[4..8].try_into().unwrap(), y: w[8..12].try_into().unwrap() })
+}
 
 fn vec3(c: &Collections, record: &str, name: &str) -> Result<[f32; 3], String> {
     let w = c.words::<3>(CLASS, record, name)?;
@@ -194,6 +235,28 @@ pub(crate) fn load(c: &Collections, record: &str) -> Result<ColourMatrixRecord, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 827F5450's fade step (b1081): the disc curve (x 0 1 5 10, y 0 0 1 1) leaves every amount 0..1 unchanged; t lerps
+    /// the matrices and distances toward the success record.
+    #[test]
+    fn the_fade_amount_blends_toward_the_success_look_through_its_curve() {
+        let curve = skate_core::point_graph::PointGraph { x: [0.0, 1.0, 5.0, 10.0], y: [0.0, 0.0, 1.0, 1.0] };
+        assert!([0.0, 0.5, 1.0].iter().all(|a| curve.evaluate(*a) == 0.0), "the shipped curve is flat over 0..1");
+        let base = ColourMatrixRecord::default();
+        let mut success = base;
+        success.near.multiply = [1.1, 1.0, 0.9];
+        success.distance_far = base.distance_far + 20.0;
+        let plain = ColourGrade::of(&base, 0.1);
+        let mut grade = plain;
+        blend_success(&mut grade, &base, &success, 0.0, 0.1);
+        assert_eq!(grade, plain, "t 0 changes nothing");
+        blend_success(&mut grade, &base, &success, 1.0, 0.1);
+        assert_eq!(grade, ColourGrade::of(&success, 0.1), "t 1 is the success look");
+        let mut half = plain;
+        blend_success(&mut half, &base, &success, 0.5, 0.1);
+        let mid = ColourGrade::of(&success, 0.1);
+        assert!((half.rows[0] - (plain.rows[0] + mid.rows[0]) * 0.5).abs().max_element() < 1e-6);
+    }
 
     #[test]
     fn photo_edits_offset_both_bands_and_saturation_follows_the_near_band() {

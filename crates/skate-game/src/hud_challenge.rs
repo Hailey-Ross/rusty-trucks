@@ -335,6 +335,8 @@ pub struct Bindings {
     controller: Option<usize>,
     /// The last `Mission.SetKilledItShakeActivation` argument.
     pub shake: bool,
+    /// Game Settings > Units is imperial (the `distance` text type shows feet), set by the HUD system each frame.
+    pub imperial: bool,
     random: u32,
     /// Object.registerClass bindings: linkage name -> class function.
     classes: BTreeMap<String, usize>,
@@ -439,10 +441,19 @@ impl Host for Bindings {
             }
             // RefreshAll: per row (playerStructItems 8) rank, score, score text, highlight, turn, team, row slot (the
             // `player_<n>` clip: the row's place in rank order, tied ranks by row id, one clip each), sort id.
+            // The score text by layout (8265DFD8): a float score is a distance (`%.1f` into ID_COMMON_DISTANCE, 8265DF38).
             ("HUDComponents", "Leaderboard_GetLeaderboardDataBlock") => {
+                let text = &self.movie.text_assets;
+                let float = |x: f64, d: usize| crate::fe_language::NumberFormat::default().float(x, d);
                 let items: Vec<Value> = s.leaderboard.rows.iter().flat_map(|r| {
                     let slot = s.leaderboard.rows.iter().filter(|o| (o.rank, o.id) < (r.rank, r.id)).count().min(7);
-                    [Value::Number(r.rank as f64), Value::Number(r.score as f64), Value::Text(r.score_text.clone()),
+                    let score_text = if s.leaderboard.layout == LEADERBOARD_RANK_NAME_FLOATSCORE {
+                        skate_core::career_stats::distance_text(r.score_text.trim().parse().unwrap_or(0.0), self.imperial, &float,
+                            &text.localize("ID_COMMON_METRIC_DISTANCE"), &text.localize("ID_COMMON_METRIC_NEW_FEET"))
+                    } else {
+                        r.score_text.clone()
+                    };
+                    [Value::Number(r.rank as f64), Value::Number(r.score as f64), Value::Text(score_text),
                         Value::Bool(r.highlight), Value::Number(0.0), Value::Number(0.0), Value::Number(slot as f64), Value::Number(r.id as f64)]
                 }).collect();
                 array(vm, items)
@@ -600,6 +611,7 @@ impl Runtime {
             sounds: Vec::new(),
             controller: None,
             shake: false,
+            imperial: false,
             random: 0x9e3779b9,
             classes: BTreeMap::new(),
         };
@@ -833,7 +845,7 @@ mod tests {
         let position = DpoSlot { value: Some(DpoValue { format: 0, numerator: 3.0, denominator: 5.0 }), ..Default::default() };
         assert_eq!(dpo_texts(&position, language), ("3".to_string(), "5".to_string()));
         let killed = DpoSlot { value: Some(DpoValue { format: 2, numerator: 0.0, denominator: 65.0 }), ..Default::default() };
-        assert_eq!(dpo_texts(&killed, language), ("0:00.00".to_string(), "1:05.00".to_string()));
+        assert_eq!(dpo_texts(&killed, language), (String::new(), "01:05.00".to_string()));
         let written = DpoSlot { numerator: "120".into(), denominator: "1000".into(), ..Default::default() };
         assert_eq!(dpo_texts(&written, language), ("120".to_string(), "1000".to_string()), "own the spot writes its texts");
     }
@@ -924,7 +936,7 @@ mod tests {
             hud.update().unwrap();
         }
         state.leaderboard.rows[0].score = 2.0;
-        state.leaderboard.rows[0].score_text = "0:02.00".into();
+        state.leaderboard.rows[0].score_text = "02.00".into();
         hud.sync(&state).unwrap();
         for _ in 0..10 {
             hud.update().unwrap();
@@ -938,7 +950,7 @@ mod tests {
         eprintln!("LEADERBOARD height {height:?}");
         assert!(height.as_ref().is_some_and(|h| h.number() > 0.0), "the DPO moves up by this: {height:?}");
         assert!(!texts.iter().any(|t| t == "0" || t == LEADERBOARD_NO_VARIANT), "no variant line: {texts:?}");
-        for want in ["Player", "0:02.00", "0:04.25"] {
+        for want in ["Player", "02.00", "04.25"] {
             assert!(texts.iter().any(|t| t.contains(want)), "{want} in {texts:?}");
         }
         assert!(texts.iter().any(|t| t.contains('2')), "a rank in {texts:?}");

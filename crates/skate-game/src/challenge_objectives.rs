@@ -458,6 +458,11 @@ impl DataObjectives {
         }
     }
 
+    /// A completed grind's length into every active objective (82C74528: last, the line's sum and max).
+    pub(crate) fn record_grind(&mut self, length: f32, rail: Option<[u64; 2]>) {
+        self.group.record_grind(length, rail);
+    }
+
     /// Reset.ResetAllObjectives without re-activation (a tutorial's restart; ActivateStartObjectives follows).
     pub(crate) fn reset_only(&mut self) {
         self.group.reset_all();
@@ -534,12 +539,14 @@ pub(crate) struct FeedInput<'a> {
     pub manual: Option<(bool, f32)>,
     /// New push contacts this frame.
     pub pushes: u32,
+    /// The player's counted grinds that ended this frame, by length (cMsgGrindCompleted).
+    pub grinds: &'a [f32],
     pub pump_acceleration: f32,
     pub pump_user: bool,
     pub grind_rail: Option<[u64; 2]>,
     pub time_to_grind: f32,
     pub board_adjust: u32,
-    /// Wipeout.IsWipeoutOver: in the bail with the pose's over flag set.
+    /// Wipeout.IsWipeoutOver ([`wipeout_over`]).
     pub wipeout_over: bool,
     /// The body tweak pose the last bail closed in (ObjectiveHOM.DidSpecificBodyTweakThisFrame).
     pub bail_pose: Option<usize>,
@@ -625,6 +632,8 @@ pub(crate) struct ObjectiveFeed {
     /// The push-off score last reported: our pose output keeps +605 set once written, so a push-off is reported when
     /// the flag is set and the score changed since the last evaluation [inferred: retail's clear of +605 is not read].
     last_push_off: Option<f32>,
+    /// The rail of the grind in progress or last ground, for its GrindCompleted ids (msg+0x20 / +0x28).
+    last_rail: Option<[u64; 2]>,
 }
 
 impl ObjectiveFeed {
@@ -703,6 +712,15 @@ impl ObjectiveFeed {
             self.air_half_turns = 0;
             messages.push(Message::AirCompleted);
         }
+        if input.grind_rail.is_some() {
+            self.last_rail = input.grind_rail;
+        }
+        for &length in input.grinds {
+            for g in groups.iter_mut() {
+                g.record_grind(length, self.last_rail);
+            }
+            messages.push(Message::GrindCompleted);
+        }
         if bail_opened {
             messages.push(Message::Wipeout);
         }
@@ -756,6 +774,19 @@ impl ObjectiveFeed {
     }
 }
 
+/// Wipeout.IsWipeoutOver (82C64890): the filtered state is the wipeout (mode 4) and the pose's over flag (+599) is set,
+/// or the wipeout started its automatic reset: PhysOut_State +0x44 teleport countdown / +0x45 reset request, our state
+/// flags 68 / 69 (research b1026 section 4).
+pub(crate) fn wipeout_over(skater: &crate::physics::SkaterRuntime) -> bool {
+    let physical = &skater.player_input.physical;
+    over(physical.filtered_state_0, physical.skeleton.over_599, &skater.player_state.state_flags)
+}
+
+fn over(filtered: u32, over_599: u8, flags: &[bool; 36]) -> bool {
+    filtered == skate_core::physics::filtered_state::FilteredCategory::Wipeout as u32
+        && (over_599 == 1 || flags[69 - 52] || flags[68 - 52])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,6 +797,20 @@ mod tests {
         ObjectiveData { key: key.into(), activation, triggers, condition: serde_json::json!({"locals": 0, "body": body}),
             points_valid: None, failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, hints: Vec::new(),
             title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false }
+    }
+
+    #[test]
+    fn the_wipeout_is_over_when_the_body_rests_or_the_auto_reset_starts() {
+        let wipeout = skate_core::physics::filtered_state::FilteredCategory::Wipeout as u32;
+        let mut flags = [false; 36];
+        assert!(!over(wipeout, 0, &flags));
+        assert!(over(wipeout, 1, &flags), "the pose's over flag (+599)");
+        flags[68 - 52] = true;
+        assert!(over(wipeout, 0, &flags), "the teleport countdown (+0x44)");
+        flags = [false; 36];
+        flags[69 - 52] = true;
+        assert!(over(wipeout, 0, &flags), "the reset request (+0x45)");
+        assert!(!over(wipeout + 1, 1, &flags), "only in the wipeout category");
     }
 
     /// Hall of Meat rows with activation mode 4 (b967): the bail opening arms them, `Wipeout.IsWipeoutOver` reads the
@@ -826,6 +871,23 @@ mod tests {
         let events = step(&mut d, bail);
         assert!(events.iter().any(|(_, e)| matches!(e, Event::Completed(0))) && events.iter().any(|(_, e)| matches!(e, Event::Completed(1))), "{events:?}");
         assert_eq!((bail.bones_at(2), bail.bones_at_least(2), bail.bones_at_least(0)), (1, 2, 2));
+    }
+
+    /// b894 §1: a counted grind sets the length getters and records the rail it was on (DidSpecificGrind).
+    #[test]
+    fn a_counted_grind_feeds_the_grind_length_getters_and_the_rail_list() {
+        let long = tick_row("g_0", 0, serde_json::json!([{"return": {"cmp": "ge", "args": [
+            {"api": "Grind.GetLastGrindLength", "args": []}, {"lit": 8.0}]}}]));
+        let rail = tick_row("g_1", 0, serde_json::json!([{"return": {"api": "Grind.DidSpecificGrind", "args": [{"lit": 7.0}]}}]));
+        let mut d = DataObjectives::new("g", &[long, rail], Vec::new(), Default::default()).unwrap();
+        d.activate_flow();
+        let mut feed = ObjectiveFeed::default();
+        let grinding = FeedInput { ticks: 1, state_id: 400, grind_rail: Some([7, 9]), ..Default::default() };
+        assert!(feed.step(&mut [&mut d], &grinding, true).is_empty());
+        let short = feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, grinds: &[3.0], ..Default::default() }, true);
+        assert_eq!(short.iter().filter(|(_, e)| matches!(e, Event::Completed(_))).count(), 1, "rail only: {short:?}");
+        let events = feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, grinds: &[9.5], ..Default::default() }, true);
+        assert!(events.iter().any(|(_, e)| matches!(e, Event::Completed(0))), "{events:?}");
     }
 
     #[test]
