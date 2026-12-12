@@ -95,6 +95,8 @@ pub struct LivingWorldTables {
     pub census: BTreeMap<String, CensusRecord>,
     /// `livingworld_census_ranges` records by name.
     pub ranges: BTreeMap<String, CensusRange>,
+    /// `livingworld_entities` rows' `scoring_entities` RefSpec (E356ED00ABF1D7F0) as the row's numeric name.
+    pub scoring: BTreeMap<String, String>,
 }
 
 fn circle(v: &Value) -> Option<CensusCircle> {
@@ -145,7 +147,10 @@ impl LivingWorldTables {
         if census.is_empty() || ranges.is_empty() {
             return Err(LivingWorldError::Tables("no census records or ranges".into()));
         }
-        Ok(Self { census, ranges })
+        let scoring = class("livingworld_entities").into_iter().flatten()
+            .filter_map(|(key, row)| Some((key.clone(), crate::attrib_hash::numeric_name(row["fields"]["scoring"]["key"].as_str()?))))
+            .collect();
+        Ok(Self { census, ranges, scoring })
     }
 
     /// Fill the data side of a population config (ranges); code defaults stay.
@@ -220,21 +225,41 @@ pub const PROFILE_LANDING: [&str; 3] = ["Hash_913D2B5F07880189", "Hash_F83A84357
 pub const PROFILE_LANDING_PER_HALF_TURN: &str = "Hash_1DD7BEA0203DD57B";
 
 impl SkaterTrickProfiles {
+    /// The `ai_skater_profiles` record an NPC uses: its own (a challenge actor's ai_characters row, b993 §2), else its
+    /// look's `aiprofile` (free roam), else `default`.
+    pub fn profile_name<'a>(&'a self, character: &'a str, own: Option<&'a str>) -> &'a str {
+        own.or_else(|| self.character_profile.get(character).map(String::as_str)).unwrap_or("default")
+    }
+
     /// The table of a character: its `aiprofile` record, else `default`.
     pub fn for_character(&self, key: &str) -> Option<&TrickProfile> {
-        self.character_profile.get(key).and_then(|p| self.profiles.get(p)).or_else(|| self.profiles.get("default"))
+        self.table(self.profile_name(key, None))
+    }
+
+    /// A profile's trick table, else `default`'s.
+    pub fn table(&self, profile: &str) -> Option<&TrickProfile> {
+        self.profiles.get(profile).or_else(|| self.profiles.get("default"))
     }
 
     /// [`PROFILE_SLOT_TRICKS`] of a character's profile (else `default`'s; true when neither has it, the stock
     /// `default` value).
     pub fn slot_tricks_for(&self, key: &str) -> bool {
-        let profile = self.character_profile.get(key).filter(|p| self.slot_tricks.contains_key(*p)).map_or("default", |p| p.as_str());
-        self.slot_tricks.get(profile).copied().unwrap_or(true)
+        self.slot_tricks_of(self.profile_name(key, None))
+    }
+
+    /// [`PROFILE_SLOT_TRICKS`] of a profile (else `default`'s, else true).
+    pub fn slot_tricks_of(&self, profile: &str) -> bool {
+        self.slot_tricks.get(profile).or_else(|| self.slot_tricks.get("default")).copied().unwrap_or(true)
     }
 
     /// The landing skill of a character's profile (else `default`'s).
     pub fn landing_for(&self, key: &str) -> Option<skate_core::living_world::npc_tricks::LandingSkill> {
-        self.character_profile.get(key).and_then(|p| self.landing.get(p)).or_else(|| self.landing.get("default")).copied()
+        self.landing_of(self.profile_name(key, None))
+    }
+
+    /// A profile's landing skill, else `default`'s.
+    pub fn landing_of(&self, profile: &str) -> Option<skate_core::living_world::npc_tricks::LandingSkill> {
+        self.landing.get(profile).or_else(|| self.landing.get("default")).copied()
     }
 }
 
@@ -447,6 +472,8 @@ mod tests {
         let json = br#"{"version":1,"classes":{
             "livingworld_census":{"aletown":{"parent":"downtown","fields":{"entry":{"group":{"class":"livingworld_categorygroups","key":"aletown"},"max_population":15}}},
                                   "broken":{"parent":null,"fields":{}}},
+            "livingworld_entities":{"security_nsz02":{"parent":"regular","fields":{"scoring":{"class":"scoring_entities","key":"security_guard"}}},
+                                    "plain":{"parent":null,"fields":{}}},
             "livingworld_categorygroups":{"aletown":{"parent":null,"fields":{"categories":[{"category":{"class":"livingworld_entitycategories","key":"aletown"},"weight":1.0}]}}},
             "livingworld_census_ranges":{"pedestrians":{"parent":null,"fields":{
                 "circle_slow":{"spawn_inner":50.0,"spawn_outer":60.0,"cull":70.0,"forward_offset":0.0,"speed_kmh":45.0},
@@ -459,5 +486,7 @@ mod tests {
         t.apply_to(&mut cfg);
         assert_eq!(cfg.pedestrians.range.unwrap().slow.cull, 70.0);
         assert!(cfg.vehicles.range.is_none());
+        assert_eq!(t.scoring.get("security_nsz02"), Some(&crate::attrib_hash::numeric_name("security_guard")));
+        assert!(!t.scoring.contains_key("plain"));
     }
 }

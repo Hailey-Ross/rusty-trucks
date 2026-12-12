@@ -169,6 +169,10 @@ pub(crate) struct Runtime {
     pub(crate) bail_seq: u32,
     settled_trick_seq: u32,
     was_bailing: bool,
+    /// The current score step's start (82DA3574), for the reaction score.
+    step_start: skate_core::scoring::StepStart,
+    /// The positive step awards since the last take (cMsgPointsAwarded).
+    awarded: Vec<i32>,
     stance: [bool; 4],
     clean: bool,
     sketchy: bool,
@@ -243,6 +247,8 @@ impl Runtime {
             bail_seq: 0,
             settled_trick_seq: 0,
             was_bailing: false,
+            step_start: Default::default(),
+            awarded: Vec::new(),
             stance: [false; 4],
             clean: false,
             sketchy: false,
@@ -263,6 +269,10 @@ impl Runtime {
     /// The sequences banked since the last call (retail cMsgSequenceComplete, research b841; challenges.rs).
     pub(crate) fn take_banked(&mut self) -> Vec<BankedSequence> {
         std::mem::take(&mut self.banked)
+    }
+    /// The score steps' positive awards since the last call (cMsgPointsAwarded, 82DF0878).
+    pub(crate) fn take_awarded(&mut self) -> Vec<i32> {
+        std::mem::take(&mut self.awarded)
     }
     /// The airs that ended landed since the last call (the completed-air record; contest air rounds).
     pub(crate) fn take_completed_airs(&mut self) -> Vec<skate_core::challenges::contest_run::CompletedAir> {
@@ -289,11 +299,10 @@ impl Runtime {
     pub(crate) fn line_score(&self) -> f32 {
         self.session.holder.snapshot.line
     }
-    /// `[P+0x3C]+0x88` (`82DA6630`): the larger of the last trick sequence's reward and the one in progress,
-    /// truncated, the score the NPC reaction manager compares (minus `+0x34`, reset to 0; its other writers unread).
+    /// `[P+0x3C]+0x88` (`82DA6630`): the points banked in the last score step (the line's remainder in its last
+    /// step), the score the NPC reaction manager compares and cMsgPointsAwarded carries.
     pub(crate) fn reaction_score(&self) -> i32 {
-        let s = &self.session.holder.snapshot;
-        s.last_reward.max(s.accumulated) as i32
+        self.session.holder.step_award(self.step_start)
     }
     pub(crate) fn multiplier(&self) -> f32 {
         self.session.combo.multiplier
@@ -558,6 +567,7 @@ impl Runtime {
         if self.stat_events.len() > 256 {
             self.stat_events.clear();
         }
+        self.step_start = self.session.holder.step_start();
         let bailing = f.category == FilteredCategory::Wipeout;
         if bailing && !self.was_bailing {
             self.bail_seq = self.bail_seq.saturating_add(1);
@@ -1005,6 +1015,11 @@ impl Runtime {
         }
         self.session.settle_line(f.teleported || bailout, active);
         self.previous = f.position;
+        // 82DF0878: cMsgPointsAwarded when the step's +0x88 is positive.
+        let award = self.reaction_score();
+        if award > 0 && self.awarded.len() < 256 {
+            self.awarded.push(award);
+        }
         Ok(())
     }
 }

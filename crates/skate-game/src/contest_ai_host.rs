@@ -14,6 +14,8 @@ pub(crate) struct Rider {
     /// The ai_characters row, the look the NPC wears and its display name id.
     pub row: String,
     pub look: String,
+    /// The row's own ai_skater_profiles record, not the look's.
+    pub profile: Option<String>,
     pub name_id: String,
     /// The start slot (child of each round's start locator) rolled for this rider when the contest starts; the player
     /// keeps slot 0.
@@ -51,8 +53,8 @@ impl ContestAi {
             .map(|i| lineup.iter().find(|c| c.character.as_deref() == Some(order[i].as_str())).map_or(i as u32 + 1, |c| c.id))
             .collect();
         let riders = competitors.iter().enumerate().map(|(i, row)| {
-            let (look, name_id) = looks.get(row).cloned().unwrap_or_else(|| (row.clone(), row.clone()));
-            Rider { id: i as u32 + 1, row: row.clone(), look, name_id, slot: slots[i], npc: None, moving: false, scale: 1.0 }
+            let a = looks.get(row).cloned().unwrap_or_else(|| crate::race_ai_host::ActorRow { look: row.clone(), name_id: row.clone(), profile: None });
+            Rider { id: i as u32 + 1, row: row.clone(), look: a.look, profile: a.profile, name_id: a.name_id, slot: slots[i], npc: None, moving: false, scale: 1.0 }
         }).collect::<Vec<_>>();
         info!("SKATE_CONTEST {contest}: {} AI riders (id, row, slot) {:?} on {} lines", riders.len(),
             riders.iter().map(|r| (r.id, r.row.as_str(), r.slot)).collect::<Vec<_>>(), lines.len());
@@ -91,7 +93,7 @@ impl ContestAi {
             let (at, heading) = (point, forward[0].atan2(forward[2]));
             placed.push((line, 0));
             in_use.push(line);
-            r.npc = population.spawn_scripted(line, &r.look, r.id as u8, at, heading);
+            r.npc = population.spawn_scripted(line, &r.look, r.profile.as_deref(), r.id as u8, at, heading);
             r.moving = false;
             let hex: String = line.iter().map(|b| format!("{b:02x}")).collect();
             info!("SKATE_CONTEST rider {} ({}): slot {} npc {:?} line {hex} at {at:?}", r.id, r.row, r.slot, r.npc);

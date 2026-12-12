@@ -1406,9 +1406,11 @@ mod tests {
         data.profiles.insert("default".into(), TrickProfile { regular: vec![(96, 1.0)], nollie: vec![(117, 1.0)] });
         data.profiles.insert("street_medium".into(), TrickProfile { regular: vec![(92, 1.0)], nollie: vec![] });
         data.character_profile.insert("jake".into(), "street_medium".into());
-        let profile = |w: &World, key: &str| npc_trick_profile(&data, &w.resource::<LivingWorldSettings>().skater_trick_profiles, key).map(std::borrow::Cow::into_owned);
+        let profile = |w: &World, key: &str| npc_trick_profile(&data, &w.resource::<LivingWorldSettings>().skater_trick_profiles, key, None).map(std::borrow::Cow::into_owned);
         assert_eq!(read(&w, "living_world")["npc_tricks"], json!({"mode": "profile", "gate_window": 300, "min_air_frames": 50}), "retail by default");
         assert_eq!(profile(&w, "jake").unwrap().regular, [(92, 1.0)], "the character's aiprofile");
+        let own = npc_trick_profile(&data, &w.resource::<LivingWorldSettings>().skater_trick_profiles, "jake", Some("default")).unwrap();
+        assert_eq!(own.regular, [(96, 1.0)], "a challenge actor's own profile before its look's");
         set(&mut w, "dev.a", "living_world", Some(json!({"npc_tricks": {"mode": "recorded"}, "skater_trick_profiles": {"street_medium": {"regular": [{"trick": 128, "weight": 2.0}]}}}))).unwrap();
         set(&mut w, "dev.b", "living_world", Some(json!({"npc_tricks": {"mode": "none", "min_air_frames": 20}, "skater_trick_profiles": {"jake": {"nollie": [{"trick": 127, "weight": 1.0}]}}}))).unwrap();
         let t = w.resource::<LivingWorldSettings>().npc_tricks;

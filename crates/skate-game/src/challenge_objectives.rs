@@ -20,6 +20,12 @@ pub(crate) struct ObjectiveData {
     pub triggers: Vec<bool>,
     #[serde(default)]
     pub activation: u32,
+    /// FractionTotal: above 1 the HUD shows the row as a counter, "count/total" (82C726E8, 82664CC8).
+    #[serde(default)]
+    pub fraction_total: i16,
+    /// The group's master (points) objective, global_points_objective, appended when PointRequirement > 0.
+    #[serde(default)]
+    pub master: bool,
     /// Failure rows in order (FailureObjectivesWithEvents, research b940); an untranslatable row has no condition.
     #[serde(default)]
     pub failures: Vec<FailureData>,
@@ -29,6 +35,9 @@ pub(crate) struct ObjectiveData {
     pub failures_inline: Vec<InlineFailure>,
     #[serde(default)]
     pub failure_first: bool,
+    /// Completing this row completes the rest of its group (row +0x104, attrib 0xBC7D59ECBB20868D).
+    #[serde(default)]
+    pub completes_group: bool,
     /// Hint rows in order (HintObjectives, research b942), the same row shape as the failures.
     #[serde(default)]
     pub hints: Vec<FailureData>,
@@ -173,6 +182,11 @@ pub(crate) struct ObjectiveSets {
     pub killed: Vec<ObjectiveData>,
 }
 
+/// ObjectiveFlow's default when a challenge row chain lacks it: mode 0, window 1.
+pub(crate) fn default_flow() -> [u32; 2] {
+    [0, 1]
+}
+
 /// eTriggerActivationMode to the group's modes (b864). Modes 1 and 2 / 3 without their activation volume read as
 /// immediate [inferred]; own the spot uses 0 and 5.
 fn activation(mode: u32) -> Activation {
@@ -186,6 +200,8 @@ fn activation(mode: u32) -> Activation {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DataObjectives {
     group: Group,
+    /// The rows with ActivationMode 1, which the challenge start turns active (82C61158).
+    start_rows: Vec<usize>,
     programs: Vec<(Program, Option<Program>)>,
     /// Per objective: its failure rows' programs by row index (None: the row never fires).
     failures: Vec<Vec<Option<Program>>>,
@@ -200,8 +216,9 @@ pub(crate) struct DataObjectives {
     inside: Vec<u64>,
     /// This frame's skater flags (ObjectiveLocomotion / Wipeout).
     pub skater: SkaterFacts,
-    /// The last "n of m" counter a condition set (SetFractionValue), for the objective HUD.
-    pub fraction: Option<(f32, f32)>,
+    /// Per objective: the HUD counter SetFractionValue set (+0x508), and its FractionTotal.
+    counts: Vec<i32>,
+    totals: Vec<i16>,
     /// Leader.AddFollowIndicator / RemoveFollowIndicator (competitor, on) in call order, for the follow the leader host.
     pub follow_indicator: Vec<(u32, bool)>,
     /// Trick group key -> member trick keys (b863), and the tricks announced this frame.
@@ -216,16 +233,29 @@ pub(crate) type TrickGroups = std::sync::Arc<std::collections::BTreeMap<u64, std
 /// The install's challenge trick groups (`skate_data::objective_program::trick_groups`), read once per asset root and
 /// shared by every challenge host.
 pub(crate) fn trick_groups(asset_root: &std::path::Path) -> TrickGroups {
-    static CACHE: std::sync::Mutex<Option<(std::path::PathBuf, TrickGroups)>> = std::sync::Mutex::new(None);
+    trick_data(asset_root).0
+}
+
+/// Scoring trick key -> label text id (`skate_data::objective_program::trick_labels`), the ABD list's text.
+pub(crate) type TrickLabels = std::sync::Arc<std::collections::BTreeMap<u64, String>>;
+
+pub(crate) fn trick_labels(asset_root: &std::path::Path) -> TrickLabels {
+    trick_data(asset_root).1
+}
+
+fn trick_data(asset_root: &std::path::Path) -> (TrickGroups, TrickLabels) {
+    type Cached = (std::path::PathBuf, TrickGroups, TrickLabels);
+    static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, groups)) = cache.as_ref().filter(|(root, _)| root == asset_root) {
-        return groups.clone();
+    if let Some((_, groups, labels)) = cache.as_ref().filter(|(root, ..)| root == asset_root) {
+        return (groups.clone(), labels.clone());
     }
-    let groups = std::sync::Arc::new(skate_data::collections::Collections::load(asset_root)
-        .map(|c| skate_data::objective_program::trick_groups(&c)).unwrap_or_default());
-    info!("CHALLENGE_TRICK_GROUPS {}", groups.len());
-    *cache = Some((asset_root.to_path_buf(), groups.clone()));
-    groups
+    let collections = skate_data::collections::Collections::load(asset_root).ok();
+    let groups = std::sync::Arc::new(collections.as_ref().map(skate_data::objective_program::trick_groups).unwrap_or_default());
+    let labels = std::sync::Arc::new(collections.as_ref().map(skate_data::objective_program::trick_labels).unwrap_or_default());
+    info!("CHALLENGE_TRICK_GROUPS {} (labels {})", groups.len(), labels.len());
+    *cache = Some((asset_root.to_path_buf(), groups.clone(), labels.clone()));
+    (groups, labels)
 }
 
 fn trick_key(name: &str) -> u64 {
@@ -245,6 +275,8 @@ struct Eval<'a> {
     flow: Vec<FlowCommand>,
     /// AwardSequencePointsImmediately calls as (objective index, the line's score).
     awards: Vec<(usize, i32)>,
+    /// SetFractionValue calls as (objective, count), in call order.
+    counts: Vec<(usize, i32)>,
     skater: SkaterFacts,
     tricks_this_frame: &'a [u64],
     tricks_began: &'a [u64],
@@ -268,6 +300,7 @@ impl Eval<'_> {
         for c in self.flow.drain(before..) {
             match c {
                 FlowCommand::AwardImmediately { score } => self.awards.push((i, score)),
+                FlowCommand::Fraction(count) => self.counts.push((i, count)),
                 other => kept.push(other),
             }
         }
@@ -361,6 +394,11 @@ impl DataObjectives {
         self.group.unique.add_last()
     }
 
+    /// The committed unique tricks (group +0x80), in order.
+    pub(crate) fn unique_tricks(&self) -> &[u64] {
+        &self.group.unique.committed
+    }
+
     /// The group for one objective set (own the spot: the owned set); None when the export has none or a program
     /// does not load (logged; the native check runs instead).
     pub(crate) fn new(id: &str, rows: &[ObjectiveData], volumes: Vec<(String, u64)>, trick_groups: TrickGroups) -> Option<Self> {
@@ -380,13 +418,14 @@ impl DataObjectives {
                 }
             }
         }
-        let group = Group::new(rows.iter().map(|r| {
+        let mut group = Group::new(rows.iter().map(|r| {
             let mut mask = [false; MASK_BYTES];
             for (i, on) in r.triggers.iter().take(MASK_BYTES).enumerate() {
                 mask[i] = *on;
             }
-            Definition { activation: activation(r.activation), mask, failure_first: r.failure_first }
+            Definition { activation: activation(r.activation), mask, failure_first: r.failure_first, completes_group: r.completes_group }
         }));
+        group.master = rows.iter().position(|r| r.master);
         let unported: Vec<&String> = names.api.iter().filter(|n| !skate_core::challenges::api::ported(n)).collect();
         if !unported.is_empty() {
             info!("SKATE_CHALLENGE {id} objectives NOT RETAIL YET: unported API {unported:?}");
@@ -408,7 +447,8 @@ impl DataObjectives {
         let globals = vec![Value::Nil; names.globals.len()];
         info!("SKATE_CHALLENGE {id} objectives from data: {} rows, {} failure rows, {} hint rows, api {:?}", rows.len(),
             count(&failures), count(&hints), names.api);
-        Some(Self { group, programs, failures, hints, names, vars, globals, volumes, inside: Vec::new(), skater: SkaterFacts::default(), fraction: None, follow_indicator: Vec::new(),
+        let start_rows = rows.iter().enumerate().filter(|(_, r)| r.activation == 1).map(|(i, _)| i).collect();
+        Some(Self { group, start_rows, programs, failures, hints, names, vars, globals, volumes, inside: Vec::new(), skater: SkaterFacts::default(), counts: vec![0; rows.len()], totals: rows.iter().map(|r| r.fraction_total).collect(), follow_indicator: Vec::new(),
             trick_groups, tricks_this_frame: Vec::new(), tricks_began: Vec::new() })
     }
 
@@ -416,11 +456,19 @@ impl DataObjectives {
         match message {
             Message::TriggerEnter { volume } if !self.inside.contains(&volume) => self.inside.push(volume),
             Message::TriggerExit { volume } => self.inside.retain(|&v| v != volume),
+            // 82C71BD8: a waiting objective with trigger byte 13 clears its variables on a wipeout (Objective_ClearVars).
+            Message::Wipeout => {
+                for (o, vars) in self.group.objectives.iter().zip(self.vars.iter_mut()) {
+                    if o.state == State::Armed && o.definition.mask[13] {
+                        vars.fill(Value::Nil);
+                    }
+                }
+            }
             _ => {}
         }
         let statuses = self.group.objectives.iter().map(|o| o.state).collect();
         let mut eval = Eval { programs: &self.programs, failures: &self.failures, hints: &self.hints, names: &self.names, vars: &mut self.vars, globals: &mut self.globals,
-            volumes: &self.volumes, inside: &self.inside, statuses, flow: Vec::new(), awards: Vec::new(), skater: self.skater,
+            volumes: &self.volumes, inside: &self.inside, statuses, flow: Vec::new(), awards: Vec::new(), counts: Vec::new(), skater: self.skater,
             tricks_this_frame: &self.tricks_this_frame, tricks_began: &self.tricks_began, trick_groups: &self.trick_groups };
         let mut events = self.group.handle_with(message, &mut eval);
         for (i, score) in std::mem::take(&mut eval.awards) {
@@ -428,13 +476,32 @@ impl DataObjectives {
                 o.points += score;
             }
         }
+        for (i, count) in std::mem::take(&mut eval.counts) {
+            if let Some(c) = self.counts.get_mut(i) {
+                *c = count;
+            }
+        }
         for command in std::mem::take(&mut eval.flow) {
             match command {
                 FlowCommand::Activate(i) => self.group.activate(i, &mut events),
                 FlowCommand::Deactivate(i) => self.group.deactivate(i),
-                FlowCommand::Reset(i) => self.group.reset(i, true),
-                FlowCommand::ResetAll => self.group.reset_all(),
-                FlowCommand::Fraction(n, d) => self.fraction = Some((n, d)),
+                // ResetAt 82C6F4D0 / ResetAll 82C6F430 both end in the activate pass (laptop round 20).
+                FlowCommand::Reset(i) => {
+                    self.group.reset(i, true);
+                    self.clear_count(i);
+                    if i < self.group.objectives.len() {
+                        let [mode, count] = self.group.flow;
+                        self.group.activate_flow(mode, count, &mut events);
+                    }
+                }
+                FlowCommand::ResetAll => {
+                    self.group.reset_all();
+                    self.counts.fill(0);
+                    self.vars.iter_mut().for_each(|v| v.fill(Value::Nil));
+                    let [mode, count] = self.group.flow;
+                    self.group.activate_flow(mode, count, &mut events);
+                }
+                FlowCommand::Fraction(_) => {}
                 FlowCommand::FollowIndicator { competitor, on } => self.follow_indicator.push((competitor, on)),
                 FlowCommand::AwardImmediately { .. } => {}
             }
@@ -445,9 +512,11 @@ impl DataObjectives {
     /// ResetObjectives: every objective back to the start, activated, and a sequence begun.
     pub(crate) fn reset(&mut self, requirement: i32) {
         self.group.reset_all();
+        self.counts.fill(0);
         self.group.requirement = requirement;
         self.vars.iter_mut().for_each(|v| v.fill(Value::Nil));
-        self.group.activate_all(&mut Vec::new());
+        let [mode, count] = self.group.flow;
+        self.group.activate_flow(mode, count, &mut Vec::new());
         self.handle(Message::SequenceBegin);
     }
 
@@ -463,26 +532,61 @@ impl DataObjectives {
         self.group.record_grind(length, rail);
     }
 
-    /// Reset.ResetAllObjectives without re-activation (a tutorial's restart; ActivateStartObjectives follows).
+    /// Reset.ResetAllObjectives (a tutorial's restart; ActivateStartObjectives follows): ResetAll 82C6F430 ends in the
+    /// activate pass unconditionally (laptop round 20).
     pub(crate) fn reset_only(&mut self) {
         self.group.reset_all();
+        self.counts.fill(0);
         self.vars.iter_mut().for_each(|v| v.fill(Value::Nil));
+        let [mode, count] = self.group.flow;
+        self.group.activate_flow(mode, count, &mut Vec::new());
     }
 
-    /// ActivateChallengeStartObjectives: the first objective; the rows chain the rest with Flow.ActivateObjective
-    /// [inferred: which rows retail activates at the start is not read].
+    /// A challenge start: the group's activate pass (82C6D168 by the challenge's ObjectiveFlow; mode 0 = every row
+    /// through 82C75850, mode 0 -> active, the others armed), then ActivateChallengeStartObjectives (82C61158, b934):
+    /// every row with ActivationMode 1 goes active.
     pub(crate) fn activate_first(&mut self) {
-        self.group.activate(0, &mut Vec::new());
+        let [mode, count] = self.group.flow;
+        self.group.activate_flow(mode, count, &mut Vec::new());
+        for &i in &self.start_rows {
+            self.group.start_active(i);
+        }
         self.handle(Message::SequenceBegin);
     }
 
-    /// The objectives_shared start and re-arm: the group's flow pass in mode 0, the films' ObjectiveFlow (b934 §1, b860:
-    /// films (0, 1)): every objective in list order goes active (or armed when it has an activation volume), so a
-    /// film's objectives can be done in any order. [inferred: the first flow pass at the start; b934 reads it for the
-    /// re-arm] Flow modes 1 / 2 (killed groups (1, 2), photos (1, 1)) are NOT RETAIL YET: mode 0 for every group.
+    /// The objectives_shared start and re-arm: the group's activate pass (82C6D168) by its ObjectiveFlow (b934 §1): mode
+    /// 0 (most films) every objective, so they can be done in any order; modes 1 / 2 a window of rows (anywhere films
+    /// (1, 2), anywhere photos (1, 1)). [inferred: the first flow pass at the start; b934 reads it for the re-arm]
     pub(crate) fn activate_flow(&mut self) {
-        self.group.activate_all(&mut Vec::new());
+        let [mode, count] = self.group.flow;
+        self.group.activate_flow(mode, count, &mut Vec::new());
         self.handle(Message::SequenceBegin);
+    }
+
+    /// The challenge row's ObjectiveFlow (82C60700 reads CE53161A0E754F51, default (0, 1); laptop round 18).
+    pub(crate) fn set_flow(&mut self, flow: [u32; 2]) {
+        self.group.flow = flow;
+    }
+
+    /// The group row's PointRequirement (group +0x4C), the master objective's target.
+    pub(crate) fn set_requirement(&mut self, requirement: i32) {
+        self.group.requirement = requirement;
+    }
+
+    /// Group +0x218: WipeoutOver adds the bail's score (a Hall of Meat challenge, 82C6D890).
+    pub(crate) fn set_wipeout_points(&mut self, on: bool) {
+        self.group.wipeout_points = on;
+    }
+    /// Every objective's HUD counter (SetFractionValue), in row order.
+    pub(crate) fn counts(&self) -> &[i32] {
+        &self.counts
+    }
+
+    /// A single objective reset (82C73EB8) clears the counter only on a counter row (FractionTotal > 1).
+    fn clear_count(&mut self, i: usize) {
+        if self.totals.get(i).is_some_and(|&t| t > 1) {
+            self.counts[i] = 0;
+        }
     }
 
     /// Every objective's state, in row order (the objective HUD's rows).
@@ -493,6 +597,7 @@ impl DataObjectives {
     /// The graph's ResetObjective(group, i, true, false) on objectivefailed: progress cleared, state kept (b936).
     pub(crate) fn reset_one(&mut self, i: usize) {
         self.group.reset(i, false);
+        self.clear_count(i);
     }
 
     pub(crate) fn enter(&mut self, volume: u64) {
@@ -523,6 +628,8 @@ pub(crate) struct FeedInput<'a> {
     pub exited: &'a [u64],
     /// Banked sequences as (score, wiped out or session marker).
     pub banked: &'a [(i32, bool)],
+    /// The score steps' awards (cMsgPointsAwarded, posted after the step's SequenceComplete).
+    pub awarded: &'a [i32],
     /// 60 Hz challenge ticks this frame.
     pub ticks: u32,
     /// The player's physical state id and whether a sequence is running (scoring).
@@ -548,6 +655,10 @@ pub(crate) struct FeedInput<'a> {
     pub board_adjust: u32,
     /// Wipeout.IsWipeoutOver ([`wipeout_over`]).
     pub wipeout_over: bool,
+    /// cMsgWipeout's IsAPhysicsTeleport ([`physics_teleport`]): such a bail arms and clears nothing.
+    pub physics_teleport: bool,
+    /// The wipeout's auto-reset requested (PhysOut_State +0x44 or +0x45, [`bail_reset`]).
+    pub bail_reset: bool,
     /// The body tweak pose the last bail closed in (ObjectiveHOM.DidSpecificBodyTweakThisFrame).
     pub bail_pose: Option<usize>,
     /// The last closed bail's Hall of Meat total (ObjectiveHOM.GetScore).
@@ -634,6 +745,11 @@ pub(crate) struct ObjectiveFeed {
     last_push_off: Option<f32>,
     /// The rail of the grind in progress or last ground, for its GrindCompleted ids (msg+0x20 / +0x28).
     last_rail: Option<[u64; 2]>,
+    /// The HoM wipeout scorer's "in bail" (82DAE4F0 +0x8B4): wiping out and no auto-reset requested.
+    in_bail: bool,
+    /// Wipeout / WipeoutOver waiting for the next evaluation.
+    open_pending: bool,
+    close_pending: bool,
 }
 
 impl ObjectiveFeed {
@@ -643,10 +759,13 @@ impl ObjectiveFeed {
         let off = crate::tutorial_run::off_board(input.state_id);
         let in_air = |s: u32| (200..=202).contains(&s);
         let air_completed = in_air(self.last_state) && !in_air(input.state_id) && input.state_id != 300;
-        // The bail opens and closes on the wipeout state's edges: Wipeout arms the mode 4 objectives, WipeoutOver
-        // re-arms them (b967 §5 step 1).
+        // Wipeout arms the mode 4 objectives on the edge into the wipeout (82DA4010 collector kind 3); WipeoutOver
+        // re-arms them when "in bail" falls (82DAE4F0: wiping out without an auto-reset request, so the reset
+        // teleport's request ends the bail before the state leaves the wipeout).
         let bail_opened = input.state_id == 300 && self.last_state != 300;
-        let bail_closed = input.state_id != 300 && self.last_state == 300;
+        let in_bail = input.state_id == 300 && !input.bail_reset;
+        let bail_closed = self.in_bail && !in_bail;
+        self.in_bail = in_bail;
         self.last_state = input.state_id;
         if in_air(input.state_id) {
             self.air_half_turns = input.live.spin_half_turns;
@@ -721,12 +840,10 @@ impl ObjectiveFeed {
             }
             messages.push(Message::GrindCompleted);
         }
-        if bail_opened {
-            messages.push(Message::Wipeout);
-        }
-        if bail_closed {
-            messages.push(Message::WipeoutOver);
-        }
+        // Queued posts (MsgBus_Post from 82DF0878): the post office drains after the world step that published them
+        // and its objective tick (8285C968), so they land after this frame's first evaluation.
+        self.open_pending |= bail_opened && !input.physics_teleport;
+        self.close_pending |= bail_closed;
         messages.extend((0..input.pushes).map(|_| Message::SkaterPushed));
         messages.extend(input.tricks.iter().map(|&key| Message::TrickDone { key }));
         messages.extend(input.markers.iter().map(|&used| if used { Message::MarkerUsed } else { Message::MarkerSet }));
@@ -734,6 +851,7 @@ impl ObjectiveFeed {
             messages.push(Message::SequenceComplete { score, clean: !dirty });
             messages.push(Message::SequenceBegin);
         }
+        messages.extend(input.awarded.iter().map(|&score| Message::PointsAwarded { score }));
         let mut events = Vec::new();
         let send = |groups: &mut [&mut DataObjectives], m: Message, events: &mut Vec<(usize, Event)>| {
             if evaluating {
@@ -769,6 +887,12 @@ impl ObjectiveFeed {
                 g.tricks_began = if first { p.began.clone() } else { Vec::new() };
             }
             send(groups, Message::Tick { gated: false }, &mut events);
+            if first && std::mem::take(&mut self.open_pending) {
+                send(groups, Message::Wipeout, &mut events);
+            }
+            if first && std::mem::take(&mut self.close_pending) {
+                send(groups, Message::WipeoutOver { score: i32::try_from(input.bail_score).unwrap_or(i32::MAX) }, &mut events);
+            }
         }
         events
     }
@@ -782,6 +906,18 @@ pub(crate) fn wipeout_over(skater: &crate::physics::SkaterRuntime) -> bool {
     over(physical.filtered_state_0, physical.skeleton.over_599, &skater.player_state.state_flags)
 }
 
+/// cMsgWipeout's IsAPhysicsTeleport (Score_DispatchPlayerEvents 82DF0878): PhysOut_State +0x45, the wipeout's auto-reset
+/// teleport request, our state flag 69.
+pub(crate) fn physics_teleport(skater: &crate::physics::SkaterRuntime) -> bool {
+    skater.player_state.state_flags[69 - 52]
+}
+
+/// PhysOut_State +0x44 / +0x45 (state flags 68 / 69): the auto-reset teleport countdown or request.
+pub(crate) fn bail_reset(skater: &crate::physics::SkaterRuntime) -> bool {
+    let flags = &skater.player_state.state_flags;
+    flags[68 - 52] || flags[69 - 52]
+}
+
 fn over(filtered: u32, over_599: u8, flags: &[bool; 36]) -> bool {
     filtered == skate_core::physics::filtered_state::FilteredCategory::Wipeout as u32
         && (over_599 == 1 || flags[69 - 52] || flags[68 - 52])
@@ -791,11 +927,43 @@ fn over(filtered: u32, over_599: u8, flags: &[bool; 36]) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn set_fraction_value_counts_on_its_own_objective_and_a_reset_clears_only_counter_rows() {
+        let set = |v: f64| serde_json::json!([{"return": {"api": "ObjectiveGameInfo.SetFractionValue", "args": [{"lit": v}]}}]);
+        let mut counter = tick_row("c_0", 0, set(2.6));
+        counter.fraction_total = 3;
+        let rows = [counter, tick_row("c_1", 0, set(1.0))];
+        let mut d = DataObjectives::new("c", &rows, Vec::new(), Default::default()).unwrap();
+        d.activate_first();
+        d.handle(Message::Tick { gated: false });
+        assert_eq!(d.counts(), [3, 1], "rounded, per objective");
+        let hud = crate::ftl_host::objective_rows(&rows, &d.states(), d.counts());
+        assert_eq!((hud[0].kind, hud[0].value.as_str()), (0, "#3/3"));
+        assert_eq!((hud[1].kind, hud[1].value.as_str()), (crate::hud_challenge::CHECK_ROW, ""));
+        d.reset_one(0);
+        d.reset_one(1);
+        assert_eq!(d.counts(), [0, 1], "82C73EB8 clears the count on a counter row only");
+        d.reset_only();
+        assert_eq!(d.counts(), [0, 0]);
+    }
+
+    #[test]
+    fn the_challenge_start_activates_every_mode_1_row() {
+        let never = || serde_json::json!([{"return": {"lit": false}}]);
+        let rows = [tick_row("t_0", 1, never()), tick_row("t_1", 0, never()), tick_row("t_2", 4, never()), tick_row("t_3", 1, never())];
+        let mut d = DataObjectives::new("t", &rows, Vec::new(), Default::default()).unwrap();
+        d.activate_first();
+        assert_eq!(d.states(), [State::Active, State::Active, State::Armed, State::Active], "mode 0 by the pass, mode 1 by the start, mode 4 waits for a bail");
+        let mut d = DataObjectives::new("t", &rows[1..2], Vec::new(), Default::default()).unwrap();
+        d.activate_first();
+        assert_eq!(d.states(), [State::Active], "a mode-0-only group (tut_sksc_09)");
+    }
+
     fn tick_row(key: &str, activation: u32, body: serde_json::Value) -> ObjectiveData {
         let mut triggers = vec![false; 14];
         triggers[12] = true;
-        ObjectiveData { key: key.into(), activation, triggers, condition: serde_json::json!({"locals": 0, "body": body}),
-            points_valid: None, failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, hints: Vec::new(),
+        ObjectiveData { key: key.into(), activation, fraction_total: 0, master: false, triggers, condition: serde_json::json!({"locals": 0, "body": body}),
+            points_valid: None, failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(),
             title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false }
     }
 
@@ -832,6 +1000,76 @@ mod tests {
         let events = step(&mut d, 300, true);
         assert!(events.iter().any(|(_, e)| matches!(e, Event::Completed(0))), "{events:?}");
         assert!(!step(&mut d, 100, true).iter().any(|(_, e)| matches!(e, Event::Completed(_))), "over only while bailing");
+    }
+
+    /// ObjectiveFlow (1, 1) (anywhere photos): the activate pass opens a window of one row.
+    #[test]
+    fn a_windowed_flow_activates_only_its_window() {
+        use skate_core::challenges::objectives::State as S;
+        let never = || serde_json::json!([{"return": {"lit": false}}]);
+        let rows = [tick_row("p_0", 0, never()), tick_row("p_1", 0, never())];
+        let mut d = DataObjectives::new("p", &rows, Vec::new(), Default::default()).unwrap();
+        d.set_flow([1, 1]);
+        d.activate_flow();
+        assert_eq!(d.states(), [S::Active, S::Inactive]);
+        let mut d = DataObjectives::new("p", &rows, Vec::new(), Default::default()).unwrap();
+        d.activate_flow();
+        assert_eq!(d.states(), [S::Active, S::Active], "the default (0, 1): every row");
+    }
+
+    /// 82C71BD8 acts only when cMsgWipeout's IsAPhysicsTeleport is 0 (the auto-reset teleport request, flag 69).
+    #[test]
+    fn a_physics_teleport_bail_arms_nothing() {
+        use skate_core::challenges::objectives::State as S;
+        let row = tick_row("hom_t_0", 4, serde_json::json!([{"return": {"lit": false}}]));
+        let mut d = DataObjectives::new("hom_t", &[row], Vec::new(), Default::default()).unwrap();
+        d.activate_flow();
+        let mut feed = ObjectiveFeed::default();
+        feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, ..Default::default() }, true);
+        feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 300, physics_teleport: true, ..Default::default() }, true);
+        assert_eq!(d.states()[0], S::Armed, "a teleport bail");
+        feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, ..Default::default() }, true);
+        feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 300, ..Default::default() }, true);
+        assert_eq!(d.states()[0], S::Active, "a real bail");
+    }
+
+    /// 82DAE4F0: the bail ends when the auto-reset is requested, still in the wipeout state; the queued WipeoutOver
+    /// lands after that frame's evaluation, so a row reading Wipeout.IsWipeoutOver still completes.
+    #[test]
+    fn the_auto_reset_request_ends_the_bail_after_the_frames_evaluation() {
+        use skate_core::challenges::objectives::State as S;
+        let over = tick_row("hom_r_0", 4, serde_json::json!([{"return": {"api": "Wipeout.IsWipeoutOver", "args": []}}]));
+        let never = tick_row("hom_r_1", 4, serde_json::json!([{"return": {"lit": false}}]));
+        let mut d = DataObjectives::new("hom_r", &[over, never], Vec::new(), Default::default()).unwrap();
+        d.activate_flow();
+        let mut feed = ObjectiveFeed::default();
+        feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, ..Default::default() }, true);
+        feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 300, ..Default::default() }, true);
+        assert_eq!(d.states(), [S::Active, S::Active]);
+        let events = feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 300, wipeout_over: true, bail_reset: true, ..Default::default() }, true);
+        assert!(events.iter().any(|(_, e)| matches!(e, Event::Completed(0))), "{events:?}");
+        assert_eq!(d.states()[1], S::Armed, "re-armed while still in the wipeout state");
+        let events = feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, ..Default::default() }, true);
+        assert!(events.is_empty(), "no second close on leaving the state: {events:?}");
+    }
+
+    /// 82C71BD8: a wipeout clears the variables of a waiting row with trigger byte 13, not of the others.
+    #[test]
+    fn a_wipeout_clears_the_variables_of_waiting_byte_13_rows() {
+        let never = || serde_json::json!([{"return": {"lit": false}}]);
+        let mut clears = tick_row("hom_v_0", 4, never());
+        clears.triggers[13] = true;
+        let mut active = tick_row("hom_v_2", 0, never());
+        active.triggers[13] = true;
+        let rows = [clears, tick_row("hom_v_1", 4, never()), active];
+        let mut d = DataObjectives::new("hom_v", &rows, Vec::new(), Default::default()).unwrap();
+        d.activate_flow();
+        for v in d.vars.iter_mut() {
+            *v = vec![Value::Num(1.0)];
+        }
+        d.handle(Message::Wipeout);
+        assert_eq!(d.vars, [vec![Value::Nil], vec![Value::Num(1.0)], vec![Value::Num(1.0)]],
+            "only the waiting byte 13 row; an active one keeps its variables");
     }
 
     /// ObjectiveHOM.DidSpecificBodyTweakThisFrame compares its pose with the one the last bail closed in (P+0x3540).
@@ -890,8 +1128,9 @@ mod tests {
         assert!(events.iter().any(|(_, e)| matches!(e, Event::Completed(0))), "{events:?}");
     }
 
+    /// ResetAll 82C6F430: every row reset to inactive, then the activate pass (82C6F4B8) re-activates by the flow.
     #[test]
-    fn reset_all_objectives_leaves_every_objective_inactive() {
+    fn reset_all_objectives_resets_then_reactivates_by_the_flow() {
         use skate_core::challenges::objectives::State as S;
         let reset = tick_row("hom_b_0", 0, serde_json::json!([{"call": {"api": "Reset.ResetAllObjectives", "args": [{"lit": true}]}},
             {"return": {"lit": false}}]));
@@ -900,7 +1139,10 @@ mod tests {
         d.activate_flow();
         let mut feed = ObjectiveFeed::default();
         feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, ..Default::default() }, true);
-        assert!(d.states().iter().all(|s| *s == S::Inactive), "{:?}", d.states());
+        assert!(d.states().iter().all(|s| *s == S::Active), "flow (0, 1): every row again: {:?}", d.states());
+        d.set_flow([1, 1]);
+        feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, ..Default::default() }, true);
+        assert_eq!(d.states(), [S::Active, S::Inactive], "flow (1, 1): a window of one");
     }
 
     /// The shape of retail's own the spot rows (b840): the spot (mode 5, byte 1, EnteredVolume, PointsValid
@@ -911,15 +1153,15 @@ mod tests {
         let mut points_triggers = spot_triggers.clone();
         points_triggers[4] = true;
         vec![
-            ObjectiveData { key: "ots_a_0".into(), activation: 5, triggers: spot_triggers,
+            ObjectiveData { key: "ots_a_0".into(), activation: 5, fraction_total: 0, master: false, triggers: spot_triggers,
                 condition: serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectiveTrigger.EnteredVolume",
                     "args": [{"lit": "1"}, {"lit": "DIST_DownTown|ots_a_spotvolume_01"}]}}]}),
                 points_valid: Some(serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectivePoints.IsSequenceNewlyCompletePoints", "args": []}}]})),
-                failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false },
-            ObjectiveData { key: "global_points_objective".into(), activation: 0, triggers: points_triggers,
+                failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false },
+            ObjectiveData { key: "global_points_objective".into(), activation: 0, fraction_total: 0, master: false, triggers: points_triggers,
                 condition: serde_json::json!({"locals": 0, "body": [{"return": {"cmp": "ge", "args": [
                     {"api": "GetGroupAccumulatedPoints", "args": []}, {"api": "GetGroupPointsRequirement", "args": []}]}}]}),
-                points_valid: None, failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false },
+                points_valid: None, failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false },
         ]
     }
 
@@ -945,12 +1187,12 @@ mod tests {
         triggers[12] = true;
         let never = FailureData { key: "never".into(), condition: Some(serde_json::json!({"locals": 0, "body": [{"return": {"lit": false}}]})),
             presentation: EventList::Count(0) };
-        let row = ObjectiveData { key: "ftl_0".into(), activation: 0, triggers, points_valid: None,
+        let row = ObjectiveData { key: "ftl_0".into(), activation: 0, fraction_total: 0, master: false, triggers, points_valid: None,
             condition: serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectiveTrigger.IsInVolume",
                 "args": [{"lit": "1"}, {"lit": "DIST_DownTown|ftl_end"}]}}]}),
             failures: vec![never], failures_inline: vec![InlineFailure { condition: Some(serde_json::json!({"locals": 0, "body": [{"return":
                 {"cmp": "ge", "args": [{"api": "Leader.GetDistanceToNearestAISkater", "args": []}, {"lit": 40.0}]}}]})), text: None }],
-            failure_first: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false };
+            failure_first: false, completes_group: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false };
         let mut d = DataObjectives::new("ftl", std::slice::from_ref(&row), vec![("ftl_end".into(), 7)], Default::default()).unwrap();
         d.activate_first();
         d.skater.competitor_distances = [Some(25.0), None, None, None];

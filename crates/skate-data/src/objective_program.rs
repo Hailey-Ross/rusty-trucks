@@ -175,6 +175,18 @@ pub fn trick_groups(c: &crate::collections::Collections) -> std::collections::BT
     }).collect()
 }
 
+/// Each scoring_trick record's label text id (layout +0, field 843613E915014627: the text the ABD list shows,
+/// 82852730 -> 8245F120), by record key.
+pub fn trick_labels(c: &crate::collections::Collections) -> std::collections::BTreeMap<u64, String> {
+    use crate::attrib_hash::hash;
+    let key_of = |k: &str| k.strip_prefix("Hash_").and_then(|h| u64::from_str_radix(h, 16).ok()).unwrap_or_else(|| hash(k));
+    c.entries().iter().filter(|e| key_of(&e.class_name) == 0x6918_4699_84A8_C596)
+        .filter_map(|e| e.fields.iter().find(|(k, _)| key_of(k) == 0x8436_13E9_1501_4627)
+            .map(|(_, f)| (key_of(&e.key), f.data.clone())))
+        .filter(|(_, label)| !label.is_empty())
+        .collect()
+}
+
 /// One exported program (`{locals, body}`).
 pub fn program(json: &Json, names: &mut Names) -> Result<Program, String> {
     Ok(Program { locals: u16_of(json.get("locals").unwrap_or(&Json::Null))?, body: body(json.get("body"), names)? })

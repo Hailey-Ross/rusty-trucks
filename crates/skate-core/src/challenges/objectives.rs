@@ -32,7 +32,8 @@ pub enum Activation {
 /// objective evaluate on it (b864); messages without one only update records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
-    WipeoutOver,
+    /// The bail ended, with its Hall of Meat score (82C6D890 adds it when the group's `wipeout_points` is set).
+    WipeoutOver { score: i32 },
     /// A finished sequence (cMsgSequenceComplete, b841): its score, and `clean` = not wiped out and no session
     /// marker used. Only a clean one is evaluated and scored; every one resets the per-sequence objectives.
     SequenceComplete { score: i32, clean: bool },
@@ -53,12 +54,15 @@ pub enum Message {
     SequenceBegin,
     /// A landed, announced trick (message 0x92CC9BBD; b865), keyed by hash64 of its scoring_trick name.
     TrickDone { key: u64 },
+    /// A score step's banked points (cMsgPointsAwarded 0x071DE273, 82C71ED8): scored through PointsValid with
+    /// sequence 0, no evaluation.
+    PointsAwarded { score: i32 },
 }
 
 impl Message {
     pub fn mask_byte(self) -> Option<usize> {
         Some(match self {
-            Message::WipeoutOver => 0,
+            Message::WipeoutOver { .. } => 0,
             Message::SequenceComplete { clean: true, .. } => 1,
             Message::SequenceComplete { clean: false, .. } => return None,
             Message::TriggerEnter { .. } => 2,
@@ -71,7 +75,8 @@ impl Message {
             Message::GrindCompleted => 10,
             Message::Tick { gated: false } => 12,
             Message::Tick { gated: true } => 13,
-            Message::TriggerExit { .. } | Message::Wipeout | Message::SequenceBegin | Message::TrickDone { .. } => return None,
+            Message::TriggerExit { .. } | Message::Wipeout | Message::SequenceBegin | Message::TrickDone { .. }
+            | Message::PointsAwarded { .. } => return None,
         })
     }
 }
@@ -89,6 +94,9 @@ pub struct Definition {
     pub mask: [bool; MASK_BYTES],
     /// EvaluateFailureBeforeCompletionObjectives (82C752A8, research b940): failures are checked before completion.
     pub failure_first: bool,
+    /// Row +0x104 (attrib 0xBC7D59ECBB20868D, Objective_Ctor 82C73908): completing this row completes every other row
+    /// of the group (82C6E5A8).
+    pub completes_group: bool,
 }
 
 /// What a condition may read about its objective.
@@ -200,6 +208,12 @@ pub struct Group {
     pub hints: bool,
     /// The tracked unique trick group (group `+0x78`, research b953 / b1056).
     pub unique: UniqueTricks,
+    /// ObjectiveFlow (mode, window) of the activate pass (group `+0x60` / `+0x64`).
+    pub flow: [u32; 2],
+    /// The master (points) objective (group `+0x48`): outside the flow window, activated after the rows.
+    pub master: Option<usize>,
+    /// WipeoutOver adds the bail's score (group `+0x218`: the challenge's playlist field 0x02B828CCDB4785E4 == 0x1F).
+    pub wipeout_points: bool,
     inside: Vec<u64>,
     all_reported: bool,
 }
@@ -248,7 +262,7 @@ impl Group {
     pub fn new(definitions: impl IntoIterator<Item = Definition>) -> Self {
         let objectives = definitions.into_iter()
             .map(|definition| Objective { definition, state: State::Inactive, records: Records::default(), points: 0 }).collect();
-        Self { objectives, requirement: 0, hints: true, unique: UniqueTricks::default(), inside: Vec::new(), all_reported: false }
+        Self { objectives, requirement: 0, hints: true, unique: UniqueTricks::default(), flow: [0, 1], master: None, wipeout_points: false, inside: Vec::new(), all_reported: false }
     }
 
     /// GetGroupAccumulatedPoints (82C65188).
@@ -273,10 +287,50 @@ impl Group {
         }
     }
 
+    /// ActivateChallengeStartObjectives (82C61158, b934): the row goes straight to active, whatever its state.
+    pub fn start_active(&mut self, i: usize) {
+        if i < self.objectives.len() {
+            self.make_active(i, &mut Vec::new());
+        }
+    }
+
     /// Activates every objective (the start of a run).
     pub fn activate_all(&mut self, out: &mut Vec<Event>) {
         for i in 0..self.objectives.len() {
             self.activate(i, out);
+        }
+    }
+
+    /// The group's activate pass (82C6D168, b934) in flow `mode` with window `count` (min 1). Mode 0: every row.
+    /// Mode 1: the first `count` rows the activation accepts (a complete or failed one does not use up the window);
+    /// every later armed or active row goes back to inactive. Mode 2: the first `count` rows in list order are tried
+    /// (each uses up the window), the rest stay as they are.
+    pub fn activate_flow(&mut self, mode: u32, count: u32, out: &mut Vec<Event>) {
+        let window = count.max(1) as usize;
+        let master = self.master;
+        match mode {
+            1 => {
+                let mut taken = 0;
+                for i in (0..self.objectives.len()).filter(|&i| Some(i) != master) {
+                    if taken < window {
+                        if !matches!(self.objectives[i].state, State::Complete | State::Failed) {
+                            self.activate(i, out);
+                            taken += 1;
+                        }
+                    } else {
+                        self.deactivate(i);
+                    }
+                }
+            }
+            2 => {
+                for i in (0..self.objectives.len()).filter(|&i| Some(i) != master).take(window) {
+                    self.activate(i, out);
+                }
+            }
+            _ => self.activate_all(out),
+        }
+        if let Some(m) = master {
+            self.activate(m, out);
         }
     }
 
@@ -435,10 +489,20 @@ impl Group {
             }
             _ => {}
         }
+        // 82C6D890: a Hall of Meat group adds the bail's score through PointsValid, then evaluates.
+        if let Message::WipeoutOver { score } = message {
+            if self.wipeout_points {
+                self.award(score, false, &[], conditions);
+            }
+        }
+        // 82C71ED8: every live group scores the step's points (no evaluation).
+        if let Message::PointsAwarded { score } = message {
+            self.award(score, false, &[], conditions);
+        }
         if let Some(byte) = message.mask_byte() {
             let completed = self.evaluate(byte, conditions, &mut out);
             if let Message::SequenceComplete { score, clean: true } = message {
-                self.award(score, &completed, conditions);
+                self.award(score, true, &completed, conditions);
             }
             if !completed.is_empty() {
                 self.evaluate(SECOND_PASS, conditions, &mut out);
@@ -449,7 +513,7 @@ impl Group {
                 self.mode_reset(Activation::Sequence);
                 self.unique.line.clear();
             }
-            Message::WipeoutOver => self.mode_reset(Activation::Wipeout),
+            Message::WipeoutOver { .. } => self.mode_reset(Activation::Wipeout),
             // The group tick clears the session marker flags after its evaluation pass (82C73FB8, research b894):
             // "just used / set the marker" holds until the end of the next tick.
             Message::Tick { .. } => {
@@ -463,6 +527,12 @@ impl Group {
         if !self.all_reported && !self.objectives.is_empty() && self.objectives.iter().all(|o| o.state == State::Complete) {
             self.all_reported = true;
             out.push(Event::AllComplete);
+        }
+        // PostMsg_AllObjectiveComplete (82C6F7D8): when a row completed, the activate pass runs again (82C6F8AC), so a
+        // flow window moves on; a failure alone does not.
+        if out.iter().any(|e| matches!(e, Event::Completed(_))) {
+            let [mode, count] = self.flow;
+            self.activate_flow(mode, count, &mut out);
         }
         out
     }
@@ -505,6 +575,16 @@ impl Group {
             }
             let o = &self.objectives[i];
             if conditions.completion(i, o, ctx) {
+                // 82C6E5A8..604: a row with +0x104 first forces every other row not yet complete to complete.
+                if o.definition.completes_group {
+                    for j in (0..self.objectives.len()).filter(|&j| j != i) {
+                        if self.objectives[j].state != State::Complete {
+                            self.objectives[j].state = State::Complete;
+                            out.push(Event::Completed(j));
+                            completed.push(j);
+                        }
+                    }
+                }
                 self.objectives[i].state = State::Complete;
                 out.push(Event::Completed(i));
                 completed.push(i);
@@ -528,13 +608,14 @@ impl Group {
 
     /// The points step of a clean sequence (82C6F2B8 / 82C75690): objective points += the sequence score when its
     /// PointsValid holds.
-    fn award(&mut self, score: i32, completed: &[usize], conditions: &mut dyn Conditions) {
+    /// `sequence` = AddSequencePoints' third argument: 1 from SequenceComplete, 0 from WipeoutOver / PointsAwarded.
+    fn award(&mut self, score: i32, sequence: bool, completed: &[usize], conditions: &mut dyn Conditions) {
         for i in 0..self.objectives.len() {
             let newly = completed.contains(&i);
             if self.objectives[i].state != State::Active && !newly {
                 continue;
             }
-            let ctx = self.context(true, newly);
+            let ctx = self.context(sequence, newly);
             if conditions.points_valid(i, &self.objectives[i], ctx) {
                 self.objectives[i].points += score;
             }
@@ -551,7 +632,57 @@ mod tests {
         for &b in bytes {
             mask[b] = true;
         }
-        Definition { activation, mask, failure_first: false }
+        Definition { activation, mask, failure_first: false, completes_group: false }
+    }
+
+    /// 82C6D168 (b934): mode 1 keeps a window of rows the activation accepts (finished rows do not use it up) and
+    /// turns later ones off; mode 2 tries the first `count` rows and leaves the rest alone.
+    #[test]
+    fn the_flow_pass_windows_modes_1_and_2() {
+        let rows = || (0..4).map(|_| def(Activation::Immediate, &[12]));
+        let mut g = Group::new(rows());
+        g.objectives[0].state = State::Complete;
+        g.objectives[3].state = State::Active;
+        g.activate_flow(1, 2, &mut Vec::new());
+        let states: Vec<State> = g.objectives.iter().map(|o| o.state).collect();
+        assert_eq!(states, [State::Complete, State::Active, State::Active, State::Inactive]);
+        let mut g = Group::new(rows());
+        g.objectives[0].state = State::Complete;
+        g.objectives[3].state = State::Active;
+        g.activate_flow(2, 2, &mut Vec::new());
+        let states: Vec<State> = g.objectives.iter().map(|o| o.state).collect();
+        assert_eq!(states, [State::Complete, State::Active, State::Inactive, State::Active]);
+        let mut g = Group::new(rows());
+        g.activate_flow(1, 0, &mut Vec::new());
+        assert_eq!(g.objectives.iter().filter(|o| o.state == State::Active).count(), 1, "count 0 = a window of 1");
+    }
+
+    /// 82C6D168: the master (points) objective takes no window slot and is activated after the rows.
+    #[test]
+    fn the_master_objective_sits_outside_the_window() {
+        let mut g = Group::new((0..3).map(|_| def(Activation::Immediate, &[12])));
+        g.master = Some(2);
+        g.activate_flow(1, 1, &mut Vec::new());
+        let states: Vec<State> = g.objectives.iter().map(|o| o.state).collect();
+        assert_eq!(states, [State::Active, State::Inactive, State::Active]);
+        let mut out = Vec::new();
+        let mut g2 = Group::new((0..3).map(|_| def(Activation::Immediate, &[12])));
+        g2.master = Some(2);
+        g2.activate_flow(2, 1, &mut out);
+        assert_eq!(out, [Event::Activated(0), Event::Activated(2)], "the master last");
+    }
+
+    /// 82C6F7D8: a completion runs the activate pass again, so a window of 1 moves to the next row.
+    #[test]
+    fn a_completion_moves_the_flow_window_on() {
+        let mut g = Group::new((0..3).map(|_| def(Activation::Immediate, &[12])));
+        g.flow = [1, 1];
+        g.activate_flow(1, 1, &mut Vec::new());
+        let mut first = |i: usize, _: &Objective| i == 0;
+        let out = g.handle(Message::Tick { gated: false }, &mut first);
+        assert_eq!(out, [Event::Completed(0), Event::Activated(1)]);
+        let states: Vec<State> = g.objectives.iter().map(|o| o.state).collect();
+        assert_eq!(states, [State::Complete, State::Active, State::Inactive]);
     }
 
     /// Own the spot as retail's rows build it (b840 / b841): a spot objective (mode 5, byte 1, completion = spot
@@ -583,6 +714,63 @@ mod tests {
         let out = g.handle_with(Message::SequenceComplete { score: 1200, clean: true }, &mut Ots);
         assert_eq!(out, [Event::Completed(0), Event::Completed(1), Event::AllComplete]);
         assert_eq!((g.objectives[0].points, g.accumulated()), (1200, 1200));
+    }
+
+    /// A Hall of Meat row: completion = its points >= the requirement, PointsValid true.
+    struct Hom;
+    impl Conditions for Hom {
+        fn completion(&mut self, _i: usize, o: &Objective, ctx: Context) -> bool {
+            o.points >= ctx.requirement
+        }
+        fn points_valid(&mut self, _i: usize, _o: &Objective, ctx: Context) -> bool {
+            assert!(!ctx.sequence, "82C6D890 passes 0: not a sequence");
+            true
+        }
+    }
+
+    /// 82C6D890: WipeoutOver adds the bail's score through PointsValid before the evaluation, only in a group whose
+    /// `+0x218` is set; a bail line never scores through SequenceComplete (Wipedout).
+    #[test]
+    fn a_hall_of_meat_group_banks_each_bail_score_at_wipeout_over() {
+        let mut g = Group::new([def(Activation::Immediate, &[0])]);
+        g.requirement = 1000;
+        g.activate_all(&mut Vec::new());
+        assert!(g.handle_with(Message::WipeoutOver { score: 600 }, &mut Hom).is_empty(), "no flag: no points");
+        assert_eq!(g.accumulated(), 0);
+        g.wipeout_points = true;
+        assert!(g.handle_with(Message::WipeoutOver { score: 600 }, &mut Hom).is_empty());
+        assert!(g.handle_with(Message::SequenceComplete { score: 5000, clean: false }, &mut Hom).is_empty());
+        let out = g.handle_with(Message::WipeoutOver { score: 600 }, &mut Hom);
+        assert_eq!(out, [Event::Completed(0), Event::AllComplete], "scored before the evaluation");
+        assert_eq!(g.accumulated(), 1200);
+    }
+
+    /// 82C71ED8: a step's awarded points reach every live group through PointsValid without an evaluation; the next
+    /// evaluation (here the tick) completes the row.
+    #[test]
+    fn points_awarded_scores_without_evaluating() {
+        let mut g = Group::new([def(Activation::Immediate, &[12])]);
+        g.requirement = 500;
+        g.activate_all(&mut Vec::new());
+        assert!(g.handle_with(Message::PointsAwarded { score: 300 }, &mut Hom).is_empty());
+        assert!(g.handle_with(Message::PointsAwarded { score: 300 }, &mut Hom).is_empty(), "no evaluation");
+        assert_eq!(g.accumulated(), 600);
+        let out = g.handle_with(Message::Tick { gated: false }, &mut Hom);
+        assert_eq!(out, [Event::Completed(0), Event::AllComplete]);
+    }
+
+    /// 82C6E5A8: a completing row with +0x104 forces the group's other rows (any state but complete) to complete
+    /// first; they count as completed in this evaluation.
+    #[test]
+    fn a_completes_group_row_completes_the_rest_of_its_group() {
+        let mut rows = vec![def(Activation::Immediate, &[12]), def(Activation::Immediate, &[12]), def(Activation::Sequence, &[12])];
+        rows[1].completes_group = true;
+        let mut g = Group::new(rows);
+        g.activate_all(&mut Vec::new());
+        let mut second = |i: usize, _: &Objective| i == 1;
+        let out = g.handle(Message::Tick { gated: false }, &mut second);
+        assert_eq!(out, [Event::Completed(0), Event::Completed(2), Event::Completed(1), Event::AllComplete]);
+        assert!(g.objectives.iter().all(|o| o.state == State::Complete));
     }
 
     /// Completion, failure and hint answers per call, for the order tests.

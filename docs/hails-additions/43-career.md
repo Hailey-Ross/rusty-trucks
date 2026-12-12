@@ -72,7 +72,12 @@ graph ends when it enters `complete`, after that state's stateenter ops; the nex
 update; a graph without states never ends (blocks the queue, as in retail). Career flags are three-state; the school
 exit's `pick` / `$picked`; a career photo reply must carry the request id the graph stored. Everything the game must do
 comes out as a `Request` (arm action, unlock reward, activate challenge, presentation, teleport, graph started /
-ended); presentation is answered by the host with the reply message (M1 answers at once, logged NOT RETAIL YET).
+ended); presentation is answered by the host with the reply message (M1 answered at once; now only ShowYesNo still
+is, logged NOT RETAIL YET in `career.rs`; the rest plays on the presenter). LoadCareerPhoto (2026-12-11, research
+b1068 §1): the graph waits for `challengeteambrandimagecomplete` with its request id while the billboard system
+(`team_brand.rs`, `CareerPhotoLoads`) checks the bound photos at once and loads the photo; the reply comes after that
+pass, a frame later. A slot with no stored photo has nothing to load and completes too [inferred: retail's empty-slot
+path is not read]; without the billboard system the reply comes at once.
 
 ## Change: the unlock store and the career loop (`career/unlocks.rs`, `career/mod.rs`, skate-data `progression.rs`)
 
@@ -93,8 +98,8 @@ ended); presentation is answered by the host with the reply message (M1 answers 
 
 With the Challenges opt-in, the game loads `private/progression.json` and `settings/profiles/local/career.json` (a new
 one imports `settings/challenges.json` once, statuses only), runs `Career::start`, and takes each finished challenge
-run from `challenges.rs` (`ChallengeResult` message): pay order, fired actions, graphs. Presentation requests are
-answered at once and logged NOT RETAIL YET; every request and effect is logged as `SKATE_CAREER ...`; the file saves on
+run from `challenges.rs` (`ChallengeResult` message): pay order, fired actions, graphs. Presentation requests (then answered at
+once; now only ShowYesNo, see above); every request and effect is logged as `SKATE_CAREER ...`; the file saves on
 a short-lived thread after each change. Compiles; its tests and a verify run are still to do.
 
 ## Change: the reward presentation (`career/presentation.rs`)
@@ -310,8 +315,10 @@ defaults, load replay, start). Challenge results that arrive meanwhile wait and 
   their threshold is reached. Kept in `settings/profiles/local/achievements.json` (`skate3rust.achievements` v1),
   separate from the career so a new career keeps them.
 - Graph states now carry their presentation events (type, args, mask). Execute plays them at once; Defer queues them
-  in the career and they play when the presentation releases (the end-of-frame stub). Only GrantAchievement does
-  anything yet; the other event types are logged NOT RETAIL YET.
+  in the career and they play when the presentation releases. In the game both play as groups on the presentation
+  manager (`run_presentation` in `career.rs`: an Execute group's finish moves the graph on, released events play
+  as their own groups), so every event type the presenter ports runs (2026-12-11 check). Only the fallback without
+  a presenter (no Challenges install, unit tests) grants GrantAchievement and logs the rest.
 - Tier and achievement rows are read at runtime from the installed collections, keyed by the names the graphs use
   (the row keys are stored hashed), so no names.txt or setup change is needed.
 
@@ -425,7 +432,16 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   [Preset skaters](47-movie-player.md#preset-skaters)). The slot's pose clip is on the skater while the photo renders
   (`CAS_Single_Pose_5` from `cac_edit_<gender>`, held at 0.1 s [inferred], turned to the camera): the board is in hand,
   and the photo no longer depends on the world animating (it is held under the boot flow).
-- NOT RETAIL YET: the setup's camera vectors are not decoded (b1013 open 1): a fixed full-body framing, and the pose
+- Field names (2026-12-10, by hashing candidate names with the vault's hash64; neither camera key is built in code or
+  stored in the image, so the reader hashes the names at run time): C4C58FBAC3110A0A = CameraPosition,
+  4E6809A1F98D140E = CameraLookAt (b1013 had them the other way round), 5E92BA7F92DED45A = CameraUpDirection,
+  7D4D6707B0A9DBE0 = CameraFieldOfView, DC0918318BABCF5A / 0D5D86EE00191ACC = CameraNearPlane / CameraFarPlane,
+  EF42F81B54671521 / 2A7DB174EAAAF951 = ImageWidth / ImageHeight, 486F0AA534688275 = BackgroundTexture,
+  A9D0E661C487506C = BackgroundColour. Encode mode, the two pose fields and the environment are not matched yet.
+- The reader is the photo's view pass 8278F788 (b1013): CameraPosition / CameraLookAt are the class layout's first two
+  slots; Mat_LookAtRH (827E3838) builds the view with them as eye / target, then a fixed 90 degree rotation and the
+  posed skater's NIS snap location. NOT RETAIL YET: that rotation's axis and the product order are not read (a VMX128
+  decode gap in Ghidra): a fixed full-body framing, and the pose
   row's yaw (260) and placement are not used. Teammate slots 1..4 and the re-render on a logo change come with
   the team view.
 - Checked: career-boot-run -From 5, the skater on the teal backdrop in the first card.
@@ -597,9 +613,10 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   culled them). Trace (run nis6, `NIS_TRACE` every 2 s of scene time): take 0 is an over-the-shoulder shot whose eye
   walks about 1 m behind current_player toward chris_cole, who stands at (-169.9, 30.8, 269.4) the whole scene;
   the ambassador walks up to him and ai_skater_05 rides past.
-- **NOT RETAIL YET / open.** Skip (cMsgNISSkip / cMsgNISKill exist; the button and prompt are not read); whether
+- **NOT RETAIL YET / open.** Skip is ported (`nis_player.rs` `may_skip`, b1028 / b1029; only the scene table's own
+  "can skip" answer is not read); whether
   the end is the scene length or the clip end (equal for the lessons); scenes with several actors (only the first
-  plays; the others need their own rigs); the player is not moved; a scene's own FISHEYE keys; NIS speech and subtitles inside scenes.
+  plays; the others need their own rigs); the player is not moved; NIS speech and subtitles inside scenes.
 - **Checked** (`.local/poc-tests/nis-run.ps1 -At 8 / -At 30`, SKATE_VERIFY_TUTORIAL=tut_sksc_01, muted): at 8 s
   Benny Fairfax pushes down the road seen from low behind (the recording's shot), no HUD; the scene ends at
   22.30 s, the player's own skater stands on the start pad and the Coach Frank tip "3 pushes = Max speed" shows.
@@ -822,7 +839,12 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   0x95E142284549717F named by the option's +0x28 key (the top and Merchandise menus post the whole body
   0xAD454A0ECD0E2EDF with their camera, 82600AF8 lines 190-239) and sets the character from it [code]: the clip name
   (field 0x249D0D4624998D68, record +0x20), the yaw (0x4591287983616615 in degrees, +0x28) and the place relative to
-  the stage origin (0x6D2BEA1EFEA33425, +0x10). The options we have post four rows [data]: whole body (hats, shirts,
+  the stage origin (0x6D2BEA1EFEA33425, +0x10). Full row layout from the schema (skaterschema.vlt, 2026-12-10) [schema +
+  code]: +0x00 Vector3 0xB0BBDA4D1028889D (normalized into the animation manager +0x50: the turntable axis; (0, 1, 0)
+  in all 69 rows, so our Y turn is the same), +0x10 place, +0x20 clip, +0x24 turntable rate 0x165367CDE7FF6727
+  (copied to +0x60; read per row since 2026-12-10, 0.1 in every row), +0x28 yaw, +0x2C play-once Bool, +0x2D Bool
+  0x760AE32CF50D24CB (not read by 82532800; 0 in all rows). The camera rows (0x0F21DD698DF85813) are confirmed by the
+  same schema: eye +0x00, look-at +0x10, FOV +0x20, Bool +0x24. The options we have post four rows [data]: whole body (hats, shirts,
   pants, shoes ...: CAS_Stand, 260 degrees), wheels 335.13, rings 189.09, wrist (`wrist`, key 0x91098B2B2461D2DC)
   149.25; all at (-1, 0, -7.05) = our FE 62 stage place (and 260 = its -100 degree heading), so only the yaw and the
   clip change.
@@ -953,9 +975,15 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   - Hairline, stubble and brows follow the hair color (2026-11-19): every hair color's match text is one of the
     three `HairlineShadowColour` values the male head materials come in (blonde; black for black, gray and medium
     brown; medium brown for light brown, red and the dye colors) [data, vault + library]. A hair pick sets the look's
-    `hairline` to that text and the parts resolve prefers the head material with that hairline color [inferred from
-    that data, the same reading as skin; retail's apply copies the hair tint to the eyebrow / facial hair channels
-    7 / 8, which no exported material reads]. Tests `a_hair_color_pick_sets_the_hairline_by_its_text`, the
+    `hairline` to that text and the parts resolve prefers the head material with that hairline color. Retail does
+    the same [code, research b1087, 825406E0 checked by main 2026-12-11]: whenever the look's parts are resolved
+    (8253F648), 825406E0 matches the head again with FindKind3Match 82DDCA28. The six keys are HairlineShadowColour
+    = the hair color's match text (82541788, record +0x34), SkinTone = the skin color's text, the hairline style
+    (the worn hair's +0xC0, or "0" when bald), and the current head's Gender, FacialHairStyle and EyebrowStyle. The
+    head changes only on a match. The apply's hair case writes tint channels 7 / 8 with null part ids, which no
+    rendered part reads (82C282C8 finds tints by part ids), so no brow tint is needed. Remaining difference: when no
+    head matches, retail keeps the current head while ours takes the nearest (none of the disc's hair colors
+    misses, see the data test below). Tests `a_hair_color_pick_sets_the_hairline_by_its_text`, the
     data-gated `owned_library_choices_resolve_without_conversion` (every hairline color resolves to a matching head).
   - Wear style color, row 98 (2026-11-19) [code 82603E98 / 825416A8, b1038]: on menu 30 the row's zone is the edited
     part's slot (hat 0, top 9, sock 10, bottom 12, board 11). Ours: the part whose wear styles the menu shows, and
@@ -966,9 +994,9 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   - Board color [code 82DDC160 / 82DDEDB0, b1038 section 3]: the pick's match text selects the worn deck's material
     with that `DeckColour` (the plain deck has a clean and a worn material per color); ours keeps the same one of the
     pair and writes no tint. Whether retail also tints the deck through channel 11 is open.
-  - NOT RETAIL YET: the eyebrow / facial hair channels a hair pick also writes (our heads bake brows and facial
-    hair into the head material, whose `HairlineShadowColour` matches the hair color's text; that a hair pick
-    swaps the head material by it is NOT proven, b1038), the board part swap by the color's text. (The clothing
+  - NOT RETAIL YET: the board part swap by the color's text. (Closed 2026-12-11: the eyebrow / facial hair
+    channels feed no part, and the head swap by the hair color's text is retail, see "Hairline, stubble and brows"
+    above.) (The clothing
     color row 98 and the sounds were ported 2026-11-19 / 20: "Color rows", "Sounds".)
 - **Tattoos** (2026-11-19; research b1042 (agent, from the recomp's asm; Ghidra not run), main checked the menu tree
   in the extracted table and the category data in the vault export, which corrected the agent's list field hash to
@@ -1020,10 +1048,24 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     except on the location's current design ("owned", like the part grid); the remove entry comes first and only
     when the location already holds a tattoo (the first visit lists designs only; b1042 read "appended last" from
     the code, which the recording contradicts). Checked in game (the Tribal grid).
+  - Design order (2026-12-11) [code 8253E3D8 / 8253E4D8 / 8253EA80, data]: the list is built in two steps. First,
+    when the category's field 0x49F0AF4276FBBAD3 is set (it is true on the `default` record every category
+    inherits), CasAssetDb_AddUserLogoSlots adds one `ID_CAC_USERGEN_LOGO_<n>` entry per filled user-made logo slot
+    (4 slots, stride 0x15114 from [0x83067078] + 0x2C). Then CasAssetDb_ClassifyLogoPart adds the Misc parts in
+    the asset database's order. It drops `logoEmpty*` (8253EC90), `logo_*`, `team_logo_*` and
+    `team_brand_logo_*` parts and keeps those whose category text matches the category (case-insensitive). A part
+    with no category goes to the categories with field 0x4E26F3294AAED961 set, which is only category '1'. Ours:
+    the export keeps each design's database place (`order`, `customisation_library.py`; installs set up before it
+    get it from `.local/tools/add-tattoo-order.py`; the export change moves the customizer fingerprint, so the next
+    Refresh Game Files redoes the customizer), and `cas_host` lists a category's designs in that order.
+    So the recording's skull and red swirl, which sit between the remove entry and the designs, are [inferred]
+    that PS3 profile's own user-made logos. The community tool s3ge (github.com/devHazz/s3ge, read 2026-12-11)
+    agrees on the shape: it imports a player's graphics into four slots of the PS3 save (SKATER.P), each 256 x 128
+    (DDS with mips or PSG). Ours has no user-made logos, so it lists none.
   - NOT RETAIL YET: the skin torso's body-shape material (thin / average / chubby: ours takes the first of the
-    tone), the two designs the recording shows after the remove entry on a later visit (a skull
-    and a red swirl; their source is not read), the design order (ours: id order; retail's
-    8253E3D8 order not read), the shirt / board / hat graphics (34..36) that share the editor. Keys 4 / 5 are
+    tone); the user-made logo slots (no logo creation or download is ported); the 9 `tattoo_diffuse_<n>` Misc
+    parts without a category, which retail lists in category '1' if the database also gives them no category (not
+    checked; ours lists only tagged designs); the shirt / board / hat graphics (34..36) that share the editor. Keys 4 / 5 are
     AptOption (Y) / AptMisc (X) in the menu tables, so Y resets and X toggles the clothing, as the retail legend
     reads (b1042's conflict came from a swapped key map).
 - **Face and body sliders (morph rows)** (2026-11-19; research b1041 (agent), main verified the step field hash

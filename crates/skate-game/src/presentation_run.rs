@@ -81,7 +81,7 @@ impl Default for Presenter {
         let speech_out = Arc::new(Mutex::new(Vec::new()));
         let cast_out = Arc::new(Mutex::new(Vec::new()));
         for (kind, wait) in [("Speech", true), ("SpeechNoWait", false)] {
-            handlers.set_engine(kind, Box::new(SpeechHandler { lines: speech.clone(), out: speech_out.clone(), cast: cast_out.clone(), wait, left: 0.0 }));
+            handlers.set_engine(kind, Box::new(SpeechHandler { lines: speech.clone(), out: speech_out.clone(), cast: cast_out.clone(), wait, left: 0.0, line: 0 }));
         }
         let nis = Arc::new(Mutex::new(NisHost::default()));
         handlers.set_engine("NIS", Box::new(NisHandler { host: nis.clone() }));
@@ -105,13 +105,13 @@ impl Presenter {
     /// play a line, e.g. TriggerMapTutorialSpeech).
     pub fn play_line(&self, line: (u32, u32)) -> bool {
         let Ok(mut lines) = self.speech.lock() else { return false };
-        if lines.playing > 0.0 {
+        if !lines.may_play(line) {
             return false;
         }
         let Some(file) = lines.pick(line) else { return false };
         let path = lines.audio.join(format!("{file}.wav"));
         let seconds = wav_seconds(&path).unwrap_or(0.0);
-        lines.playing = seconds;
+        lines.begin(seconds);
         if let Ok(mut out) = self.speech_out.lock() {
             out.push(SpeechPlay { file: path, character: line.0, id: line.1, seconds });
         }
@@ -309,9 +309,25 @@ pub struct SpeechLines {
     rng: u32,
     /// Seconds left of the line playing now (one stream: a request meanwhile does not play, b1014).
     pub playing: f32,
+    /// Counts the lines started; a Speech whose line was stopped by a later one ends (cMsgSpeechEnded).
+    started: u64,
 }
 
+/// The one line that may cut in while a line plays (824A4EE8): SkateCoach (31) 5706, Coach Frank's quit line.
+pub const QUIT_LINE: (u32, u32) = (31, 5706);
+
 impl SpeechLines {
+    /// 824A4EE8: while a line plays only the quit line is taken; it stops the current line and plays next.
+    pub fn may_play(&self, line: (u32, u32)) -> bool {
+        self.playing <= 0.0 || line == QUIT_LINE
+    }
+
+    fn begin(&mut self, seconds: f32) -> u64 {
+        self.playing = seconds;
+        self.started += 1;
+        self.started
+    }
+
     pub fn load(asset_root: &std::path::Path) -> Self {
         let speakers = std::fs::read_to_string(asset_root.join(crate::retail_menus::TABLES)).ok()
             .and_then(|t| skate_data::menu_tables::MenuTables::from_json(&t).ok())
@@ -324,7 +340,7 @@ impl SpeechLines {
             let (Some(c), Some(id), Some(file)) = (l["character"].as_u64(), l["id"].as_u64(), l["file"].as_str()) else { continue };
             lines.entry((c as u32, id as u32)).or_default().push(file.to_owned());
         }
-        Self { speakers, lines, audio, picks: BTreeMap::new(), rng: 0x9E37_79B9, playing: 0.0 }
+        Self { speakers, lines, audio, picks: BTreeMap::new(), rng: 0x9E37_79B9, playing: 0.0, started: 0 }
     }
 
     fn random(&mut self) -> u32 {
@@ -384,14 +400,15 @@ fn wav_seconds(path: &std::path::Path) -> Option<f32> {
 
 /// Speech (2) / SpeechNoWait (3), 8257C308 (b874): arg1 the speaker (eSk8Characters name), arg2 the speech id (atoi).
 /// Speech holds its group until the line ends or 10.0 s (821963E4), SpeechNoWait finishes at once.
-/// The take: `SpeechLines::pick` (b1014). NOT RETAIL YET: the Unknown speaker's AudioCharacterOverride attribute;
-/// Coach Frank's quit line (31 / 5706) queued after the current line.
+/// The take: `SpeechLines::pick` (b1014). NOT RETAIL YET: the Unknown speaker's AudioCharacterOverride attribute.
 pub struct SpeechHandler {
     lines: Arc<Mutex<SpeechLines>>,
     out: Arc<Mutex<Vec<SpeechPlay>>>,
     cast: Arc<Mutex<Vec<CastSpeech>>>,
     wait: bool,
     left: f32,
+    /// `SpeechLines::started` when this event's line began.
+    line: u64,
 }
 
 /// A cast line a Speech event asked for: the speaker's character (the eSk8Characters index, also its main-cast
@@ -401,6 +418,8 @@ pub struct CastSpeech {
     pub character: u32,
     pub event: u16,
     pub id: u32,
+    /// PlaySkaterSpeech's param (-1: none; Speech events pass none).
+    pub param: i32,
 }
 
 /// The first NIS speech id: lower ids are cast / announcer / camera-man lines (824A4EE8: `4999 < id`).
@@ -435,15 +454,16 @@ impl Handler for SpeechHandler {
                 Some(cast_event) => {
                     info!("PRESENTATION {} {speaker} ({character}) {id}: main-cast event {cast_event}", event.kind);
                     if let Ok(mut out) = self.cast.lock() {
-                        out.push(CastSpeech { character, event: cast_event, id });
+                        out.push(CastSpeech { character, event: cast_event, id, param: -1 });
                     }
                 }
                 None => info!("PRESENTATION {} {speaker} ({character}) {id}: no main-cast event for this id", event.kind),
             }
             return;
         }
-        // A line already playing: the request ends at once (Started + Ended on the next update, b1014).
-        if lines.playing > 0.0 {
+        // A line already playing: the request ends at once (Started + Ended on the next update, b1014), except the
+        // quit line, which stops it (the stopped line's Speech ends) and plays.
+        if !lines.may_play((character, id)) {
             info!("PRESENTATION {} {speaker} ({character}) {id}: a line is playing, not played", event.kind);
             return;
         }
@@ -454,7 +474,7 @@ impl Handler for SpeechHandler {
         let path = lines.audio.join(format!("{file}.wav"));
         let seconds = wav_seconds(&path).unwrap_or(0.0);
         info!("PRESENTATION {} {speaker} ({character}) {id}: {file} {seconds:.2} s", event.kind);
-        lines.playing = seconds;
+        self.line = lines.begin(seconds);
         if self.wait {
             self.left = seconds.min(SPEECH_TIMEOUT);
         }
@@ -464,6 +484,9 @@ impl Handler for SpeechHandler {
     }
     fn update(&mut self, _event: &Event, dt: f32) {
         self.left -= dt;
+        if self.lines.lock().is_ok_and(|l| l.started != self.line) {
+            self.left = 0.0;
+        }
     }
     fn is_done(&mut self, _event: &Event) -> bool {
         self.left <= 0.0
@@ -1227,7 +1250,7 @@ mod tests {
         p.manager.start(group("ftl", vec![Event { kind: "SpeechNoWait".into(), args: [Some("Reda".into()), Some("309".into())], mask: 0 }]));
         assert_eq!(p.update(1.0 / 60.0), [Out::GroupFinished("ftl".into())]);
         let out = p.cast_out.lock().map(|o| o.clone()).unwrap_or_default();
-        assert_eq!(out, [CastSpeech { character: 30, event: 8, id: 309 }]);
+        assert_eq!(out, [CastSpeech { character: 30, event: 8, id: 309, param: -1 }]);
     }
 
     #[test]
@@ -1413,6 +1436,38 @@ mod tests {
         speech.kind = "SpeechNoWait".into();
         p.manager.start(group("b", vec![speech, ev("Speech", Some("Nobody"))]));
         assert_eq!(p.update(0.0), [Out::GroupFinished("b".into())], "no wait; an unknown speaker finishes at once");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn only_the_quit_line_cuts_in_and_the_stopped_speech_ends() {
+        let dir = std::env::temp_dir().join(format!("skate-quit-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["31_5012_A", "31_5013_B", "31_5706_Q"] {
+            std::fs::write(dir.join(format!("{f}.wav")), wav(2.0)).unwrap();
+        }
+        let mut p = Presenter::default();
+        {
+            let mut lines = p.speech.lock().unwrap();
+            lines.speakers = (0..104).map(|i| if i == 31 { "SkateCoach".to_owned() } else { format!("S{i}") }).collect();
+            for (id, f) in [(5012, "31_5012_A"), (5013, "31_5013_B"), (5706, "31_5706_Q")] {
+                lines.lines.insert((31, id), vec![f.into()]);
+            }
+            lines.audio = dir.clone();
+        }
+        let line = |kind: &str, id: &str| {
+            let mut e = ev(kind, Some("SkateCoach"));
+            e.args[1] = Some(id.into());
+            e
+        };
+        p.manager.start(group("a", vec![line("Speech", "5012")]));
+        assert!(p.update(0.1).is_empty(), "holds for its line");
+        // Requests from outside the group (the FE natives' path reaches the same speech system).
+        assert!(!p.play_line((31, 5013)), "another line does not play while one plays");
+        assert!(p.play_line(QUIT_LINE), "the quit line plays over the current one");
+        let played: Vec<u32> = p.speech_out.lock().unwrap().iter().map(|s| s.id).collect();
+        assert_eq!(played, [5012, 5706]);
+        assert_eq!(p.update(0.1), [Out::GroupFinished("a".into())], "the stopped line's Speech ends");
         std::fs::remove_dir_all(&dir).ok();
     }
 

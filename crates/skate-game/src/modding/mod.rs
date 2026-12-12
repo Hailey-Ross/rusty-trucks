@@ -1152,6 +1152,10 @@ fn apply(world: &mut World, mods: &mut Mods) {
     for payload in loading_events {
         mods.manager.dispatch("on_event", payload);
     }
+    // The fade amount each posting frame, as retail scripts can subscribe to cMsgFadeAmount (b1081).
+    if let Some(amount) = world.get_resource::<crate::presentation_run::Presenter>().and_then(|p| p.fade_amount()) {
+        mods.manager.dispatch("on_event", json!({"name": "presentation_fade", "amount": amount}));
+    }
     let mut row = 0;
     for entity in mods.overlays.values() {
         if let Some(mut node) = world.get_mut::<Node>(*entity) {

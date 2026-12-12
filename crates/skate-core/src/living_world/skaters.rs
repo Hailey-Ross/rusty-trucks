@@ -138,7 +138,7 @@ impl Scorer<usize> for CharacterScorer<'_> {
 
 fn line_of(choice: &SpawnChoice) -> Option<([u8; 16], &str, u8)> {
     match choice {
-        SpawnChoice::Skater { line, character, slot } => Some((*line, character.as_str(), *slot)),
+        SpawnChoice::Skater { line, character, slot, .. } => Some((*line, character.as_str(), *slot)),
         _ => None,
     }
 }
@@ -301,7 +301,7 @@ fn spawn(cfg: &SkaterConfig, st: &mut KindState, pool: &[String], companions: &m
             .filter(|line| world.fits(line, character) && skaters.iter().all(|p| dist2(*p, line.start) >= cfg.reject_radius2))
             .min_by(|a, b| dist2(a.start, reference).total_cmp(&dist2(b.start, reference)));
         if let Some(line) = best {
-            let choice = SpawnChoice::Skater { line: line.id, character: character.key.clone(), slot: slot as u8 };
+            let choice = SpawnChoice::Skater { line: line.id, character: character.key.clone(), slot: slot as u8, profile: None };
             let record = st.spawn(seed, tick, line.start, line.heading, false, choice);
             companions[i].serial = Some(record.id.serial);
             out.push(Decision::Spawn(record));
@@ -331,6 +331,6 @@ fn spawn(cfg: &SkaterConfig, st: &mut KindState, pool: &[String], companions: &m
     let Some(best) = pick_lowest(&pairs, &mut scorer, &mut st.rng) else { return };
     let (c, l) = pairs[best];
     let line = &world.lines()[l];
-    let choice = SpawnChoice::Skater { line: line.id, character: world.characters()[c].key.clone(), slot: slot as u8 };
+    let choice = SpawnChoice::Skater { line: line.id, character: world.characters()[c].key.clone(), slot: slot as u8, profile: None };
     out.push(Decision::Spawn(st.spawn(seed, tick, line.start, line.heading, false, choice)));
 }

@@ -29,11 +29,14 @@ pub(crate) enum Component {
     DistanceMeter,
     /// The 1-Up / S.K.A.T.E letters (`hud2/hudthrowmes`, template 44 ThrowDownMessageHUD, research b1058).
     ThrowDown,
+    /// The unique-tricks list (`hud2/hudabd`, ABDHUD, research b882 §5 / b1056).
+    Abd,
 }
 
 impl Component {
-    pub const ALL: [Component; 10] = [Component::Timer, Component::Objective, Component::Dpo, Component::OwnedIt, Component::KilledIt,
-        Component::Countdown, Component::Leaderboard, Component::Tutorial, Component::DistanceMeter, Component::ThrowDown];
+    pub const ALL: [Component; 11] = [Component::Timer, Component::Objective, Component::Dpo, Component::OwnedIt, Component::KilledIt,
+        Component::Countdown, Component::Leaderboard, Component::Tutorial, Component::DistanceMeter, Component::ThrowDown,
+        Component::Abd];
 
     /// The converted movie (`private/hud/runtime/<file>`, tools/prepare_hud.py).
     pub fn file(self) -> &'static str {
@@ -48,6 +51,7 @@ impl Component {
             Component::Tutorial => "hudtutorial.json",
             Component::DistanceMeter => "huddistance.json",
             Component::ThrowDown => "hudthrowmes.json",
+            Component::Abd => "hudabd.json",
         }
     }
 
@@ -56,7 +60,8 @@ impl Component {
     fn refresh_state(self) -> Option<f64> {
         match self {
             Component::Timer | Component::Dpo | Component::Objective | Component::DistanceMeter => Some(3.0),
-            Component::OwnedIt | Component::KilledIt | Component::Countdown | Component::Leaderboard | Component::Tutorial | Component::ThrowDown => None,
+            Component::OwnedIt | Component::KilledIt | Component::Countdown | Component::Leaderboard | Component::Tutorial | Component::ThrowDown
+            | Component::Abd => None,
         }
     }
 }
@@ -122,8 +127,12 @@ pub(crate) struct DpoValue {
     pub denominator: f32,
 }
 
+/// A check box row's kind: the objective HUD component's constructor (82664B90) sets every row's type (+0x2F0 + 4i)
+/// to 1; hudobjective2's SetObjective sends type 0 to its `fraction` frame, which hides the box.
+pub(crate) const CHECK_ROW: i32 = 1;
+
 /// One objective row (`Objective_GetObjective*`): state 0 fail, 1 success, 2 inactive, 3 active, 4 disabled; kind
-/// 0 = a state row, otherwise a fraction row showing `value`.
+/// non-zero (`CHECK_ROW`) = a check box row, 0 = a fraction row showing `value`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ObjectiveRow {
     pub state: i32,
@@ -134,6 +143,23 @@ pub(crate) struct ObjectiveRow {
     /// constructor (82C726E8 through the typed formatter 8290C9A0, research b1020).
     #[serde(default)]
     pub title_arg: Option<String>,
+}
+
+/// The front-end sound the objective row fill (82664CC8) plays when a counter row's count rises by exactly 1:
+/// `subobjective_success` (the `fe` record keyed by this hash).
+pub(crate) const COUNTER_TICK_SOUND: u64 = 0xE147_1C52_1B56_0B43;
+
+/// The row fill's counter tick: how many counter rows (type 0, `#count/total`) rose by exactly 1 since the last
+/// call. `last` keeps each row's (title, count); a row that is new or changed its title does not tick [inferred:
+/// the HUD component's first count is not read].
+pub(crate) fn counter_ticks(last: &mut Vec<(String, Option<i32>)>, rows: &[ObjectiveRow]) -> usize {
+    let count = |r: &ObjectiveRow| (r.kind == 0).then(|| r.value.trim_start_matches('#').split('/').next()?.parse().ok()).flatten();
+    let now: Vec<(String, Option<i32>)> = rows.iter().map(|r| (r.title.clone(), count(r))).collect();
+    let ticks = now.iter().zip(last.iter())
+        .filter(|((title, c), (was_title, was))| title == was_title && matches!((c, was), (Some(c), Some(w)) if *c == w + 1))
+        .count();
+    *last = now;
+    ticks
 }
 
 /// What the challenge HUD shows (retail's HUD elements `timer`, `dpo`, `objective` and the banner flags).
@@ -162,6 +188,25 @@ pub(crate) struct ChallengeHudState {
     pub distance: DistanceHud,
     #[serde(default)]
     pub throwdown: ThrowDownHud,
+    #[serde(default)]
+    pub abd: AbdHud,
+}
+
+/// The ABD component's list (+0x10, 0x104-byte entries): HUD2.ABDHUDRefreshFilmTrickList (82852730) writes each
+/// listed trick's scoring_trick label (record +0, via 8245F120) through 82659600, which keeps the first
+/// [`ABD_ENTRIES`], each with count +0x114 = 0; ABDHUDClearList empties it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AbdHud {
+    pub entries: Vec<(String, i32)>,
+}
+
+/// The movie's list rows (labels 0tricks..5tricks; 82659600 stores entries below 5).
+pub(crate) const ABD_ENTRIES: usize = 5;
+
+impl AbdHud {
+    pub fn refresh(&mut self, labels: impl IntoIterator<Item = String>) {
+        self.entries = labels.into_iter().take(ABD_ENTRIES).map(|l| (l, 0)).collect();
+    }
 }
 
 /// HUD2.ShowSkateMessage's letters (826692F8, research b1058): each new letter as the movie state the component
@@ -297,6 +342,7 @@ impl ChallengeHudState {
             Component::Countdown => self.countdown.to_string(),
             Component::Leaderboard => format!("{:?}", self.leaderboard),
             Component::DistanceMeter => format!("{:?}", self.distance),
+            Component::Abd => format!("{:?}", self.abd),
         }
     }
 }
@@ -424,6 +470,15 @@ impl Host for Bindings {
                     &text.localize("ID_COMMON_METRIC_DISTANCE"), &text.localize("ID_COMMON_METRIC_NEW_FEET"));
                 array(vm, [Value::Text(shown), Value::Number(s.distance.flag as f64)])
             }
+            // hudabd (b882 §5, 82662E08..826632D8): the list entries' scoring_trick labels then their counts.
+            ("HUDComponents", "ABD_GetNumTricksInList") => Ok(Value::Number(s.abd.entries.len() as f64)),
+            ("HUDComponents", "ABD_GetTrickHalNames") => array(vm, s.abd.entries.iter().map(|(l, _)| Value::Text(l.clone()))
+                .chain(s.abd.entries.iter().map(|(_, n)| Value::Number(*n as f64))).collect::<Vec<_>>()),
+            // The S.K.A.T.E set / copy slots (+0x528 / +0x72C): empty outside S.K.A.T.E.
+            ("HUDComponents", "ABD_GetTrickSetData") | ("HUDComponents", "ABD_GetTricCopyData") =>
+                array(vm, [Value::Text(String::new()), Value::Text(String::new()), Value::Number(0.0)]),
+            // Its source object (component data +8) is not read: false, the answer without one.
+            ("HUDComponents", "ABD_GetMoveToUpperPosition") => Ok(Value::Bool(false)),
             ("HUDComponents", "DPO_IsUsingTwoDPOs") => Ok(Value::Bool(s.two_dpos)),
             // hudcountdown's ShowCountdown: "#3" / "#2" / "#1" pick the number frame, anything else GO (8265D910 "#%d").
             ("HUDComponents", "Countdown_GetCountdownTime") => Ok(Value::Text(format!("#{}", s.countdown))),
@@ -710,6 +765,20 @@ impl Runtime {
             }
             return Ok(());
         }
+        // hudabd: 1 = Show(true) + UpdateAll, 4 = UpdateList when the list's dirty flag +0x930 is set (826675E0),
+        // 2 = Show(false).
+        if self.component == Component::Abd {
+            if shown && !self.shown {
+                self.shown = true;
+                self.set_state(1.0)?;
+            } else if shown && changed {
+                self.set_state(4.0)?;
+            } else if !shown && self.shown {
+                self.shown = false;
+                self.set_state(2.0)?;
+            }
+            return Ok(());
+        }
         // hudthrowmes: every letter sent since the last sync, its state then its sound (826692F8).
         if self.component == Component::ThrowDown {
             let new = state.throwdown.sent.wrapping_sub(self.callout_sent) as usize;
@@ -806,6 +875,19 @@ impl Runtime {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_counter_row_ticks_only_on_a_rise_of_exactly_one() {
+        let row = |title: &str, value: &str| ObjectiveRow { state: 3, kind: if value.is_empty() { CHECK_ROW } else { 0 }, title: title.into(), value: value.into(), title_arg: None };
+        let mut last = Vec::new();
+        assert_eq!(counter_ticks(&mut last, &[row("a", "#0/3"), row("b", "")]), 0, "new rows do not tick");
+        assert_eq!(counter_ticks(&mut last, &[row("a", "#1/3"), row("b", "")]), 1);
+        assert_eq!(counter_ticks(&mut last, &[row("a", "#1/3"), row("b", "")]), 0, "no change");
+        assert_eq!(counter_ticks(&mut last, &[row("a", "#3/3"), row("b", "")]), 0, "a jump of 2");
+        assert_eq!(counter_ticks(&mut last, &[row("a", "#2/3"), row("b", "")]), 0, "a drop");
+        assert_eq!(counter_ticks(&mut last, &[row("c", "#3/3")]), 0, "another objective in that row");
+        assert_eq!(counter_ticks(&mut last, &[row("c", "#4/3")]), 1, "no clamp");
+    }
+
     /// b1058: a 1-Up letter is SetState(letters + 5) with retail's sound ids (826692F8): the local runner's
     /// 1up_1 / u / p_user, another runner's _challenger.
     #[test]
@@ -886,7 +968,7 @@ mod tests {
             state.show(component, true);
             state.timer_text = "0:10".into();
             state.dpo[0] = DpoSlot { numerator: "0".into(), denominator: "1000".into(), title: "ID_CHALLENGE_OBJECTIVE_BEAT_OWNSPOT".into(), highlight: 1, ..Default::default() };
-            state.objectives = vec![ObjectiveRow { state: 3, kind: 0, title: "ID_CHALLENGE_OBJECTIVE_BEAT_OWNSPOT".into(), value: String::new(), title_arg: None }];
+            state.objectives = vec![ObjectiveRow { state: 3, kind: CHECK_ROW, title: "ID_CHALLENGE_OBJECTIVE_BEAT_OWNSPOT".into(), value: String::new(), title_arg: None }];
             hud.sync(&state).unwrap();
             for _ in 0..30 {
                 hud.update().unwrap();
@@ -1095,6 +1177,40 @@ mod tests {
         }
     }
 
+    /// hudobjective2 draws a check row on its `normal` frame with the empty box for INACTIVE (2) as for ACTIVE (3), as
+    /// the PS3 recording shows on the tutorial start pad (2026-11-16 11:33).
+    #[test]
+    #[ignore = "requires the converted challenge HUD movies (SKATE_SCORING_HUD_ROOT=<private/hud>)"]
+    fn an_inactive_row_draws_its_box_like_an_active_one() {
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE_SCORING_HUD_ROOT").unwrap());
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("runtime").join(Component::Objective.file())).unwrap()).unwrap();
+        let shapes: crate::apt_scene::Shapes = serde_json::from_value(json["shapes"].clone()).unwrap();
+        let mut drawn = Vec::new();
+        for row_state in [2, 3] {
+            let mut hud = Runtime::load(Component::Objective, &json, &[]).unwrap();
+            let mut state = ChallengeHudState::default();
+            state.show(Component::Objective, true);
+            // The game shows the panel before the run has rows (ShowHud comes before ActivateStartObjectives).
+            hud.sync(&state).unwrap();
+            hud.update().unwrap();
+            state.objectives = ["ID_CHALLENGE_TUT_SCHOOL_03_OBJ_04", "ID_CHALLENGE_TUT_SCHOOL_01_OBJ_01"].iter()
+                .map(|t| ObjectiveRow { state: row_state, kind: CHECK_ROW, title: (*t).into(), value: String::new(), title_arg: None }).collect();
+            hud.sync(&state).unwrap();
+            for _ in 0..60 {
+                hud.update().unwrap();
+            }
+            let mut textures: Vec<String> = crate::apt_scene::draw(&hud.bindings.movie, &hud.vm, &shapes).unwrap()
+                .into_iter().map(|d| d.texture).collect();
+            textures.sort();
+            // The empty box is texture 38 of the movie (shape 39 in the row clip's depth 8 sprite).
+            let boxes = textures.iter().filter(|t| t.ends_with("_38.Texture.rgba")).count();
+            assert_eq!(boxes, 2, "state {row_state}: one empty box per row: {textures:?}");
+            drawn.push(textures);
+        }
+        assert_eq!(drawn[0], drawn[1], "inactive and active rows draw the same pieces");
+    }
+
     /// Follow the leader's meter: the retail movie shows `DistanceMeter_GetData`'s text, white until flag 0.
     #[test]
     #[ignore = "requires the converted challenge HUD movies (SKATE_SCORING_HUD_ROOT=<private/hud>)"]
@@ -1170,6 +1286,44 @@ mod tests {
         hud.sync(&state).unwrap();
         hud.sync(&state).unwrap();
         assert_eq!(hud.bindings.sounds.iter().filter(|s| *s == "1up_u_challenger").count(), 1, "a sync without a new letter sends nothing");
+    }
+
+    #[test]
+    fn the_abd_list_keeps_the_first_five_labels_with_zero_counts() {
+        let mut abd = AbdHud::default();
+        abd.refresh((0..7).map(|i| format!("T{i}")));
+        assert_eq!(abd.entries.len(), ABD_ENTRIES);
+        assert_eq!(abd.entries[0], ("T0".into(), 0));
+        assert_eq!(abd.entries[4], ("T4".into(), 0));
+    }
+
+    /// b882 §5: the retail hudabd movie shows (state 1) and redraws its list (state 4) from the ABD natives.
+    #[test]
+    #[ignore = "requires the converted challenge HUD movies (SKATE_SCORING_HUD_ROOT=<private/hud>)"]
+    fn the_abd_movie_lists_the_unique_tricks() {
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE_SCORING_HUD_ROOT").unwrap());
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("runtime").join(Component::Abd.file())).unwrap()).unwrap();
+        let libraries = crate::hud_imports::HudLibraries::load(&root.join("../menu-movies"), &[&json]);
+        let mut hud = Runtime::load_linked(Component::Abd, &json, &[], &libraries).unwrap();
+        let mut state = ChallengeHudState::default();
+        for _ in 0..600 {
+            hud.sync(&state).unwrap();
+            hud.update().unwrap();
+        }
+        state.shown.push(Component::Abd);
+        state.abd.refresh(["ID_TRICK_KICKFLIP".to_string()]);
+        hud.sync(&state).unwrap();
+        state.abd.refresh(["ID_TRICK_KICKFLIP".to_string(), "ID_TRICK_HEELFLIP".to_string()]);
+        hud.sync(&state).unwrap();
+        for _ in 0..60 {
+            hud.update().unwrap();
+        }
+        assert!(hud.shown());
+        let mut shapes: crate::apt_scene::Shapes = serde_json::from_value(json["shapes"].clone()).unwrap();
+        shapes.extend(libraries.imported_shapes(&hud.bindings.movie));
+        let draws = crate::apt_scene::draw(&hud.bindings.movie, &hud.vm, &shapes).unwrap();
+        assert!(!draws.is_empty(), "the list draws");
     }
 
     /// Ask 600: the round timer after its show intro, at 33 s left (not low time): composed alpha of what draws.

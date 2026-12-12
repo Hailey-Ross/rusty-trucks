@@ -61,6 +61,7 @@ fn data() -> LoadedData {
         vehicles: None,
         // Two characters carry a stance-table record (regular / goofy); the rest are unmapped.
         npc: NpcData { lines: Arc::new(replay), voices, records: [("pro_0".to_owned(), "chris_cole".to_owned()), ("pro_1".to_owned(), "josh_kalis".to_owned())].into(), tricks: Default::default() },
+        scoring: Default::default(),
         status: "npc test".into(),
     }
 }
@@ -1414,6 +1415,7 @@ fn npc_skaters_react_to_the_players_wipeout_near_them() {
     let npc = |serial: u32, voice: u32| NpcSkater {
         id: skate_core::living_world::LivingWorldId { kind: skate_core::living_world::Kind::Skater, serial },
         character: "test".into(),
+        profile: None,
         slot: 0,
         seed: 0,
         voice: Some(voice),

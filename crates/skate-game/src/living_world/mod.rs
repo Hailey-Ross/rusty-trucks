@@ -325,7 +325,14 @@ pub(crate) enum WireRecord {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum WireChoice {
     Census { record: String, category: String },
-    Skater { line: String, character: String, slot: u8 },
+    Skater {
+        line: String,
+        character: String,
+        slot: u8,
+        /// The challenge actor's own ai_skater_profiles record (absent: the look's).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+    },
     /// Census car (milestone V2): stable names plus the lane (retail segment id, lane, distance).
     Vehicle { record: String, category: String, entity: String, model: String, chassis: u32, secondary: u32, segment: u64, lane: u8, distance: f32 },
 }
@@ -364,8 +371,8 @@ impl WireRecord {
                         lane: *lane,
                         distance: *distance,
                     },
-                    SpawnChoice::Skater { line, character, slot } => {
-                        WireChoice::Skater { line: line.iter().map(|b| format!("{b:02x}")).collect(), character: character.clone(), slot: *slot }
+                    SpawnChoice::Skater { line, character, slot, profile } => {
+                        WireChoice::Skater { line: line.iter().map(|b| format!("{b:02x}")).collect(), character: character.clone(), slot: *slot, profile: profile.clone() }
                     }
                 },
             },
@@ -395,12 +402,12 @@ impl WireRecord {
                         lane: *lane,
                         distance: *distance,
                     },
-                    WireChoice::Skater { line, character, slot } => {
+                    WireChoice::Skater { line, character, slot, profile } => {
                         let mut id = [0u8; 16];
                         for (i, b) in id.iter_mut().enumerate() {
                             *b = u8::from_str_radix(line.get(2 * i..2 * i + 2)?, 16).ok()?;
                         }
-                        SpawnChoice::Skater { line: id, character: character.clone(), slot: *slot }
+                        SpawnChoice::Skater { line: id, character: character.clone(), slot: *slot, profile: profile.clone() }
                     }
                 },
             }),
@@ -449,6 +456,8 @@ pub(crate) struct PopulationState {
     pub npc: npc_skaters::NpcData,
     /// The ranges from `tables.json` (re-applied after settings changes).
     data_config: PopulationConfig,
+    /// Entity row -> its `scoring_entities` row (numeric name): the Hall of Meat hit points (0x82DAF948).
+    pub scoring: std::collections::BTreeMap<String, String>,
     /// (map name, generation) the data was loaded for.
     loaded_for: Option<(String, u64)>,
     pub status: String,
@@ -486,6 +495,7 @@ impl Default for PopulationState {
             roads_revision: 0,
             npc: npc_skaters::NpcData::default(),
             data_config: PopulationConfig::retail(),
+            scoring: Default::default(),
             loaded_for: None,
             status: "no living-world data".into(),
             spawned: 0,
@@ -501,8 +511,8 @@ impl Default for PopulationState {
 
 impl PopulationState {
     /// A challenge AI skater (AI.SpawnAIAtLocation; the race host): spawned through the next step's records.
-    pub(crate) fn spawn_scripted(&mut self, line: [u8; 16], character: &str, slot: u8, position: [f32; 3], heading: f32) -> Option<LivingWorldId> {
-        let d = self.world.spawn_scripted(line, character, slot, position, heading);
+    pub(crate) fn spawn_scripted(&mut self, line: [u8; 16], character: &str, profile: Option<&str>, slot: u8, position: [f32; 3], heading: f32) -> Option<LivingWorldId> {
+        let d = self.world.spawn_scripted(line, character, profile, slot, position, heading);
         let id = match &d {
             Decision::Spawn(s) => Some(s.id),
             Decision::Despawn(_) => None,
@@ -537,6 +547,7 @@ impl PopulationState {
         self.vehicles_stock = data.vehicles;
         self.patch_vehicles();
         self.npc = data.npc;
+        self.scoring = data.scoring;
         self.status = data.status;
         self.loaded_for = Some((map.to_string(), generation));
     }
@@ -650,6 +661,8 @@ pub(crate) struct LoadedData {
     pub road_input: Option<skate_core::living_world::traffic::RoadInput>,
     pub vehicles: Option<skate_core::living_world::VehicleCatalog>,
     pub npc: npc_skaters::NpcData,
+    /// Entity row -> its `scoring_entities` row (numeric name), from `tables.json`.
+    pub scoring: std::collections::BTreeMap<String, String>,
     pub status: String,
 }
 
@@ -731,7 +744,8 @@ pub(crate) fn load_data(asset_root: &Path, district: &str) -> LoadedData {
     if let Some(first) = status.first_mut() {
         first.push_str(&format!(", roads {}, vehicle entities {}", roads.as_ref().map_or(0, |r| r.segments.len()), vehicles.as_ref().map_or(0, |v| v.entities.len())));
     }
-    LoadedData { config, census, skaters, roads, road_input, vehicles, npc, status: status.join("; ") }
+    let scoring = tables.map(|t| t.scoring).unwrap_or_default();
+    LoadedData { config, census, skaters, roads, road_input, vehicles, npc, scoring, status: status.join("; ") }
 }
 
 /// `characters_marquee` voice ids by character key (`skater_profiles.json` `characters.*.voice`).

@@ -342,9 +342,11 @@ def prepare(config):
             mid=variant['id'];mat=catalog['materials'][mid]
             if not mat['flags'].get('cas.TattooCategory'):continue
             tex={t['channel']:t['id'] for t in mat['textures']}
+            # order: the design's place in database order, the order 8253E4D8 lists a category's designs in.
             tattoos[mid]=dict(name=friendly(variant['name']),texture=texture(tex['decal']),
                 bounds=[float(v) for v in mat['flags']['cas.StampBorderConstraint'].split(',')],
-                category=mat['flags']['cas.TattooCategory'],thumbnail=(model['name']+'_'+variant['name']).lower())
+                category=mat['flags']['cas.TattooCategory'],thumbnail=(model['name']+'_'+variant['name']).lower(),
+                order=tattoos[mid]['order'] if mid in tattoos else len(tattoos))
         except CONTENT_ERRORS as error:
             errors.append(dict(tattoo=variant.get('id'),error=str(error)))
     # Warm-up must not add receipted files a serial run would not have made.

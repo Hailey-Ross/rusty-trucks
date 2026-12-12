@@ -21,8 +21,7 @@ pub const KEY_CLEAR: [&str; 2] = ["clear", "tutorial_clear"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CalloutParams {
-    /// A text-only tip hides after this long shown (82667B58 compares its timer with 10000; seconds if that is ms,
-    /// inferred).
+    /// A text-only tip hides after this long shown (82667B58 compares its timer with 10000 ms; the dt is ms, 825D8B50).
     pub text_timeout: f32,
 }
 

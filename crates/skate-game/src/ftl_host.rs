@@ -125,6 +125,14 @@ pub(crate) struct FtlData {
     pub competitors: Vec<crate::race_host::CompetitorRow>,
     #[serde(default)]
     pub objectives: FtlObjectives,
+    /// The challenge row's ObjectiveFlow (mode, window) for its groups' activate pass; exports before 2026-12-11 lack it.
+    #[serde(default = "crate::challenge_objectives::default_flow")]
+    pub objective_flow: [u32; 2],
+    /// The owned / killed groups' PointRequirement (the master objective's target); 0 = no master.
+    #[serde(default)]
+    pub owned_points: i32,
+    #[serde(default)]
+    pub killed_points: i32,
     /// TrackUniqueTrickGroup (b1056): the challenge_trick_group whose unique tricks the objectives count (16 hex digits;
     /// three films on the disc). Exports before 2026-11-23 lack it.
     #[serde(default)]
@@ -279,6 +287,8 @@ pub(crate) fn load_groups(data: &FtlData, volumes: Vec<(String, u64)>, trick_gro
     let tracked = data.track_unique_trick_group.as_deref().and_then(|k| u64::from_str_radix(k, 16).ok());
     for g in &mut groups {
         g.objectives.track_unique(tracked);
+        g.objectives.set_flow(data.objective_flow);
+        g.objectives.set_requirement(if g.killed { data.killed_points } else { data.owned_points });
     }
     Some(groups)
 }
@@ -661,18 +671,21 @@ impl ReelState {
 /// The objective HUD's rows for a group (b844 / b947): the objectives with DisplayInHUD, in row order, each with its
 /// title text id (the movie localizes it; `#OBJECTIVE NOT VALID!` without one, as retail's 8264D130) and its state
 /// as the movie reads it: 0 failed, 1 complete, 2 not active yet, 3 active.
-pub(crate) fn objective_rows(rows: &[ObjectiveData], states: &[skate_core::challenges::objectives::State]) -> Vec<crate::hud_challenge::ObjectiveRow> {
+pub(crate) fn objective_rows(rows: &[ObjectiveData], states: &[skate_core::challenges::objectives::State], counts: &[i32]) -> Vec<crate::hud_challenge::ObjectiveRow> {
     use skate_core::challenges::objectives::State as S;
-    rows.iter().zip(states).filter(|(r, _)| r.display_in_hud).map(|(r, s)| crate::hud_challenge::ObjectiveRow {
+    // The HUD's row fill (82664CC8) maps the objective status +0x4F8: 1 -> 4 (disabled), 2 -> 2, 4 -> 3, 8 -> 1,
+    // anything else -> 0. A row with FractionTotal > 1 is a counter (type 0): `#%d/%d` of its count and total, no clamp.
+    rows.iter().zip(states).enumerate().filter(|(_, (r, _))| r.display_in_hud).map(|(i, (r, s))| crate::hud_challenge::ObjectiveRow {
         state: match s {
             S::Failed => 0,
             S::Complete => 1,
-            S::Inactive | S::Armed => 2,
+            S::Armed => 2,
             S::Active => 3,
+            S::Inactive => 4,
         },
-        kind: 0,
+        kind: if r.fraction_total > 1 { 0 } else { crate::hud_challenge::CHECK_ROW },
         title: r.title_id.clone().unwrap_or_else(|| "#OBJECTIVE NOT VALID!".into()),
-        value: String::new(),
+        value: if r.fraction_total > 1 { format!("#{}/{}", counts.get(i).copied().unwrap_or(0), r.fraction_total) } else { String::new() },
         title_arg: r.title_arg.clone(),
     }).collect()
 }
@@ -685,6 +698,7 @@ fn hud_component(c: HudComponent) -> Option<Component> {
         HudComponent::KilledIt => Some(Component::KilledIt),
         HudComponent::Countdown => Some(Component::Countdown),
         HudComponent::DistanceMeter => Some(Component::DistanceMeter),
+        HudComponent::Abd => Some(Component::Abd),
     }
 }
 
@@ -912,7 +926,8 @@ fn update(
     let banked: Vec<(i32, bool)> = shared.map(|c| c.banked_this_frame.iter().map(|s| (s.score, s.wiped_out)).collect()).unwrap_or_default();
     let raw = pad.as_ref().map(|p| p.raw_input()).unwrap_or_default();
     let feed_input = crate::challenge_objectives::FeedInput {
-        entered: &entered, exited: &exited, banked: &banked, ticks, state_id, in_sequence: skater.scoring.sequence_active() || crate::challenge_objectives::force_line(),
+        entered: &entered, exited: &exited, banked: &banked, awarded: shared.map_or(&[][..], |c| &c.awarded_this_frame[..]),
+        ticks, state_id, in_sequence: skater.scoring.sequence_active() || crate::challenge_objectives::force_line(),
         markers: shared.map_or(&[][..], |c| &c.markers_this_frame), tricks: shared.map_or(&[][..], |c| &c.tricks_done_this_frame),
         began: shared.map_or(&[][..], |c| &c.tricks_began_this_frame), right_stick_y: raw.right[1], triggers: raw.triggers,
         manual: skater.scoring.manual(), pushes: shared.map_or(0, |c| c.pushes_this_frame),
@@ -926,6 +941,8 @@ fn update(
         },
         board_adjust: skater.animation_input.fields.board_adjust,
         wipeout_over: crate::challenge_objectives::wipeout_over(&skater),
+        physics_teleport: crate::challenge_objectives::physics_teleport(&skater),
+        bail_reset: crate::challenge_objectives::bail_reset(&skater),
         bail_pose: shared.and_then(|c| c.last_bail_pose),
         bail_score: shared.and_then(|c| c.last_bail_score).map_or(0, |s| s.total),
         bail: shared.map(|c| c.last_bail).unwrap_or_default(),
@@ -1136,8 +1153,12 @@ fn update(
                     if let Some(g) = state.groups.iter_mut().find(|g| g.killed == killed) {
                         let n = g.objectives.add_last_unique_trick();
                         info!("SKATE_FTL {id} unique tricks {n} (killed it group: {killed})");
+                        // HUD2.ABDHUDRefreshFilmTrickList("abd", the group's list): each trick's label.
+                        let labels = crate::challenge_objectives::trick_labels(&asset_root);
+                        hud.abd.refresh(g.objectives.unique_tricks().iter().map(|k| labels.get(k).cloned().unwrap_or_default()));
                     }
                 }
+                Command::AbdClearList => hud.abd = Default::default(),
                 Command::RemoveAllHighlights => state.reel.highlights.clear(),
                 Command::PrepareReel { killed } => {
                     state.reel.clips = state.reel.highlights.reel(killed).into();
@@ -1249,8 +1270,9 @@ fn update(
     // HUD, its title text id and its state as the objective movie reads it. NOT RETAIL YET: a replay of an owned
     // challenge shows the first killed group instead.
     if hud.is_shown(Component::Objective) {
-        let states = state.groups.iter().find(|g| !g.killed).map(|g| g.objectives.states()).unwrap_or_default();
-        let rows = objective_rows(&state.data.objectives.owned, &states);
+        let owned = state.groups.iter().find(|g| !g.killed);
+        let states = owned.map(|g| g.objectives.states()).unwrap_or_default();
+        let rows = objective_rows(&state.data.objectives.owned, &states, owned.map_or(&[][..], |g| g.objectives.counts()));
         if hud.objectives != rows {
             hud.objectives = rows;
         }
@@ -1281,7 +1303,8 @@ fn update(
                 p.pop(m);
             }
         }
-        for h in [Component::Timer, Component::Countdown, Component::OwnedIt, Component::KilledIt, Component::DistanceMeter] {
+        for h in [Component::Timer, Component::Countdown, Component::OwnedIt, Component::KilledIt, Component::DistanceMeter,
+            Component::Abd] {
             hud.show(h, false);
         }
         if c != Completion::Abandoned || done.run.result() == Flow::Win {
@@ -1384,10 +1407,20 @@ mod tests {
     fn volume_row(key: &str, volume: &str) -> ObjectiveData {
         let mut triggers = vec![false; 14];
         triggers[12] = true;
-        ObjectiveData { key: key.into(), activation: 0, triggers, points_valid: None,
+        ObjectiveData { key: key.into(), activation: 0, fraction_total: 0, master: false, triggers, points_valid: None,
             condition: serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectiveTrigger.IsInVolume",
                 "args": [{"lit": "1"}, {"lit": format!("DIST_DownTown|{volume}")}]}}]}),
-            failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false }
+            failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false }
+    }
+
+    #[test]
+    fn hud_rows_map_the_objective_status_like_the_retail_row_fill() {
+        use skate_core::challenges::objectives::State as S;
+        let rows: Vec<ObjectiveData> = (0..5).map(|i| volume_row(&format!("r{i}"), "v")).collect();
+        let states = [S::Inactive, S::Armed, S::Active, S::Complete, S::Failed];
+        let got: Vec<(i32, i32)> = objective_rows(&rows, &states, &[]).iter().map(|r| (r.state, r.kind)).collect();
+        let check = crate::hud_challenge::CHECK_ROW;
+        assert_eq!(got, [(4, check), (2, check), (3, check), (1, check), (0, check)]);
     }
 
     #[test]
@@ -1471,7 +1504,7 @@ mod tests {
         hidden.display_in_hud = false;
         let mut b = volume_row("film_indu_01_1", "x");
         b.title_id = Some("ID_CHALLENGE_FILM_INDU_01_OWNED02".into());
-        let rows = objective_rows(&[a, hidden, b], &[S::Complete, S::Active, S::Active]);
+        let rows = objective_rows(&[a, hidden, b], &[S::Complete, S::Active, S::Active], &[]);
         let got: Vec<(i32, &str)> = rows.iter().map(|r| (r.state, r.title.as_str())).collect();
         assert_eq!(got, [(1, "ID_CHALLENGE_FILM_INDU_01_OWNED01"), (3, "ID_CHALLENGE_FILM_INDU_01_OWNED02")],
             "DisplayInHUD false leaves the row out (film_indu_01_6, b947)");
@@ -1522,7 +1555,7 @@ mod tests {
                 let owned: Vec<usize> = completed.iter().filter(|(g, _)| *g == 0).map(|(_, o)| *o).collect();
                 let want: Vec<usize> = if bail { Vec::new() } else { expected.into_iter().collect() };
                 assert_eq!(owned, want, "grinding in {volume}, bail {bail}");
-                let rows = objective_rows(&data.objectives.owned, &groups[0].objectives.states());
+                let rows = objective_rows(&data.objectives.owned, &groups[0].objectives.states(), groups[0].objectives.counts());
                 let done: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| r.state == 1).map(|(i, _)| i).collect();
                 assert_eq!(done, want, "the HUD rows show it ({volume}, bail {bail})");
                 assert!(groups[0].objectives.states().iter().all(|s| *s != S::Failed));

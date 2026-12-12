@@ -113,7 +113,47 @@ struct State {
     since: f32,
 }
 
+/// The career graphs' LoadChallengeCareerPhoto (b1068 §1): the graph waits for `challengeteambrandimagecomplete` with
+/// its request id. A request makes the next pass check the photos at once; the photo loads inside that pass, so the
+/// request completes when the pass ends (a slot without a stored photo has nothing to load and completes too [inferred]).
+#[derive(Resource, Default)]
+pub(crate) struct CareerPhotoLoads {
+    /// (challenge, request id) waiting for the next pass.
+    pub requests: Vec<(String, u32)>,
+    done: Vec<u32>,
+}
+
+impl CareerPhotoLoads {
+    pub(crate) fn take_done(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.done)
+    }
+
+    fn finish(&mut self, pending: Vec<(String, u32)>) {
+        for (challenge, request) in pending {
+            info!("SKATE_TEAMBRAND career photo of {challenge} loaded (request {request})");
+            self.done.push(request);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn update(
+    state: Local<State>,
+    time: Res<Time>,
+    map: Option<Res<crate::map_transition::CurrentMap>>,
+    config: Option<Res<crate::config::Config>>,
+    career: Option<Res<crate::career::CareerState>>,
+    added: Query<(), Added<MapTextureLayers>>,
+    layers: Query<&MapTextureLayers>,
+    mut loads: ResMut<CareerPhotoLoads>,
+) {
+    let pending = std::mem::take(&mut loads.requests);
+    refresh(state, time, map, config, career, added, layers, !pending.is_empty());
+    loads.finish(pending);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn refresh(
     mut state: Local<State>,
     time: Res<Time>,
     map: Option<Res<crate::map_transition::CurrentMap>>,
@@ -121,6 +161,7 @@ fn update(
     career: Option<Res<crate::career::CareerState>>,
     added: Query<(), Added<MapTextureLayers>>,
     layers: Query<&MapTextureLayers>,
+    check_now: bool,
 ) {
     let (Some(map), Some(config), Some(career)) = (map, config, career) else { return };
     let asset_root = &config.asset_root;
@@ -137,7 +178,7 @@ fn update(
         state.applied.clear();
     }
     state.since += time.delta_secs();
-    if state.bindings.is_empty() || !force && state.since < CHECK_SECONDS {
+    if state.bindings.is_empty() || !force && !check_now && state.since < CHECK_SECONDS {
         return;
     }
     state.since = 0.0;
@@ -199,7 +240,7 @@ pub(crate) struct TeamBrandPlugin;
 
 impl Plugin for TeamBrandPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, update);
+        app.init_resource::<CareerPhotoLoads>().add_systems(Update, update);
     }
 }
 
@@ -228,6 +269,18 @@ mod tests {
         let unlocked = |t: &str| t.starts_with("0101") || t.starts_with("Hash_");
         assert_eq!(photo_slots(&bindings, &tiers, unlocked, &slots), [(0xBC, 32)],
             "the locked tier, the logo tier and the unknown tier bind no photo");
+    }
+
+    #[test]
+    fn a_career_photo_request_completes_after_the_next_pass() {
+        let mut app = App::new();
+        app.init_resource::<Time>().add_plugins(TeamBrandPlugin);
+        app.world_mut().resource_mut::<CareerPhotoLoads>().requests.push(("photo_anyw_11".into(), 7));
+        assert!(app.world_mut().resource_mut::<CareerPhotoLoads>().take_done().is_empty(), "nothing before the pass");
+        app.update();
+        let mut loads = app.world_mut().resource_mut::<CareerPhotoLoads>();
+        assert_eq!(loads.take_done(), [7], "no map loaded: nothing to load, the request completes");
+        assert!(loads.requests.is_empty() && loads.take_done().is_empty());
     }
 
     /// Where the photo bindings' textures are drawn in an installed map (SKATE3_MAP=<path to .skate>): proves the map

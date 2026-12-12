@@ -3922,6 +3922,7 @@
 82482C68	guess_Speech_UpdateDuckUnlessMode5	Guess: asks the music system for mode 4 unless the audio mode is 5 and updates the speech duck
 82482CE8	guess_MusicSystem_OnNotifyCode11	Guess: Audio vtable 822FBE94 slot +0x64: acts when the arg is 0 and the audio singleton +0x2F0C8 is set (music-challenges.md line 171).
 82482D38	guess_Speech_SetMusicFieldAndTakeLine	Guess: stores +0x1E4, selects the music field and takes speech line slot 99
+82482E28	guess_AudioMgr_PlaySpeechDirect	Guess: vtable 822FBE30 slot 30: character 0 -> the player's character, event above 4999 a subtitled line, else Speech_Play(sys, character, event, 1, 0)
 82482F40	guess_Audio_ReturnFalse	Guess: returns 0
 82482F70	AttribRef_GetFieldBF6096EA	b8.txt: returns Attrib_GetField(ref, 0xBF6096EA617578BB) or the default collection 830D0850; same shape as the solid AttribRef_GetField* getters, block is shared by many systems so the Audio tag is dropped
 82482FC8	AttribRef_GetFieldF30DA7C3	b8.txt: Attrib_GetField key 0xF30DA7C3D67C2BC6, default 830D0850
@@ -4024,6 +4025,7 @@
 8248AD20	guess_MissionMusic_LoadMissionAudio	Guess: reads the mission audio attrib (playlist, crowd banks and archive) and tells the music system about the race event
 8248AF30	guess_MissionSpeech_StepVariationBit	Guess: binds the speech SED class and steps the variation bit at +0x354 (4 up to 0x2000, wraps to 4)
 8248B0D8	PostMsg_PlayMissionSpeech	Small function (156 bytes) that builds and posts cMsgPlayMissionSpeech (0x9703D2A4) through MsgBus_Post.
+8248B178	guess_AudioMgr_OnPlayMissionSpeech	Guess: bus handler for cMsgPlayMissionSpeech (9703D2A4): Speech_Play(sys, msg+0x10 character, msg+0x14 event, 0, msg+0x18 param)
 8248B198	PostMsg_TriggerMissionMusic	Small function (172 bytes) that builds and posts cMsgTriggerMissionMusic (0xAA868679) through MsgBus_Post.
 8248B258	MissionMusic_RaceTrigger	crates/skate-game/src/game_audio/music_zones.rs:196 (a mission music trigger eSk8MissionMusicTrigger for a race, 8248B258 -> 8249E498)
 8248B7D0	guess_MusicSystem_MissionMusicRequest	Guess: Audio vtable slot +0x84: mission music trigger with a request row, state 6 push (music-challenges.md line 205).
@@ -5995,7 +5997,7 @@
 8253FFA8	guess_CasCtrl_ApplyPartEntries	Guess: Resolves part entries in the CAS asset db and sets them on the CAS controller
 82540430	guess_CasAssetDb_GetEntryField	Guess: Looks the key up in the CAS asset db and returns an entry field
 82540538	guess_CasAssetDb_ResolveVariantByFnv	Guess: Checks the kind 2 flag, looks names up by FNV hash and resolves the variant entry
-825406E0	guess_CasAssetDb_FindByFnvName	Guess: Looks an entry up by key and by FNV name hash
+825406E0	guess_CAS_MatchHeadToHairSkinColour	Guess: finds the worn hair (+0x20) and head (+0x30), takes the hairline style (hair +0xC0, or "0" when bald) and calls FindKind3Match 82DDCA28 with the hair / skin color texts; replaces the head only on a match
 82540828	guess_CasAssetDb_ResolvePair	Guess: Finds the pair entry of a key and resolves it by kind
 82540AE0	guess_CAC_FindPartVariantB	Guess: second form of CAC_FindPartVariant
 82540BF8	guess_CAC_FindPartVariant	Guess: matches a part name, resolves the variant and finds it by key (+0x24)
@@ -6008,7 +6010,7 @@
 82541310	guess_CAC_ListColourCollections	Guess: lists the collections of Attrib class 0xAE1F950CA0D1ADF2 and reads each.
 82541490	guess_CAC_CollectColourEntries	guess: lists keys of Attrib class 0x6D934D0E38C95E19 matching the item and binds each collection.
 82541628	guess_CAC_HasColourCollection	Guess: binds class 0xAE1F950CA0D1ADF2 and checks the collection list.
-82541788	guess_CAS_SwapPartByColourText	Guess: the eye / board color pick part swap: hashes the picked color text and finds the part by it
+82541788	guess_CacColour_GetMatchText	Guess: copies a cac_colour record's match text (record +0x34, field AB0E65FA2F485ED8)
 82541800	guess_FE_ClearTwoStrings	Guess: Empties the two inline strings at +0 and +0x10.
 825418B0	guess_CAS_UpdaterDtor	Guess: CAS component dtor: stores vtables 822FE7A8..822FE7C0, unregisters the CAS update and destroys the vector +0x14
 82541980	guess_UpdatableTask_InitAndRegister	guess: stores four params (+0x24..+0x3C), allocates a 0x14 byte node and adds the object to the update registry with priority 0x10.
@@ -8345,7 +8347,7 @@
 825D87C0	guess_FE_IsActiveScreenOpen	Guess: gets the active FE state screen and checks that it is open
 825D89A8	guess_GameFlowOwner_Shutdown	guess: removes itself from the update registry 830CFD8C, shuts the game flow stack down and releases the sub object +0x14.
 825D8AF0	guess_GameFlow_ShutdownStack	Clears flag +0x27 of 830CFE1C, pops to entry +0x8C (82D0AA50), calls slot 5 and 82D0A738.
-825D8B50	guess_GameSession_UpdateBodyA	Guess: update body (no named callees).
+825D8B50	guess_GameSession_TickHudAndFade	Guess: per-frame body; dt = param / 100 in ms (scaled by 0.001 at 82063A48 to seconds for one call); passes dt to MinimapMgr_Update 82C0F870 (HUD components), FEFade_Tick and a 5000 ms counter
 825D8E68	FEBlur_Tick	crates/skate-core/src/fe_blur.rs:1 (//! Front-end backdrop blur and tint while a blur screen is on top (825EBED8, tick 825D8E68); per-screen mod o)
 825D9168	Screen_Render2D	retail name Render2D per our notes
 825D9358	guess_GameStartFlow_QueueInputParser	Creates a 0xC byte parser object and pushes it on the locked queue of 83083BCC +0x9C
@@ -10065,7 +10067,7 @@
 82664AB0	guess_DistanceHud_Refresh	Guess: Reads the player context value for key +0xC, rounds it up and sets the text
 82664B90	hud_component_Ctor_82664B90	Constructor of class 'hud_component': called on the new block right after guess_Mem_AllocNamed with that tag (in 82659A10).
 82664C70	guess_HudComp_ShowAndRegister	Guess: HUD component slot (HudMinimap / HudComp vtables): calls slot +4, then registers +0x1C with the front end list (TheFrontEnd +0x14 slot +0x14)
-82664CC8	guess_ChallengeInfoHud_Build	Guess: Reads objective strings, challenge type text (ID_CHALLENGE_TYPE_ table 8302CAB8) and per goal lines
+82664CC8	guess_HudObjective_Build	Objective HUD component (vtable 823062A8 slot +4) row fill: row objectives +0x300 + 4i, type +0x2F0 = objective +0x504 (0 = counter row: count +0x508 over FractionTotal), state +0x2D0 from objective +0x4F8 (1->4, 2->2, 4->3, 8->1, else 0); also the challenge type text (ID_CHALLENGE_TYPE_ table 8302CAB8)
 82665028	guess_HudComp_SyncSingletonD	Guess: syncs HUD fields (+0x1C, +0xB8, +0xBC)
 826650E0	guess_ChallengeInfoHud_RefreshIfMovieReady	Guess: run-47 b24.txt + rf3.txt: the same HUD component vtable slot (after 826599B0 / the class Build slot / 826636E0 / 82663748): when the movie +8 is ready (movie slot 8) it calls its own slot 4 and then movie slot 0xC; vt...
 826651A0	guess_HudMinimap_LoadIcons	Guess: loads data\fe\source\images\icons\minimap.rx2
@@ -10108,7 +10110,7 @@
 82667450	guess_HudComp_SetState1	Guess: Sets HUD element +0x1C to state 1
 82667498	guess_HudComp_CloseIfOpenB	Guess: When +0x10 is set sets state 3 and calls slot 0xC of the +8 object (second copy)
 82667500	guess_HudComp_SyncSingletonB	Guess: syncs a HUD field with the singleton
-826675E0	guess_HudComp_SyncSingletonA	Guess: syncs a HUD field (+0x1C) with the singleton
+826675E0	guess_AbdHud_Update	Guess: the ABD HUD component's update: dirty flags +0x930 / +0x931 / +0x932 send SetState 4 (UpdateList) / 5 / 6 on the movie (vt+0x14), +0x933 more
 82667758	guess_HudComp_SetState1Then3B	Guess: Sets HUD element +0x1C to state 1 then 3 (second copy)
 826677C0	guess_HudComp_SyncSingletonC	Guess: syncs a HUD field (+0x1C) with the singleton
 826678A0	TutorialCalloutHud_Show	crates/skate-core/src/challenges/callout.rs:13 (826678A0 sends -10 = STATE_SHOW, the generic HUD show)
@@ -14171,7 +14173,7 @@
 8278F460	guess_PresMenu_DeletingDtor823048D8	Guess: Sets vtable 823048D8 and frees
 8278F4C0	guess_PresSkaterLook_RenderPasses	Guess: Runs its four render passes then selects the view +0x10
 8278F528	guess_PresSkaterLook_PreparePassEntry	Guess: Reads attrib fields (collection 95E14228), the presentation event entry field 0x18 and the marquee entry, then copies the CAS sim status.
-8278F788	guess_PresSkaterLook_SetupViewPass	Guess: View pass setup: attrib fields 5E92BA7F.. / DC091831.. / 7D4D6707.., sin / cos of an angle, NIS snap location and view selection.
+8278F788	guess_PresSkaterLook_SetupViewPass	Guess: photo view pass: CameraPosition / CameraLookAt from the AttribRef layout (+0x00 / +0x10), CameraUpDirection / CameraFarPlane / CameraNearPlane / CameraFieldOfView by key; Mat_LookAtRH, a sin / cos rotation and the NIS snap location of the posed skater, then the projection (FOV x pi/180)
 8278FB90	guess_PresSkaterLook_SetupLightPass	Guess: Light pass setup: class 6A2B5946514B8490 collection, road lane segment eval and view dot light read.
 8278FD58	guess_PresSkaterLook_CopyPassMatrices	Guess: Copies eighteen 16 byte rows +0x10..+0x120 (no calls).
 82790000	SkaterPhoto_Render	Skater photo / portrait renderer: sets the active view index, computes the jumbotron flag and resets the GPU state cache.
@@ -15205,12 +15207,13 @@
 827E2920	guess_PhotoRecord_SurfacePitches	Guess: reads the surface size and pitches.
 827E2C48	guess_PhotoRecord_CopySurface	Guess: locks the photo texture with pitches and moves the encoded image rows into the record
 827E2E30	guess_PhotoEffects_CropToLayer	Guess: op 1: clamps the output rect to the layer rect.
-827E2F68	guess_TeamBrand_FormatSchemaKey	Guess: Formats a decimal key, hashes it with String_HashFnv1_64 and reads the team brand schema value
-827E3070	guess_TeamBrand_ReleaseImageRef	Guess: Builds the image path, finds it in the U64 map and releases the asset ref
+827E2F68	guess_PhotoEffects_DrawTextureLayer	Guess: photo layer op 2: hashes the layer's texture name (+0x30) with String_HashFnv1_64, looks it up and draws it over the layer rect (+0x10 x, +0x14 y, +0x18 w, +0x1C h); no use of the +0x34 turn
+827E3070	guess_PhotoEffects_DrawTeamLogoLayer	Guess: photo layer op 5: builds the team logo image path (TeamBrandPresentation +0x20 map, key 12D72DE7FBE7577A), draws it over the layer rect, then releases the asset ref; no use of the +0x34 turn
 827E3180	guess_Render_InitDefaultViewIfMissing	Guess: when 83083C48 is not set builds the default view
 827E32D0	guess_NISPhoto_ReadLayoutsB	Guess: reads each element of field 0x0D381BFD790DB130 of class 0x60510D20032AEBE9.
 827E3460	guess_NISPhoto_ReadLayoutsA	Guess: reads each element of field 0x0D381BFD790DB130 of class 0x60510D20032AEBE9.
 827E35B8	guess_SceneRenderer_ReadCollection60510D20	Guess: Reads a counted attrib collection (60510D20032AEBE9).
+827E3838	Mat_LookAtRH	Right-handed look-at matrix (out, eye, target, up): z = normalize(eye - target), x / y from crosses with up, translation -dot(axis, eye)
 827E39F0	guess_Render_BeginFrameView	Guess: Updates the sound stream queue, waits on the GPU fence and selects the render view
 827E3B08	guess_PostFx_ComputeKernel	Guess: Math loop over +0xC / +0x10 (no calls).
 827E3E20	guess_Screen_Draw2DPass	Guess: Applies the 2D view and viewport, then ticks the HUD components of kind D
@@ -15258,6 +15261,7 @@
 827E8DD0	guess_ImageOperate_ResolveTarget	Guess: resets the GPU state cache and resolves.
 827E90A8	guess_PostFx_SetTexelSizeConst	Guess: builds (1 / width, 1 / height, 0, 0) from the target +4 / +8
 827E9138	guess_PostFx_GaussianWeight	Guess: returns exp(x * x * k) / (sqrt(c) * d): one Gaussian blur weight
+827E91A0	guess_PostFx_BuildGaussianTaps9	Guess: fills 9 taps [x, y, weight, w] of a sigma 3 Gaussian (827E9138): the center, 4 merged pairs at (2i - G(2i-1)/w)/n on x and y, and their mirrors; called by the separable blur passes 827F6DC0 / 827F6AB0
 827E9378	guess_NISLerp_CreateBlendTexture	Guess: fills a resource desc and creates a shader resource on the default device
 827E9410	guess_PostFx_BuildVertexDeclD	Guess: Builds a vertex declaration (+0x18).
 827E96E8	guess_PostFx_BuildVertexDeclB	Guess: Builds a vertex declaration and stream header (decl 83002310).
@@ -24449,7 +24453,7 @@
 82C0F488	HudComponents_RegisterInfo	b20.txt + d6.txt: hashes the component name and stores a 0x18 record tagged HUDComponentInfo in the name map (promote to solid)
 82C0F570	guess_ChaseArrowMan_Clear	Guess: walks a hash map, removes HUD groups and resets the buckets.
 82C0F7F0	guess_GameLoad_StartOnce	Guess: when idle sets the started flag and calls the owner slot 8.
-82C0F870	MinimapMgr_Update	research/b572-minimap-matrix-clamp.md:28 (the minimap manager per frame update 82C0F870, called from the owner update 825D8B50; code high)
+82C0F870	MinimapMgr_Update	research/b572-minimap-matrix-clamp.md:28 (per frame update, called from 825D8B50; code high). Also ticks every active HUD component: show / hide edges via slots +0x30 / +0x34 / +0x38, then slot +0x10 (comp, dt ms) over the list +0x320..+0x324 (the callout update 82667A70, OtsHudComp_Tick 82663B60)
 82C0F9D8	guess_TeleportHud_CreateGroup	Allocates a 0x31C-byte group (vtable 82321D10), formats its name into +0x2D0 and stores it in the map +0x2EC under the PJW hash of the name.
 82C0FAE0	guess_TeleportHud_CreateGroupWithMembers	Creates a group (82C0F9D8) and adds every id of the given vector to it (82C10500); called by LuaBind_CreateGroup.
 82C0FB38	guess_TeleportHud_DestroyGroupByName	Finds a group by the PJW hash of its name in +0x2EC, destroys it (82C0FBB8) and erases the map entry (82C10CA8).

@@ -50,14 +50,15 @@ fn sequence_ends_in(a: &str, b: &str) -> bool {
     a.len() > b.len() && a.ends_with(b) && a.as_bytes()[a.len() - b.len() - 1] == b'+'
 }
 
-/// The trick tables an NPC uses: the disc's table of its `aiprofile` (else `default`), each table
-/// replaced by a mod's for the character key, else for the profile name.
-pub(crate) fn npc_trick_profile<'a>(data: &'a skate_data::living_world::SkaterTrickProfiles, overrides: &BTreeMap<String, NpcTrickTables>, character: &str) -> Option<std::borrow::Cow<'a, TrickProfile>> {
-    let base = data.for_character(character);
+/// The trick tables an NPC uses: the disc's table of its profile (`own`, a challenge actor's ai_characters profile;
+/// else the look's `aiprofile`; else `default`), each table replaced by a mod's for the character key, else for the
+/// profile name.
+pub(crate) fn npc_trick_profile<'a>(data: &'a skate_data::living_world::SkaterTrickProfiles, overrides: &BTreeMap<String, NpcTrickTables>, character: &str, own: Option<&str>) -> Option<std::borrow::Cow<'a, TrickProfile>> {
+    let profile_name = data.profile_name(character, own);
+    let base = data.table(profile_name);
     if overrides.is_empty() {
         return base.map(std::borrow::Cow::Borrowed);
     }
-    let profile_name = data.character_profile.get(character).map_or("default", String::as_str);
     let by_key = overrides.get(character);
     let by_profile = overrides.get(profile_name);
     let pick = |f: fn(&NpcTrickTables) -> &Option<Vec<(i16, f32)>>, disc: Option<&Vec<(i16, f32)>>| {
@@ -90,6 +91,8 @@ pub(crate) fn npc_stance(records: &BTreeMap<String, String>, overrides: &BTreeMa
 pub(crate) struct NpcSkater {
     pub id: LivingWorldId,
     pub character: String,
+    /// A challenge actor's own ai_skater_profiles record (its ai_characters row); None: the look's `aiprofile`.
+    pub profile: Option<String>,
     pub slot: u8,
     pub seed: u64,
     pub voice: Option<u32>,
@@ -1063,7 +1066,7 @@ pub(crate) fn apply_records(
     }
     let lines = npc_lines(&state);
     for LivingWorldSpawn(s) in spawns.read() {
-        let SpawnChoice::Skater { line, character, slot } = &s.choice else { continue };
+        let SpawnChoice::Skater { line, character, slot, profile } = &s.choice else { continue };
         if index.0.contains_key(&s.id) {
             continue;
         }
@@ -1071,6 +1074,7 @@ pub(crate) fn apply_records(
         let npc = NpcSkater {
             id: s.id,
             character: character.clone(),
+            profile: profile.clone(),
             slot: *slot,
             seed: s.seed,
             voice: state.npc.voices.get(character).copied(),
@@ -1225,7 +1229,7 @@ pub(crate) fn advance(
             None => &*lines,
         };
         // The NPC's trick tables (disc profile, mod overrides), read at its trick slots.
-        let trick_profile = npc_trick_profile(&state.npc.tricks, &settings.skater_trick_profiles, &npc.character);
+        let trick_profile = npc_trick_profile(&state.npc.tricks, &settings.skater_trick_profiles, &npc.character, npc.profile.as_deref());
         // A simulated skater's line end chains in `npc_sim::simulate` on its trigger tick (b701 / b712).
         // The loop only moves this NPC's own `order` entry, which `others` leaves out (b620).
         fill_others(order, npc.id, others, in_use);
@@ -1241,7 +1245,7 @@ pub(crate) fn advance(
             }
             let s = replay.cursor.sample(&*lines, 0.0);
             let (position, forward, speed) = s.as_ref().map_or(([0.0; 3], [0.0, 0.0, 1.0], 0.0), |s| (s.position, s.velocity, length(s.velocity)));
-            let tricks = TrickContext { mode: settings.npc_tricks.mode, params: settings.npc_tricks.params, profile: trick_profile.as_deref(), seed: npc.seed, slot_tricks: state.npc.tricks.slot_tricks_for(&npc.character) };
+            let tricks = TrickContext { mode: settings.npc_tricks.mode, params: settings.npc_tricks.params, profile: trick_profile.as_deref(), seed: npc.seed, slot_tricks: state.npc.tricks.slot_tricks_of(state.npc.tricks.profile_name(&npc.character, npc.profile.as_deref())) };
             // A simulated skater branches from its body, through retail's gate (set by the sim each tick, b674).
             let body = replay.body_gate.filter(|_| replay.follow_target.is_some());
             let ctx = BranchContext { position, forward, speed, players, others, in_use, preferred_skill: -1, online: observers.online, chain, tricks, body, valid_lines };

@@ -18,6 +18,8 @@ pub(crate) struct Racer {
     /// The ai_characters row and the look (characters_marquee key) the NPC wears.
     pub row: String,
     pub look: String,
+    /// The row's own ai_skater_profiles record (tricks, capabilities, landing skill), not the look's.
+    pub profile: Option<String>,
     /// The look's display name text id (`characters.<look>.name_id`, e.g. ID_COMMON_DANNY_WAY): the leaderboard name.
     pub name_id: String,
     pub npc: Option<LivingWorldId>,
@@ -45,15 +47,29 @@ pub(crate) fn start_seed(generation: u64) -> u64 {
     skate_core::living_world::rng::derive(nanos, &[generation, u64::from(std::process::id())])
 }
 
-/// ai_characters row -> its look (the characters_marquee key) and the look's display name id, from the export
-/// (`skater_profiles.json`).
-pub(crate) fn looks(asset_root: &std::path::Path) -> BTreeMap<String, (String, String)> {
+/// An ai_characters row as a challenge actor uses it (b993 §2).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ActorRow {
+    /// The look (characters_marquee key).
+    pub look: String,
+    /// The look's display name text id (`characters.<look>.name_id`).
+    pub name_id: String,
+    /// The row's own ai_skater_profiles record (layout +0 RefSpec), e.g. `reynolds_race`; None when the export has none.
+    pub profile: Option<String>,
+}
+
+/// ai_characters row -> its look, name and profile, from the export (`skater_profiles.json`).
+pub(crate) fn looks(asset_root: &std::path::Path) -> BTreeMap<String, ActorRow> {
     let Ok(bytes) = std::fs::read(asset_root.join("private/living_world/skater_profiles.json")) else { return BTreeMap::new() };
     let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return BTreeMap::new() };
+    actor_rows(&doc)
+}
+
+fn actor_rows(doc: &serde_json::Value) -> BTreeMap<String, ActorRow> {
     doc["ai_characters"].as_object().into_iter().flatten()
         .filter_map(|(k, v)| v["look"].as_str().map(|l| {
-            let name = doc["characters"][l]["name_id"].as_str().unwrap_or(l).to_owned();
-            (k.clone(), (l.to_owned(), name))
+            let name_id = doc["characters"][l]["name_id"].as_str().unwrap_or(l).to_owned();
+            (k.clone(), ActorRow { look: l.to_owned(), name_id, profile: v["profile"].as_str().map(str::to_owned) })
         })).collect()
 }
 
@@ -78,8 +94,8 @@ impl RaceAi {
         let racers = race_ai::lineup(competitors, true, || rng.next_u32()).into_iter()
             .filter_map(|c| {
                 let row = c.character?;
-                let (look, name_id) = looks.get(&row).cloned().unwrap_or_else(|| (row.clone(), row.clone()));
-                Some(Racer { ai: RacerAi::new(c.id), row, look, name_id, npc: None, leg: 0, split: 0, carry: 0.0, past_finish_logged: false })
+                let a = looks.get(&row).cloned().unwrap_or_else(|| ActorRow { look: row.clone(), name_id: row.clone(), profile: None });
+                Some(Racer { ai: RacerAi::new(c.id), row, look: a.look, profile: a.profile, name_id: a.name_id, npc: None, leg: 0, split: 0, carry: 0.0, past_finish_logged: false })
             })
             .collect::<Vec<_>>();
         info!("SKATE_RACE {race}: {} AI racers {:?} on {} lines", racers.len(),
@@ -116,7 +132,7 @@ impl RaceAi {
             placed.push((line, 0));
             in_use.push(line);
             // Repositioned to its own slot (setup_heat), not the line start: two racers can share a line.
-            r.npc = population.spawn_scripted(line, &r.look, r.ai.id as u8, point, heading(&slot));
+            r.npc = population.spawn_scripted(line, &r.look, r.profile.as_deref(), r.ai.id as u8, point, heading(&slot));
             r.ai = RacerAi::new(r.ai.id);
             r.ai.pinned = true;
             r.ai.start_lap_paths(1);
@@ -225,5 +241,26 @@ impl RaceAi {
             info!("SKATE_RACE racer {} ({}) finished {elapsed:.2}", r.ai.id, r.row);
         }
         finished
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_competitor_row_keeps_its_own_profile_apart_from_its_look() {
+        let doc = serde_json::json!({
+            "ai_characters": {
+                "reynolds_race": {"profile": "reynolds_race", "look": "andrew_reynolds"},
+                "no_profile": {"look": "andrew_reynolds"},
+                "no_look": {"profile": "x"}
+            },
+            "characters": {"andrew_reynolds": {"name_id": "ID_COMMON_ANDREW_REYNOLDS"}}
+        });
+        let rows = actor_rows(&doc);
+        assert_eq!(rows["reynolds_race"], ActorRow { look: "andrew_reynolds".into(), name_id: "ID_COMMON_ANDREW_REYNOLDS".into(), profile: Some("reynolds_race".into()) });
+        assert_eq!(rows["no_profile"].profile, None);
+        assert!(!rows.contains_key("no_look"));
     }
 }

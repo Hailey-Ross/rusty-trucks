@@ -294,7 +294,7 @@ pub(crate) fn update_hud(hud: &mut ChallengeHudState, score: i32, target: i32, p
     hud.dpo[0] = DpoSlot { numerator: score.to_string(), denominator: target.to_string(), title: DPO_TARGET_TITLE.into(), highlight: hud.dpo[0].highlight, ..Default::default() };
     hud.dpo[1] = DpoSlot { numerator: score.to_string(), denominator: personal_best.to_string(), title: DPO_PERSONAL_BEST_TITLE.into(), highlight: hud.dpo[1].highlight, ..Default::default() };
     hud.two_dpos = true;
-    hud.objectives = vec![ObjectiveRow { state: 3, kind: 0, title: objective_text(text).into(), value: String::new(), title_arg: None }];
+    hud.objectives = vec![ObjectiveRow { state: 3, kind: crate::hud_challenge::CHECK_ROW, title: objective_text(text).into(), value: String::new(), title_arg: None }];
 }
 
 /// The framework vault's `default` row (research b847), for an export from before the parameters.
@@ -435,6 +435,8 @@ impl ModControl {
 pub(crate) struct Challenges {
     /// The sequences the player banked this frame (taken once here; the contest host reads them).
     pub banked_this_frame: Vec<crate::scoring_runtime::BankedSequence>,
+    /// This frame's score step awards (cMsgPointsAwarded), for the objective feeds.
+    pub awarded_this_frame: Vec<i32>,
     /// The player's airs that ended landed this frame (cMsgAirCompleted; the contest host's air rounds).
     pub airs_this_frame: Vec<skate_core::challenges::contest_run::CompletedAir>,
     /// The player's grinds that ended counted this frame, by length (cMsgGrindCompleted GrindLength).
@@ -837,6 +839,7 @@ fn update(
     }
     let banked = skater.scoring.take_banked();
     challenges.banked_this_frame = banked.clone();
+    challenges.awarded_this_frame = skater.scoring.take_awarded();
     challenges.airs_this_frame = skater.scoring.take_completed_airs();
     challenges.grinds_this_frame = skater.scoring.take_completed_grinds();
     let began = skater.scoring.take_announced();
@@ -861,8 +864,9 @@ fn update(
         let feet = crate::trigger_volumes::player_points(&skater)[0];
         let raw = pad.as_ref().map(|p| p.raw_input()).unwrap_or_default();
         let grinds = challenges.grinds_this_frame.clone();
+        let awarded = challenges.awarded_this_frame.clone();
         let input = crate::tutorial_run::Inputs { volumes: &map_volumes, entered: &entered_ids, exited: &exited_ids,
-            banked: &lines, ticks, teleport_pending: skater.teleport_pending(),
+            banked: &lines, awarded: &awarded, ticks, teleport_pending: skater.teleport_pending(),
             distance: distance(feet, tutorial.data.start.matrix[3]), state_id: skater.physical_state_id(),
             in_sequence: skater.scoring.sequence_active(), markers: &marker_flags, tricks: &done, began: &began,
             right_stick_y: raw.right[1], triggers: raw.triggers, manual: skater.scoring.manual(),
@@ -877,6 +881,8 @@ fn update(
             },
             board_adjust: skater.animation_input.fields.board_adjust,
             wipeout_over: crate::challenge_objectives::wipeout_over(&skater),
+            physics_teleport: crate::challenge_objectives::physics_teleport(&skater),
+            bail_reset: crate::challenge_objectives::bail_reset(&skater),
             bail_pose: challenges.last_bail_pose,
             bail_score: challenges.last_bail_score.map_or(0, |s| s.total),
             bail: challenges.last_bail,

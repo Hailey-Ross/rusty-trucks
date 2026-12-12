@@ -170,6 +170,8 @@ pub struct BailRecord {
     pub injuries: crate::hall_of_meat::Injuries,
     pub rotation: crate::hall_of_meat::Rotation,
     pub poses: crate::hall_of_meat::Poses,
+    /// Points of the new distinct peds / vehicles / props (the scorers' +0x7C sums; a refused 9th adds none).
+    pub hit_points: u32,
     /// New entity hits while the pose is the judo kick (M+0x878).
     pub judo_kicks: u32,
     /// Each finished air's (time s, fall m): the score applies its graphs per air (0x82DAECB8 / 0x82DAEBC0).
@@ -204,7 +206,8 @@ impl BailRecord {
     pub const ENTITY_CAP: usize = 8;
     pub const TICK_RATE: f32 = 60.0;
 
-    pub fn tick(&mut self, t: &BailTick, peds: impl IntoIterator<Item = u64>, vehicles: impl IntoIterator<Item = u64>) {
+    /// `peds` / `vehicles` are this tick's contacts as (entity id, its points).
+    pub fn tick(&mut self, t: &BailTick, peds: impl IntoIterator<Item = (u64, u32)>, vehicles: impl IntoIterator<Item = (u64, u32)>) {
         let (dt, counting) = (t.dt, !t.frozen);
         let (height, speed) = t.centre;
         self.start_speed.get_or_insert(speed);
@@ -244,9 +247,10 @@ impl BailRecord {
         }
         let mut new_hits = 0;
         for (list, ids) in [(&mut self.peds, peds.into_iter().collect::<Vec<_>>()), (&mut self.vehicles, vehicles.into_iter().collect())] {
-            for id in ids {
+            for (id, points) in ids {
                 if list.len() < Self::ENTITY_CAP && !list.contains(&id) {
                     list.push(id);
+                    self.hit_points += points;
                     new_hits += 1;
                 }
             }
@@ -262,6 +266,7 @@ impl BailRecord {
         for (id, points) in slots {
             if self.objects.len() < Self::ENTITY_CAP && !self.objects.contains(&id) {
                 self.objects.push(id);
+                self.hit_points += points;
                 if points > 0 && self.poses.judo() {
                     self.judo_kicks += 1;
                 }
@@ -277,7 +282,7 @@ impl BailRecord {
 
     /// The Hall of Meat score at bail close (0x82DADC48 = damage 0x82DAD448 + bonus 0x82DADA30, b880 §1.3 / §1.4).
     /// Each graph caps itself; parts truncate to integers, the body tweak graphs summed as floats first. The open
-    /// air counts too. NOT RETAIL YET: the alternate rotation graph (skater mode 2 / 7, M+0x8B5) and the entity points.
+    /// air counts too. NOT RETAIL YET: the alternate rotation graph (skater mode 2 / 7, M+0x8B5).
     pub fn score(&self, tuning: Option<&crate::hall_of_meat::Tuning>, scoring: &crate::hall_of_meat::HomScoring) -> crate::hall_of_meat::BailScore {
         use crate::hall_of_meat::graph as k;
         let g = |slot: usize, x: f32| scoring.graphs[slot].eval(x);
@@ -294,8 +299,9 @@ impl BailRecord {
         let air = self.airs.iter().copied().chain(open).map(|(time, fall)| g(k::AIR_TIME, time) as u32 + g(k::AIR_FALL, fall) as u32).sum();
         let time = g(k::TIME_IN_BAIL, self.active_seconds) as u32;
         let push_off = g(k::PUSH_OFF, self.push_off_strength) as u32;
-        let total = damage + body + rotation + start_speed + air + time + push_off;
-        crate::hall_of_meat::BailScore { total, damage, body, rotation, start_speed, air, time, push_off, hits: 0 }
+        let hits = self.hit_points;
+        let total = damage + body + rotation + start_speed + air + time + push_off + hits;
+        crate::hall_of_meat::BailScore { total, damage, body, rotation, start_speed, air, time, push_off, hits }
     }
 
     /// The rows 0x8250F820 adds at bail end; the injury counts come from 0x82510990.
@@ -534,7 +540,7 @@ mod tests {
     /// Every graph y = 1000 x on 0..7, so each part reads back its input.
     fn linear() -> crate::hall_of_meat::HomScoring {
         let g = crate::hall_of_meat::Graph { xs: std::array::from_fn(|i| i as f32), ys: std::array::from_fn(|i| i as f32 * 1000.0) };
-        crate::hall_of_meat::HomScoring { graphs: [g; 12] }
+        crate::hall_of_meat::HomScoring { graphs: [g; 12], ..Default::default() }
     }
 
     #[test]
@@ -562,6 +568,32 @@ mod tests {
         assert_eq!(s.start_speed, 3000, "the speed of the first tick");
     }
 
+    /// 0x82DAFAB0: a type in the pairs takes its points, any other (also -1) the default; each new distinct entity under
+    /// the cap of 8 adds its points once, and they join the total.
+    #[test]
+    fn new_ped_and_vehicle_hits_add_their_entity_points_to_the_score() {
+        let points = crate::hall_of_meat::EntityPoints { pairs: vec![(11, 500)], default: 1000 };
+        assert_eq!((points.points(11), points.points(0), points.points(crate::hall_of_meat::NO_ENTITY_TYPE)), (500, 1000, 1000));
+        let mut b = BailRecord::default();
+        let t = tick(1.0 / 60.0, false, 0.0, false, 0.0);
+        b.tick(&t, [(1, 500), (1, 500), (2, 1000)], [(9, 1000)]);
+        b.tick(&t, [(2, 1000)], []);
+        for id in 10..20 {
+            b.tick(&t, [], [(id, 1000)]);
+        }
+        assert_eq!(b.hit_points, 500 + 1000 + 8 * 1000, "repeats add nothing; the 9th vehicle is refused");
+        b.hit_objects([(4, 1500), (4, 1500), (5, 0)]);
+        assert_eq!(b.hit_points, 500 + 1000 + 8 * 1000 + 1500, "a new prop adds its points once");
+        let table = crate::hall_of_meat::HomScoring {
+            props: crate::hall_of_meat::EntityPoints { pairs: vec![(0, 0), (1, 500)], default: 1000 }, ..Default::default()
+        };
+        assert_eq!([table.prop_points(Some((10000, 1))), table.prop_points(Some((-1, 1))), table.prop_points(Some((-1, 0))),
+            table.prop_points(Some((-1, 7))), table.prop_points(None)], [10000, 500, 0, 1000, 1000]);
+        let s = b.score(None, &linear());
+        assert_eq!(s.hits, b.hit_points);
+        assert_eq!(s.total - s.hits, s.damage + s.body + s.rotation + s.start_speed + s.air + s.time + s.push_off);
+    }
+
     #[test]
     fn a_bail_record_counts_time_push_offs_and_distinct_entities() {
         let mut b = BailRecord::default();
@@ -570,9 +602,9 @@ mod tests {
             // Air 4..8 rises to 2 m at tick 5 and falls to 0.5 m; air 19 at 1 m.
             let height = match i { 4 => 1.0, 5 => 2.0, 6 => 1.0, 7 => 0.5, 19 => 1.0, _ => 0.0 };
             let t = tick(dt, i >= 12, if i < 5 || i >= 18 { 0.5 } else { 0.0 }, (4..8).contains(&i) || i >= 19, height);
-            b.tick(&t, [i % 3, 100 + i], []);
+            b.tick(&t, [(i % 3, 0), (100 + i, 0)], []);
         }
-        b.tick(&tick(dt, true, 0.0, false, 0.0), [], [7, 7]);
+        b.tick(&tick(dt, true, 0.0, false, 0.0), [], [(7, 0), (7, 0)]);
         let rows = &b.rows()[7..11];
         assert!((rows[0].1 - 12.0 * dt).abs() < 1e-6);
         assert_eq!(rows[1], (row::PUSH_OFFS, 7.0));

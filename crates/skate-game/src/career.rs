@@ -83,6 +83,8 @@ pub(crate) struct Awards {
     release: Vec<Vec<skate_core::career::graph::Event>>,
     /// Show101 lesson cards to put up (lesson_card.rs); the graph waits for their `hudcomplete`.
     lessons: Vec<crate::lesson_card::Card>,
+    /// LoadChallengeCareerPhoto requests (challenge, request id); the graph waits for the image's load (team_brand.rs).
+    photo_loads: Vec<(String, u32)>,
 }
 
 impl Awards {
@@ -106,12 +108,12 @@ impl Awards {
         }
     }
 
-    /// Plays presentation events: GrantAchievement (type 28) grants; the rest are NOT RETAIL YET and only logged.
+    /// Fallback without a presenter: GrantAchievement (type 28) grants, the rest are logged.
     fn play(&mut self, events: impl IntoIterator<Item = skate_core::career::graph::Event>) {
         for e in events {
             match (e.kind.as_str(), &e.args[0]) {
                 ("GrantAchievement", Some(name)) => self.grant(name),
-                _ => info!("SKATE_CAREER event {} {:?} NOT RETAIL YET", e.kind, e.args),
+                _ => info!("SKATE_CAREER event {} {:?} not played (no presenter)", e.kind, e.args),
             }
         }
     }
@@ -321,7 +323,7 @@ impl CareerState {
     }
 }
 
-/// Logs the requests, answers the presentation ones at once (M1), plays or defers presentation events, grants
+/// Logs the requests, answers ShowYesNo at once, queues photo loads, plays or defers presentation events, grants
 /// achievements, and repeats until nothing waits.
 fn settle(career: &mut Career, awards: &mut Awards, data: &Loaded, mut requests: Vec<Request>) {
     use skate_core::career::graph::EventMode;
@@ -342,6 +344,7 @@ fn settle(career: &mut Career, awards: &mut Awards, data: &Loaded, mut requests:
                 Request::Show101 { title, description } => {
                     awards.lessons.push(crate::lesson_card::Card { title: title.clone(), description: description.clone() })
                 }
+                Request::LoadCareerPhoto { challenge, request } => awards.photo_loads.push((challenge.clone(), *request)),
                 Request::Events { graph, state, mode, .. } => {
                     let events = graphs.get(graph).and_then(|g| g.states.get(state)).map(|s| s.events.clone()).unwrap_or_default();
                     match mode {
@@ -355,7 +358,6 @@ fn settle(career: &mut Career, awards: &mut Awards, data: &Loaded, mut requests:
             }
             let reply = match &r {
                 Request::ShowYesNo { .. } => Some(("hudyes", None)),
-                Request::LoadCareerPhoto { request, .. } => Some(("challengeteambrandimagecomplete", Some(*request))),
                 _ => None,
             };
             info!("SKATE_CAREER {r:?}{}", if reply.is_some() { " NOT RETAIL YET: answered at once" } else { "" });
@@ -752,7 +754,8 @@ fn update(mut res: ResMut<CareerState>, config: Res<crate::config::Config>, mut 
           menus: Option<ResMut<crate::retail_menus::RetailMenus>>, mut profile: ResMut<CareerProfile>,
           challenges: Option<ResMut<crate::challenges::Challenges>>, mut screens: ResMut<RewardScreens>,
           mut presenter: Option<ResMut<crate::presentation_run::Presenter>>,
-          mut lessons: ResMut<crate::lesson_card::LessonCards>) {
+          mut lessons: ResMut<crate::lesson_card::LessonCards>,
+          mut photo_loads: Option<ResMut<crate::team_brand::CareerPhotoLoads>>) {
     let state: &mut CareerState = &mut res;
     if !state.tried {
         state.tried = true;
@@ -803,9 +806,23 @@ fn update(mut res: ResMut<CareerState>, config: Res<crate::config::Config>, mut 
         info!("SKATE_CAREER lesson card closed: hudcomplete");
         requests.extend(state.career.deliver("hudcomplete", None, &data.progression, &data.graphs));
     }
+    for request in photo_loads.as_deref_mut().map(|l| l.take_done()).unwrap_or_default() {
+        requests.extend(state.career.deliver("challengeteambrandimagecomplete", Some(request), &data.progression, &data.graphs));
+    }
     if !requests.is_empty() {
         settle(&mut state.career, &mut state.awards, &data, requests);
         changed = true;
+    }
+    for (challenge, request) in std::mem::take(&mut state.awards.photo_loads) {
+        match photo_loads.as_deref_mut() {
+            Some(loads) => loads.requests.push((challenge, request)),
+            // No billboard system: nothing to load, the graph moves on.
+            None => {
+                let next = state.career.deliver("challengeteambrandimagecomplete", Some(request), &data.progression, &data.graphs);
+                settle(&mut state.career, &mut state.awards, &data, next);
+                changed = true;
+            }
+        }
     }
     lessons.queue.extend(state.awards.lessons.drain(..));
     if !crate::retail_menu_stage::enabled() {
