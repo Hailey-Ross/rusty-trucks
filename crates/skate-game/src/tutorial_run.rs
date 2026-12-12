@@ -49,6 +49,9 @@ pub(crate) struct TutorialData {
     pub presentation: PresentationCounts,
     #[serde(default)]
     pub objectives: Vec<ObjectiveData>,
+    /// The challenge row's ObjectiveFlow (mode, window); exports before 2026-12-11 lack it.
+    #[serde(default = "crate::challenge_objectives::default_flow")]
+    pub objective_flow: [u32; 2],
     /// The TeleportLocalPlayer events' locators by name (the export resolves them in the tutorial's map).
     #[serde(default)]
     pub locators: std::collections::HashMap<String, [[f32; 4]; 4]>,
@@ -74,6 +77,8 @@ pub(crate) struct Inputs<'a> {
     pub exited: &'a [u64],
     /// Banked sequences as (score, wiped out or session marker).
     pub banked: &'a [(i32, bool)],
+    /// The score steps' awards (cMsgPointsAwarded).
+    pub awarded: &'a [i32],
     pub ticks: u32,
     pub teleport_pending: bool,
     /// The player's distance from the row's start locator.
@@ -106,6 +111,8 @@ pub(crate) struct Inputs<'a> {
     pub board_adjust: u32,
     /// The pose output's over flag (Wipeout.IsWipeoutOver while bailing).
     pub wipeout_over: bool,
+    pub physics_teleport: bool,
+    pub bail_reset: bool,
     pub bail_pose: Option<usize>,
     pub bail_score: u32,
     pub bail: skate_core::hall_of_meat::BailSummary,
@@ -158,7 +165,7 @@ impl TutorialRun {
     /// objectives are made on arrival.
     pub(crate) fn objective_rows(&self) -> Vec<crate::hud_challenge::ObjectiveRow> {
         self.objectives.as_ref()
-            .map(|o| crate::ftl_host::objective_rows(&self.data.objectives, &o.states()))
+            .map(|o| crate::ftl_host::objective_rows(&self.data.objectives, &o.states(), o.counts()))
             .unwrap_or_default()
     }
 
@@ -222,12 +229,12 @@ impl TutorialRun {
             commands.extend(self.machine.start());
         }
         let feed_input = crate::challenge_objectives::FeedInput {
-            entered: input.entered, exited: input.exited, banked: input.banked, ticks: input.ticks,
+            entered: input.entered, exited: input.exited, banked: input.banked, awarded: input.awarded, ticks: input.ticks,
             state_id: input.state_id, in_sequence: input.in_sequence, markers: input.markers, tricks: input.tricks,
             began: input.began, right_stick_y: input.right_stick_y, triggers: input.triggers, manual: input.manual,
             pushes: input.pushes, grinds: input.grinds, pump_acceleration: input.pump_acceleration, pump_user: input.pump_user,
             grind_rail: input.grind_rail, time_to_grind: input.time_to_grind, board_adjust: input.board_adjust,
-            wipeout_over: input.wipeout_over, bail_pose: input.bail_pose, bail_score: input.bail_score, bail: input.bail,
+            wipeout_over: input.wipeout_over, physics_teleport: input.physics_teleport, bail_reset: input.bail_reset, bail_pose: input.bail_pose, bail_score: input.bail_score, bail: input.bail,
             competitor_distances: [None; 4], photographer: None,
             live: input.live,
         };
@@ -273,11 +280,14 @@ impl TutorialRun {
                 for c in std::mem::take(&mut commands) {
                     match c {
                         Command::CreateHud => {
-                            info!("SKATE_TUTORIAL {id} HUD NOT RETAIL YET: loaded at once");
+                            // Retail HUD2.CreateGroup (8284FD78) posts hudloaded itself, with no movie loaded test.
                             replies.push(Event::HudLoaded);
                         }
                         Command::MakeObjectives => {
                             self.objectives = DataObjectives::new(&id, &self.data.objectives, input.volumes.to_vec(), self.trick_groups.clone());
+                            if let Some(o) = self.objectives.as_mut() {
+                                o.set_flow(self.data.objective_flow);
+                            }
                             if self.objectives.is_none() {
                                 info!("SKATE_TUTORIAL {id} cannot run its objectives: abandoned");
                                 replies.push(Event::Abandon);
@@ -385,17 +395,18 @@ mod tests {
             id: "tut_test".into(), map: "SkateSchool".into(), title_id: None, description_id: None,
             start: Start { locator: "s".into(), matrix: m }, location: Start { locator: "l".into(), matrix: m },
             sign_up_radius: 4.0, spawn_offboard: true, persistent: false, ignore_initial_reposition: None,
+            objective_flow: crate::challenge_objectives::default_flow(),
             presentation: PresentationCounts { intro: EventList::Count(2), outro: EventList::Count(0), restart: EventList::Count(3) },
-            objectives: vec![ObjectiveData { key: "tut_test_0".into(), activation: 0, triggers: gate, points_valid: None,
+            objectives: vec![ObjectiveData { key: "tut_test_0".into(), activation: 0, fraction_total: 0, master: false, triggers: gate, points_valid: None,
                 condition: serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectiveTrigger.IsInVolume",
                     "args": [{"lit": "1"}, {"lit": "DIST_SkateSchool|tut_test_gate_01"}]}}]}),
-                failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false }],
+                failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false }],
             locators: Default::default(),
         }
     }
 
     fn input<'a>(volumes: &'a [(String, u64)], entered: &'a [u64], pending: bool, ticks: u32, distance: f32) -> Inputs<'a> {
-        Inputs { volumes, entered, exited: &[], banked: &[], ticks, teleport_pending: pending, distance, state_id: 100, in_sequence: false, markers: &[], tricks: &[], began: &[], right_stick_y: 0.0, triggers: [0.0; 2], manual: None, pushes: 0, grinds: &[], pump_acceleration: 0.0, pump_user: false, grind_rail: None, time_to_grind: skate_core::challenges::api::NO_GRIND_TIME, board_adjust: 0, wipeout_over: false, bail_pose: None, bail_score: 0, bail: Default::default(), live: Default::default(), end_choice: None }
+        Inputs { volumes, entered, exited: &[], banked: &[], awarded: &[], ticks, teleport_pending: pending, distance, state_id: 100, in_sequence: false, markers: &[], tricks: &[], began: &[], right_stick_y: 0.0, triggers: [0.0; 2], manual: None, pushes: 0, grinds: &[], pump_acceleration: 0.0, pump_user: false, grind_rail: None, time_to_grind: skate_core::challenges::api::NO_GRIND_TIME, board_adjust: 0, wipeout_over: false, physics_teleport: false, bail_reset: false, bail_pose: None, bail_score: 0, bail: Default::default(), live: Default::default(), end_choice: None }
     }
 
     /// One step without the HUD actions (checked on their own below).

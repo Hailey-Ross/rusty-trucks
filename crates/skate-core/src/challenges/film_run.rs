@@ -181,6 +181,8 @@ pub enum HudComponent {
     OwnedIt,
     KilledIt,
     DistanceMeter,
+    /// ABDHUD, the unique-tricks list (b875 countdown, b882 §5).
+    Abd,
 }
 
 /// The central messages (`ID_CHALLENGE_CENTRAL_MESSAGE_OBJECTIVE_*`).
@@ -283,6 +285,8 @@ pub enum Command {
     AddHighlight { killed: bool },
     /// Objectives.AddLastUniqueTrickToList on the completing group (objectivecomplete while tracking, b1056).
     AddLastUniqueTrick { killed: bool },
+    /// HUD2.ABDHUDClearList (the countdown's ABD reset while tracking unique tricks, b875).
+    AbdClearList,
     /// The HighlightReel enter before PlayHighlightReel: keep the result's tier, else the first owned objective's
     /// highlight (`highlights::Highlights::reel`).
     PrepareReel { killed: bool },
@@ -518,6 +522,10 @@ impl FilmRun {
             State::Countdown => {
                 out.push(Command::PauseMenu(true));
                 self.locked_out = false;
+                if p.track_unique {
+                    out.push(Command::AbdClearList);
+                    out.push(Command::ShowHud(HudComponent::Abd, true));
+                }
                 out.push(Command::ShowHud(HudComponent::Objective, true));
                 if p.kind.anywhere() {
                     out.push(if self.restarted { Command::TeleportToSessionMarker } else { Command::SetSessionMarkerHere });
@@ -601,6 +609,7 @@ impl FilmRun {
                 out.push(Command::PinPlayer(true));
                 out.push(Command::PinAi(true));
                 out.push(Command::ShowHud(HudComponent::Objective, false));
+                out.push(Command::ShowHud(HudComponent::Abd, false));
                 out.push(Command::PauseMenu(false));
                 out.push(Command::SessionMarkerUse(false));
                 self.change(State::Setup);

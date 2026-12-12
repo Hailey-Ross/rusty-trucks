@@ -658,6 +658,7 @@ fn advance(
     challenge: Res<hud_challenge::ChallengeHudState>,
     presenter: Option<Res<crate::presentation_run::Presenter>>,
     menus: Option<Res<crate::retail_menus::RetailMenus>>,
+    mut counters: Local<Vec<(String, Option<i32>)>>,
 ) {
     let imperial = menus.as_deref().is_some_and(crate::retail_menus::imperial);
     let Some(mut hud) = hud else {
@@ -671,6 +672,10 @@ fn advance(
             for m in hud.challenge.iter_mut().filter(|m| m.stale) {
                 m.reload();
             }
+        }
+        let rows = if challenge.is_shown(hud_challenge::Component::Objective) { &challenge.objectives[..] } else { &[] };
+        for _ in 0..hud_challenge::counter_ticks(&mut counters, rows) {
+            sounds.write(crate::ui_audio::FrontendSound { key: hud_challenge::COUNTER_TICK_SOUND });
         }
         // Writers of shared globals first, each copied on at once: the DPO reads the leaderboard's height in SetupDPO.
         let mut order: Vec<usize> = (0..hud.challenge.len()).collect();

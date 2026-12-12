@@ -138,8 +138,8 @@ class ChallengeData(unittest.TestCase):
         out = objective_programs(rows, refspec(GROUP, hash64('obj_a')), binary)
         self.assertEqual(out, [{'key': 'obj_a_0', 'condition': {'locals': 0, 'body': [
             {'return': {'api': 'Lib.Done', 'args': []}}]}, 'title_id': None, 'title_arg': None, 'display_in_hud': True,
-            'triggers': [False] * 14, 'activation': 0,
-            'failures': [], 'failures_inline': [], 'failure_first': False, 'hints': [], 'auto_highlight_timing': False}])
+            'triggers': [False] * 14, 'activation': 0, 'fraction_total': 0,
+            'failures': [], 'failures_inline': [], 'failure_first': False, 'completes_group': False, 'hints': [], 'auto_highlight_timing': False}])
         self.assertEqual(objective_programs(rows, None, binary), [])
         # AllowAutoHighlightTiming (objectivecomplete@240): a set bool byte exports as true.
         objective['fields'][AUTO_HIGHLIGHT] = {'data': '01'}

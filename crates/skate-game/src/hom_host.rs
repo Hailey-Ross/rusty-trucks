@@ -100,10 +100,14 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
     }
     let map_volumes: Vec<(String, u64)> =
         volumes.map.iter().filter_map(|v| Some((v.name.clone(), u64::from_str_radix(&v.id, 16).ok()?))).collect();
-    let Some(groups) = crate::ftl_host::load_groups(&data, map_volumes, crate::challenge_objectives::trick_groups(&config.asset_root)) else {
+    let Some(mut groups) = crate::ftl_host::load_groups(&data, map_volumes, crate::challenge_objectives::trick_groups(&config.asset_root)) else {
         warn!("SKATE_HOM {id}: its owned objectives do not load; not started");
         return;
     };
+    // Group +0x218 (82C6CD28: the Hall of Meat playlist type): each bail's score counts toward the points.
+    for g in &mut groups {
+        g.objectives.set_wipeout_points(true);
+    }
     let mut run = HomRun::new(params(&data));
     let queued = run.start();
     info!("SKATE_HOM start {id} at {} groups={} limit={:?} boundary={:?}", data.start.locator, groups.len(),
@@ -208,11 +212,13 @@ fn update(
     state.eval_carry -= state.eval_carry.floor();
     let banked: Vec<(i32, bool)> = shared.map(|c| c.banked_this_frame.iter().map(|s| (s.score, s.wiped_out)).collect()).unwrap_or_default();
     let input = FeedInput {
-        entered: &entered, exited: &exited, banked: &banked, ticks, state_id, in_sequence: skater.scoring.sequence_active(),
+        entered: &entered, exited: &exited, banked: &banked, awarded: shared.map_or(&[][..], |c| &c.awarded_this_frame[..]), ticks, state_id, in_sequence: skater.scoring.sequence_active(),
         markers: shared.map_or(&[][..], |c| &c.markers_this_frame), tricks: shared.map_or(&[][..], |c| &c.tricks_done_this_frame),
         began: shared.map_or(&[][..], |c| &c.tricks_began_this_frame), manual: skater.scoring.manual(),
         pushes: shared.map_or(0, |c| c.pushes_this_frame), grinds: shared.map_or(&[][..], |c| &c.grinds_this_frame),
         wipeout_over: crate::challenge_objectives::wipeout_over(&skater),
+        physics_teleport: crate::challenge_objectives::physics_teleport(&skater),
+        bail_reset: crate::challenge_objectives::bail_reset(&skater),
         bail_pose: shared.and_then(|c| c.last_bail_pose), bail_score: shared.and_then(|c| c.last_bail_score).map_or(0, |s| s.total),
         bail: shared.map(|c| c.last_bail).unwrap_or_default(),
         live: crate::challenge_objectives::live_facts(&skater, &pad.as_ref().map(|p| p.raw_input()).unwrap_or_default()),
@@ -364,8 +370,9 @@ fn update(
         }
     }
     if hud.is_shown(Component::Objective) {
-        let states = state.groups.iter().find(|g| !g.killed).map(|g| g.objectives.states()).unwrap_or_default();
-        let rows = crate::ftl_host::objective_rows(&state.data.objectives.owned, &states);
+        let owned = state.groups.iter().find(|g| !g.killed);
+        let states = owned.map(|g| g.objectives.states()).unwrap_or_default();
+        let rows = crate::ftl_host::objective_rows(&state.data.objectives.owned, &states, owned.map_or(&[][..], |g| g.objectives.counts()));
         if hud.objectives != rows {
             hud.objectives = rows;
         }

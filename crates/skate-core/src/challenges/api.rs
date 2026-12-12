@@ -142,8 +142,9 @@ pub enum FlowCommand {
     /// ObjectivePoints.AwardSequencePointsImmediately (82C653D0 sets obj+0xF88): after the evaluation the objective
     /// gains the running line's score once (82C752A8, b894 §4).
     AwardImmediately { score: i32 },
-    /// ObjectiveGameInfo.SetFractionValue: the "n of m" HUD counter of this objective (numerator, denominator).
-    Fraction(f32, f32),
+    /// ObjectiveGameInfo.SetFractionValue (82C69418): the current objective's HUD counter (+0x508), one argument rounded
+    /// to an int (default 0); the total is the objective's FractionTotal.
+    Fraction(i32),
     /// Leader.AddFollowIndicator / RemoveFollowIndicator: the trail over the leader (b1006 / b566 style trail_follow).
     /// Retail adds {competitor, kind 0, active} to the indicator manager's actor list (82D4F470 via 82C6CC00), which the
     /// render side draws as a `trail_skatewith` ribbon (82D4FAD0, 827AEC80).
@@ -344,8 +345,8 @@ impl Api for ObjectiveApi<'_> {
                 Value::Nil
             }
             "SetFractionValue" => {
-                let n = |i: usize| match args.get(i) { Some(Value::Num(v)) => *v, _ => 0.0 };
-                self.flow.push(FlowCommand::Fraction(n(0), n(1)));
+                let count = match args.first() { Some(Value::Num(v)) => v.round() as i32, _ => 0 };
+                self.flow.push(FlowCommand::Fraction(count));
                 Value::Nil
             }
             // b894 §3: the live half turns as degrees; the last clean air's spin while active (obj+0x470).
@@ -367,8 +368,9 @@ impl Api for ObjectiveApi<'_> {
             "GetMaxGrindLengthInSequence" => num_f(self.objective.records.max_grind_in_sequence),
             "GetTotalGrindLengthInSequence" => num_f(self.objective.records.total_grind_in_sequence),
             "GetFinishedSequenceScore" => num(self.skater.finished_sequence_score),
+            // 82C653D0: obj+0xF88 = OptBoolean(1, false); the next evaluation adds the score once (82C753E4).
             "AwardSequencePointsImmediately" => {
-                if !matches!(args.first(), Some(Value::Bool(false))) {
+                if matches!(args.first(), Some(Value::Bool(true))) {
                     self.flow.push(FlowCommand::AwardImmediately { score: self.skater.sequence_score });
                 }
                 Value::Nil
@@ -388,7 +390,7 @@ mod tests {
 
     fn spot(entered: &[u64]) -> Objective {
         let records = Records { entered_in_sequence: entered.iter().copied().collect(), ..Default::default() };
-        Objective { definition: Definition { activation: Activation::Sequence, mask: [false; MASK_BYTES], failure_first: false },
+        Objective { definition: Definition { activation: Activation::Sequence, mask: [false; MASK_BYTES], failure_first: false, completes_group: false },
             state: State::Active, records, points: 0 }
     }
 
@@ -488,6 +490,7 @@ mod tests {
         assert_eq!(api.call(5, &[]).unwrap(), Value::Num(2500.0));
         assert_eq!(api.call(6, &[]).unwrap(), Value::Num(1800.0));
         assert_eq!(api.call(7, &[Value::Bool(true)]).unwrap(), Value::Nil);
+        assert_eq!(api.call(7, &[]).unwrap(), Value::Nil, "no argument = false (82C653D0): no award");
         assert_eq!(api.call(8, &[Value::Str("debug".into())]).unwrap(), Value::Nil);
         assert_eq!(flow, vec![FlowCommand::AwardImmediately { score: 700 }]);
         assert!(names.iter().all(|n| ported(n)));

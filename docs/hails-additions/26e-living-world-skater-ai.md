@@ -737,8 +737,8 @@ keyed by the NPC skater's stable id.
   the replay tier never wipes out) send `NpcSkaterReactionEvent` Slam / SlamB / Crash, which the bridge already holds for
   a console frame. Host only. Mod values `npc_simulated.reactions` (on) and `npc_simulated.reaction_radius` (15 m);
   the mod event entry stays as a second writer.
-- **NOT RETAIL YET / open:** trick seen (score > 50, `Hash_4BEEDCA4AD799796` [data]) waits for the writer of the score
-  at (P+0x3C)+0x88; the skater order is ours (players first, then NPC skaters by id); remote players send "by" 0; the
+- **NOT RETAIL YET / open:** trick seen (score > 50, `Hash_4BEEDCA4AD799796` [data]) now uses the score step's
+  increment at (P+0x3C)+0x88 (2026-12-11, see the trick seen entry below); not heard in game yet; the skater order is ours (players first, then NPC skaters by id); remote players send "by" 0; the
   call rates of the edge writer / packer / speech reader against the manager's tick are not proven (b168 section 3).
 - **Verification:** `a_wipeout_start_and_end_reach_skaters_within_15_m_for_one_tick`,
   `an_npc_crash_is_a_level_and_the_last_sender_names_by` (skate-core), `npc_skaters_react_to_the_players_wipeout_near_them`
@@ -1531,7 +1531,11 @@ NPC skater reactions to other skaters' wipeouts (the reaction manager, research 
 - each simulation tick (`sub_8245A7E8`, tick mask bit 0) every skater's reaction bits are cleared first (R+0x24 `clrlwi 7`, verified), then set from this tick's events, so a pulse lasts one tick;
 - a skater's wipeout start (`sub_82772748`: H+0xD1 = !prev && cur of the wipeout byte, Processed `+2468` bit 18) is passed to every other skater within a strict 15.0 (`0x822F8F68` = 225.0 compared with the squared distance, `sub_8245E950`, verified) as the slam bit with "by" = the sender's model (`sub_8245E6C8`, `sub_8245E740`; 0x61 = 97 when the sender has none); its wipeout end (H+0xD2) is passed the same way as slam_b (`sub_8245E848`);
 - the skaters are visited in index order, so the last sender in range names "by";
-- a skater's own crash bit is its wipeout byte itself, a level (`sub_827A1B78`, entry +148 bit 5). Trick seen (2026-10-29): a skater whose score `[P+0x3C]+0x88` is above 50 (`Hash_4BEEDCA4AD799796`, strict signed) raises trick for every listener in range, a level each tick while it stays above. The score's only writer is the scoring publish `82DA6630` [code, recomp asm store search + Ghidra]: the larger of the last trick sequence's reward (field 9, written at each sequence end by `82DA6538`) and the sequence in progress (field 8), truncated, minus field 13 (`+0x34`, reset to 0 by `82DA5C78`; its other writers unread, taken as 0). Ours: `ScoringRuntime::reaction_score` (`ScoreHolder` `last_reward` / `accumulated`) per observer into `npc_reactions` (`trick_threshold` is data); NPC skaters score 0. Test `a_score_above_50_is_trick_seen_within_15_m_every_tick`; not heard in game yet.
+- a skater's own crash bit is its wipeout byte itself, a level (`sub_827A1B78`, entry +148 bit 5). Trick seen (2026-10-29): a skater whose score `[P+0x3C]+0x88` is above 50 (`Hash_4BEEDCA4AD799796`, strict signed) raises trick for every listener in range, a level each tick while it stays above. The score's only writer is the scoring publish `82DA6630` [code, recomp asm store search + Ghidra]: the larger of the last trick sequence's reward (field 9, written at each sequence end by `82DA6538`) and the sequence in progress (field 8), truncated, minus field 13 (`+0x34`). 2026-12-11 (doc 42, laptop rounds 27 / 28, checked at the dumps): every score step starts
+with field 13 = field 8 and field 9 = 0 (ScoreModule_Update `82DA3574`), so the score is the step's increment: the
+points an air banks in that step, the line's remainder in the step it ends, 0 in a quiet step. A skater raises trick
+in the step its points bank, not on every tick a big line stands. Ours: `ScoringRuntime::reaction_score`
+(`ScoreHolder::step_start` / `step_award`, test `the_step_award_is_the_points_banked_in_that_step`) per observer into `npc_reactions` (`trick_threshold` is data); NPC skaters score 0. Test `a_score_above_50_is_trick_seen_within_15_m_every_tick`; not heard in game yet.
 
 Ours: the skater order is the host's stable key order (players first, then NPC skaters by id), and players listen to nothing (only NPC skaters speak these lines). Multiplayer: a pure function of the skater list and the previous tick's wipeout states; the host runs it and sends the raised reactions.
 

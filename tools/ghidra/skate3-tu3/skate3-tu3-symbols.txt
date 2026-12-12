@@ -3921,6 +3921,7 @@ guess_AudioSystem_SetGameMode 0x82482C50 f
 guess_Speech_UpdateDuckUnlessMode5 0x82482C68 f
 guess_MusicSystem_OnNotifyCode11 0x82482CE8 f
 guess_Speech_SetMusicFieldAndTakeLine 0x82482D38 f
+guess_AudioMgr_PlaySpeechDirect 0x82482E28 f
 guess_Audio_ReturnFalse 0x82482F40 f
 AttribRef_GetFieldBF6096EA 0x82482F70 f
 AttribRef_GetFieldF30DA7C3 0x82482FC8 f
@@ -4023,6 +4024,7 @@ guess_MissionMusic_ReadSedFields 0x8248ABE8 f
 guess_MissionMusic_LoadMissionAudio 0x8248AD20 f
 guess_MissionSpeech_StepVariationBit 0x8248AF30 f
 PostMsg_PlayMissionSpeech 0x8248B0D8 f
+guess_AudioMgr_OnPlayMissionSpeech 0x8248B178 f
 PostMsg_TriggerMissionMusic 0x8248B198 f
 MissionMusic_RaceTrigger 0x8248B258 f
 guess_MusicSystem_MissionMusicRequest 0x8248B7D0 f
@@ -5994,7 +5996,7 @@ guess_CasAssetDb_FindByNameSuffix 0x8253FD40 f
 guess_CasCtrl_ApplyPartEntries 0x8253FFA8 f
 guess_CasAssetDb_GetEntryField 0x82540430 f
 guess_CasAssetDb_ResolveVariantByFnv 0x82540538 f
-guess_CasAssetDb_FindByFnvName 0x825406E0 f
+guess_CAS_MatchHeadToHairSkinColour 0x825406E0 f
 guess_CasAssetDb_ResolvePair 0x82540828 f
 guess_CAC_FindPartVariantB 0x82540AE0 f
 guess_CAC_FindPartVariant 0x82540BF8 f
@@ -6007,7 +6009,7 @@ guess_AttribKey_LessByField6D93 0x82541218 f
 guess_CAC_ListColourCollections 0x82541310 f
 guess_CAC_CollectColourEntries 0x82541490 f
 guess_CAC_HasColourCollection 0x82541628 f
-guess_CAS_SwapPartByColourText 0x82541788 f
+guess_CacColour_GetMatchText 0x82541788 f
 guess_FE_ClearTwoStrings 0x82541800 f
 guess_CAS_UpdaterDtor 0x825418B0 f
 guess_UpdatableTask_InitAndRegister 0x82541980 f
@@ -8344,7 +8346,7 @@ AptIntegration_CreateSingleton 0x825D7E10 f
 guess_FE_IsActiveScreenOpen 0x825D87C0 f
 guess_GameFlowOwner_Shutdown 0x825D89A8 f
 guess_GameFlow_ShutdownStack 0x825D8AF0 f
-guess_GameSession_UpdateBodyA 0x825D8B50 f
+guess_GameSession_TickHudAndFade 0x825D8B50 f
 FEBlur_Tick 0x825D8E68 f
 Screen_Render2D 0x825D9168 f
 guess_GameStartFlow_QueueInputParser 0x825D9358 f
@@ -10064,7 +10066,7 @@ HudCountdown_Update 0x82664990 f
 guess_DistanceHud_Refresh 0x82664AB0 f
 hud_component_Ctor_82664B90 0x82664B90 f
 guess_HudComp_ShowAndRegister 0x82664C70 f
-guess_ChallengeInfoHud_Build 0x82664CC8 f
+guess_HudObjective_Build 0x82664CC8 f
 guess_HudComp_SyncSingletonD 0x82665028 f
 guess_ChallengeInfoHud_RefreshIfMovieReady 0x826650E0 f
 guess_HudMinimap_LoadIcons 0x826651A0 f
@@ -10107,7 +10109,7 @@ guess_HudComp_RefreshIfMovieReadyD 0x826673E0 f
 guess_HudComp_SetState1 0x82667450 f
 guess_HudComp_CloseIfOpenB 0x82667498 f
 guess_HudComp_SyncSingletonB 0x82667500 f
-guess_HudComp_SyncSingletonA 0x826675E0 f
+guess_AbdHud_Update 0x826675E0 f
 guess_HudComp_SetState1Then3B 0x82667758 f
 guess_HudComp_SyncSingletonC 0x826677C0 f
 TutorialCalloutHud_Show 0x826678A0 f
@@ -15204,12 +15206,13 @@ guess_PhotoRecord_EncodedSizePair 0x827E27E8 f
 guess_PhotoRecord_SurfacePitches 0x827E2920 f
 guess_PhotoRecord_CopySurface 0x827E2C48 f
 guess_PhotoEffects_CropToLayer 0x827E2E30 f
-guess_TeamBrand_FormatSchemaKey 0x827E2F68 f
-guess_TeamBrand_ReleaseImageRef 0x827E3070 f
+guess_PhotoEffects_DrawTextureLayer 0x827E2F68 f
+guess_PhotoEffects_DrawTeamLogoLayer 0x827E3070 f
 guess_Render_InitDefaultViewIfMissing 0x827E3180 f
 guess_NISPhoto_ReadLayoutsB 0x827E32D0 f
 guess_NISPhoto_ReadLayoutsA 0x827E3460 f
 guess_SceneRenderer_ReadCollection60510D20 0x827E35B8 f
+Mat_LookAtRH 0x827E3838 f
 guess_Render_BeginFrameView 0x827E39F0 f
 guess_PostFx_ComputeKernel 0x827E3B08 f
 guess_Screen_Draw2DPass 0x827E3E20 f
@@ -15257,6 +15260,7 @@ guess_ImageOperate_ClearTarget 0x827E8D68 f
 guess_ImageOperate_ResolveTarget 0x827E8DD0 f
 guess_PostFx_SetTexelSizeConst 0x827E90A8 f
 guess_PostFx_GaussianWeight 0x827E9138 f
+guess_PostFx_BuildGaussianTaps9 0x827E91A0 f
 guess_NISLerp_CreateBlendTexture 0x827E9378 f
 guess_PostFx_BuildVertexDeclD 0x827E9410 f
 guess_PostFx_BuildVertexDeclB 0x827E96E8 f

@@ -737,7 +737,8 @@ fn apply(
                     rows.extend(ai.racers.iter().map(|r| LeaderboardRow { id: r.ai.id, rank: r.ai.id as i32 + 1, score: -1.0,
                         name: r.name_id.clone(), ..Default::default() }));
                 }
-                hud.leaderboard = LeaderboardHud { layout: LEADERBOARD_RANK_NAME_TIME, title: String::new(),
+                // Mission.GetTitle answers the running challenge's title, as on the end dialog.
+                hud.leaderboard = LeaderboardHud { layout: LEADERBOARD_RANK_NAME_TIME, title: state.race.title_id.clone().unwrap_or_default(),
                     variant: LEADERBOARD_NO_VARIANT.into(), rows };
                 hud.show(Component::Leaderboard, true);
                 state.leaderboard_age = 0.0;

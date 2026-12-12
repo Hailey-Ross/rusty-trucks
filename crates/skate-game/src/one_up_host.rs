@@ -2,8 +2,8 @@
 //! `skate_core::challenges::one_up_run`. The pro rides its challenge lines (`ch_<id>`, the contest rider code) on its
 //! turns; between turns everyone stands at the round's wait spot and the runner at its start spot. Start: the sign-up
 //! prompt at the row's sphere, the Challenge Map's Sign Up, the career, or `SKATE_ONEUP=<id>` on its map.
-//! NOT RETAIL YET (logged): the turn fades, the camera on the pro's run (Online.SwitchCamera), the ThrowDown
-//! leaderboard menu type's mapping to the 1up layout [inferred], the pro's speech lines and the highlight reel; the score bias multiplies
+//! NOT RETAIL YET (logged): the turn fades' picture (they run their time: who draws the fade alpha is open, b904), the camera on the pro's run (Online.SwitchCamera), the ThrowDown
+//! leaderboard menu type's mapping to the 1up layout [inferred]; the score bias multiplies
 //! the pro's landed lines [inferred: its retail consumer is not read].
 use crate::hud_challenge::{ChallengeHudState, Component, DpoSlot, LeaderboardHud, LeaderboardRow, LEADERBOARD_NO_VARIANT,
     LEADERBOARD_ONE_UP};
@@ -46,6 +46,9 @@ pub(crate) struct OneUpData {
     /// C.IntroPresentationEvents: the pro's intro NIS (nis_overview, b1055 §3).
     #[serde(default)]
     pub intro: crate::challenge_objectives::EventList,
+    /// C.HighlightDefinition: the reel of the player's best line (every disc row: highlight_generic_left).
+    #[serde(default)]
+    pub highlight: Option<crate::challenge_objectives::HighlightJson>,
 }
 
 #[derive(Deserialize)]
@@ -92,12 +95,53 @@ pub(crate) struct OneUpState {
     /// Online.SwitchCamera's competitor (0 = the player), resolved to its living world id every frame (a pro placed in
     /// the same handler gets its id once spawned).
     watching: usize,
+    /// The graph's Effects.StartEffect fades (LuaBind_StartEffect 82D5B7B8 -> Fade_Start 82D5BEB0): the fade object
+    /// on 60 Hz ticks; its finish messages are the graph's effectfinished events. Own instance [inferred: whether the
+    /// Lua controller's fade is the presentation's is not read]; FadeIn / FadeOut = modes 1 / 2 [inferred from the names].
+    fade: skate_core::presentation_fade::Fade,
+    fade_carry: f32,
+    /// The highlight group and its reel.
+    reel: crate::ftl_host::ReelState,
+    /// PlaySkaterSpeech's speaker (NPCSpeechID, the first pro): its characters_marquee record's eSk8Characters
+    /// (+0xC, skater_profiles voice; 82D54658), None when the look has no voice.
+    voice: Option<u32>,
 }
 
 impl OneUpState {
+    /// Messages of a fade start or tick as the graph's events.
+    fn fade_events(msgs: Vec<skate_core::presentation_fade::FadeMsg>) -> impl Iterator<Item = Event> {
+        use skate_core::presentation_fade::{FadeMode, FadeMsg};
+        msgs.into_iter().filter_map(|m| match m {
+            FadeMsg::Finished(FadeMode::Out) => Some(Event::FadeOutDone),
+            FadeMsg::Finished(FadeMode::In) => Some(Event::FadeInDone),
+            _ => None,
+        })
+    }
+
+    fn advance_fade(&mut self, seconds: f32) -> Vec<Event> {
+        advance_fade(&mut self.fade, &mut self.fade_carry, seconds)
+    }
+
     pub(crate) fn player_pinned(&self) -> bool {
         self.pinned.first().copied().unwrap_or(false)
     }
+}
+
+/// The fade's 60 Hz ticks for `seconds` of game time (at most 60 a frame); returns the finishes as events.
+fn advance_fade(fade: &mut skate_core::presentation_fade::Fade, carry: &mut f32, seconds: f32) -> Vec<Event> {
+    *carry += seconds.max(0.0);
+    let step = fade.params.step.max(1e-4);
+    let mut events = Vec::new();
+    let mut n = 0;
+    while *carry >= step && n < 60 {
+        *carry -= step;
+        events.extend(OneUpState::fade_events(fade.tick()));
+        n += 1;
+    }
+    if n == 60 {
+        *carry = 0.0;
+    }
+    events
 }
 
 /// The row's text for a banner (b1055 §3: the row fields, else the graph's constant ids).
@@ -172,13 +216,16 @@ fn arm(mut ftl: ResMut<crate::ftl_host::FollowTheLeader>, config: Res<crate::con
     let ai = crate::contest_ai_host::ContestAi::load(&config.asset_root, &data.id, &rows, crate::race_ai_host::start_seed(map.generation));
     let looks = crate::race_ai_host::looks(&config.asset_root);
     let mut names = vec![format!("#{}", crate::multiplayer::local_player_name(&config.asset_root))];
-    names.extend(rows.iter().map(|c| looks.get(c).map_or_else(|| format!("#{c}"), |l| l.1.clone())));
+    names.extend(rows.iter().map(|c| looks.get(c).map_or_else(|| format!("#{c}"), |l| l.name_id.clone())));
     let mut run = OneUpRun::new(params(&data));
     info!("SKATE_ONEUP start {} pro={rows:?} time={} thresholds={:?}", data.id, data.time_limit, data.thresholds);
     let queued = run.start();
     let n = rows.len() + 1;
+    let voices = std::fs::read(config.asset_root.join("private/living_world/skater_profiles.json"))
+        .map(|b| crate::living_world::npc_voices(&b)).unwrap_or_default();
+    let voice = rows.first().and_then(|r| looks.get(r)).and_then(|l| voices.get(&l.look).copied());
     ftl.one_up = Some(OneUpState { data, run, ai, carry: 0.0, names, queued, dialog_open: false, was_bailing: false, began: vec![false; n],
-        player_active: false, pinned: vec![true; n], intro_group: None, watching: 0 });
+        player_active: false, pinned: vec![true; n], intro_group: None, watching: 0, fade: Default::default(), fade_carry: 0.0, reel: Default::default(), voice });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -202,6 +249,8 @@ fn update(
     ),
     mut presenter: Option<ResMut<crate::presentation_run::Presenter>>,
     (mut watch, tuning): (ResMut<crate::camera::CameraWatch>, Option<Res<crate::ftl_host::ChallengeTuning>>),
+    (mut replay, mut pause, config): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
+        Res<crate::config::Config>),
 ) {
     let npc_list: Vec<crate::living_world::npc_skaters::NpcSkaterEvent> = npc_events.read().cloned().collect();
     let Some(state) = ftl.one_up.as_mut() else {
@@ -293,6 +342,13 @@ fn update(
         state.carry -= 1.0;
         commands.extend(state.run.tick());
     }
+    for event in state.advance_fade(time.delta_secs()) {
+        commands.extend(state.run.handle(event));
+    }
+    if state.reel.step(replay.as_deref_mut(), pause.as_deref_mut(), &config.asset_root) {
+        info!("SKATE_ONEUP {id} highlight reel complete");
+        commands.extend(state.run.handle(Event::ReelComplete));
+    }
     let mut finished = None;
     let mut queue: std::collections::VecDeque<Command> = commands.into();
     let mut guard = 0;
@@ -302,15 +358,21 @@ fn update(
             break;
         }
         match c {
-            // NOT RETAIL YET: the turn fades are not played.
             Command::Intro => {
                 state.intro_group = crate::challenge_objectives::start_presentation(presenter.as_deref_mut(), &id, "intro", &state.data.intro);
                 if state.intro_group.is_none() {
                     queue.extend(state.run.handle(Event::IntroFinished));
                 }
             }
-            Command::FadeOut(_) => queue.extend(state.run.handle(Event::FadeOutDone)),
-            Command::FadeIn(_) => queue.extend(state.run.handle(Event::FadeInDone)),
+            // The fade runs its time; its finish answers on a later tick (a FadeOut while held finishes at once).
+            Command::FadeOut(seconds) | Command::FadeIn(seconds) => {
+                let mode = if matches!(c, Command::FadeOut(_)) { skate_core::presentation_fade::FadeMode::Out } else { skate_core::presentation_fade::FadeMode::In };
+                let msgs = state.fade.start(mode, seconds);
+                info!("SKATE_ONEUP {id} {mode:?} {seconds} s");
+                for event in OneUpState::fade_events(msgs) {
+                    queue.extend(state.run.handle(event));
+                }
+            }
             Command::Pin { competitor, on } => {
                 if let Some(p) = state.pinned.get_mut(competitor) {
                     *p = on;
@@ -395,9 +457,32 @@ fn update(
                 info!("SKATE_ONEUP {id} competitor {runner} letters {letters}");
                 hud.throwdown.one_up(letters as u32, runner == 0);
             }
+            // AddHighlightUsingDefinition(group, C.HighlightDefinition, false, end = GetLastFrameNumberWritten(),
+            // start = end - 300 frames) for a new best line (the old one replaced), or 180 frames with none yet.
+            Command::HighlightBestLine | Command::HighlightIfNone => {
+                let best = matches!(c, Command::HighlightBestLine);
+                if !best && !state.reel.highlights.list().is_empty() {
+                    continue;
+                }
+                let def = state.data.highlight.as_ref().map(|h| h.definition());
+                match (def, replay.as_deref()) {
+                    (Some(def), Some(r)) => {
+                        if best {
+                            state.reel.highlights.clear();
+                        }
+                        let end = r.last_time();
+                        let start = end - if best { 300.0 } else { 180.0 } / f64::from(state.reel.highlights.rules.frames_per_second);
+                        let added = state.reel.add(&def, false, false, start, end, false, 0.0, 0.0, tuning.as_deref());
+                        info!("SKATE_ONEUP {id} highlight added={added} {:?}", state.reel.highlights.list().last());
+                    }
+                    _ => info!("SKATE_ONEUP {id} no highlight definition (Refresh Game Files) or no replay"),
+                }
+            }
+            Command::RemoveAllHighlights => state.reel.highlights.clear(),
             Command::PlayHighlightReel => {
-                info!("SKATE_ONEUP {id} highlight reel NOT RETAIL YET");
-                queue.extend(state.run.handle(Event::ReelComplete));
+                if !state.reel.play(replay.as_deref_mut(), pause.as_deref_mut(), &config.asset_root, tuning.as_deref()) {
+                    queue.extend(state.run.handle(Event::ReelComplete));
+                }
             }
             Command::Results(rows) => info!("SKATE_ONEUP {id} results {rows:?}"),
             Command::EndOptions { won } => {
@@ -411,6 +496,19 @@ fn update(
                 }
             }
             Command::Complete(c) => finished = Some(c),
+            // PlaySkaterSpeech(NPCSpeechID, event, param) (82843C58 -> cMsgPlayMissionSpeech -> Speech_Play): the
+            // script event's main-cast event (8224F1B8) on the pro's voice.
+            Command::Speech { event, param } => {
+                let cast = crate::presentation_run::cast_event(event);
+                match (state.voice, cast, presenter.as_deref()) {
+                    (Some(character), Some(cast), Some(p)) => {
+                        if let Ok(mut out) = p.cast_out.lock() {
+                            out.push(crate::presentation_run::CastSpeech { character, event: cast, id: event, param: param as i32 });
+                        }
+                    }
+                    _ => info!("SKATE_ONEUP {id} speech {event} ({param}): no voice {:?} or main-cast event {cast:?}", state.voice),
+                }
+            }
             other => info!("SKATE_ONEUP {id} {other:?}"),
         }
     }
@@ -499,6 +597,30 @@ mod tests {
         for id in ["1up_sksc_01", "1up_dwtn_01", "1up_dwtn_05", "1up_univ_01"] {
             let r = rows.iter().find(|r| r.id == id).unwrap_or_else(|| panic!("{id} missing"));
             assert!(!r.competitors.is_empty() && !r.starts.is_empty() && !r.waits.is_empty(), "{id}");
+        }
+    }
+
+    /// setup_run's FadeOut 0.5: the graph hears effectfinished only once the fade ran its time (82D5BEB0 / 82D5BB80
+    /// at 60 Hz), at any frame rate; FadeIn the same.
+    #[test]
+    fn a_turn_fade_answers_after_its_time() {
+        use skate_core::presentation_fade::{Fade, FadeMode};
+        for fps in [30.0f32, 144.0] {
+            let mut fade = Fade::default();
+            let mut carry = 0.0;
+            assert!(OneUpState::fade_events(fade.start(FadeMode::Out, 0.5)).next().is_none());
+            let mut at = None;
+            for frame in 1..=(fps as usize) {
+                if super::advance_fade(&mut fade, &mut carry, 1.0 / fps).contains(&Event::FadeOutDone) {
+                    at = Some(frame as f32 / fps);
+                    break;
+                }
+            }
+            let at = at.expect("the fade out finishes within a second");
+            assert!((0.45..=0.6).contains(&at), "{fps} fps: {at}");
+            OneUpState::fade_events(fade.start(FadeMode::In, 0.5)).for_each(drop);
+            let events: Vec<Event> = (0..fps as usize).flat_map(|_| super::advance_fade(&mut fade, &mut carry, 1.0 / fps)).collect();
+            assert_eq!(events.iter().filter(|e| **e == Event::FadeInDone).count(), 1, "{fps} fps");
         }
     }
 }

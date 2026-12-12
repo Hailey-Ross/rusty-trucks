@@ -197,6 +197,9 @@ fn track(
     time: Res<Time<Fixed>>,
     transition: Res<crate::map_transition::MapTransition>,
     challenges: Option<ResMut<crate::challenges::Challenges>>,
+    peds: Query<&crate::living_world::peds::Pedestrian>,
+    cars: Query<&crate::living_world::vehicles::TrafficCar>,
+    living: Option<Res<crate::living_world::PopulationState>>,
 ) {
     let (Some(mut host), Some(mut s)) = (host, skater) else { return };
     let events = std::mem::take(&mut s.scoring.stat_events);
@@ -232,8 +235,20 @@ fn track(
     if wiping {
         let skeleton = &s.player_input.physical.skeleton;
         let (over, strength) = (skeleton.over_599 != 0, skeleton.response_strength_580);
-        let peds = s.ped_hits.iter().map(|h| h.0);
-        let vehicles = s.vehicle_hits.iter().map(|h| h.0);
+        // One contact per entity (retail keys its lists by entity): a ped's body parts share its serial. Points by the
+        // entity row's scoring type (0x82DAF948 / 0x82DAFBC0 -> 0x82DAFAB0).
+        let scoring = physics.as_ref().and_then(|p| p.settings.hall_of_meat_scoring.as_ref());
+        let points = |entity: Option<&str>| scoring.map_or(0, |sc| {
+            sc.entity_points(entity.and_then(|e| living.as_ref()?.scoring.get(e)).map(String::as_str))
+        });
+        let peds: Vec<(u64, u32)> = s.ped_hits.iter().map(|h| match crate::living_world::ped_body::proxy_serial(h.0) {
+            Some(serial) => (u64::from(serial), points(peds.iter().find(|p| p.id.serial == serial).map(|p| p.entity.as_str()))),
+            None => (h.0, points(None)),
+        }).collect();
+        let vehicles: Vec<(u64, u32)> = s.vehicle_hits.iter().map(|h| {
+            let entity = cars.iter().find(|c| (crate::living_world::vehicles::PROXY_ID_TAG | c.id.to_u64()) == h.0).map(|c| c.entity.as_str());
+            (h.0, points(entity))
+        }).collect();
         let contacts = &s.collision_feedback.bones;
         let airborne = skate_core::hall_of_meat::airborne(&contacts.map(|b| b.groups[3]), &contacts.map(|b| b.normal[1]),
             &contacts.map(|b| b.specific_normal[1]));
@@ -253,12 +268,11 @@ fn track(
             poses: physics.as_ref().and_then(|p| p.settings.hall_of_meat_poses.as_ref()),
         };
         bail.tick(&tick, peds, vehicles);
-        // Props in the active DMO slots. NOT RETAIL YET: their points (EntityDMOCollisionAttribData) are not loaded,
-        // so they count for row 35 / GetNumDMOsHit but add no judo kicks.
+        // Props in the active DMO slots, with their type's points (0x82DAFE38).
         if let Some(dynamics) = physics.as_ref().and_then(|p| p.prop_dynamics()) {
             let q = challenges.as_ref().map(|c| c.dmo_query).unwrap_or_default();
             let slots = dynamics.dmo_slots(crate::physics::prop_dynamics::LOCAL_PUSHER, at, q.radius, q.pad);
-            bail.hit_objects(slots.into_iter().map(|id| (id, 0)));
+            bail.hit_objects(slots.into_iter().map(|id| (id, scoring.map_or(0, |sc| sc.prop_points(dynamics.dmo_hom(id))))));
         }
         if let Some(tuning) = physics.as_ref().and_then(|p| p.settings.hall_of_meat.as_ref()) {
             let bones = &s.collision_feedback.bones;

@@ -660,7 +660,8 @@ function sdk.challenges.start(id) submit{kind="challenge_start",id=id} end
 -- each {type, arg1?, arg2?} as the disc's rows, e.g. {{"FadeOut", "0.5"}, {"Wait", "1"}, {"NIS", "tut_sksc_01"},
 -- {"FadeIn", "0.5"}} (also Speech, SFX, TeleportLocalPlayer, CentralMessage, SetSimRate, ShowTutorialCalloutHUD ...).
 -- One group plays at a time; a new one waits behind it (up to 8). The group is "mod:<your id>/<key>"; it is
--- stopped when the mod stops. sdk.presentation.state(key) asks for {playing, queued} (sdk.commands.result(key)).
+-- stopped when the mod stops. sdk.presentation.state(key) asks for {playing, queued, fade_amount} (sdk.commands.result(key));
+-- on_event {name="presentation_fade", amount} comes each frame while a fade posts its amount (0 clear, 1 covered).
 sdk.presentation = { version = 1 }
 function sdk.presentation.play(key, events) submit{kind="presentation_play",key=key,events=events} end
 function sdk.presentation.stop(key) submit{kind="presentation_stop",key=key} end

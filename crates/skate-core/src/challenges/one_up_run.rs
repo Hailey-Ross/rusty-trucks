@@ -181,6 +181,14 @@ pub enum Command {
     ShowLetters { runner: usize, letters: u32 },
     /// The pro's line (PlaySkaterSpeech event 1201..1231, with its parameter).
     Speech { event: u32, param: u32 },
+    /// The player's best landed line so far (perform_run objectivecomplete, HighlightBestSequenceScore): replace the
+    /// player's highlight with AddHighlightUsingDefinition(group, C.HighlightDefinition, false, last frame written,
+    /// 300 frames back).
+    HighlightBestLine,
+    /// highlight_reel with no highlight yet: add one ending at the last frame written, 180 frames back.
+    HighlightIfNone,
+    /// restartchallenge: HighlightReel.RemoveAllHighlights.
+    RemoveAllHighlights,
     /// The player's best sequence as the reel, then ReelComplete.
     PlayHighlightReel,
     /// The final results: (competitor, place from 1, letters) in standing order.
@@ -228,6 +236,8 @@ pub struct OneUpRun {
     round_start: usize,
     rotation: usize,
     round_best: f32,
+    /// HighlightBestSequenceScore: the player's best landed line this round (0 at setup_challenge / setup_round).
+    highlight_best: f32,
     leader: Option<usize>,
     run_best: f32,
     runner: usize,
@@ -249,7 +259,7 @@ impl OneUpRun {
         Self {
             params, state: State::Intro, pending: Vec::new(), timers: Timers::default(), ids: Ids::default(),
             competitors: vec![Competitor::default(); n], non_eliminated: Vec::new(), in_round: Vec::new(), order: 0,
-            round_start: 0, rotation: 0, round_best: 0.0, leader: None, run_best: 0.0, runner: 0, bailed: false,
+            round_start: 0, rotation: 0, round_best: 0.0, highlight_best: 0.0, leader: None, run_best: 0.0, runner: 0, bailed: false,
             new_leader: false, one_upped_run: false, setting_score: true, run_count: 0, first_round: true, round_over: false,
             challenge_over: false, multiplier: 1.0, result: Completion::Abandoned,
         }
@@ -376,6 +386,7 @@ impl OneUpRun {
                 self.challenge_over = false;
                 self.round_over = false;
                 self.rotation = 0;
+                self.highlight_best = 0.0;
                 self.competitors = vec![Competitor::default(); self.competitors.len()];
                 self.non_eliminated = (0..self.competitors.len()).collect();
                 self.round_start = if p.pro_goes_first && self.competitors.len() > 1 { 1 } else { 0 };
@@ -391,6 +402,7 @@ impl OneUpRun {
             State::SetupRound => {
                 self.rotation += 1;
                 self.round_best = 0.0;
+                self.highlight_best = 0.0;
                 self.leader = None;
                 self.round_over = false;
                 self.in_round = self.non_eliminated.clone();
@@ -499,6 +511,7 @@ impl OneUpRun {
                 let standings = self.standings();
                 if standings.first() == Some(&0) {
                     self.result = Completion::Owned;
+                    out.push(Command::HighlightIfNone);
                     out.push(Command::PlayHighlightReel);
                 } else {
                     self.change(State::ShowResults);
@@ -536,6 +549,10 @@ impl OneUpRun {
                 }
                 let title = if self.run_best > self.round_best { Some(competitor) } else { self.leader };
                 out.push(Command::Dpo { score: self.run_best, target: self.leader.map(|_| self.round_best), title });
+                if competitor == 0 && score > self.highlight_best {
+                    self.highlight_best = score;
+                    out.push(Command::HighlightBestLine);
+                }
                 if competitor == 0 && !self.setting_score {
                     if crossed {
                         let margin = self.run_best - self.round_best;
@@ -559,7 +576,10 @@ impl OneUpRun {
             (State::HighlightReel, Event::ReelComplete) => self.change(State::ShowResults),
             (State::ShowResults, Event::Continue) => self.change(State::Complete),
             (State::ShowResults, Event::Retry) => self.change(State::SetupChallenge),
-            (_, Event::Restart) if self.state != State::Intro => self.change(State::SetupChallenge),
+            (_, Event::Restart) if self.state != State::Intro => {
+                out.push(Command::RemoveAllHighlights);
+                self.change(State::SetupChallenge);
+            }
             (_, Event::Abandon) => {
                 self.result = Completion::Abandoned;
                 self.change(State::Complete);

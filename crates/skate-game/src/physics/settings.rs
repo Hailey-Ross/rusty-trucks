@@ -202,7 +202,33 @@ pub(crate) fn load_hall_of_meat_scoring(data: &Collections) -> Result<skate_core
         let bytes: Vec<u8> = (0..field.data.len() / 2).filter_map(|i| u8::from_str_radix(&field.data[i * 2..i * 2 + 2], 16).ok()).collect();
         graphs[slot] = skate_core::hall_of_meat::Graph::from_bytes(&bytes).ok_or_else(|| format!("graph {name} size {}", bytes.len()))?;
     }
-    Ok(skate_core::hall_of_meat::HomScoring { graphs })
+    Ok(skate_core::hall_of_meat::HomScoring {
+        graphs,
+        entities: entity_points(data, "Hash_9E620977A93D37BA", "Hash_96276C7210F1FDD2")?,
+        props: entity_points(data, "Hash_D0E1C97AF413A1D3", "Hash_F54CF3579C22165B")?,
+        entity_types: entity_types(data),
+    })
+}
+
+/// `scoring_wipeouts/default` {type, points} pairs and their default: EntityCollisionAttribData (0x82DAFAB0) or
+/// EntityDMOCollisionAttribData by prop category (0x82DAFE38).
+fn entity_points(data: &Collections, pairs: &str, default: &str) -> Result<skate_core::hall_of_meat::EntityPoints, String> {
+    const CLASS: &str = "Hash_9E4C471BC6EAB615";
+    let field = data.field(CLASS, "default", pairs)?;
+    let items = field.array.as_ref().map(|a| a.items.as_slice()).unwrap_or_default();
+    let word = |item: &str, i: usize| item.get(i * 8..i * 8 + 8).and_then(|h| u32::from_str_radix(h, 16).ok());
+    let pairs = items.iter().map(|item| word(item, 0).zip(word(item, 1)).ok_or_else(|| format!("entity points item {item}")))
+        .collect::<Result<_, _>>()?;
+    Ok(skate_core::hall_of_meat::EntityPoints { pairs, default: data.integer(CLASS, "default", default)? })
+}
+
+/// Each `scoring_entities` row's EEntityType (8B670C504A363A7C, parents included; 0x82DAF948) by numeric row name.
+fn entity_types(data: &Collections) -> std::collections::BTreeMap<String, u32> {
+    let class = skate_data::attrib_hash::numeric_name("scoring_entities");
+    data.entries().iter().filter(|c| skate_data::attrib_hash::numeric_name(&c.class_name) == class).filter_map(|c| {
+        let kind = data.words::<1>(&c.class_name, &c.key, "Hash_8B670C504A363A7C").ok()?[0];
+        Some((skate_data::attrib_hash::numeric_name(&c.key), kind))
+    }).collect()
 }
 
 /// `scoring_wipeouts/default` BodyTweak elements (`Hash_5717CFCCCA59BD47`, 24 bytes each) and the gesture dead zone
@@ -239,5 +265,15 @@ mod hall_of_meat_tests {
         let judo = &s.graphs[skate_core::hall_of_meat::graph::JUDO_KICKS];
         assert_eq!((judo.xs[2], judo.ys[2], judo.ys[7]), (1.0, 10000.0, 20000.0), "one judo kick is worth 10000");
         assert_eq!(s.graphs[skate_core::hall_of_meat::graph::ROTATION].xs[2], 720.0);
+        // Entity points: only the security guard type (11) has its own value; the default row is type -1.
+        assert_eq!((s.entities.pairs.as_slice(), s.entities.default), (&[(11, 500)][..], 1000));
+        assert_eq!((s.props.pairs.as_slice(), s.props.default), (&[(0, 0), (1, 500), (2, 1000), (3, 1500)][..], 1000));
+        let cart = crate::physics::prop_dynamics::dmo_type_hom(&data, "shopping_cart");
+        let dumpster = crate::physics::prop_dynamics::dmo_type_hom(&data, "dumpster");
+        assert_eq!((cart, dumpster), ((10000, 1), (-1, 2)));
+        assert_eq!((s.prop_points(Some(cart)), s.prop_points(Some(dumpster))), (10000, 1000));
+        let key = |k: &str| skate_data::attrib_hash::numeric_name(k);
+        assert_eq!((s.entity_types.get(&key("security_guard")), s.entity_types.get(&key("default"))), (Some(&11), Some(&u32::MAX)));
+        assert_eq!((s.entity_points(Some(&key("security_guard"))), s.entity_points(Some(&key("car"))), s.entity_points(None)), (500, 1000, 1000));
     }
 }

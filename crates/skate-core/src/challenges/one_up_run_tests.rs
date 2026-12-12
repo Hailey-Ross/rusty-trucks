@@ -73,6 +73,11 @@ fn three_letters_eliminate_the_pro_and_the_player_owns_the_challenge() {
     assert!(seen.contains(&Command::Banner(Banner::Eliminated { runner: 1 })));
     assert!(seen.contains(&Command::Banner(Banner::Wins { winner: 0 })));
     assert!(seen.contains(&Command::PlayHighlightReel), "a win plays the reel");
+    // The player's lines 600, 700 and 300 each beat their round's HighlightBestSequenceScore (0 again every round);
+    // the pro's lines never touch the highlight. The reel adds the fallback clip first (only used with none).
+    assert_eq!(seen.iter().filter(|c| **c == Command::HighlightBestLine).count(), 3);
+    let reel = seen.iter().position(|c| *c == Command::PlayHighlightReel).unwrap();
+    assert_eq!(seen[reel - 1], Command::HighlightIfNone);
     assert!(seen.contains(&Command::Results(vec![(0, 1, 0), (1, 2, 3)])));
     assert_eq!(seen.last(), Some(&Command::Complete(Completion::Owned)), "the graph never sets Killed");
 }

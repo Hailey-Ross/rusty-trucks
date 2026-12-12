@@ -263,9 +263,50 @@ pub mod graph {
 }
 
 /// The Hall of Meat score table (the twelve graphs; retail values from the disc, a mod can replace any).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HomScoring {
     pub graphs: [Graph; 12],
+    /// Ped / vehicle hit points (`scoring_wipeouts` EntityCollisionAttribData).
+    pub entities: EntityPoints,
+    /// Prop (DMO) hit points by the prop type's category (`scoring_wipeouts` EntityDMOCollisionAttribData, 0x82DAFE38).
+    pub props: EntityPoints,
+    /// Each `scoring_entities` row's EEntityType (parents included) by the row's numeric name (`Hash_<16 hex>`).
+    pub entity_types: std::collections::BTreeMap<String, u32>,
+}
+
+impl HomScoring {
+    /// A ped's or vehicle's points by the numeric name of its entity row's `scoring_entities` RefSpec (0x82DAF948 /
+    /// 0x82DAFBC0: no RefSpec or no row is type -1, which takes the default).
+    pub fn entity_points(&self, scoring: Option<&str>) -> u32 {
+        self.entities.points(scoring.and_then(|k| self.entity_types.get(k)).copied().unwrap_or(NO_ENTITY_TYPE))
+    }
+
+    /// A prop's points by its type's (points override, category) (0x82DAFE38: an override >= 0 wins, else the
+    /// category's pair; a prop without a type takes the default).
+    pub fn prop_points(&self, prop: Option<(i32, u32)>) -> u32 {
+        match prop {
+            Some((points, _)) if points >= 0 => points as u32,
+            Some((_, category)) => self.props.points(category),
+            None => self.props.default,
+        }
+    }
+}
+
+/// The scoring type of an entity without a `scoring_entities` row (0x82DAF948 starts from -1).
+pub const NO_ENTITY_TYPE: u32 = u32::MAX;
+
+/// The {entity type, points} pairs and the default of 0x82DAFAB0 / 0x82DAFE38: the first pair with the type, else the
+/// default.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EntityPoints {
+    pub pairs: Vec<(u32, u32)>,
+    pub default: u32,
+}
+
+impl EntityPoints {
+    pub fn points(&self, kind: u32) -> u32 {
+        self.pairs.iter().find(|p| p.0 == kind).map_or(self.default, |p| p.1)
+    }
 }
 
 /// The per-tick DMO slot query of the bail tracker (0x82760ED0 / 0x82761100, b598): props within `radius` of the
@@ -324,8 +365,7 @@ pub struct BailScore {
     pub air: u32,
     pub time: u32,
     pub push_off: u32,
-    /// Ped / vehicle / prop points: NOT RETAIL YET (the entity points table, attrib class 0xF4C9F7FF78B8F653, is not
-    /// loaded), so 0.
+    /// Points of the new distinct peds / vehicles (0x82DAFAB0) and props (0x82DAFE38).
     pub hits: u32,
 }
 

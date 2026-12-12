@@ -72,7 +72,9 @@ MOVIES = (("data/fe/source/screens/hud2/trickdisplay2", "trickdisplay.json"),
           # Follow the leader's DistanceMeter (template 45, research b1006 item 8).
           ("data/fe/source/screens/hud2/huddistance", "huddistance.json"),
           # 1-Ups' ThrowDownMessageHUD (letters; ShowSkateMessage, central data "throwdownmessage", research b1058).
-          ("data/fe/source/screens/hud2/hudthrowmes", "hudthrowmes.json"))
+          ("data/fe/source/screens/hud2/hudthrowmes", "hudthrowmes.json"),
+          # Unique tricks / S.K.A.T.E set and copy: ABDHUD (HUD2.ABDHUDRefreshFilmTrickList, research b882 §5).
+          ("data/fe/source/screens/hud2/hudabd", "hudabd.json"))
 
 
 def prepare(game: Path, output: Path, collections: Path):

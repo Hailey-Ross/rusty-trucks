@@ -462,6 +462,7 @@ fn a_far_challenge_map_teleport_places_after_its_map_loads() {
         world.insert_resource(current(&downtown));
     };
     let mut world = World::new();
+    world.init_resource::<bevy::ecs::message::Messages<crate::challenges::ChallengeSignUp>>();
     world.insert_resource(skater);
     start(&mut world);
     world.run_system_once(finish_travel).unwrap();
@@ -474,6 +475,7 @@ fn a_far_challenge_map_teleport_places_after_its_map_loads() {
     assert!(world.resource::<ChallengeMapTravel>().pending.is_none());
     // A transition that ended with the old map still current drops the teleport.
     let mut world = World::new();
+    world.init_resource::<bevy::ecs::message::Messages<crate::challenges::ChallengeSignUp>>();
     world.insert_resource(SkaterRuntime::load(root, &graphs, &physics, "normal").unwrap());
     start(&mut world);
     world.insert_resource(MapTransition::default());

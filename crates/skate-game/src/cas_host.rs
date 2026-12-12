@@ -204,6 +204,8 @@ pub(crate) struct CasBody {
     pub yaw_degrees: f32,
     pub position: [f32; 3],
     pub once: bool,
+    /// The turntable rate (record +0x24, field 0x165367CDE7FF6727; 82532800 copies it to the animation manager +0x60).
+    pub rate: Option<f32>,
     /// The host's post count when it was posted (`CasHost::pose`).
     pub post: u32,
 }
@@ -556,6 +558,7 @@ const BODY_CLASS: &str = "Hash_95E142284549717F";
 const BODY_CLIP: &str = "Hash_249D0D4624998D68";
 const BODY_YAW: &str = "Hash_4591287983616615";
 const BODY_POSITION: &str = "Hash_6D2BEA1EFEA33425";
+const BODY_RATE: &str = "Hash_165367CDE7FF6727";
 /// Set on the 46 gesture rows only: the row plays its own clip once; any other row plays the posture's stand
 /// (82532800, record +0x2C [inferred]).
 const BODY_ONCE: &str = "Hash_9C04CB22EB98D1CC";
@@ -592,6 +595,7 @@ pub(crate) fn load_vault(asset_root: &std::path::Path) -> (std::collections::Has
                 yaw_degrees: data.float(BODY_CLASS, &c.key, BODY_YAW).ok()?,
                 position,
                 once: data.field(BODY_CLASS, &c.key, BODY_ONCE).ok().is_some_and(|f| f.data == "01"),
+                rate: data.float(BODY_CLASS, &c.key, BODY_RATE).ok(),
                 post: 0,
             };
             Some((skate_data::attrib_hash::numeric_name(&c.key).trim_start_matches("Hash_").to_owned(), body))
@@ -670,9 +674,11 @@ pub(crate) fn sync_look(host: &mut CasHost, customiser: &mut crate::customiser::
         }
     }
     if host.tattoos.is_empty() {
-        let mut tattoos: Vec<(String, String)> = parts.library.tattoos.iter().map(|(id, t)| (id.clone(), t.category.clone())).collect();
+        // 8253E4D8 lists a category's designs in the asset database's order (the export's `order`; 0 in libraries
+        // set up before it, which then keep id order).
+        let mut tattoos: Vec<(u32, String, String)> = parts.library.tattoos.iter().map(|(id, t)| (t.order, id.clone(), t.category.clone())).collect();
         tattoos.sort();
-        host.tattoos = tattoos;
+        host.tattoos = tattoos.into_iter().map(|(_, id, category)| (id, category)).collect();
         host.tattoo_names = parts.library.tattoos.iter().map(|(id, t)| (id.clone(), t.name.clone())).collect();
         host.tattoo_thumbnails = parts.library.tattoos.iter().filter(|(_, t)| !t.thumbnail.is_empty())
             .map(|(id, t)| (id.clone(), format!("fe\\cas\\logos\\{}", t.thumbnail))).collect();
@@ -987,7 +993,7 @@ pub(crate) struct CasHost {
     /// The career's unlock store (kinds 5 / 6 decide the parts' locks), copied in while the screen is open.
     pub unlocks: skate_core::career::unlocks::Unlocks,
     /// The character's turntable angle in radians (CAS animation manager +0x64) and its rate per 30 Hz frame at a
-    /// full trigger (+0x60; a mod can change it).
+    /// full trigger (+0x60) when the body row has none (the rows' rate wins; a mod can change either).
     pub turntable: f32,
     pub turntable_rate: f32,
     /// The slot defaults per gender (customiser_parts Library `defaults`), for a Remove the look cannot do without.
@@ -1062,9 +1068,10 @@ impl CasHost {
     /// inferred]); `seconds` of frames at the 30 Hz FE cadence.
     pub(crate) fn rotate(&mut self, triggers: [f32; 2], seconds: f32) {
         let frames = seconds * FE_HZ;
+        let rate = self.bodies.get(&self.body).or_else(|| self.bodies.get(WHOLE_BODY)).and_then(|b| b.rate).unwrap_or(self.turntable_rate);
         for (value, sign) in [(triggers[1], 1.0), (triggers[0], -1.0)] {
             if value >= TURNTABLE_DEADZONE {
-                self.turntable += sign * self.turntable_rate * value * frames;
+                self.turntable += sign * rate * value * frames;
             }
         }
     }
@@ -3440,7 +3447,7 @@ mod tests {
     #[test]
     fn an_options_body_target_poses_the_skater_and_merchandise_puts_the_whole_body_back() {
         let mut h = grid_host();
-        let body = |yaw: f32| CasBody { clip: "CAS_Stand".into(), yaw_degrees: yaw, position: [-1.0, 0.0, -7.05], once: false, post: 0 };
+        let body = |yaw: f32| CasBody { clip: "CAS_Stand".into(), yaw_degrees: yaw, position: [-1.0, 0.0, -7.05], once: false, rate: Some(0.1), post: 0 };
         h.bodies = [(WHOLE_BODY.to_string(), body(260.0)), ("91098B2B2461D2DC".to_string(), body(149.25))].into_iter().collect();
         h.options[2].body = "91098B2B2461D2DC".into();
         h.select(0);
@@ -3457,7 +3464,7 @@ mod tests {
     #[test]
     fn a_stand_row_plays_the_postures_stand_and_a_gesture_row_its_own_clip() {
         let mut h = grid_host();
-        let body = |clip: &str, once: bool| CasBody { clip: clip.into(), yaw_degrees: 260.0, position: [0.0; 3], once, post: 0 };
+        let body = |clip: &str, once: bool| CasBody { clip: clip.into(), yaw_degrees: 260.0, position: [0.0; 3], once, rate: None, post: 0 };
         h.bodies = [(WHOLE_BODY.to_string(), body("CAS_Stand", false)), ("A".to_string(), body("cac_male_spock", true))].into_iter().collect();
         h.posture_stands = [(-1, "CAS_Stand".to_string()), (0, "CAS_Stand_Stiff".to_string()), (2, "CAS_Stand_Buff".to_string())].into_iter().collect();
         h.body = WHOLE_BODY.into();
@@ -3486,6 +3493,11 @@ mod tests {
         assert!((h.turntable - 2.95).abs() < 1e-4);
         h.rotate([0.01, 0.019], 1.0);
         assert!((h.turntable - 2.95).abs() < 1e-4);
+        // The posted body row's rate wins (82532800 copies record +0x24 to +0x60).
+        h.bodies.insert("R".into(), CasBody { clip: String::new(), yaw_degrees: 0.0, position: [0.0; 3], once: false, rate: Some(0.2), post: 0 });
+        h.body = "R".into();
+        h.rotate([0.0, 1.0], 1.0 / 30.0);
+        assert!((h.turntable - 3.15).abs() < 1e-4);
         // Entering a category posts its camera: back to 0.
         open_grid(&mut h, 0);
         assert_eq!(h.turntable, 0.0);
@@ -3596,7 +3608,7 @@ mod tests {
         assert_eq!(zones[&6].colours.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["blue", "dark blue", "green", "light brown", "dark brown"]);
         // The body rows: 69, the whole body at 260 degrees, the wrist row (keyed "wrist") at 149.25.
         assert_eq!(bodies.len(), 69);
-        assert_eq!(bodies[WHOLE_BODY], CasBody { clip: "CAS_Stand".into(), yaw_degrees: 260.0, position: [-1.0, 0.0, -7.05], once: false, post: 0 });
+        assert_eq!(bodies[WHOLE_BODY], CasBody { clip: "CAS_Stand".into(), yaw_degrees: 260.0, position: [-1.0, 0.0, -7.05], once: false, rate: Some(0.1), post: 0 });
         assert!((bodies["91098B2B2461D2DC"].yaw_degrees - 149.25).abs() < 0.01);
         assert_eq!(stands.get(&-1).map(String::as_str), Some("CAS_Stand"));
         assert_eq!(stands.get(&2).map(String::as_str), Some("CAS_Stand_Buff"));

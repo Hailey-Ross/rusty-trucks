@@ -14,7 +14,8 @@ const LAYER: usize = 25;
 /// The asset name `GetTeamData` gives the movie for the player's photo (the menu stage maps it to the picture).
 pub(crate) const PHOTO_ASSET: &str = "skater_photo_0";
 /// Slot 0 of the photo setup (class 569B02CE038D028A `team_profile_00`, b1013): size, field of view, backdrop.
-/// NOT RETAIL YET: the setup's camera vectors are not decoded (b1013 open 1): a framing of the whole skater instead.
+/// NOT RETAIL YET: CameraPosition / CameraLookAt's reference frame is not decoded (b1013 open 1): a framing of the
+/// whole skater instead.
 const SIZE: [u32; 2] = [128, 256];
 const FOV_DEGREES: f32 = 45.0;
 const BACKDROP: &str = "image/fe/source/images/photo/team_profile_background_0";

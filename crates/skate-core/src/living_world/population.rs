@@ -350,8 +350,9 @@ impl LivingWorld {
     /// Spawn a challenge AI skater on `line` (its start) as competitor `slot`: a spawn decision like an ambient
     /// one, so the game builds the rider the same way. Counted by `scripted_count` (the ambient skaters stop while
     /// one rides, `TickInputs::scripted_skaters`).
-    pub fn spawn_scripted(&mut self, line: [u8; 16], character: &str, slot: u8, position: Vec3, heading: f32) -> Decision {
-        let choice = SpawnChoice::Skater { line, character: character.to_owned(), slot };
+    /// `profile`: the actor's own ai_skater_profiles record (its ai_characters row); None uses the look's.
+    pub fn spawn_scripted(&mut self, line: [u8; 16], character: &str, profile: Option<&str>, slot: u8, position: Vec3, heading: f32) -> Decision {
+        let choice = SpawnChoice::Skater { line, character: character.to_owned(), slot, profile: profile.map(str::to_owned) };
         let record = self.skaters.spawn(self.seed, self.tick, position, heading, false, choice);
         if let Some(live) = self.skaters.live.remove(&record.id.serial) {
             self.scripted.insert(record.id.serial, live);

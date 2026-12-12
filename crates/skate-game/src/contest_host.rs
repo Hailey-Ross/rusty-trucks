@@ -273,7 +273,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     let commands = run.start();
     let looks = crate::race_ai_host::looks(&config.asset_root);
     let mut names = vec![format!("#{}", crate::multiplayer::local_player_name(&config.asset_root))];
-    names.extend(contest.competitors.iter().map(|c| looks.get(&c.character).map_or_else(|| format!("#{}", c.character), |l| l.1.clone())));
+    names.extend(contest.competitors.iter().map(|c| looks.get(&c.character).map_or_else(|| format!("#{}", c.character), |l| l.name_id.clone())));
     let ai = if contest.demo { None } else {
         let rows: Vec<String> = contest.competitors.iter().map(|c| c.character.clone()).collect();
         crate::contest_ai_host::ContestAi::load(&config.asset_root, &contest.id, &rows, crate::race_ai_host::start_seed(map.generation))
@@ -506,7 +506,8 @@ fn update(
                     let name = state.contest.rounds.get(round.saturating_sub(1)).and_then(|r| r.start.clone()).unwrap_or_default();
                     info!("SKATE_CONTEST {id} round {round} start {name} {:?}", &m[3][..3]);
                     let variant = state.contest.rounds.get(round.saturating_sub(1)).map_or(0, |r| r.variant);
-                    leaderboard_setup(&mut hud, &state.names, variant);
+                    let title = state.contest.title.as_ref().map(|t| format!("#{t}")).or_else(|| state.contest.title_id.clone()).unwrap_or_default();
+                    leaderboard_setup(&mut hud, &state.names, variant, title);
                     if let (Some(ai), Some(pop)) = (state.ai.as_mut(), population.as_deref_mut()) {
                         let r = state.contest.rounds.get(round.saturating_sub(1));
                         let paths = r.map(|r| r.ai_paths.paths()).unwrap_or_default();
@@ -689,12 +690,12 @@ pub(crate) fn play_outro(presenter: &crate::presentation_run::Presenter, outro: 
 }
 
 /// setup_round's LeaderboardHUDReset + Init (layout by UseIntScore) with every round score 0 and rank 1.
-fn leaderboard_setup(hud: &mut ChallengeHudState, names: &[String], variant: i32) {
+fn leaderboard_setup(hud: &mut ChallengeHudState, names: &[String], variant: i32, title: String) {
     let int = uses_int_score(variant);
     let rows = names.iter().enumerate().map(|(i, n)| LeaderboardRow { id: i as u32, rank: 1, score: 0.0,
         score_text: score_text(int, 0.0), name: n.clone(), highlight: i == 0 }).collect();
     hud.leaderboard = LeaderboardHud { layout: if int { LEADERBOARD_RANK_NAME_SCORE } else { LEADERBOARD_RANK_NAME_FLOATSCORE },
-        title: String::new(), variant: LEADERBOARD_NO_VARIANT.into(), rows };
+        title, variant: LEADERBOARD_NO_VARIANT.into(), rows };
     hud.show(Component::Leaderboard, true);
 }
 

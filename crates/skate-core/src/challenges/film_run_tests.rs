@@ -164,7 +164,9 @@ fn a_kill_beats_a_pending_owned_and_the_retail_values_are_data() {
 #[test]
 fn a_tracking_film_commits_the_unique_trick_on_each_accepted_completion() {
     let mut run = FilmRun::new(Params { boundary: Some(BOUNDARY), track_unique: true, ..Params::retail(Kind::Film) });
-    to_running(&mut run);
+    let start = to_running(&mut run);
+    let clear = start.iter().position(|c| *c == Command::AbdClearList).expect("the countdown clears the ABD list");
+    assert_eq!(start.get(clear + 1), Some(&Command::ShowHud(HudComponent::Abd, true)), "{start:?}");
     let out = run.handle(Event::ObjectiveComplete { killed: true, last: false });
     assert!(out.contains(&Command::AddLastUniqueTrick { killed: true }), "{out:?}");
     run.handle(Event::AllObjectivesComplete { killed: true });
@@ -178,6 +180,7 @@ fn a_completed_objective_adds_its_highlight_and_the_reel_keeps_the_results_tier(
     let out = run.handle(Event::ObjectiveComplete { killed: false, last: false });
     assert!(out.contains(&Command::AddHighlight { killed: false }), "{out:?}");
     assert!(!out.iter().any(|c| matches!(c, Command::AddLastUniqueTrick { .. })), "not tracking unique tricks");
+    assert!(!to_running(&mut film()).contains(&Command::AbdClearList), "no ABD list without tracking");
     run.handle(Event::AllObjectivesComplete { killed: true });
     let out = tick_until(&mut run, State::HighlightReel, 400);
     let prepare = out.iter().position(|c| *c == Command::PrepareReel { killed: true });

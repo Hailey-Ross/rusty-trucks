@@ -52,6 +52,8 @@ OBJECTIVES = _field('Objectives')
 FAILURES_WITH_EVENTS = 'Hash_B69AF085F7A6D275'
 PRESENTATION_EVENTS = 'Hash_BD96B775B855E129'
 FAILURE_FIRST = 'Hash_B053106604767956'
+# Row +0x104 (Objective_Ctor 82C73908, first byte as a bool): completing the row completes the rest of its group.
+COMPLETES_GROUP = 'Hash_BC7D59ECBB20868D'
 FAILURES_INLINE = 'Hash_40D40861DD9A6CC6'  # FailureObjectives: inline tObjectiveDefinition list (b938 / b940)
 # HintObjectives (82C755B8, research b942): the same row shape as the failure rows.
 HINTS = 'Hash_ECAEB8E619A68AF3'
@@ -60,6 +62,9 @@ DISPLAY_IN_HUD = 'Hash_014F34B886D669A4'  # DisplayInHUD (b947): the objective i
 POINTS_VALID = 'Hash_41CBF3F0889DE6B3'  # hash64("PointsValid"), tCompiledLua: text offset first (b840)
 TRIGGERS = 'Hash_D4965ED3BD43EC44'  # tObjectiveTriggers: bytes 0..13 = listens to message kind N (b840)
 ACTIVATION_MODE = 'Hash_D7332063BE5CC0EB'  # eTriggerActivationMode u32 (0 at once, 2 / 3 volume, 4 wipeout, 5 sequence)
+FRACTION_TOTAL = 'Hash_2B245EC6D20A64AA'  # FractionTotal, short
+MASTER_OBJECTIVE = ('Hash_59A34A6C5074F88A', hash64('global_points_objective'))  # default collection row (82C6D4D8)
+OBJECTIVE_FLOW = 'Hash_CE53161A0E754F51'  # ObjectiveFlow on the challenge row: u32 mode, u32 window (82C60700; default 0, 1)
 # Tutorials (research b858): the family row, the local data fields the `tutorials` graph reads, and the row's world.
 TUTORIAL = 'tutorial'
 SPAWN_OFFBOARD = _field('SpawnOffboard')
@@ -231,6 +236,13 @@ def group_points(rows_by_hash, value):
     return None
 
 
+def challenge_flow(rows_by_hash, key):
+    """ObjectiveFlow (mode, window) of the challenge row `key` or its family rows; (0, 1) when absent (82C60700)."""
+    found = inherited_field(rows_by_hash, (CHALLENGE, key_hash(key)), OBJECTIVE_FLOW)
+    raw = bytes.fromhex(found[0]['data']) if found and found[0].get('data') else b''
+    return list(struct.unpack_from('>II', raw, 0)) if len(raw) >= 8 else [0, 1]
+
+
 def location_field(fields):
     """The bank row's Location (tLocationID), under its name or its hash."""
     return fields.get('Location') or fields.get(_field('Location'))
@@ -304,6 +316,10 @@ def objective_rows(rows_by_hash, objectives, binary, binary_of=None):
         entry['triggers'] = [bool(raw[i]) if i < len(raw) else False for i in range(14)]
         mode = inherited_field(rows_by_hash, objective, ACTIVATION_MODE)
         entry['activation'] = struct.unpack('>I', bytes.fromhex(mode[0]['data'])[:4])[0] if mode and mode[0].get('data') else 0
+        # FractionTotal (a short): above 1 the objective is a counter row on the HUD, "count/total" (82C726E8, 82664CC8).
+        total = inherited_field(rows_by_hash, objective, FRACTION_TOTAL)
+        raw_total = bytes.fromhex(total[0]['data'])[:2] if total and total[0].get('data') else b''
+        entry['fraction_total'] = struct.unpack('>h', raw_total)[0] if len(raw_total) == 2 else 0
         # PointsValid (b840): the gate on adding points to this objective, inherited from the family rows
         # (ots_*_0 take IsSequenceNewlyCompletePoints from own_the_spots); absent = retail's default false.
         found = inherited_field(rows_by_hash, objective, POINTS_VALID)
@@ -331,6 +347,8 @@ def objective_rows(rows_by_hash, objectives, binary, binary_of=None):
                 entry['failures_inline'].append({'condition': condition, 'text': text or None})
         first = inherited_field(rows_by_hash, objective, FAILURE_FIRST)
         entry['failure_first'] = bool(first and first[0].get('data', '00')[:2] == '01')
+        whole = inherited_field(rows_by_hash, objective, COMPLETES_GROUP)
+        entry['completes_group'] = bool(whole and whole[0].get('data', '00')[:2] != '00')
         hints = inherited_field(rows_by_hash, objective, HINTS)
         entry['hints'] = [failure_row(rows_by_hash, ref, binary, binary_of) for ref in refs(hints[0] if hints else None)]
         # HighlightDefinition (b1050): the replay window and scenes the highlight reel shows for this objective.
@@ -793,6 +811,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             persistent=own.get(PERSISTENT, {}).get('data', '00')[:2] == '01',
             ignore_initial_reposition=None if ignore is None else ignore.get('data', '00')[:2] == '01',
             presentation=presentation,
+            objective_flow=challenge_flow(rows_by_hash, key),
             objectives=objectives,
             locators=teleport_locators(key, (presentation, objectives), place))
 
@@ -1186,6 +1205,15 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         title_id = (fields.get(TITLE) or {}).get('data') or None
         objectives = dict(owned=objective_programs(rows_by_hash, fields.get(OWNED), bank_binary, binary_of),
                           killed=objective_programs(rows_by_hash, fields.get(KILLED), bank_binary, binary_of))
+        # A group with PointRequirement > 0 gets the default collection's global_points_objective as its master,
+        # appended after its rows (82C6D4D8 from MakeObjectivesFromGroup 82C60CC0; laptop rounds 21 / 22).
+        points = dict(owned=group_points(rows_by_hash, fields.get(OWNED)) or 0,
+                      killed=group_points(rows_by_hash, fields.get(KILLED)) or 0)
+        master_row = rows_by_hash.get(MASTER_OBJECTIVE)
+        for side, value in points.items():
+            if value > 0 and master_row is not None and objectives[side]:
+                master = objective_rows(rows_by_hash, [MASTER_OBJECTIVE], binary_of(master_row) or bank_binary, binary_of)
+                objectives[side].extend(dict(m, master=True) for m in master)
         # The volumes the objectives test (ObjectiveTrigger.IsInVolume / EnteredVolume / ... with the instance id and
         # `DISTRICT|name`): their shapes from the challenge's hull, armed by the host with the run. A film's spot
         # volumes are only in its hull, not in the map's trigger volumes (none on the maps, 2026-11-13).
@@ -1243,6 +1271,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             photo_slot=_u32(fields.get(PHOTO_SLOT)) or 0,
             description_arg=int(((fields.get(DESCRIPTION_ARG) or {}).get('data') or '00')[:2], 16),
             central_messages={k: v for k, v in ((k, ((p.get(f) or fields.get(f)) or {}).get('data')) for k, f in CENTRAL_MESSAGES.items()) if v},
+            objective_flow=challenge_flow(rows_by_hash, key),
+            owned_points=points['owned'], killed_points=points['killed'],
             objectives=objectives)
 
     def one_up(key, fields, bank_binary):
@@ -1257,11 +1287,20 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         if own_row is None:
             raise ValueError('no params row')
         p, seen, parent = dict(own_row['fields']), set(), own_row['parent']
+        # C.HighlightDefinition (the reel's best landed line, b1055 perform_run / highlight_reel), as Hall of Meat.
+        highlight = None
+        if (own_row['fields'].get(HIGHLIGHT) or {}).get('data'):
+            highlight = highlight_definition(bytes.fromhex(own_row['fields'][HIGHLIGHT]['data']), binary)
         while parent and key_hash(parent) not in seen and key_hash(parent) in framework:
             seen.add(key_hash(parent))
-            parent, more = framework[key_hash(parent)]
+            parent_hash = key_hash(parent)
+            parent, more = framework[parent_hash]
+            if highlight is None and (more.get(HIGHLIGHT) or {}).get('data'):
+                highlight = highlight_definition(bytes.fromhex(more[HIGHLIGHT]['data']), framework_binary.get(parent_hash))
             for name, value in more.items():
                 p.setdefault(name, value)
+        if highlight is None and (fields.get(HIGHLIGHT) or {}).get('data'):
+            highlight = highlight_definition(bytes.fromhex(fields[HIGHLIGHT]['data']), bank_binary)
 
         def raw(name):
             return bytes.fromhex(((p.get(_field(name)) or fields.get(_field(name))) or {}).get('data') or '')
@@ -1333,7 +1372,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             thresholds=[number('AIPathScoreThreshold' + level, 0) for level in levels[1:]],
             multipliers=[number('AIScoreMultiplier' + level, d) for level, d in zip(levels, (0.95, 1.0, 1.05, 1.1, 1.15))],
             intro=decoded_events(p.get(PRESENTATION['intro']), binary, bank_binary),
-            central_messages={k: v for k, v in texts.items() if v})
+            central_messages={k: v for k, v in texts.items() if v}, highlight=highlight)
 
     class_of = lambda name: 'Hash_%016X' % hash64(name)
     ribbon_names = {hash64(k): k for (c, k) in rows if c in (class_of('ribbon_indicator'), class_of('ribbon_spline_colour'))}

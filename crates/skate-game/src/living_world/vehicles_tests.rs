@@ -109,7 +109,7 @@ fn app() -> App {
     app.add_plugins(MinimalPlugins);
     let settings = LivingWorldSettings { seed: 5, ..LivingWorldSettings::default() };
     let mut state = PopulationState::default();
-    let loaded = LoadedData { config: PopulationConfig::retail(), census: None, skaters: None, roads: Some(road()), road_input: None, vehicles: None, npc: Default::default(), status: "traffic test".into() };
+    let loaded = LoadedData { config: PopulationConfig::retail(), census: None, skaters: None, roads: Some(road()), road_input: None, vehicles: None, npc: Default::default(), scoring: Default::default(), status: "traffic test".into() };
     state.install("Test", 1, &settings, loaded);
     let d = data();
     let traffic = TrafficState { clock: d.timings.map(SignalClock::new), data: d, ..Default::default() };

@@ -241,7 +241,7 @@ pub(crate) fn engage(
             autopilot.waiting_logged = false;
             autopilot.start_node = node;
             let character = autopilot.character.clone();
-            autopilot.npc = population.spawn_scripted(line, &character, 0, position, heading);
+            autopilot.npc = population.spawn_scripted(line, &character, None, 0, position, heading);
             autopilot.applied_follow = None;
             autopilot.applied_area = None;
             autopilot.start = Some((position, heading));
