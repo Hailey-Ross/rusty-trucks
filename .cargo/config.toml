@@ -8,8 +8,12 @@ rustflags = ["-C", "target-feature=+fma"]
 
 # The fork build's display name (window titles, the splash, setup and crash windows; `crates/skate-game/src/brand.rs`).
 # File, folder and release asset names keep the engine's names (the updater finds releases by asset name).
+# Test threads: one per core (28 on the desktop) made the skate-game suite take 699 s and ran the PC low on memory, as
+# the data-gated menu tests each parse the menu movie set at once; 4 threads run it in about 41 s (2026-12-12,
+# docs/hails-additions/36-known-test-failures.md). A RUST_TEST_THREADS or --test-threads you set still wins.
 [env]
 SKATE_BRAND = "Rusty Trucks"
+RUST_TEST_THREADS = { value = "4", force = false }
 
 # Keep DWARF in the object files instead of the linked binary. The dev binary
 # otherwise carries ~520 MB of debug info that LLD re-links on every rebuild;

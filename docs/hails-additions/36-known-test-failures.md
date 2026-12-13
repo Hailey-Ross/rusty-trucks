@@ -104,6 +104,20 @@ skate-game 995 (236 ignored), skate-mods 107 passed; `--ignored` 234 passed, 2 f
 18 skipped; setup and tools 62 and 296 run, all passed. `stock_motion_factory_support_inventory` now passes without
 `SKATE3_MOTION_INVENTORY` (its checks ran; that variable only names an optional output file).
 
+## Test run speed (2026-12-12, USER-ASKS 745)
+
+- **Problem:** the skate-game suite took 699 s on the desktop (1240 passed), 19 menu tests ran past 60 s each, and a
+  second run was stopped when the PC ran low on memory.
+- **Root cause:** the test harness runs one test per core (28 on the desktop). The 33 data-gated menu tests
+  (`apt_stage`, `retail_menu_movies`) each parse the exported menu movie set and run Skate 3's menu movies, so 28 of
+  them at once fight over memory and the CPU. Alone, `retail_trick_guide_screen_opens` takes 4 s.
+- **Change:** `.cargo/config.toml` sets `RUST_TEST_THREADS = 4` with `force = false`, so a `RUST_TEST_THREADS` or
+  `--test-threads` you set still wins. The tests and what they check are unchanged; only how many run at once.
+- **Measured (4 threads):** the suite without the menu tests 7 s (1207 passed, 251 ignored), the 33 menu tests 34 s
+  (all passed); the whole suite with the new default 39 s (1240 passed, 251 ignored), against 699 s before.
+- **Also:** a fetch or commit in any worktree no longer rebuilds skate-game
+  ([doc 25](25-perf-diagnostics.md#build-stamp-for-local-builds)).
+
 ## Open questions
 
 - Whether retail's on-foot ground filter really ignores the normal (`ignore_ground`, offboard threshold 0.3) was not
