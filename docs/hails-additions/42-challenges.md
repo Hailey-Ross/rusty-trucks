@@ -990,10 +990,12 @@ course from the split centers).
   Completed events) before the row itself (test `a_completes_group_row_completes_the_rest_of_its_group`). The export
   carries it on 9 objective lists (tut_sksc_01 / 02 / 03 / 04 / 07, hom_dwtn_05_sp owned and killed, hom_dwtn_07_sp
   twice); dev install patched the same day (`patch-objective-fields.py completes_group`, backup
-  `challenges.json.completes-group-backup`). Open: hom_univ_08_sp_00 / _00_b and the five otl_*_tag_*_0 rows are not
-  in the export's objective lists. hom_univ_08_sp is left out whole (export report 2026-12-11: "start locator
-  hom_univ_09_startlocator: 0 records"; its map icon uses hom_univ_09_challengelocator_01, which resolves), so that
-  Hall of Meat is missing until its start locator is found; the own the lot tag rows are not exported as objectives. GetAccumulatedPoints 82C65108 reads +0x2BC, GetSequencePoints 82C64FE0 +0x2B8, GetGroupAccumulatedPoints
+  `challenges.json.completes-group-backup`). hom_univ_08_sp was left out whole until 2026-12-12 (export report: "start locator hom_univ_09_startlocator: 0
+  records"): its start, sign-up and all 31 objective volumes name `hom_univ_09_*` and sit in the hull
+  `missions/hom_univ_09` (there is no challenge row hom_univ_09), not in `missions/hom_univ_08`. The exporter now
+  takes the hull that holds a Hall of Meat's start as its hull when its own lacks it (as the contests already did
+  for a start), so hom_univ_08_sp exports with its 31 volumes, 6 start slots and its two completes_group rows
+  (needs Refresh Game Files). Open: the five otl_*_tag_*_0 rows are not exported as objectives. GetAccumulatedPoints 82C65108 reads +0x2BC, GetSequencePoints 82C64FE0 +0x2B8, GetGroupAccumulatedPoints
   82C65188 sums +0x2BC; a whole-binary search found no other +0x2BC writer. Ours: `Message::WipeoutOver { score }`
   carries the closed bail's total (the career host closes it in FixedUpdate, before the feed's Update), and a group
   with `wipeout_points` (set by the HoM host) awards it before the evaluation (test
