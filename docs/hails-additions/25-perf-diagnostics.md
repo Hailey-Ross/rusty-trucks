@@ -584,6 +584,11 @@ approaching skater") and the camera slow-motion subject gate (doc 21 "Camera slo
   0.48 s (cargo `Finished`, 3 s with staging). A source edit built with `dirty=Some(true)` and the old revision; after
   committing it, the next build recompiled and stamped the new revision with `dirty=Some(false)`. The test commits
   were reset.
+- **Worktrees (2026-12-12, USER-ASKS 745):** `refs` is the whole shared refs folder, so a fetch or a commit in ANY
+  worktree of the repo rebuilt the game in every other one (cargo's fingerprint log: `stale: changed ".git/refs"`;
+  about 4 minutes for the test binary each time). The script now watches `HEAD`, `index` and only this checkout's
+  branch ref file (`packed-refs` when the branch has no loose file). A commit on this branch still moves that file,
+  so the stamp still names the new commit.
 
 ## Fixed step executor (2026-10-24, USER-ASKS 328)
 

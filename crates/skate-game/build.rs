@@ -31,10 +31,14 @@ fn main() {
     }
     // Cargo must refresh provenance after a commit as well as after source edits.
     if !inputs_only || dirty != Some(false) {
-        for name in ["HEAD", "index", "refs"] {
-            if let Ok(output) = Command::new("git").args(["rev-parse", "--git-path", name]).output() {
-                if output.status.success() { println!("cargo:rerun-if-changed={}", String::from_utf8_lossy(&output.stdout).trim()); }
-            }
+        // Only this checkout's branch ref, not the whole shared refs folder: a fetch or a commit in another worktree
+        // must not rebuild this one (docs/hails-additions/25-perf-diagnostics.md#build-stamp-for-local-builds).
+        let branch = git(&["symbolic-ref", "-q", "HEAD"]);
+        let branch_file = branch.as_deref().and_then(|name| git(&["rev-parse", "--git-path", name]));
+        let packed = git(&["rev-parse", "--git-path", "packed-refs"]);
+        let watched = [git(&["rev-parse", "--git-path", "HEAD"]), git(&["rev-parse", "--git-path", "index"]), branch_file.filter(|p| std::path::Path::new(p).is_file()).or(packed)];
+        for path in watched.into_iter().flatten() {
+            println!("cargo:rerun-if-changed={path}");
         }
     }
     println!("cargo:rerun-if-changed=src");
