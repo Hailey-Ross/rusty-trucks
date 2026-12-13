@@ -1187,6 +1187,19 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             start_name = cstring(binary, struct.unpack('>I', start_raw[:4])[0]).decode('utf-8')
             starts = [r['matrix'] for _, _, arena in stream_arenas(folder) for r in location_records(arena)
                       if r['locator'] == start_name] if folder else []
+            # As with the contests: a row can name another hull's locator. hom_univ_08_sp's start, objective volumes
+            # and sign-up all name hom_univ_09_* (the hull missions/hom_univ_09; no challenge row of that name), so
+            # the hull that holds the start is the challenge's hull.
+            for other in sorted((h for h in hulls if start_name.startswith(h + '_') and h != hull), key=len, reverse=True):
+                if starts:
+                    break
+                other_folder = work / 'hulls' / MISSIONS / other
+                if not other_folder.is_dir():
+                    hulls[other][0].extract_entries(hulls[other][1], work / 'hulls')
+                starts = [r['matrix'] for _, _, arena in stream_arenas(other_folder) for r in location_records(arena)
+                          if r['locator'] == start_name]
+                if starts:
+                    folder = other_folder
             if not starts and district:
                 starts = global_locators().get((district.casefold(), start_name), [])
             if len({json.dumps(m) for m in starts}) != 1:
