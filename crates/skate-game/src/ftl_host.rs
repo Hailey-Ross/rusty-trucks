@@ -144,6 +144,9 @@ pub(crate) struct FtlData {
     /// are not among the map's trigger volumes, so the run arms them.
     #[serde(default)]
     pub objective_volumes: Vec<crate::challenges::Volume>,
+    /// Own the lot activity rows (b1088): FreeskateActivityType and the accumulation and solo values.
+    #[serde(default)]
+    pub activity: Option<crate::activity_host::ActivityJson>,
     /// Hall of Meat rows (b1005): TimeLimit (s), DisableTimeLimitForSinglePlayer, DisableHOM.
     #[serde(default)]
     pub time_limit: Option<f32>,
@@ -363,6 +366,12 @@ pub(crate) struct FollowTheLeader {
     /// 1-Up rows and the run (one_up_host.rs).
     pub one_up_rows: Vec<crate::one_up_host::OneUpData>,
     pub one_up: Option<crate::one_up_host::OneUpState>,
+    /// Own the lot activity rows, the lots and the run (activity_host.rs).
+    pub activity_rows: Vec<FtlData>,
+    pub lots: Vec<crate::activity_host::LotRow>,
+    pub activity: Option<crate::activity_host::ActivityState>,
+    /// MoreActivities on an activity's end dialog: the lot whose list opens again.
+    pub reopen_lot: Option<String>,
 }
 
 impl FollowTheLeader {
@@ -375,7 +384,7 @@ impl FollowTheLeader {
 
     /// The player is held from the start until the countdown releases it (PinPlayer / UnpinAI(player)).
     pub(crate) fn player_pinned(&self) -> bool {
-        self.hom.as_ref().is_some_and(|h| h.pinned) || self.one_up.as_ref().is_some_and(|o| o.player_pinned()) || self.run.as_ref().is_some_and(|r| matches!(r.run.state(), State::PinPlayer | State::MakeObjectives | State::PrefilmDisplay
+        self.hom.as_ref().is_some_and(|h| h.pinned) || self.activity.as_ref().is_some_and(|a| a.pinned) || self.one_up.as_ref().is_some_and(|o| o.player_pinned()) || self.run.as_ref().is_some_and(|r| matches!(r.run.state(), State::PinPlayer | State::MakeObjectives | State::PrefilmDisplay
             | State::NisOverview | State::Setup | State::WaitForAssetLoad | State::SpawnPlayer | State::CheckAi | State::Wait | State::Countdown))
     }
 }
@@ -413,7 +422,7 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
             }
         }
     }
-    let busy = challenges.as_deref().is_some_and(|c| c.run.is_some() || c.tutorial.is_some()) || ftl.one_up.is_some();
+    let busy = challenges.as_deref().is_some_and(|c| c.run.is_some() || c.tutorial.is_some()) || ftl.one_up.is_some() || ftl.activity.is_some();
     for s in signed.read().filter(|s| s.body == crate::trigger_volumes::PLAYER) {
         if !ftl.rows.iter().any(|r| r.id == s.challenge) {
             continue;

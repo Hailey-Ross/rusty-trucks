@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 
 from tools.asset_pipeline.challenges import (AUTO_HIGHLIGHT, CHALLENGE, DEFINITION, ENTERED, GROUP, KILLED_TIME, OBJECTIVES,
-                                             OUT_OF_BOUNDS_TIME, OWNED_TIME, POINTS, RETURN_MESSAGE, chain,
+                                             OUT_OF_BOUNDS_TIME, OWNED_TIME, POINTS, RETURN_MESSAGE, activity_objectives, chain,
                                              group_points, highlight_definition, objective_programs, parameters, photo_edits, photo_effects, photo_layout, photo_layout_two_page, photo_layout_kind,
-                                             teleport_locators)
+                                             REQUIRED_HULL, required_hulls, teleport_locators)
 from tools.asset_pipeline.retained import carry
 from tools.asset_pipeline.vlt import hash64
 
@@ -115,6 +115,12 @@ class ChallengeData(unittest.TestCase):
         self.assertEqual(photo_effects(rows, origin, ref('default')), [])
         self.assertEqual(photo_effects(rows, origin, None), [])
 
+    def test_required_hulls_name_the_hull_folders(self):
+        binary = b'\0' * 8 + b'Otl_Dwtn_02_Simul_01\0'
+        fields = {REQUIRED_HULL: {'array': {'items': [struct.pack('>I', 8).hex(), struct.pack('>I', 0).hex()]}}}
+        self.assertEqual(required_hulls(fields, binary), ['otl_dwtn_02_simul_01'])
+        self.assertEqual(required_hulls({}, binary), [])
+
     def test_chain_stops_on_a_parent_loop(self):
         rows = {(CHALLENGE, 'a'): ('b', {}), (CHALLENGE, 'b'): ('a', {})}
         self.assertEqual(chain(rows, CHALLENGE, 'a')[1], ['a', 'b'])
@@ -148,6 +154,16 @@ class ChallengeData(unittest.TestCase):
         titled = binary + b'ID_OBJ_A_0' + bytes(1)
         objective['fields'][DEFINITION]['data'] = struct.pack('>IIIII', 1, 0, 0, len(binary), 0).hex().upper()
         self.assertEqual(objective_programs(rows, refspec(GROUP, hash64('obj_a')), titled)[0]['title_id'], 'ID_OBJ_A_0')
+
+    def test_an_activity_lists_its_objectives_on_its_own_row(self):
+        binary = bytes(1) + b'do return Lib.Done() end' + bytes(1)
+        objective = {'key': 'otl_a_tag_01_0', 'fields': {DEFINITION: {'data': struct.pack('>II', 1, 0).hex().upper()}}}
+        rows = {(GROUP, hash64('otl_a_tag_01_0')): objective}
+        own = {OBJECTIVES: {'array': {'items': [struct.pack('>QQQ', int(GROUP[5:], 16), hash64('otl_a_tag_01_0'), 0).hex().upper()]}}}
+        out = activity_objectives(rows, own, binary)
+        self.assertEqual([o['key'] for o in out], ['otl_a_tag_01_0'])
+        self.assertEqual(out[0]['condition'], {'locals': 0, 'body': [{'return': {'api': 'Lib.Done', 'args': []}}]})
+        self.assertEqual(activity_objectives(rows, {}, binary), [])
 
     def test_points_valid_is_inherited_and_read_from_the_parents_bank(self):
         from tools.asset_pipeline.challenges import POINTS_VALID

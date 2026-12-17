@@ -72,7 +72,7 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
         }
         wanted.extend(std::env::var("SKATE_HOM").ok());
     }
-    let busy = challenges.as_deref().is_some_and(|c| c.run.is_some() || c.tutorial.is_some()) || ftl.run.is_some() || ftl.hom.is_some();
+    let busy = challenges.as_deref().is_some_and(|c| c.run.is_some() || c.tutorial.is_some()) || ftl.run.is_some() || ftl.hom.is_some() || ftl.activity.is_some();
     for s in signed.read().filter(|s| s.body == crate::trigger_volumes::PLAYER) {
         if !ftl.hom_rows.iter().any(|r| r.id == s.challenge) {
             continue;

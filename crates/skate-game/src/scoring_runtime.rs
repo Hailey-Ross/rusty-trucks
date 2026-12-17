@@ -191,6 +191,11 @@ impl Runtime {
         self.spin_turns.unsigned_abs()
     }
 
+    /// Body flips so far in this air, unsigned (P+0x2674; GetNumBodyFlips reads abs of it at the landing, b894).
+    pub(crate) fn body_flips(&self) -> u32 {
+        self.body_flip_count.unsigned_abs()
+    }
+
     pub fn load(data: &Collections) -> Result<Self, String> {
         Ok(Self {
             data: ScoringData::load(data)?,

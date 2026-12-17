@@ -82,6 +82,12 @@ pub struct SkaterFacts {
     pub spin_half_turns: u32,
     /// Riding fakie now (Stance.IsFakie 82C63CB0 reads sk.T+0x9B, b894 §6).
     pub fakie: bool,
+    /// Riding switch (Stance.IsSwitch, live sk.T+0x9D).
+    pub switch: bool,
+    /// The skater's stance setting is regular (Stance.IsRegular; IsGoofy is its opposite).
+    pub regular: bool,
+    /// An online session (ObjectiveGameInfo.IsOnlineGame); false in single player.
+    pub online_game: bool,
     /// Left, right bumper held (Input.IsLeft / RightBumperHeld 82C63550 / 82C63628).
     pub bumpers: [bool; 2],
     /// Left, right stick deflection 0..1 (Input.IsLeft / RightStickHeld 82C639E0 / 82C63B48 compare it with the
@@ -116,7 +122,7 @@ impl Default for SkaterFacts {
             grind_rail: None, in_sequence: false, sequence_completed: false, wiping_out: false, wipeout_over: false, bail_pose: None, bail_score: 0, bail: crate::hall_of_meat::BailSummary::default(), off_board: false,
             went_off_board: false, went_on_board: false, grinding: false, on_board: false, on_ground: false,
             air_completed: false, time_to_grind: NO_GRIND_TIME, board_adjust: 0, competitor_distances: [None; 4],
-            spin_half_turns: 0, fakie: false, bumpers: [false; 2], sticks: [0.0; 2], right_stick_x: 0.0, speed: 0.0,
+            spin_half_turns: 0, fakie: false, switch: false, regular: true, online_game: false, bumpers: [false; 2], sticks: [0.0; 2], right_stick_x: 0.0, speed: 0.0,
             manual_distance: 0.0, sequence_score: 0, finished_sequence_score: 0, photographer_placed: false,
             photographer_distance: super::photographer::NOT_PLACED, push_off: false, push_off_score: 0.0,
             gesturing: false,
@@ -139,6 +145,8 @@ pub enum FlowCommand {
     Reset(usize),
     /// Reset.ResetAllObjectives (82C63FC0 -> 82C6F430): every objective fully reset and inactive.
     ResetAll,
+    /// Reset.FailAllObjectives (82C64030, b864): every objective not inactive becomes failed (0x10).
+    FailAll,
     /// ObjectivePoints.AwardSequencePointsImmediately (82C653D0 sets obj+0xF88): after the evaluation the objective
     /// gains the running line's score once (82C752A8, b894 §4).
     AwardImmediately { score: i32 },
@@ -154,7 +162,7 @@ pub enum FlowCommand {
 /// The functions this API answers (last name segment). A group whose programs call anything else does not run:
 /// an unported call errors, and an erroring completion condition defaults to true (retail), so it would complete
 /// at once.
-pub const PORTED: &[&str] = &["IsGesturing", "GetBoneState", "DidPushOffThisFrame", "GetPushOffScore", "HasUserPlacedPhotographer", "GetDistanceToPhotographer", "NumUniqueTrickDone", "GetCurrentDegreesOfSpin", "GetDegreesOfSpin", "IsFakie", "IsLeftBumperHeld", "IsRightBumperHeld", "IsLeftStickHeld", "IsRightStickHeld", "GetRawRightStickXValue", "GetSpeed", "ManualDistance", "GetSequencePoints", "GetFinishedSequenceScore", "AwardSequencePointsImmediately", "print", "GetNumDMOsHit", "IsWipeoutOver", "ResetAllObjectives", "DidSpecificBodyTweakThisFrame", "GetScore", "GetWipeoutDuration", "GetNumVehiclesHit", "GetNumPedestriansHit", "GetNumBonesAtDamageLevel", "GetNumBonesGTOEDamageLevel", "GetDistanceToNearestAISkater", "GetDistanceToSkater", "AddFollowIndicator", "RemoveFollowIndicator","BeganTrick", "BeganTrickGroup", "GetTimeToGrind", "IsDoingSpecificBoardAdjust", "EnteredVolume", "IsInVolume", "IsSequenceNewlyCompletePoints", "GetGroupAccumulatedPoints",
+pub const PORTED: &[&str] = &["IsGesturing", "GetBoneState", "DidPushOffThisFrame", "GetPushOffScore", "HasUserPlacedPhotographer", "GetDistanceToPhotographer", "NumUniqueTrickDone", "GetCurrentDegreesOfSpin", "GetDegreesOfSpin", "IsFakie", "GetNumBodyFlips", "IsSwitch", "IsRegular", "IsGoofy", "IsOnlineGame", "FailAllObjectives", "IsLeftBumperHeld", "IsRightBumperHeld", "IsLeftStickHeld", "IsRightStickHeld", "GetRawRightStickXValue", "GetSpeed", "ManualDistance", "GetSequencePoints", "GetFinishedSequenceScore", "AwardSequencePointsImmediately", "print", "GetNumDMOsHit", "IsWipeoutOver", "ResetAllObjectives", "DidSpecificBodyTweakThisFrame", "GetScore", "GetWipeoutDuration", "GetNumVehiclesHit", "GetNumPedestriansHit", "GetNumBonesAtDamageLevel", "GetNumBonesGTOEDamageLevel", "GetDistanceToNearestAISkater", "GetDistanceToSkater", "AddFollowIndicator", "RemoveFollowIndicator","BeganTrick", "BeganTrickGroup", "GetTimeToGrind", "IsDoingSpecificBoardAdjust", "EnteredVolume", "IsInVolume", "IsSequenceNewlyCompletePoints", "GetGroupAccumulatedPoints",
     "GetGroupPointsRequirement", "GetAccumulatedPoints", "ActivateObjective", "DeactivateObjective", "ResetObjective",
     "GetObjectiveStatus", "GetTotalNumCompletedObjectives", "IsInSequence", "SequenceCompleted", "IsWipingOut",
     "IsOffBoard", "WentOffBoard", "WentOnBoard", "JustUsedSessionMarker", "JustSetSessionMarker", "SetFractionValue",
@@ -246,6 +254,10 @@ impl Api for ObjectiveApi<'_> {
             }
             "ResetAllObjectives" => {
                 self.flow.push(FlowCommand::ResetAll);
+                Value::Nil
+            }
+            "FailAllObjectives" => {
+                self.flow.push(FlowCommand::FailAll);
                 Value::Nil
             }
             "IsWipeoutOver" => Value::Bool(self.skater.wipeout_over),
@@ -353,6 +365,14 @@ impl Api for ObjectiveApi<'_> {
             "GetCurrentDegreesOfSpin" => num((self.skater.spin_half_turns * 180) as i32),
             "GetDegreesOfSpin" => num(self.objective.records.air_spin_degrees as i32),
             "IsFakie" => Value::Bool(self.skater.fakie),
+            // b894 §3 / §6: the last clean air's body flips (obj+0x474); riding switch (live sk.T+0x9D); the stance setting
+            // (IsRegular / IsGoofy 82C63DD0 / 82C63EA0), not the riding stance.
+            "GetNumBodyFlips" => num(self.objective.records.air_body_flips as i32),
+            "IsSwitch" => Value::Bool(self.skater.switch),
+            "IsRegular" => Value::Bool(self.skater.regular),
+            "IsGoofy" => Value::Bool(!self.skater.regular),
+            // ObjectiveGameInfo.IsOnlineGame (82C69390): the session's online flag.
+            "IsOnlineGame" => Value::Bool(self.skater.online_game),
             "IsLeftBumperHeld" | "IsRightBumperHeld" => Value::Bool(self.skater.bumpers[usize::from(short == "IsRightBumperHeld")]),
             "IsLeftStickHeld" | "IsRightStickHeld" => {
                 let threshold = match args.first() { Some(Value::Num(t)) => *t, _ => 0.0 };
@@ -494,6 +514,30 @@ mod tests {
         assert_eq!(api.call(8, &[Value::Str("debug".into())]).unwrap(), Value::Nil);
         assert_eq!(flow, vec![FlowCommand::AwardImmediately { score: 700 }]);
         assert!(names.iter().all(|n| ported(n)));
+    }
+
+    /// b894 §3 / §6, b864: body flips of the last clean air, the switch and stance calls, the online flag, and
+    /// FailAllObjectives as a flow command.
+    #[test]
+    fn flips_stance_online_and_fail_all_answer_from_the_facts() {
+        let names: Vec<String> = ["ObjectiveAir.GetNumBodyFlips", "Stance.IsSwitch", "Stance.IsRegular", "Stance.IsGoofy",
+            "ObjectiveGameInfo.IsOnlineGame", "Reset.FailAllObjectives"].iter().map(|n| n.to_string()).collect();
+        let mut o = spot(&[]);
+        o.records.air_body_flips = 2;
+        let skater = SkaterFacts { switch: true, regular: false, ..Default::default() };
+        let mut flow = Vec::new();
+        let mut api = ObjectiveApi { names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
+            statuses: &[], flow: &mut flow, skater, tricks_this_frame: &[], tricks_began: &[], trick_groups: &Default::default(),
+            key: &|_: &str| 0u64 };
+        assert_eq!(api.call(0, &[]).unwrap(), Value::Num(2.0));
+        assert_eq!(api.call(1, &[]).unwrap(), Value::Bool(true));
+        assert_eq!(api.call(2, &[]).unwrap(), Value::Bool(false));
+        assert_eq!(api.call(3, &[]).unwrap(), Value::Bool(true), "goofy is the stance setting's other value");
+        assert_eq!(api.call(4, &[]).unwrap(), Value::Bool(false), "single player");
+        assert_eq!(api.call(5, &[]).unwrap(), Value::Nil);
+        assert_eq!(flow, vec![FlowCommand::FailAll]);
+        assert!(names.iter().all(|n| ported(n)));
+        assert!(SkaterFacts::default().regular, "the profile default is regular");
     }
 
     /// b1059 / b1057: the bone damage level by EBoneIndex, the push-off pair, the photographer pair.

@@ -161,6 +161,8 @@ pub(crate) struct Offer {
     pub challenge_type: Option<i32>,
     pub location: [f32; 4],
     pub sign_up_radius: f32,
+    /// A Teams row's competitor count: the sign-up gate 825EE7A8 needs that many team members (doc 42 "Team contests").
+    pub team_size: Option<usize>,
 }
 
 /// The bank row's sign-up fields as setup exports them for every non own the spot kind (races, contests, follow the
@@ -185,7 +187,7 @@ impl SignUpFields {
         here.then_some(())?;
         Some(Offer { id: id.into(), family: family.into(), title_id: title_id.cloned(), title: title.cloned(),
             description_id: self.description_id.clone(), challenge_type: self.challenge_type,
-            location: self.location.as_ref()?.matrix[3], sign_up_radius: self.sign_up_radius? })
+            location: self.location.as_ref()?.matrix[3], sign_up_radius: self.sign_up_radius?, team_size: None })
     }
 }
 
@@ -193,7 +195,7 @@ impl From<&Challenge> for Offer {
     fn from(c: &Challenge) -> Self {
         Self { id: c.id.clone(), family: c.family.clone(), title_id: c.title_id.clone(), title: c.title.clone(),
             description_id: c.description_id.clone(), challenge_type: c.challenge_type, location: c.location.matrix[3],
-            sign_up_radius: c.sign_up_radius }
+            sign_up_radius: c.sign_up_radius, team_size: None }
     }
 }
 
@@ -203,7 +205,9 @@ pub(crate) fn sign_up_state(c: &Offer) -> i32 {
 }
 
 /// The poster of a challenge without own the spot's objective titles (8264D130 adds them for type 9 only, b947).
-fn offer_poster_view(c: &Offer, saved: &crate::challenge_records::Saved, progression: Option<&skate_core::career::Progression>) -> PosterView {
+/// `members`: the career team's unlocked members (Team_CountUnlockedMembers 827CAEE8), `None` without a career.
+fn offer_poster_view(c: &Offer, saved: &crate::challenge_records::Saved, progression: Option<&skate_core::career::Progression>,
+    members: Option<usize>) -> PosterView {
     let rewards = progression.and_then(|p| p.challenge_rewards.get(&c.id));
     PosterView {
         challenge_id: c.id.clone(),
@@ -214,8 +218,17 @@ fn offer_poster_view(c: &Offer, saved: &crate::challenge_records::Saved, progres
         killed: saved.completion.as_deref() == Some("killed"),
         rewards: rewards.map_or((0, 0, 0), |r| (r.owned.sales as i32, r.killed.sales as i32, 0)),
         rewards_shown: rewards.is_some(),
-        can_sign_up: true,
+        can_sign_up: team_gate(c.team_size, members),
         ..PosterView::default()
+    }
+}
+
+/// The sign-up gate 825EE7A8: a Teams row needs at least its competitor count of team members; without a career
+/// (its vf+8 check false) it passes.
+pub(crate) fn team_gate(team_size: Option<usize>, members: Option<usize>) -> bool {
+    match (team_size, members) {
+        (Some(n), Some(m)) => n <= m,
+        _ => true,
     }
 }
 
@@ -638,6 +651,7 @@ fn sign_up(
         let saved = challenges.records.get(id);
         let progression = career.as_ref().and_then(|c| c.data.as_ref()).map(|d| &d.progression);
         let path = map.path.as_deref();
+        let members = career.as_ref().map(|c| c.career.team.count());
         let view = if let Some(c) = challenges.retail.iter().find(|r| &r.id == id) {
             Some(poster_view(c, &saved, progression))
         } else if let Some(t) = challenges.tutorials.iter().find(|t| &t.id == id) {
@@ -646,7 +660,7 @@ fn sign_up(
             let mut offers: Vec<Offer> = ftl.as_deref().into_iter().flat_map(|f| f.offers(path)).collect();
             offers.extend(races.as_deref().into_iter().flat_map(|r| r.offers(path)));
             offers.extend(contests.as_deref().into_iter().flat_map(|c| c.offers(path)));
-            offers.iter().find(|o| &o.id == id).map(|o| offer_poster_view(o, &saved, progression))
+            offers.iter().find(|o| &o.id == id).map(|o| offer_poster_view(o, &saved, progression, members))
         };
         match view.filter(|_| poster.available && poster.poster.is_none()) {
             Some(view) => {
@@ -695,7 +709,7 @@ fn sign_up(
     if !popups.stage_ready {
         challenges.picking = None;
     }
-    let idle = challenges.run.is_none() && challenges.tutorial.is_none() && ftl.as_ref().is_none_or(|f| f.run.is_none() && f.hom.is_none() && f.one_up.is_none())
+    let idle = challenges.run.is_none() && challenges.tutorial.is_none() && ftl.as_ref().is_none_or(|f| f.run.is_none() && f.hom.is_none() && f.one_up.is_none() && f.activity.is_none())
         && races.as_ref().is_none_or(|r| r.run.is_none()) && contests.as_ref().is_none_or(|c| c.run.is_none());
     let near: Vec<Offer> = if gameplay && idle && popups.signup_title.is_none() && challenges.picking.is_none() {
         let path = map.path.as_deref();
@@ -744,7 +758,7 @@ fn sign_up(
                 let progression = career.as_ref().and_then(|c| c.data.as_ref()).map(|d| &d.progression);
                 let view = match challenges.retail.iter().find(|r| r.id == c.id) {
                     Some(ots) => poster_view(ots, &saved, progression),
-                    None => offer_poster_view(c, &saved, progression),
+                    None => offer_poster_view(c, &saved, progression, career.as_ref().map(|c| c.career.team.count())),
                 };
                 poster.poster = Some(Poster::new(view));
             }
@@ -1198,6 +1212,13 @@ pub(crate) fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_team_row_signs_up_only_with_enough_team_members() {
+        assert!(!team_gate(Some(3), Some(2)), "the player plus one teammate is short of three");
+        assert!(team_gate(Some(3), Some(3)) && team_gate(Some(2), Some(5)));
+        assert!(team_gate(None, Some(1)) && team_gate(Some(3), None), "no Teams row, or no career");
+    }
 
     #[test]
     fn only_a_landed_line_through_the_spot_counts() {

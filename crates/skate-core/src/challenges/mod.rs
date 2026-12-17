@@ -1,6 +1,7 @@
 //! Retail challenges, engine independent: the result tiers, the challenge timers and the per-family state
 //! machines re-implemented from the retail state graphs (docs/hails-additions/42-challenges.md).
 
+pub mod activity_run;
 pub mod api;
 pub mod callout;
 pub mod contest_run;
@@ -22,6 +23,7 @@ pub mod predicate;
 pub mod race;
 pub mod race_ai;
 pub mod race_run;
+pub mod teams;
 pub mod results;
 pub mod tutorial;
 pub mod ots;

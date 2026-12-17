@@ -41,8 +41,10 @@ pub enum Movie {
 /// What an option does (825F13F8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Close; hudcontinue once the outro finished (Continue, Quit, MoreActivities).
+    /// Close; hudcontinue once the outro finished (Continue, Quit).
     Continue,
+    /// Close like Continue, then the lot list opens again (b930: 82D52E58 -> runner state 0xD -> 825EE270).
+    MoreActivities,
     /// hudretry; after a pass, first the rematch confirm popup (217).
     Retry { confirm: bool },
     /// Push the difficulty screen (FE 45); the slots are kept.
@@ -102,7 +104,8 @@ impl EndDialog {
     /// The pad key's option: A slot 0, B slot 1, X slot 2, Y slot 3 (825F12E8; no count check, empty slots do nothing).
     pub fn press(&self, slot: usize) -> Action {
         match self.option(slot) {
-            CONTINUE | QUIT | MORE_ACTIVITIES => Action::Continue,
+            CONTINUE | QUIT => Action::Continue,
+            MORE_ACTIVITIES => Action::MoreActivities,
             RETRY | REMATCH => Action::Retry { confirm: self.passed },
             CHANGE_DIFFICULTY => Action::ChangeDifficulty,
             NEXT | PREVIOUS => Action::Page,
@@ -141,6 +144,7 @@ mod tests {
         d.set(2, MORE_ACTIVITIES);
         d.set(3, CHANGE_DIFFICULTY);
         assert_eq!(d.count(), 4);
+        assert_eq!(d.press(2), Action::MoreActivities);
         assert_eq!(d.press(3), Action::ChangeDifficulty);
         d.close(true);
         assert_eq!(d.slots[2], MORE_ACTIVITIES, "kept while away at a settings screen");

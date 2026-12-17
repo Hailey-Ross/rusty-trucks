@@ -494,6 +494,7 @@ impl DataObjectives {
                         self.group.activate_flow(mode, count, &mut events);
                     }
                 }
+                FlowCommand::FailAll => self.group.fail_all(&mut events),
                 FlowCommand::ResetAll => {
                     self.group.reset_all();
                     self.counts.fill(0);
@@ -520,10 +521,11 @@ impl DataObjectives {
         self.handle(Message::SequenceBegin);
     }
 
-    /// A clean air's spin into every active objective (82C74738: obj+0x470, GetDegreesOfSpin).
-    pub(crate) fn record_air(&mut self, spin_degrees: u32) {
+    /// A clean air's spin and body flips into every active objective (82C74738: obj+0x470 / +0x474).
+    pub(crate) fn record_air(&mut self, spin_degrees: u32, flips: u32) {
         for o in self.group.objectives.iter_mut().filter(|o| o.state == State::Active) {
             o.records.air_spin_degrees = spin_degrees;
+            o.records.air_body_flips = flips;
         }
     }
 
@@ -683,6 +685,10 @@ pub(crate) struct PushOff {
 pub(crate) struct LiveFacts {
     pub spin_half_turns: u32,
     pub fakie: bool,
+    pub body_flips: u32,
+    pub switch: bool,
+    /// The natural stance is regular (the profile setting, not the riding stance).
+    pub regular: bool,
     pub bumpers: [bool; 2],
     pub sticks: [f32; 2],
     pub right_stick_x: f32,
@@ -703,6 +709,9 @@ pub(crate) fn live_facts(skater: &crate::physics::SkaterRuntime, raw: &crate::in
     LiveFacts {
         spin_half_turns: skater.scoring.half_turns(),
         fakie: skater.animation.packet.riding_fakie,
+        body_flips: skater.scoring.body_flips(),
+        switch: skater.animation.packet.riding_switch,
+        regular: skater.animation.packet.regular_stance,
         bumpers: [raw.buttons & LEFT_BUMPER != 0, raw.buttons & RIGHT_BUMPER != 0],
         sticks: [length(raw.left), length(raw.right)],
         right_stick_x: raw.right[0],
@@ -738,6 +747,8 @@ pub(crate) struct ObjectiveFeed {
     pending: Pending,
     /// The spin of the air in progress (half turns), kept for its landing (GetDegreesOfSpin).
     air_half_turns: u32,
+    /// The body flips of the air in progress, kept for its landing (GetNumBodyFlips).
+    air_flips: u32,
     /// The current manual's distance, m (speed integrated while it is held).
     manual_distance: f32,
     /// The push-off score last reported: our pose output keeps +605 set once written, so a push-off is reported when
@@ -769,6 +780,7 @@ impl ObjectiveFeed {
         self.last_state = input.state_id;
         if in_air(input.state_id) {
             self.air_half_turns = input.live.spin_half_turns;
+            self.air_flips = input.live.body_flips;
         }
         self.manual_distance = if input.manual.is_some() { self.manual_distance + input.live.speed * input.ticks as f32 / 60.0 } else { 0.0 };
         let facts = SkaterFacts {
@@ -798,6 +810,10 @@ impl ObjectiveFeed {
             competitor_distances: input.competitor_distances,
             spin_half_turns: input.live.spin_half_turns,
             fakie: input.live.fakie,
+            switch: input.live.switch,
+            regular: input.live.regular,
+            // single player only so far (multiplayer sessions set it)
+            online_game: false,
             bumpers: input.live.bumpers,
             sticks: input.live.sticks,
             right_stick_x: input.live.right_stick_x,
@@ -826,9 +842,10 @@ impl ObjectiveFeed {
         if air_completed {
             // 82C74738: a clean air's spin into every active objective (obj+0x470) before the message's evaluation.
             for g in groups.iter_mut() {
-                g.record_air(self.air_half_turns * 180);
+                g.record_air(self.air_half_turns * 180, self.air_flips);
             }
             self.air_half_turns = 0;
+            self.air_flips = 0;
             messages.push(Message::AirCompleted);
         }
         if input.grind_rail.is_some() {

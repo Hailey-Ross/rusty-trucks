@@ -71,6 +71,35 @@ pub enum Outcome {
     Cancel,
     /// Nothing (a locked poster, a key it ignores, or an option we do not offer yet).
     Ignored,
+    /// The screen stays and switches page: post this movie state (825ED410: 20 for an activity's poster, 10 back to
+    /// the lot list).
+    State(i32),
+}
+
+/// The screen's page (S+0x50): the single poster, the lot list, a lot activity's poster.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Single,
+    LotList,
+    LotActivity,
+}
+
+/// One lot list row (GetOTLActivitiesChunk 825C19A8): its text, its status (2 a type header, 1 the activity has a
+/// result, else 0) and, for an activity, its id and its own poster.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LotRow {
+    pub text_id: String,
+    pub status: u8,
+    pub activity: Option<(String, PosterView)>,
+}
+
+/// The lot list behind the screen (825EE270 / 825EED48): the lot's own view, the rows and the cursor (S+0x4C).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LotList {
+    pub view: PosterView,
+    pub rows: Vec<LotRow>,
+    pub index: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -79,11 +108,35 @@ pub struct Poster {
     index: usize,
     /// Set by the first accepted A or B (S+0x48): later keys are ignored until it closes.
     locked: bool,
+    pub page: Page,
+    pub lot: Option<LotList>,
 }
 
 impl Poster {
     pub fn new(view: PosterView) -> Self {
-        Self { view, index: 0, locked: false }
+        Self { view, index: 0, locked: false, page: Page::Single, lot: None }
+    }
+
+    /// A running lot's screen: the list first (825ED160 posts 10 for a lot row).
+    pub fn lot(lot: LotList) -> Self {
+        Self { view: lot.view.clone(), index: 0, locked: false, page: Page::LotList, lot: Some(lot) }
+    }
+
+    /// The state the screen opens in (825ED160): the lot list for a lot, else the single poster.
+    pub fn first_state(&self) -> i32 {
+        if self.lot.is_some() { STATE_LOT_LIST } else { STATE_SIGN_UP }
+    }
+
+    /// GetOTLActivitiesChunk: the row texts and statuses.
+    pub fn lot_chunk(&self) -> (Vec<String>, Vec<u8>) {
+        self.lot.as_ref().map_or_else(Default::default, |l| (l.rows.iter().map(|r| r.text_id.clone()).collect(), l.rows.iter().map(|r| r.status).collect()))
+    }
+
+    /// SetSortedOTLActivityIndex (825C1928).
+    pub fn set_lot_index(&mut self, i: usize) {
+        if let Some(l) = self.lot.as_mut() {
+            l.index = i;
+        }
     }
 
     /// The CIC menu entries (825C1E88): start first, then teammates or co-op, co-op third when both.
@@ -119,17 +172,35 @@ impl Poster {
         self.index
     }
 
-    /// 825ED410 for the single poster: 2 = A, 3 = B.
+    /// 825ED410: 2 = A, 3 = B. On the lot list A opens the row's own poster (page 2, state 20); B there goes back to
+    /// the list (page 1, state 10); B on the list closes the screen and ends the lot (82D52C98).
     pub fn press(&mut self, key: u8) -> Outcome {
         if self.locked {
             return Outcome::Ignored;
         }
-        match key {
-            2 if self.index == 0 && self.view.can_sign_up => {
+        match (key, self.page) {
+            (2, Page::LotList) => {
+                let Some((_, view)) = self.lot.as_ref().and_then(|l| l.rows.get(l.index)).and_then(|r| r.activity.clone()) else {
+                    return Outcome::Ignored;
+                };
+                self.view = view;
+                self.index = 0;
+                self.page = Page::LotActivity;
+                Outcome::State(STATE_SIGN_UP)
+            }
+            (3, Page::LotActivity) => {
+                if let Some(l) = self.lot.as_ref() {
+                    self.view = l.view.clone();
+                }
+                self.index = 0;
+                self.page = Page::LotList;
+                Outcome::State(STATE_LOT_LIST)
+            }
+            (2, _) if self.index == 0 && self.view.can_sign_up => {
                 self.locked = true;
                 Outcome::Start(self.view.challenge_id.clone())
             }
-            3 => {
+            (3, _) => {
                 self.locked = true;
                 Outcome::Cancel
             }
@@ -177,5 +248,40 @@ mod tests {
         let mut p = poster(false, false);
         assert_eq!(p.press(3), Outcome::Cancel);
         assert_eq!(p.press(2), Outcome::Ignored);
+    }
+
+    fn lot() -> Poster {
+        let view = |id: &str| PosterView { challenge_id: id.into(), can_sign_up: true, ..PosterView::default() };
+        Poster::lot(LotList {
+            view: PosterView { challenge_id: "otl_dwtn_01".into(), can_sign_up: true, ..PosterView::default() },
+            rows: vec![
+                LotRow { text_id: "ID_CHALLENGE_TYPE_ACCUMULATION".into(), status: 2, activity: None },
+                LotRow { text_id: "ID_A".into(), status: 1, activity: Some(("otl_a".into(), view("otl_a"))) },
+                LotRow { text_id: "ID_B".into(), status: 0, activity: Some(("otl_b".into(), view("otl_b"))) },
+            ],
+            index: 0,
+        })
+    }
+
+    /// 825ED160 / 825C19A8 / 825ED410 (re-read 2026-12-16): the list opens in state 10; A opens the row's poster
+    /// (state 20), B goes back (state 10), A on Start starts the activity; B on the list ends the lot.
+    #[test]
+    fn the_lot_list_pages_follow_the_retail_answers() {
+        let mut p = lot();
+        assert_eq!(p.first_state(), STATE_LOT_LIST);
+        assert_eq!(p.lot_chunk(), (vec!["ID_CHALLENGE_TYPE_ACCUMULATION".into(), "ID_A".into(), "ID_B".into()], vec![2, 1, 0]));
+        assert_eq!(p.press(2), Outcome::Ignored, "a header row has no poster");
+        p.set_lot_index(2);
+        assert_eq!(p.press(2), Outcome::State(STATE_SIGN_UP));
+        assert_eq!((p.page, p.view.challenge_id.as_str()), (Page::LotActivity, "otl_b"));
+        assert_eq!(p.press(3), Outcome::State(STATE_LOT_LIST));
+        assert_eq!((p.page, p.view.challenge_id.as_str()), (Page::LotList, "otl_dwtn_01"));
+        p.set_lot_index(1);
+        assert_eq!(p.press(2), Outcome::State(STATE_SIGN_UP));
+        assert_eq!(p.press(2), Outcome::Start("otl_a".into()));
+        assert_eq!(p.press(3), Outcome::Ignored, "locked after the start");
+        let mut quit = lot();
+        assert_eq!(quit.press(3), Outcome::Cancel);
+        assert_eq!(poster(false, false).first_state(), STATE_SIGN_UP);
     }
 }

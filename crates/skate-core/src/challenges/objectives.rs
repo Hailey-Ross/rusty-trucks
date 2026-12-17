@@ -115,6 +115,8 @@ pub struct Records {
     pub pushes: u32,
     /// The last clean air's spin while active, degrees (obj+0x470, GetDegreesOfSpin; b894 §3).
     pub air_spin_degrees: u32,
+    /// The last clean air's body flips while active (obj+0x474, GetNumBodyFlips; b894 §3).
+    pub air_body_flips: u32,
     /// The last clean line's score while active, 0 from the next line's begin (obj+0x2B8, GetSequencePoints).
     pub sequence_points: i32,
     /// Grind lengths (b894 §1, 82C74528): the last completed grind (obj+0x47C), the clean lines' sum (obj+0x480),

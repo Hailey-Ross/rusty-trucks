@@ -1,6 +1,7 @@
 //! A contest run (street / vert contests, demos), re-implemented from the retail graph `contest_shared`, single player
 //! (research b1009, b877). Rounds rank the competitors by their round score and give place points (N - i, a tie keeps
-//! the higher points); the player wins with the top total (ties win). Details:
+//! the higher points); the player wins with the top total (ties win). Team rows (research b1092): two teams, the
+//! round's leading team gets a point, team 1 wins with strictly more. Details:
 //! docs/hails-additions/42-challenges.md#contests
 use super::timers::{TimerId, Timers};
 use super::Completion;
@@ -38,6 +39,8 @@ pub struct Params {
     /// AI competitors (NumCompetitors = ai + 1).
     pub ai: usize,
     pub demo: bool,
+    /// TeamsEnabled: competitors 0 .. n/2 are team 0 (the player's), the rest team 1.
+    pub teams: bool,
     pub countdown_time: f32,
     /// Seconds before the round's end when the music's AlmostOver fades it (AudioRoundEndTimerID = RoundTime - 3).
     pub audio_end_time: f32,
@@ -50,7 +53,7 @@ pub struct Params {
 
 impl Params {
     pub fn new(rounds: Vec<Round>, ai: usize) -> Self {
-        Self { rounds, ai, demo: false, countdown_time: 3.0, audio_end_time: 3.0, solo_pause: 2.0, demo_pause: 2.0, cleanup_fade: 0.3, seed: 1 }
+        Self { rounds, ai, demo: false, teams: false, countdown_time: 3.0, audio_end_time: 3.0, solo_pause: 2.0, demo_pause: 2.0, cleanup_fade: 0.3, seed: 1 }
     }
 }
 
@@ -111,6 +114,7 @@ pub struct ContestRun {
     round_scores: Vec<f32>,
     best_run: f32,
     totals: Vec<u32>,
+    team_totals: [u32; 2],
     won: bool,
     demo_failed: bool,
     rng: u32,
@@ -134,6 +138,7 @@ impl ContestRun {
             round_scores: vec![0.0; n],
             best_run: 0.0,
             totals: vec![0; n],
+            team_totals: [0; 2],
             won: false,
             demo_failed: false,
             round_timer: None,
@@ -156,6 +161,36 @@ impl ContestRun {
     pub fn totals(&self) -> &[u32] {
         &self.totals
     }
+    pub fn teams(&self) -> bool {
+        self.params.teams
+    }
+    /// Competitor `c`'s team (0 = the player's): Competitor[1 .. N/2].team = 1, the rest 2 (setup_code @432-478).
+    pub fn team_of(&self, c: usize) -> usize {
+        usize::from(c >= self.round_scores.len() / 2)
+    }
+    /// Each team's round score: the sum of its members' (UpdateScore adds each rise; setup_round adds SoloRun rolls).
+    pub fn team_round_scores(&self) -> [f32; 2] {
+        let mut out = [0.0; 2];
+        for (c, s) in self.round_scores.iter().enumerate() {
+            out[self.team_of(c)] += s;
+        }
+        out
+    }
+    /// Rounds won per team (end_round @142-218).
+    pub fn team_totals(&self) -> [u32; 2] {
+        self.team_totals
+    }
+    /// The team at rank 1: only when strictly ahead; a tie leaves both at rank 2 (setup_code @337-415).
+    pub fn team_leader(&self) -> Option<usize> {
+        let [a, b] = self.team_round_scores();
+        if a > b {
+            Some(0)
+        } else if b > a {
+            Some(1)
+        } else {
+            None
+        }
+    }
     /// Ticks left on the round's 3 s HUD countdown (countdown state); `None` outside it.
     pub fn countdown_hud_ticks(&self) -> Option<i32> {
         if self.state != State::Countdown {
@@ -172,6 +207,7 @@ impl ContestRun {
         let mut out = Vec::new();
         self.round = 0;
         self.totals = vec![0; self.params.ai + 1];
+        self.team_totals = [0; 2];
         self.enter(State::SetupRound, &mut out);
         out
     }
@@ -283,7 +319,13 @@ impl ContestRun {
                 self.clear_round_timers();
                 out.push(Command::RoundStop);
                 out.push(Command::MusicTrigger(7));
-                self.give_place_points();
+                if self.params.teams {
+                    if let Some(t) = self.team_leader() {
+                        self.team_totals[t] += 1;
+                    }
+                } else {
+                    self.give_place_points();
+                }
                 out.push(self.scores());
                 self.state = State::Results;
                 out.push(Command::RoundResults { round: self.round });
@@ -301,7 +343,14 @@ impl ContestRun {
             State::EndChallenge => {
                 // end_challenge.stateenter: a demo wins unless it failed; otherwise the top total wins (ties win).
                 let top = self.totals.iter().copied().max().unwrap_or(0);
-                self.won = if self.params.demo { !self.demo_failed } else { self.totals[0] == top };
+                self.won = if self.params.demo {
+                    !self.demo_failed
+                } else if self.params.teams {
+                    // end_challenge @39-54: strictly more rounds won; a tie loses.
+                    self.team_totals[0] > self.team_totals[1]
+                } else {
+                    self.totals[0] == top
+                };
                 out.push(Command::MusicTrigger(if self.won { 8 } else { 9 }));
                 out.push(Command::Banner(self.won));
                 self.state = State::EndOptions;
@@ -684,6 +733,38 @@ mod tests {
         }
         run_until(&mut run, State::Results);
         assert_eq!(run.totals(), [2, 3, 2, 0]);
+    }
+
+    fn play_team_round(run: &mut ContestRun, scores: &[(usize, f32)]) {
+        run_until(run, State::RunRound);
+        for &(c, p) in scores {
+            run.handle(Event::Score { competitor: c, points: p });
+        }
+        run_until(run, State::Results);
+        run.handle(Event::Continue);
+    }
+
+    #[test]
+    fn team_rows_score_by_team_give_the_leading_team_a_point_and_win_only_when_ahead() {
+        let mut p = Params::new(vec![round(RunType::Normal); 3], 3);
+        p.teams = true;
+        let mut run = ContestRun::new(p);
+        run.start();
+        assert_eq!((0..4).map(|c| run.team_of(c)).collect::<Vec<_>>(), [0, 0, 1, 1]);
+        run_until(&mut run, State::RunRound);
+        run.handle(Event::Score { competitor: 0, points: 300.0 });
+        run.handle(Event::Score { competitor: 2, points: 400.0 });
+        assert_eq!((run.team_round_scores(), run.team_leader()), ([300.0, 400.0], Some(1)));
+        run.handle(Event::Score { competitor: 1, points: 100.0 });
+        assert_eq!(run.team_leader(), None, "level teams: nobody leads");
+        run_until(&mut run, State::Results);
+        assert_eq!((run.team_totals(), run.totals()), ([0, 0], &[0u32; 4][..]), "a tied round gives no point, no place points");
+        run.handle(Event::Continue);
+        play_team_round(&mut run, &[(1, 500.0), (3, 200.0)]);
+        play_team_round(&mut run, &[(2, 50.0)]);
+        assert_eq!(run.team_totals(), [1, 1]);
+        assert_eq!(run.state(), State::EndOptions);
+        assert!(matches!(run.handle(Event::Continue).last(), Some(Command::Complete(Completion::Abandoned))), "a tie loses");
     }
 
     #[test]
