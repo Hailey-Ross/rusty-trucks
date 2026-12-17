@@ -23,6 +23,10 @@ impl PosterScreen {
         if outcome == Outcome::Ignored {
             return None;
         }
+        // a page switch keeps the screen open (825ED410 posts the state)
+        if let Outcome::State(_) = outcome {
+            return Some(outcome);
+        }
         self.poster = None;
         self.outcome = Some(outcome.clone());
         Some(outcome)
@@ -99,6 +103,22 @@ impl PosterHost {
                 Value::Undefined
             }
             ("SignUpPoster", "GetCICMenuOptionIndex") => Value::Number(self.poster.index() as f64),
+            // The lot list (825C19A8 / 825C1928 / 825C1978, b1089): [texts, statuses] and the cursor.
+            ("SignUpPoster", "GetOTLActivitiesChunk") => {
+                let (texts, statuses) = self.poster.lot_chunk();
+                let texts = texts.iter().map(|t| text(Some(t), language)).collect();
+                let statuses = statuses.into_iter().map(|s| Value::Number(s as f64)).collect();
+                let (texts, statuses) = (Value::Object(vm.array(texts)?), Value::Object(vm.array(statuses)?));
+                Value::Object(vm.array(vec![texts, statuses])?)
+            }
+            ("SignUpPoster", "SetSortedOTLActivityIndex") => {
+                bevy::log::info!("RETAIL_MENUS lot list cursor {:?}", args.first());
+                self.poster.set_lot_index(number(args, 0).filter(|n| *n >= 0.0).unwrap_or(0.0) as usize);
+                Value::Undefined
+            }
+            // Screen vt+0x48 825ED218: every row is enabled outside page 3 (the teammate pick, not ported).
+            ("Game", "OnMenuGetItemEnabled") => Value::Bool(true),
+            ("SignUpPoster", "GetSortedOTLActivityIndex") => Value::Number(self.poster.lot.as_ref().map_or(0, |l| l.index) as f64),
             ("SignUpPoster", "IsCompetitorChallenge") => Value::Bool(false),
             ("SignUpPoster", "GetCompetitors") => Value::Object(vm.array(Vec::new())?),
             // Arg 0 (isInMap) is false on this screen.
@@ -152,5 +172,21 @@ mod tests {
         call("SignUpPoster", "SetCICMenuOptionIndex", &[Value::Number(1.0)]);
         assert_eq!(call("SignUpPoster", "GetCICMenuOptionIndex", &[]), Value::Number(2.0), "entry 1 without teammates is co-op");
         assert!(host.call(&mut vm, &language, &numbers, "Mission", "GetNumEndMissionOptions", &[]).unwrap().is_none(), "the end dialog's natives stay its own");
+    }
+
+    #[test]
+    fn the_lot_list_natives_move_the_cursor_and_answer_the_chunk() {
+        use skate_core::challenges::poster::{LotList, LotRow};
+        let rows = vec![LotRow { text_id: "ID_CHALLENGE_TYPE_GAP".into(), status: 2, activity: None },
+            LotRow { text_id: "ID_A".into(), status: 0, activity: Some(("otl_a".into(), PosterView::default())) }];
+        let mut host = PosterHost { poster: Poster::lot(LotList { rows, ..LotList::default() }), teammates: Vec::new() };
+        let mut vm = Vm::new();
+        let (language, numbers) = (BTreeMap::new(), NumberFormat::default());
+        let mut call = |o: &str, m: &str, args: &[Value]| host.call(&mut vm, &language, &numbers, o, m, args).unwrap().unwrap();
+        assert!(matches!(call("SignUpPoster", "GetOTLActivitiesChunk", &[]), Value::Object(_)));
+        call("SignUpPoster", "SetSortedOTLActivityIndex", &[Value::Number(1.0)]);
+        assert_eq!(call("SignUpPoster", "GetSortedOTLActivityIndex", &[]), Value::Number(1.0));
+        assert_eq!(host.poster.lot.as_ref().map(|l| l.index), Some(1));
+        assert_eq!(host.call(&mut vm, &language, &numbers, "Game", "OnMenuGetItemEnabled", &[Value::Number(0.0), Value::Number(0.0)]).unwrap(), Some(Value::Bool(true)));
     }
 }

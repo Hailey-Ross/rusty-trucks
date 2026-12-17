@@ -227,7 +227,7 @@ pub(crate) fn challenge_icons(
         return;
     };
     let running = challenges.run.is_some() || challenges.tutorial.is_some()
-        || ftl.as_ref().is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some())
+        || ftl.as_ref().is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some() || f.activity.is_some())
         || races.as_ref().is_some_and(|r| r.run.is_some()) || contests.as_ref().is_some_and(|c| c.run.is_some());
     let key = (map.generation, running, challenges.gate.as_ref().map(|g| g.len()), challenges.mods.hidden_count());
     if state.last == Some(key) {

@@ -190,7 +190,7 @@ fn arm(mut ftl: ResMut<crate::ftl_host::FollowTheLeader>, config: Res<crate::con
         }
         wanted = std::env::var("SKATE_ONEUP").ok();
     }
-    let busy = ftl.run.is_some() || ftl.hom.is_some() || ftl.one_up.is_some()
+    let busy = ftl.run.is_some() || ftl.hom.is_some() || ftl.one_up.is_some() || ftl.activity.is_some()
         || challenges.as_deref().is_some_and(|c| c.run.is_some() || c.tutorial.is_some());
     for s in signed.read().filter(|s| s.body == crate::trigger_volumes::PLAYER) {
         if !ftl.one_up_rows.iter().any(|r| r.id == s.challenge) {
@@ -432,7 +432,7 @@ fn update(
                     LeaderboardRow { id: i as u32, rank: i as i32 + 1, score: l as f32, score_text: l.to_string(), name: n.clone(), highlight: i == 0 }
                 }).collect();
                 // LeaderboardHUDInit(Name, ThrowDown, ...): the 1up layout, each competitor's letters as its int.
-                hud.leaderboard = LeaderboardHud { layout: LEADERBOARD_ONE_UP, title: String::new(), variant: LEADERBOARD_NO_VARIANT.into(), rows };
+                hud.leaderboard = LeaderboardHud { layout: LEADERBOARD_ONE_UP, title: String::new(), variant: LEADERBOARD_NO_VARIANT.into(), rows, teams: None };
                 hud.show(Component::Leaderboard, true);
             }
             Command::Dpo { score, target, title } => {

@@ -169,6 +169,14 @@ ANYWHERE_PHOTOS = 'anywhere_photos'
 # Hall of Meat (b876 B3, b1005): family hall_of_meats (ChallengeType 0x1F), run by hom_challenge; its online
 # battles (hall_of_meats_battles) are not exported.
 HALL_OF_MEAT = 'hall_of_meats'
+# Own the lot activities (b859, b922): family freeskate_activities (ChallengeType 0x2A), its five sub-families, run by
+# the freeskate_ol_<type> graphs; the rows listed by a lot are exported.
+FREESKATE = 'freeskate_activities'
+ACCUMULATION_TYPE = _field('FreeskateAccumulationType')
+REQUIRED_POINTS = _field('FreeskateRequiredPoints')
+REQUIRED_TIME = _field('FreeskateRequiredTime')
+GOAL_ADJUSTMENT = _field('FreeskateGoalAdjustment')
+OBJECTIVES_SOLO = _field('ObjectivesSolo')
 TIME_LIMIT = _field('TimeLimit')
 DISABLE_TIME_LIMIT_SP = _field('DisableTimeLimitForSinglePlayer')
 DISABLE_HOM = _field('DisableHOM')
@@ -263,6 +271,20 @@ def refs(value):
     return out
 
 
+REQUIRED_HULL = _field('RequiredChallengeHull')
+
+
+def required_hulls(fields, binary):
+    """The row's RequiredChallengeHull names; retail (82DD52F0) loads each, and the row's own name only when the list is
+    empty (doc 42 "Hull names")."""
+    out = []
+    for item in ((fields.get(REQUIRED_HULL) or {}).get('array') or {}).get('items') or []:
+        offset = struct.unpack_from('>I', bytes.fromhex(item), 0)[0]
+        if offset:
+            out.append(cstring(binary, offset).decode('utf-8').casefold())
+    return out
+
+
 def spot_volume(rows_by_hash, owned, binary):
     """(district, volume name, instance id) the owned group's spot objective completes on: its completion condition
     is Lua text in the bank (research b840) calling ObjectiveTrigger.EnteredVolume("<id>", "DISTRICT|name")."""
@@ -287,6 +309,11 @@ def objective_programs(rows_by_hash, group, binary, binary_of=None):
         row = rows_by_hash.get(group_ref)
         out.extend(objective_rows(rows_by_hash, refs((row or {}).get('fields', {}).get(OBJECTIVES)), binary, binary_of))
     return out
+
+
+def activity_objectives(rows_by_hash, fields, binary, binary_of=None):
+    """An own the lot activity's objectives: listed on its own row (Objectives), as a tutorial's are (b859)."""
+    return objective_rows(rows_by_hash, refs(fields.get(OBJECTIVES)), binary, binary_of)
 
 
 def objective_rows(rows_by_hash, objectives, binary, binary_of=None):
@@ -520,6 +547,9 @@ def own_the_lots(rows, rows_by_hash, origin, global_locators, text, skipped):
 
 MAP_CATEGORY_TAGS = _field('MapCategoryTags')
 TEAMS = _field('Teams')
+IS_GVR = _field('IsGVR')
+TEAM_NAMES = _field('TeamNames')
+INTRO_NIS = _field('IntroNIS')               # contest_shared / race_shared nis_with_characters (b1080)
 GLOBAL_TYPE = _field('Global')
 
 
@@ -954,10 +984,41 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             sign_up_radius=radius(fields, SIGN_UP_RADIUS), discovery_radius=radius(fields, DISCOVERY_RADIUS),
             challenge_type=_u32(fields.get(CHALLENGE_TYPE)),
             competitors=competitors(COMPETITORS), online_competitors=competitors(ONLINE_COMPETITORS), heats=heats,
+            teams=teams_of(fields, params, binary), intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
             gates=dict(skipable=flag(params, RACE_SKIPABLE), max_minimap_icons=i32(params, RACE_MAX_MINIMAP_ICONS),
                        grey_icon=refspec_name(params.get(RACE_GREY_ICON)), grey_ribbon=ribbon(params.get(RACE_GREY_RIBBON)),
                        final_ribbon=ribbon(params.get(RACE_FINAL_RIBBON)),
                        leg_finish_ribbon=ribbon(params.get(RACE_LEG_FINISH_RIBBON))))
+
+    def framework_nis(by_hash, params, binary, key, field):
+        """C.OutroNIS / C.IntroNIS (b1078, b1080): the local rows', else the first framework parent's that has one (its
+        scene name points into that row's .bin)."""
+        found = outro_nis(params.get(field), binary)
+        ref, seen = (PARAMS, hash64(key)), set()
+        while ref in by_hash and ref not in seen:
+            seen.add(ref)
+            parent = by_hash[ref].get('parent')
+            ref = (PARAMS, key_hash(parent)) if parent else None
+        parent = ref[1] if ref and not params.get(field) else None
+        while found is None and parent in framework and parent not in seen:
+            seen.add(parent)
+            grand, own = framework[parent]
+            if own.get(field):
+                found = outro_nis(own[field], framework_binary.get(parent))
+                break
+            parent = key_hash(grand) if grand else None
+        return found
+
+    def teams_of(fields, params, binary):
+        """The team setup of a contest / race row (b1080 section 6): the bank row's Teams and IsGVR, and the local
+        TeamNames (text ids; team 2's name is a random pick from them)."""
+        names = []
+        for item in ((params.get(TEAM_NAMES) or {}).get('array') or {}).get('items') or []:
+            offset = struct.unpack_from('>I', bytes.fromhex(item), 0)[0]
+            if offset and binary is not None and offset < len(binary):
+                names.append(cstring(binary, offset).decode('utf-8'))
+        on = lambda f: ((fields.get(f) or {}).get('data') or '00')[:2] == '01'
+        return dict(enabled=on(TEAMS), gvr=on(IS_GVR), names=names)
 
     def contest(key, fields, bank_binary, family):
         """A contest or demo row (b1009): its rounds from the local vault; competitors from the bank row."""
@@ -1003,21 +1064,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 return None
 
         params = merged((PARAMS, hash64(key)))
-        # C.OutroNIS: the local rows', else the framework parent's (its scene name points into that row's .bin).
-        outro = outro_nis(params.get(OUTRO_NIS), binary)
-        ref, seen = (PARAMS, hash64(key)), set()
-        while ref in by_hash and ref not in seen:
-            seen.add(ref)
-            parent = by_hash[ref].get('parent')
-            ref = (PARAMS, key_hash(parent)) if parent else None
-        parent = ref[1] if ref and not params.get(OUTRO_NIS) else None
-        while outro is None and parent in framework and parent not in seen:
-            seen.add(parent)
-            grand, own = framework[parent]
-            if own.get(OUTRO_NIS):
-                outro = outro_nis(own[OUTRO_NIS], framework_binary.get(parent))
-                break
-            parent = key_hash(grand) if grand else None
+        outro = framework_nis(by_hash, params, binary, key, OUTRO_NIS)
         rounds = []
         for item in ((params.get(CONTEST_ROUNDS) or {}).get('array') or {}).get('items') or []:
             ref = (f'Hash_{item[:16]}', int(item[16:32], 16))
@@ -1105,7 +1152,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             location=sign_up_location(fields, bank_binary, district, hull),
             sign_up_radius=radius(fields, SIGN_UP_RADIUS), discovery_radius=radius(fields, DISCOVERY_RADIUS),
             challenge_type=_u32(fields.get(CHALLENGE_TYPE)), music_type=num(params, MUSIC_TYPE, 'i32', num(fields, MUSIC_TYPE, 'i32')),
-            competitors=competitors(COMPETITORS), rounds=rounds, outro_nis=outro)
+            competitors=competitors(COMPETITORS), rounds=rounds, outro_nis=outro,
+            teams=teams_of(fields, params, binary), intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS))
 
     def follow(key, fields, bank_binary, family=FOLLOW):
         """A row of the objectives_shared graph: follow the leader (b875 / b1006: the start with its slots, the player 0
@@ -1117,6 +1165,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             raise ValueError('no local data vault')
         # Single player Hall of Meat rows (hom_*_sp) use the hull of their row without the suffix.
         hull = key if key in hulls or not key.endswith('_sp') else key[:-3]
+        hull = next((h for h in required_hulls(fields, bank_binary) if h in hulls), hull)
         if hull not in hulls and not anywhere:
             raise ValueError('no hull')
         _, archive, vlt_entry, bin_entry = local[key]
@@ -1206,7 +1255,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 raise ValueError(f'start locator {start_name}: {len(starts)} records')
             slots = next((s for _, _, arena in stream_arenas(folder) for s in [locator_slots(arena, start_name)] if s), []) if folder else []
             start = dict(locator=start_name, matrix=starts[0], slots=slots)
-        elif not anywhere and family != HALL_OF_MEAT:
+        elif not anywhere and family not in (HALL_OF_MEAT, FREESKATE):
             raise ValueError('no StartLocation')
         paths = raw(ROUND_PATHS)
         names = [n for n in (cstring(binary, o).decode('utf-8') if o else '' for o in (struct.unpack_from('>200I', paths, 0) if len(paths) >= 0x328 else ())) if n]
@@ -1218,6 +1267,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         title_id = (fields.get(TITLE) or {}).get('data') or None
         objectives = dict(owned=objective_programs(rows_by_hash, fields.get(OWNED), bank_binary, binary_of),
                           killed=objective_programs(rows_by_hash, fields.get(KILLED), bank_binary, binary_of))
+        if family == FREESKATE and not objectives['owned']:
+            objectives['owned'] = activity_objectives(rows_by_hash, fields, bank_binary, binary_of)
         # A group with PointRequirement > 0 gets the default collection's global_points_objective as its master,
         # appended after its rows (82C6D4D8 from MakeObjectivesFromGroup 82C60CC0; laptop rounds 21 / 22).
         points = dict(owned=group_points(rows_by_hash, fields.get(OWNED)) or 0,
@@ -1286,7 +1337,12 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             central_messages={k: v for k, v in ((k, ((p.get(f) or fields.get(f)) or {}).get('data')) for k, f in CENTRAL_MESSAGES.items()) if v},
             objective_flow=challenge_flow(rows_by_hash, key),
             owned_points=points['owned'], killed_points=points['killed'],
-            objectives=objectives)
+            objectives=objectives,
+            activity=dict(type=_u32(fields.get(ACTIVITY_TYPE)), accumulation_type=_u32(p.get(ACCUMULATION_TYPE) or fields.get(ACCUMULATION_TYPE)),
+                          required_points=number(REQUIRED_POINTS), required_time=number(REQUIRED_TIME),
+                          goal_adjustment=number(GOAL_ADJUSTMENT),
+                          objectives_solo=objective_rows(rows_by_hash, refs(p.get(OBJECTIVES_SOLO) or fields.get(OBJECTIVES_SOLO)),
+                                                         bank_binary, binary_of)) if family == FREESKATE else None)
 
     def one_up(key, fields, bank_binary):
         """A 1-Up row (b1055 §3): the local params over the 1-Up and turn-based framework rows, the per-round start and
@@ -1339,6 +1395,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             return out
 
         hull = '_' + key if '_' + key in hulls else key
+        hull = next((h for h in required_hulls(fields, bank_binary) if h in hulls), hull)
         if hull not in hulls:
             raise ValueError('no hull')
         folder = work / 'hulls' / MISSIONS / hull
@@ -1391,7 +1448,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
     ribbon_names = {hash64(k): k for (c, k) in rows if c in (class_of('ribbon_indicator'), class_of('ribbon_spline_colour'))}
     icon_names = {hash64(k): k for (c, k) in rows if c == class_of('fe_map_icons')}
     result, tutorials, races, contests, follows, films, skipped = [], [], [], [], [], [], []
-    homs, photos, one_ups = [], [], []
+    homs, photos, one_ups, activities = [], [], [], []
     for (cls, key), (parent, _) in sorted(rows.items()):
         if cls != CHALLENGE or key.endswith('_ol'):
             continue
@@ -1444,6 +1501,12 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         if HALL_OF_MEAT in walked[1:] and 'hall_of_meats_battles' not in walked:
             try:
                 homs.append(follow(key, fields, origin[cls, key][1], HALL_OF_MEAT))
+            except (KeyError, ValueError, StopIteration, struct.error) as error:
+                skipped.append(f'{key} ({error})')
+            continue
+        if FREESKATE in walked[1:] and not key.startswith(FREESKATE):
+            try:
+                activities.append(follow(key, fields, origin[cls, key][1], FREESKATE))
             except (KeyError, ValueError, StopIteration, struct.error) as error:
                 skipped.append(f'{key} ({error})')
             continue
@@ -1529,7 +1592,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({'format': FORMAT, 'version': VERSION, 'challenges': result, 'tutorials': tutorials,
                                   'own_the_lots': lots, 'races': races, 'contests': contests, 'follow_the_leaders': follows,
-                                  'films': films, 'hall_of_meats': homs, 'photos': photos, 'one_ups': one_ups, 'map_items': items,
+                                  'films': films, 'hall_of_meats': homs, 'photos': photos, 'one_ups': one_ups, 'freeskate_activities': activities, 'map_items': items,
                                   'photo_edits': photo_edits(rows)},
                                  indent=1), encoding='utf-8')
     report(f'Challenges: {len(result)} ({", ".join(FAMILIES)}) on {len({c["map"] for c in result})} maps, '

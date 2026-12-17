@@ -61,6 +61,19 @@ framework vault `data/db/challenge_local_data_framework` (family row, e.g. own_t
 `owned_display_time` / `killed_display_time` (the banner times), `return_to_area_message` (a text id). All 16 own
 the spots: 5, 3.1, 3.3, `ID_CHALLENGE_MODIFIEDCENTRALMESSAGE_OTS_LEFTAREA`.
 
+### Hull names (2026-12-16)
+A challenge's hull is named by its bank row's `RequiredChallengeHull` list (field `876BF0819AA58858`): the reader
+82DD52F0 takes entry n of that list and only when the list is empty the row's own name (8272D670 counts it) [code,
+Ghidra]. 303 bank rows have the field; 234 name the row itself. `required_hulls` reads it; `follow` (films, follow
+the leader, Hall of Meat, activities) and `one_up` try it first and keep their old name rules as the fallback.
+Newly exported (re-export 2026-12-16, no other challenge's hull-derived fields changed): film_univ_09 (hull
+`tut_univ_01`), 1up_bbpk_01 (`_1up_bbx_01`), otl_dwtn_02_simu_01 (`otl_dwtn_02_simul_01`), otl_univ_01_simul_01
+(`otl_univ_01_gap_02`), hom_univ_08_sp (`hom_univ_09`). film_skpk_univ_01 finds its hull `tut_skpk_univ_01` but its
+start locator is not in it. Not applied yet: the tutorial, race, contest and own the spot paths (their rows that
+differ: tut_skpk_01..05 -> `tut_park_0N`, street_dwtn_01 -> `street_dtwn_01`, street_indu_01 -> `street_ind_01`,
+vert_indu_01 -> `vert_ind_01`, tut_sksc_11 -> `tut_sksc_05` + `tut_sksc_11`). Only the first listed hull that exists
+is read; retail loads every entry. Test `test_required_hulls_name_the_hull_folders`.
+
 ## Change: the challenge HUD movies (`tools/prepare_hud.py`)
 
 `MOVIES` gained the own the spot HUD components and banners, written beside the existing HUD movies as
@@ -382,8 +395,97 @@ for the lot list (screen 0x1B); the key name does not tell the type (otl_indu_03
 12 lots (10 career lots, otl_bbx_01, otl_mmcp_01), all with a sign-up location. Engine rules in skate-core
 `challenges/lots.rs`: `owned` (every listed activity has a status) and `list` (stable sort by type, a header text id
 before each type from `default_headers`, our list of table 8302CAB8's offline column, mod-replaceable; unknown types
-show `#Invalid OTL Header`); tests `list_groups_by_type_keeping_disc_order`, `owned_needs_every_listed_activity`. Not
-ported yet: the running lot, the lot list screen and MoreActivities.
+show `#Invalid OTL Header`); tests `list_groups_by_type_keeping_disc_order`, `owned_needs_every_listed_activity`. The lot
+list screen and MoreActivities are in "The activities" below.
+
+### The activities (2026-12-16, in progress)
+`challenges.json` gains `freeskate_activities`: the rows under family `freeskate_activities` (ChallengeType 0x2A, the
+five sub-families; graphs `freeskate_ol_<type>`, research b859), exported by the shared objectives_shared reader
+(`follow`) like the films and the Hall of Meat. Two differences: an activity has no StartLocation (the graph's
+setup_common `hudloaded` handler repositions the player to the activity's `Location`, its sign-up spot, and nothing in
+the graph reads StartLocation [data, graph bytecode]; that this `Location` is the row's Location attribute is by name,
+not traced), and it lists its objectives on its own row (`Objectives`, as a tutorial does), read by
+`activity_objectives` when ObjectivesOwned is empty. Disc export: 124 rows, 100 of the 102 a lot lists, each with its
+objectives (accumulation 1, gap 1..7, tag 5..16, simultaneous trick 1, trick list 8..10), boundary and time limit.
+Left out: otl_dwtn_02_simu_01, otl_univ_01_simul_01 (no hull). Objective functions the activities needed, ported
+2026-12-16 (research b894 §3 / §6, b864) [code]: ObjectiveAir.GetNumBodyFlips (the last clean air's flips, unsigned,
+obj+0x474, written with the spin on the air's landing; in conditions of 4 activities), Stance.IsSwitch (riding
+switch, live), Stance.IsRegular / IsGoofy (the profile's stance setting, not the riding stance), ObjectiveGameInfo.IsOnlineGame
+(false in single player; the stance calls sit in the hint rows of 3 activities and a failure row of 1),
+Reset.FailAllObjectives (every objective not inactive fails, as a flow command after the evaluation; otl_dwtn_03_tag_03).
+Test `api::tests::flips_stance_online_and_fail_all_answer_from_the_facts`. Still not ported:
+ObjectiveContextual.DidAchievement (otl_indu_02_gap_04, an air over a dumpster): retail tags world objects with an
+EEntityType and records air onto / off / over and grind per entity (b869; the AirCompleted writer's 10 contextual
+slots, b894 §3); we have no such tagging yet, so that activity does not load. Test
+`test_an_activity_lists_its_objectives_on_its_own_row`. Each row
+also carries `activity`: FreeskateActivityType, FreeskateAccumulationType, FreeskateRequiredPoints / RequiredTime,
+FreeskateGoalAdjustment and the ObjectivesSolo list (exported as programs). Needs Refresh Game Files.
+
+**The run** (skate-core `challenges/activity_run.rs`, research b1088 [data, graph bytecode]): one machine for the four
+leaf graphs (`Variant` from FreeskateActivityType: 0 accumulation, 1 / 2 gap and tag, 3 simultaneous trick, 5 trick
+list). Flow: show_nis (the lot's sign-up presentation, once) -> setup_common (HUD, reposition to the Location, 1.0 s
+after the teleport) -> setup_challenge (per leaf: objectives reset and on; accumulation DPO and trick filter; the
+simultaneous trick remakes its group from ObjectivesSolo; trick list DPO n of Count) -> countdown (pin, CountdownDelay,
+then the 3.0 s HUD countdown) -> run_challenge (TimeLimit always) -> finish: EndDelay 2.0 s, highlight, results; time
+up: results at once, no highlight, a fail. Results -> cleanup_challenge (personal best by time; the lot: the last
+activity shows Owned It for 3.0 s, else after 1.0 s the green ID_CHALLENGE_OTL_ACTIVITY_PROGRESS n of m for 2.0 s) ->
+end_options (MoreActivities only when the lot is not passed and this run did not complete it; ChangeDifficulty on a
+fail). Abandon goes straight to complete. Only Owned or Abandoned. Main checked in the bytecode: run_challenge
+timerexpired (the three timers) and cleanup_challenge stateenter (3.0 / 1.0 s). Ours, not retail: retry and restart
+clear the run's timers (the graph removes none there; whether the native timer manager does is not checked, b1088
+open item 3), so an old clock cannot end the new run. Tests `activity_run::tests` (12).
+
+**In play** (skate-game `activity_host.rs`): the rows load beside the lots (`own_the_lots`); the run sits in
+`FollowTheLeader` (busy checks, player pin) and shares the films' objective feed, highlight reel and end dialog. The
+lot state comes from the records (a child is passed when it has a completion); the personal best is the record's
+`best_time`; the run that completes the lot also records the lot owned (827CDB10's rule, b905). Accumulation
+`Points` uses the last banked, not wiped out, sequence score. FreeskateAccumulationType values [code: LuaBind_eFreeskateAccumulationType
+82845E18 registers the names at 821917D8.. with the floats 0.0 .. 7.0]: Points 0, Grind_Only 1, Grind_Distance 2,
+Air_Only 3, Air_Time 4, Air_Horizontal_Distance 5, Air_Vertical_Distance 6, HallOfMeat_Points 7. On the disc: no field
+or 0 (14 rows) and 2 (otl_indu_03_tag_01 "Can you Cope?", 70: meters of grind on the marked coping). Grind_Distance
+uses the line's summed completed grind lengths. The DPO box (hud2/dpo) shows the target: accumulation with the type's format (Points, Distance, Time) and the
+title ID_FSA_ACCUMULATION_TARGET, trick lists Ints with ID_DPO_OBJECTIVESCOMPLETED, status 0 [data: each leaf's
+setup_challenge.stateenter, single player branch]. The lot list (research b1089; 825ED160, 825C19A8, 825C1928 and
+825ED410 re-read 2026-12-16): a lot's Sign Up opens screen 0x1B in state 10 on its list, a header row per activity type
+(status 2) and the type's activities; A on an activity shows its own poster (page 2, state 20), B there goes back to the
+list (state 10), A on Start starts the activity, B on the list closes the screen [code: 825ED410 S+0x50 pages 1 / 2].
+skate-core `challenges::poster` (`Page`, `LotList`, `Outcome::State`), `poster_host.rs` (GetOTLActivitiesChunk,
+Set / GetSortedOTLActivityIndex), `activity_host.rs` `lot_list`. `SKATE_ACTIVITY=<id>` still starts one directly for
+tests. A row's status 1 is owned or killed [code: 825C19A8 asks the career object vt+0xC = 827CEF50, which is
+ChallengeStatus_GetState 82C1D988 != 2 (none) while career gating (vt+0x8, byte +0x3A) is on; b915: the career ctor
+sets it]. B on the lot list closes the screen and
+leaves nothing running, the same outcome as retail's quit (825ED410 page 1 -> 82D52C98 -> runner state 10, 0xB, then
+idle state 1; b916 [code]: the runner keeps no lot after it; poster.rs `press` (3, LotList) -> Cancel). NOT RETAIL
+YET: the lot's sign-up presentation, the DPO close status (DPOSetStatus is not modeled in our HUD), the trick
+type filter, the session marker, the presentation lock, the quit speech and the AI challenge mode are logged, not
+hosted; the air and Hall of Meat accumulation values are not fed (no disc row uses them; such a row is not started); 41 of the 124 rows have no TimeLimit
+(gap 12, tag 7, simul 7, trick 7, survival 5, accumulation 2, list 1) and run with our 120 s default
+(`Params::retail`); retail has no value for them: no row, framework parent, bank parent or class default holds the
+field [data, research b1090], and the params lookup pushes Lua nil for a missing field [code: 82D9D420 / 82D9D508,
+main re-read 2026-12-16]; b1090 reads setup_common multiplying it with no fallback (agent's reading, not re-checked),
+so what retail does with these rows (script error, no clock, or another provider first) is open (the recomp run of
+otl_dwtn_01_trick_02 on 2026-12-16 does not answer it: the lot list and the poster match ours, then the run shows no
+clock and no objective HUD, a recomp gap, not retail behavior; the user's retail play is the source); the grind / air / Hall of Meat
+sequence values are not measured yet. Tests `activity_host::tests` (5), `poster::tests::the_lot_list_pages_follow_the_retail_answers`,
+`poster_host::tests::the_lot_list_natives_move_the_cursor_and_answer_the_chunk`. Game run 2026-12-16 (DownTown,
+`SKATE_ACTIVITY=otl_dwtn_01`, no input): screen 623 opens on the list, title Park'n'Play, 5 type headers and 9
+activities in type order (Parking Points; 4 gaps; Lamp Hoppin'; 2 solo shots; Rooftop Riot), B Decline / A Accept help;
+settings restored, hashes match. Game.OnMenuGetItemEnabled answers true (screen vt+0x48 825ED218: every row outside
+page 3) [code]; with it the movie highlights Parking Points and sets the cursor to row 1 on open (log
+`RETAIL_MENUS lot list cursor 1`), so A without a move picks the first activity. The end dialog (end_options, b1088): Continue_Retry,
+Retry_Quit, then MoreActivities and ChangeDifficulty when the graph offers them; MoreActivities (skate-core
+`end_dialog::Action::MoreActivities`) ends the run like Continue and opens the lot's list again once the run is gone
+(b930: 82D52E58 -> runner state 0xD -> 825EE270), rebuilt so the done marks are fresh. Game runs 2026-12-16, one per kind (DownTown, no input, settings restored):
+otl_dwtn_01_gap_01 (GapTag, 3 goal rows, 180 s), otl_dwtn_01_tag_01 (GapTag, counter row 0/5, 90 s), otl_dwtn_01_simul_01
+(SimultaneousTrick, RemakeObjectivesSolo, 1 row, our 120 s default), otl_dwtn_01_trick_02 (TrickList, Objectives Completed
+DPO 0/10 and the goal rows); each starts, places the player at its Location and runs its clock.
+
+Verification (2026-12-16): skate-game tests 1243 passed, 0 failed. Game run `SKATE_ACTIVITY=otl_dwtn_01_accu_01`
+(DownTown, muted, background, no input, challenges opted in) [run log]: the row loads (124 rows, 17 lots), the player
+goes to the Location, the objective and the 10000-point target are set, the countdown ends 4.5 s after the loading
+screen closes and starts the 90 s limit; time up came 90.0 s later, went straight to results (Abandoned, no
+highlight), end options with MoreActivities and ChangeDifficulty, and the retail end dialog (movie 636) opened. `SKATE_ACTIVITY=otl_indu_03_tag_01` (Industrial): Grind_Distance, the Distance DPO with target 70, its 180 s limit. Not run
+in game yet: a finish, the lot progress / Owned It, retry, out of bounds, the other leaf graphs.
 
 ## Change: the race export (`tools/asset_pipeline/challenges.py` `race`; research b978, b979)
 
@@ -995,7 +1097,7 @@ course from the split centers).
   `missions/hom_univ_09` (there is no challenge row hom_univ_09), not in `missions/hom_univ_08`. The exporter now
   takes the hull that holds a Hall of Meat's start as its hull when its own lacks it (as the contests already did
   for a start), so hom_univ_08_sp exports with its 31 volumes, 6 start slots and its two completes_group rows
-  (needs Refresh Game Files). Open: the five otl_*_tag_*_0 rows are not exported as objectives. GetAccumulatedPoints 82C65108 reads +0x2BC, GetSequencePoints 82C64FE0 +0x2B8, GetGroupAccumulatedPoints
+  (needs Refresh Game Files). Open: the five otl_*_tag_*_0 rows are not exported as objectives because no own the lot activity is exported as a playable challenge yet (checked 2026-12-12: the export lists the 12 career lots with 102 children, 15 accumulation / 37 gap / 20 tag / 16 simultaneous trick / 14 trick list, but the children appear only in `own_the_lots` and `map_items`; `FAMILIES` covers own the spots only). Their completes_group rows follow once the activities export. GetAccumulatedPoints 82C65108 reads +0x2BC, GetSequencePoints 82C64FE0 +0x2B8, GetGroupAccumulatedPoints
   82C65188 sums +0x2BC; a whole-binary search found no other +0x2BC writer. Ours: `Message::WipeoutOver { score }`
   carries the closed bail's total (the career host closes it in FixedUpdate, before the feed's Update), and a group
   with `wipeout_points` (set by the HoM host) awards it before the evaluation (test
@@ -1579,6 +1681,48 @@ Challenge ids are the retail key strings. Mods read, start, abort, hide and re-t
 
 2026-11-11, world/challenges; research `.local/research/b1009-contest-machine.md` (single player, the retail graph `contest_shared` re-read) and `b877` (rows, bindings).
 
+### Team contests (2026-12-16)
+
+The 13 team rows (Teams on; 9 contests, 4 races) run `Competitors.Count * 2` riders in retail, split into two teams:
+slots 1 .. Count (the player first) and the rest (research b1080 section 6, b1092).
+
+- **Who rides [code]:** 8256D970 lines up a selection first, then the row's Competitors; 8256D8D8 counts both. The
+  sign-up gate 825EE7A8 blocks a Teams row until `Team_CountUnlockedMembers` (the player plus joined teammates,
+  827CAEE8) reaches the row's competitor count. Career teammates join as the story goes on. So the player's team is the
+  player plus Count - 1 teammates, and the listed riders are the other team. 82566740 shuffles the AI order only
+  without Teams (RandomizeCompetitors and not Teams). The Goofy vs Regular row (IsGVR, street_indu_03) reads one of two
+  other 3-rider lists instead (fields 0x59256683F52EC31E / 0x28A62C38AF3D1420; which one: a check not decoded).
+- **Scoring [code, contest_shared]:** a team's round score is the sum of its members' (UpdateScore adds each rise,
+  setup_code @64-86; setup_round adds the SoloRun rolls, @877-892). The team strictly ahead is rank 1; level teams are
+  both rank 2 (setup_code @337-415, setup_round @956-991). End of round: the rank 1 team gets one point, a tie none,
+  and no place points are given (end_round @142-218, the jump @344). Result: Win only with strictly more points than
+  team 2, a tie loses (end_challenge @39-54).
+- **Ours:** `contest_run.rs` `Params::teams` (`team_of`, `team_round_scores`, `team_leader`, `team_totals`), and
+  `contest_host.rs` `rider_rows` (joined teammates, then the listed riders; no shuffle on team rows), and the sign-up
+  gate `challenges.rs` `team_gate` (a contest offer carries `team_size`; no career = no gate, as 825EE7A8 without its
+  career check).
+- **Team names [graph, setup_code @341-431]:** IsGVR: the player's team takes ID_GVR_TEAM_REGULAR or _GOOFY by the
+  player's stance, the other team the other; else the player's career team name and a random TeamNames entry
+  ("#Missing TeamNames. Fix Data" when empty). Text ids show cut by `string.sub(text, 2)`. Ours: `teams.rs`.
+- **Leaderboard [code + movie, research b1093 §1; offsets checked in 82851230 / 82851018]:** the setup block's
+  isTeams and top team count, each row's team (data item 5, 1 or 2), rows slotted per team (team 2 from the top
+  count), the name block's two team names (N + 2), and two team rows of [score text, rank, highlight]. Contests set
+  the team scores and ranks on each score change; races highlight the player's team (the race layout hides team
+  scores). Ours: `hud_challenge.rs` `TeamBoard`.
+- NOT RETAIL YET: which joined teammates ride (ours: the first ones in join order); the Goofy vs Regular lists; where
+  a single player race gets its team names (ours: the contest rule); the team results screens (template 35
+  endchallenge_teams; whether single player fills Mission.GetTeamResultsDataBlock is open, b1093 §2); the team
+  countdown message (b1093 §3); the team intro NIS.
+- **Team races [code, race_shared]:** the single player heat ends at the player's finish (run_heat.triggerentercollision
+  @378-391), so riders still racing did not finish. Place i scores N - i (read in the time-up path run_heat @205-221;
+  the finish path's scoring is research b1092, not re-read); with teams and N <= 4
+  every finisher but last gets +1, last place and a DNF score 0 (end_heat @103-162). Team points add up (@370-485);
+  more points rank 1, level points go to the team of the heat's winner (@486-542). Result: the player's team at rank
+  1 owns it, or kills it when the player's own time is within KilledItTime; else a loss (killed_it @0-44).
+  Ours: `race_run.rs` `team_points` (the opponents' finish order from `OpponentFinished { competitor }`),
+  `race_host.rs` `rider_rows` and the same sign-up gate. NOT RETAIL YET: the team results table and HUD rows, the
+  team names (TeamData Name), the teammate pass speech (911).
+
 **Problem.** The street / vert contests and demos (eChallengeTypes 8 Street, 0xF Vert, 2 Demo; the career's contest family) had no runner, so their challenges, their results and the contest music could not run.
 
 **Retail [data, b1009].** Rounds: setup, countdown (3 s), the round (RoundTime), end of round, results, cleanup, back to setup. The round score is the best single score, or with CumulativeScoring the sum of scores of at least CumulativeMinScore; AI scores in normal rounds are multiplied by AIScoreAdjustment. SoloRun: the player's best of SoloRunNum runs counts, each AI rolls one score in SoloRunAIScoreMin..Max at setup. TimedRunSingle: the round timer running out scores the player 0. End of round: rank by round score, place points N - i into the totals (a tie with the place above keeps its points). Result: a demo wins unless a round fell under its DemoTargetScore; otherwise the player wins with the top total, ties win. Completion Owned or Abandoned (no killed it). Music triggers: 0 Countdown, 1 Start, 6 AlmostOver (RoundTime - 3), 7 Over (end of round), 8 / 9 Win / Lose.
@@ -1599,7 +1743,7 @@ Challenge ids are the retail key strings. Mods read, start, abort, hide and re-t
 
 **Change (step 5, the round results).** results_screen without elimination or teams (contest_shared `results_screen.stateenter`@220-450 and 776-850, read 2026-11-11) in the end dialog (FE 4, `OpenContinueRetryDialog(true)`): two result blocks, the round results shown first (menu RoundResults 1, title ID_CHALLENGE_COMMON_ROUND_RESULTS, rows by round score, layout BestTrickNonElimInt 5 or Float 4 by UseIntScore, option Next; HighlightReel only with highlights, none recorded yet) and the contest standings (menu FinalResults 0, title ID_CHALLENGE_COMMON_CONTEST_STANDINGS, rows by total place points, BestTrickNonElimInt, options Continue / Previous). Place = position in score order; int layouts write the score as the int, float layouts -1 and the score as the float (Results_SetPlayerData). Column titles from the round row (`ResultsScreenHALIDCol1..3`, exported as `result_columns`: ID_COMMON_RANK / NAME / SCORE). Ghidra: SetEndChallengeOption 82855548 writes the slot into the active block (R+0x3C), so each block has its own options; Next 825F1768 activates block 0, Previous 825F17C0 block 1, both refill the movie (SetState 6). Ours: `results::contest_results`, `end_dialog::Action::Page`, `EndDialogScreen::other` + `refill` (the stage sends SetState 6). Continue goes on to the next round; without the dialog movies the run continues at once; the autopilot continues after 3 s. Verified on the desktop (street_dwtn_04, injected keys A / B / A / A): round results with Next, standings with Continue / Previous, both pages refill, Continue starts round 2.
 
-**Change (step 6, the end options).** end_options without elimination or teams (contest_shared `end_options.stateenter`@0-80, 192-212, 399-440, 659-757, read 2026-11-11), single player: Result Win -> Owned, else Abandoned; one block (FinalResults), slots Continue_Retry / Retry_Quit / ChangeDifficulty after a loss, title ID_CHALLENGE_COMMON_CONTEST_STANDINGS, rows by total place points (BestTrickNonElimInt), the last round's column titles, no rows for a demo; `OpenContinueRetryDialog(won)`, so a loss shows the failed dialog. Continue completes the contest, Retry starts it again (setup_challenge). A single player win plays the row's OutroNIS first (2026-12-09, research b1078): `challenges.py` exports `outro_nis` (Sk8::tNISPlaybackDefinition: the scene name as a text offset into the row's .bin, the located byte +6 = flags 0x100, position +0x10, direction +0x20; the local rows, else the framework parent with its own .bin) for 24 of the 26 disc contests and every race's heat (`NISOutroDefinition`, all 10; races play it for first place, race_shared `outro_nis.stateenter`@0-57). `contest_host::play_outro` asks the NIS player for the scene placed at the definition (`NisHost::placement`; NIS manager vt+0x24 8285EE18 copies position and direction into the request, the ScenePlayer keeps it at +0x50 / +0x60). Its end, played out or skipped (A on FE 1, the screen that stays on top during any scene: its key handler 825EFF98 posts NISSkip), goes through guess_NISMan_Complete 8285F720 (pops FE 1) to cMsgNISChallengeNotify, and the single player handler goes on to cleanup_challenge: the challenge completes, no end dialog (b1084; 82618428, once read as a choice here, is FE 2 PhotoSelect's finish callback). The located scene uses retail's look-at frame (guess_NIS_SnapVecBody 825316E8: scene -Z along the normalized direction, pitch kept, X level with up; `nis_player::located_frame`). The cast (b1082): the host submits competitor slots in standings order (`NisHost::cast`) with each slot's look (`NisHost::slot_looks`: the AI rider's or racer's characters_marquee look); NISMan_FindDynamicPlayerEntry 82823F88 gives actor i of kind `dynamic` slot cast[i], so the winning player keeps their own look on the player's rig and the other `dynamic` actors wear their competitors' looks; -1, a slot past the cast or an empty slot leaves the actor out (8282C788). guess_NISMan_UpdateLoad 8281EF88 (load state 1) copies the request's position and direction unchanged and passes up (0, 1, 0) for a located definition; the scene's own place is replaced, not composed (a named locator passes its own up instead). NOT RETAIL YET: the player is taken as slot 0 (the offline slot table is not read), and FE 1 itself (pushed by the cMsgNISFEPushState handler 825DDC88, posted only from Lua; which script and when is open). The end options open in the same frame the last round's Continue closes the round results (same movie, so the stage neither closes nor reopens it): every contest results open asks for a refill (SetState 6). end_round turns the HUD off: RoundStop hides the timer and the leaderboard. Verified on the desktop (full three-round run, background window): every round's results page and continue, the end options reload (a fresh Results_GetNumPlayers after the end), Continue completes Owned.
+**Change (step 6, the end options).** end_options without elimination or teams (contest_shared `end_options.stateenter`@0-80, 192-212, 399-440, 659-757, read 2026-11-11), single player: Result Win -> Owned, else Abandoned; one block (FinalResults), slots Continue_Retry / Retry_Quit / ChangeDifficulty after a loss, title ID_CHALLENGE_COMMON_CONTEST_STANDINGS, rows by total place points (BestTrickNonElimInt), the last round's column titles, no rows for a demo; `OpenContinueRetryDialog(won)`, so a loss shows the failed dialog. Continue completes the contest, Retry starts it again (setup_challenge). A single player win plays the row's OutroNIS first (2026-12-09, research b1078): `challenges.py` exports `outro_nis` (Sk8::tNISPlaybackDefinition: the scene name as a text offset into the row's .bin, the located byte +6 = flags 0x100, position +0x10, direction +0x20; the local rows, else the framework parent with its own .bin) for 24 of the 26 disc contests and every race's heat (`NISOutroDefinition`, all 10; races play it for first place, race_shared `outro_nis.stateenter`@0-57). `contest_host::play_outro` asks the NIS player for the scene placed at the definition (`NisHost::placement`; NIS manager vt+0x24 8285EE18 copies position and direction into the request, the ScenePlayer keeps it at +0x50 / +0x60). Its end, played out or skipped (A on FE 1, the screen that stays on top during any scene: its key handler 825EFF98 posts NISSkip), goes through guess_NISMan_Complete 8285F720 (pops FE 1) to cMsgNISChallengeNotify, and the single player handler goes on to cleanup_challenge: the challenge completes, no end dialog (b1084; 82618428, once read as a choice here, is FE 2 PhotoSelect's finish callback). Who pushes FE 1 for a challenge outro (cMsgNISFEPushState, posted only from Lua per b1084): no script on the disc names it [data, 2026-12-16: a raw search of every db.big and missions.big .bin / .vlt / .txt and of miscboot, miscload, fedata, fedynamic and scene.big found no `NISFEPushState`, `NISFE`, `FEPush` or `PushState`, while the same search finds `ChangeState` in 32 graph vaults; not searched: the district stream archives and the DLC]. Our skip works during any scene without it (`nis_player.rs` skip_input). The located scene uses retail's look-at frame (guess_NIS_SnapVecBody 825316E8: scene -Z along the normalized direction, pitch kept, X level with up; `nis_player::located_frame`). The cast (b1082): the host submits competitor slots in standings order (`NisHost::cast`) with each slot's look (`NisHost::slot_looks`: the AI rider's or racer's characters_marquee look); NISMan_FindDynamicPlayerEntry 82823F88 gives actor i of kind `dynamic` slot cast[i], so the winning player keeps their own look on the player's rig and the other `dynamic` actors wear their competitors' looks; -1, a slot past the cast or an empty slot leaves the actor out (8282C788). guess_NISMan_UpdateLoad 8281EF88 (load state 1) copies the request's position and direction unchanged and passes up (0, 1, 0) for a located definition; the scene's own place is replaced, not composed (a named locator passes its own up instead). NOT RETAIL YET: the player is taken as slot 0 (the offline slot table is not read), and FE 1 itself (pushed by the cMsgNISFEPushState handler 825DDC88, posted only from Lua; which script and when is open). The end options open in the same frame the last round's Continue closes the round results (same movie, so the stage neither closes nor reopens it): every contest results open asks for a refill (SetState 6). end_round turns the HUD off: RoundStop hides the timer and the leaderboard. Verified on the desktop (full three-round run, background window): every round's results page and continue, the end options reload (a fresh Results_GetNumPlayers after the end), Continue completes Owned.
 
 **Change (step 7, AI contest riders: riding).** Retail scores the AI competitors like the player: `run_round.sequencecomplete` maps every skater's own `cMsgSequenceComplete` to its competitor (`GetCompetitorIndex(PlayerID)`) and scores every competitor (contest_shared @0-439), and the native scoring update posts that message for every skater in its player list (82DF18B0 -> 82DF0878, from each skater's own score state). So the competitors must ride and land their own lines. `crates/skate-game/src/contest_ai_host.rs`: the contest's competitors (its competitor rows, in order, as competitors 1..) ride the contest's challenge lines (`ch_<contest id>`, the race racers' line export), spawned and pinned at setup_round, released at run_round (AI.UnpinAI + StartPath), pinned at end_round, removed at the end or on a map change. Each round filters the set by its `Paths` (below). setup_round then calls `AI.RepositionAI(id, CurRound.StartLocation, id, false, 0)` for every competitor (contest_shared setup_round.stateenter @430-442), so competitor n stands on child n of the round's start locator, like the race heats (b992); the export writes each round's `start_slots` (6 per round on the disc). Each rider spawns on its slot and takes the line the path follower picks from there (the ones placed before it count as crowding). Which rider stands on which slot is rolled when the contest starts (the race line-up's Fisher-Yates over slots 1..N, the player on 0), from a seed that is new every start (`race_ai_host::start_seed`, also used by races now; `SKATE_CHALLENGE_SEED=<n>` pins it for repeatable runs). The first desktop run had all three riders on the round start (one shared point, so one line): stacked bodies failed their first physics tick ("Grind graph received inconsistent completed filtered outputs") 226 times, each retry rebuilding the full skater (about 150 ms, 150 hitches over 100 ms in the round); on their own slots the same round had 0 physics errors and 3 hitches over 100 ms (the promotions themselves). Contests without an exported line set (e.g. street_dwtn_04) run without riders. Their scores (step 8: a scoring runtime per rider, the AI landing bail roll 82460460) replace the stand-in next.
 

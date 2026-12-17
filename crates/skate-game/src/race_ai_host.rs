@@ -80,7 +80,8 @@ fn heading(m: &[[f32; 4]; 4]) -> f32 {
 impl RaceAi {
     /// The racers of `race` (its competitors, shuffled as every career race does) on the set `ch_<race id>`. None when
     /// the race has no AI or its lines are not exported.
-    pub(crate) fn load(asset_root: &std::path::Path, race: &str, competitors: &[String], seed: u64) -> Option<Self> {
+    /// `shuffle`: 82566740 shuffles the AI order only without Teams.
+    pub(crate) fn load(asset_root: &std::path::Path, race: &str, competitors: &[String], seed: u64, shuffle: bool) -> Option<Self> {
         if competitors.is_empty() {
             return None;
         }
@@ -91,7 +92,7 @@ impl RaceAi {
         };
         let looks = looks(asset_root);
         let mut rng = skate_core::living_world::rng::Rng::new(seed);
-        let racers = race_ai::lineup(competitors, true, || rng.next_u32()).into_iter()
+        let racers = race_ai::lineup(competitors, shuffle, || rng.next_u32()).into_iter()
             .filter_map(|c| {
                 let row = c.character?;
                 let a = looks.get(&row).cloned().unwrap_or_else(|| ActorRow { look: row.clone(), name_id: row.clone(), profile: None });
@@ -179,15 +180,15 @@ impl RaceAi {
     }
 
     /// One update: clocks (held while pinned, band while moving) for the world ticks since the last update, then split
-    /// and finish volumes. Returns how many racers finished (each one is an OpponentFinished for the run).
+    /// and finish volumes. Returns the ids of the racers who finished (each one is an OpponentFinished for the run).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(&mut self, heat: &Heat, volumes: &crate::trigger_volumes::TriggerVolumes, positions: &BTreeMap<u32, [f32; 3]>,
         tracker: &mut RaceTracker, player: u32, elapsed: f32, world_tick: u64, index: &NpcSkaterIndex,
-        clocks: &mut Query<&mut NpcRaceClock>, commands: &mut Commands) -> usize {
+        clocks: &mut Query<&mut NpcRaceClock>, commands: &mut Commands) -> Vec<u32> {
         let ticks = self.last_tick.map_or(0, |t| world_tick.saturating_sub(t));
         self.last_tick = Some(world_tick);
         let player_eta = tracker.eta(player);
-        let mut finished = 0;
+        let mut finished = Vec::new();
         for r in &mut self.racers {
             let Some(entity) = r.npc.and_then(|id| index.0.get(&id).copied()) else { continue };
             let frames = (ticks * FRAMES_PER_TICK) as f32;
@@ -237,7 +238,7 @@ impl RaceAi {
             }
             tracker.finish(r.ai.id, elapsed);
             r.ai.finish();
-            finished += 1;
+            finished.push(r.ai.id);
             info!("SKATE_RACE racer {} ({}) finished {elapsed:.2}", r.ai.id, r.row);
         }
         finished

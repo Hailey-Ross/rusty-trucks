@@ -294,6 +294,28 @@ pub(crate) struct LeaderboardHud {
     pub variant: String,
     /// One row per racer, in data order (stable racer ids).
     pub rows: Vec<LeaderboardRow>,
+    /// A team challenge's two team records (LeaderboardHUDInit teamsEnabled; research b1093 §1).
+    #[serde(default)]
+    pub teams: Option<TeamBoard>,
+}
+
+/// The leaderboard's team records (82851230 / 82851330 / 82851BB0 at B+0x174 + t * 0x14): team 0 is the player's,
+/// drawn on top (red), team 1 below (blue).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TeamBoard {
+    /// Text ids or `#literal`s (the name block's last two entries, 8265E510).
+    pub names: [String; 2],
+    pub ranks: [i32; 2],
+    pub scores: [f32; 2],
+    pub highlight: [bool; 2],
+    /// The row ids on team 0; every other row is on team 1.
+    pub top: Vec<u32>,
+}
+
+impl TeamBoard {
+    fn team(&self, id: u32) -> usize {
+        usize::from(!self.top.contains(&id))
+    }
 }
 
 /// One racer row: the 8 data-block items (rank, score, score text, highlight, turn, team, row slot, sort id) and its name.
@@ -487,11 +509,18 @@ impl Host for Bindings {
             // leaderboardhud SetupScreen: [players, top team players, layout, -, is teams, online mission, show players].
             ("HUDComponents", "Leaderboard_GetSetupDataBlock") => {
                 let l = &s.leaderboard;
-                array(vm, [Value::Number(l.rows.len() as f64), Value::Number(0.0), Value::Number(l.layout as f64), Value::Text(l.variant.clone()),
-                    Value::Bool(false), Value::Bool(false), Value::Bool(true)])
+                let top = l.teams.as_ref().map_or(0, |t| t.top.len());
+                array(vm, [Value::Number(l.rows.len() as f64), Value::Number(top as f64), Value::Number(l.layout as f64), Value::Text(l.variant.clone()),
+                    Value::Bool(l.teams.is_some()), Value::Bool(false), Value::Bool(true)])
             }
             ("HUDComponents", "Leaderboard_GetLeaderboardNameBlock") => {
-                let names: Vec<Value> = s.leaderboard.rows.iter().map(|r| Value::Text(self.movie.text_assets.localize(&r.name))).collect();
+                let text = &self.movie.text_assets;
+                let mut names: Vec<Value> = s.leaderboard.rows.iter().map(|r| Value::Text(text.localize(&r.name))).collect();
+                // N + 2: the team names (a text id shows cut by string.sub(text, 2), research b1080 / b1093).
+                if let Some(t) = &s.leaderboard.teams {
+                    names.extend(t.names.iter().map(|n| Value::Text(if n.starts_with('#') { text.localize(n) } else {
+                        skate_core::challenges::teams::cut(&text.localize(n)).to_owned() })));
+                }
                 array(vm, names)
             }
             // RefreshAll: per row (playerStructItems 8) rank, score, score text, highlight, turn, team, row slot (the
@@ -500,8 +529,15 @@ impl Host for Bindings {
             ("HUDComponents", "Leaderboard_GetLeaderboardDataBlock") => {
                 let text = &self.movie.text_assets;
                 let float = |x: f64, d: usize| crate::fe_language::NumberFormat::default().float(x, d);
-                let items: Vec<Value> = s.leaderboard.rows.iter().flat_map(|r| {
-                    let slot = s.leaderboard.rows.iter().filter(|o| (o.rank, o.id) < (r.rank, r.id)).count().min(7);
+                let teams = s.leaderboard.teams.as_ref();
+                let mut items: Vec<Value> = s.leaderboard.rows.iter().flat_map(|r| {
+                    // With teams each team fills its own slots: team 0 from 0, team 1 from numTop (b1093 §1.1).
+                    let team = teams.map(|t| t.team(r.id));
+                    let mut slot = s.leaderboard.rows.iter().filter(|o| team == teams.map(|t| t.team(o.id)) && (o.rank, o.id) < (r.rank, r.id)).count();
+                    if team == Some(1) {
+                        slot += teams.map_or(0, |t| t.top.len());
+                    }
+                    let slot = slot.min(7);
                     let score_text = if s.leaderboard.layout == LEADERBOARD_RANK_NAME_FLOATSCORE {
                         skate_core::career_stats::distance_text(r.score_text.trim().parse().unwrap_or(0.0), self.imperial, &float,
                             &text.localize("ID_COMMON_METRIC_DISTANCE"), &text.localize("ID_COMMON_METRIC_NEW_FEET"))
@@ -509,8 +545,16 @@ impl Host for Bindings {
                         r.score_text.clone()
                     };
                     [Value::Number(r.rank as f64), Value::Number(r.score as f64), Value::Text(score_text),
-                        Value::Bool(r.highlight), Value::Number(0.0), Value::Number(0.0), Value::Number(slot as f64), Value::Number(r.id as f64)]
+                        Value::Bool(r.highlight), Value::Number(0.0), Value::Number(team.map_or(0, |t| t + 1) as f64), Value::Number(slot as f64),
+                        Value::Number(r.id as f64)]
                 }).collect();
+                // The two team rows (teamStructItems 3): score text (float with layout Floatscore), rank, highlight.
+                if let Some(t) = teams {
+                    for k in 0..2 {
+                        let score = if s.leaderboard.layout == LEADERBOARD_RANK_NAME_FLOATSCORE { format!("{:.1}", t.scores[k]) } else { crate::fe_language::NumberFormat::default().int(t.scores[k] as i64) };
+                        items.extend([Value::Text(score), Value::Number(t.ranks[k] as f64), Value::Bool(t.highlight[k])]);
+                    }
+                }
                 array(vm, items)
             }
             ("HUDComponents", "GetTutorialHalText") => Ok(Value::Text(self.movie.text_assets.localize(&s.callout.text))),
@@ -1011,7 +1055,7 @@ mod tests {
         let row = |id: u32, rank: i32, score: f32, name: &str, highlight: bool| LeaderboardRow {
             id, rank, score, score_text: skate_core::challenges::dpo::time_text(score), name: name.into(), highlight };
         state.leaderboard = LeaderboardHud { layout: LEADERBOARD_RANK_NAME_TIME, title: String::new(), variant: LEADERBOARD_NO_VARIANT.into(), rows: vec![
-            row(0, 2, 1.5, "#Player", true), row(1, 1, 0.0, "ID_COMMON_DANNY_WAY", false), row(2, 3, 4.25, "ID_COMMON_MIKE_CARROLL", false)] };
+            row(0, 2, 1.5, "#Player", true), row(1, 1, 0.0, "ID_COMMON_DANNY_WAY", false), row(2, 3, 4.25, "ID_COMMON_MIKE_CARROLL", false)], teams: None };
         state.show(Component::Leaderboard, true);
         hud.sync(&state).unwrap();
         for _ in 0..30 {

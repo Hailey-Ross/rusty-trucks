@@ -1824,6 +1824,13 @@ fn update(
                         }
                     }
                     match poster_screen.as_mut().and_then(|p| p.press(key as u8)) {
+                        Some(skate_core::challenges::poster::Outcome::State(state)) => {
+                            info!("RETAIL_MENUS poster key {key}: page state {state}");
+                            if let (Some(host), Some(p)) = (fe.poster.as_mut(), poster_screen.as_ref().and_then(|p| p.poster.clone())) {
+                                host.poster = p;
+                            }
+                            set_state(&mut ms.stage, id, state, &mut fe)?;
+                        }
                         Some(outcome) => {
                             info!("RETAIL_MENUS poster key {key}: {outcome:?}");
                             fe.poster = None;
@@ -2704,8 +2711,9 @@ fn update(
                 info!("RETAIL_MENUS show poster {id} (loaded {loaded}, intro {intro}, frames {})", ms.poster_frames);
                 ms.poster_shown = true;
                 ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
-                // b935: a single challenge posts the poster state (a lot row would post 10, the lot list).
-                set_state(&mut ms.stage, id, skate_core::challenges::poster::STATE_SIGN_UP, &mut fe)?;
+                // 825ED160: a lot posts the lot list (10), a single challenge the poster (20).
+                let first = poster_screen.as_ref().and_then(|p| p.poster.as_ref()).map_or(skate_core::challenges::poster::STATE_SIGN_UP, |p| p.first_state());
+                set_state(&mut ms.stage, id, first, &mut fe)?;
             }
         }
         if let Some(id) = ms.welcome_id.filter(|_| ms.welcome_open) {

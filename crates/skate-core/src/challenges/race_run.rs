@@ -82,8 +82,8 @@ pub enum State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     TriggerEnter { volume: u64 },
-    /// An opponent crossed the finish (the finish order moves on).
-    OpponentFinished,
+    /// An opponent crossed the finish (the finish order moves on): its competitor id (1 .. N - 1, the player is 0).
+    OpponentFinished { competitor: u32 },
     Continue,
     Retry,
     RestartChallenge,
@@ -146,6 +146,8 @@ pub struct RaceRun {
     time: Option<f32>,
     place: Option<u32>,
     next_place: u32,
+    /// The opponents who finished before the player, in order.
+    ahead: Vec<u32>,
     result: Flow,
     warning: Option<TimerId>,
     limit: Option<TimerId>,
@@ -172,6 +174,7 @@ impl RaceRun {
             time: None,
             place: None,
             next_place: 1,
+            ahead: Vec::new(),
             result: Flow::Lose,
             warning: None,
             limit: None,
@@ -229,7 +232,12 @@ impl RaceRun {
         }
         match event {
             Event::TriggerEnter { volume } if self.state == State::RunHeat && self.racing => self.split_entered(volume, &mut out),
-            Event::OpponentFinished if self.state == State::RunHeat => self.next_place += 1,
+            Event::OpponentFinished { competitor } if self.state == State::RunHeat => {
+                self.next_place += 1;
+                if self.time.is_none() {
+                    self.ahead.push(competitor);
+                }
+            }
             Event::Continue if self.state == State::Results => self.complete(&mut out),
             Event::Retry if self.state == State::Results => self.enter(State::SetupHeat, &mut out),
             Event::RestartChallenge => {
@@ -267,6 +275,7 @@ impl RaceRun {
             State::SetupHeat => {
                 self.timers = Timers::default();
                 (self.leg, self.split, self.elapsed_ticks, self.next_place) = (0, 0, 0, 1);
+                self.ahead.clear();
                 (self.racing, self.countdown_hud, self.time, self.place, self.result) = (false, false, None, None, Flow::Lose);
                 (self.warning, self.limit, self.countdown, self.end_round, self.banner) = (None, None, None, None, None);
                 self.pass = None;
@@ -308,7 +317,11 @@ impl RaceRun {
             }
             State::KilledIt => {
                 out.push(Command::RaceStop);
-                let won = self.place.is_some_and(|p| p <= self.params.place_to_win);
+                let won = if self.params.teams {
+                    self.time.is_some() && self.team_points().1 == Some(0)
+                } else {
+                    self.place.is_some_and(|p| p <= self.params.place_to_win)
+                };
                 let killed = won && self.time.is_some_and(|t| t > 0.0 && t <= self.params.killed_it_time);
                 self.result = if killed { Flow::Kill } else if won { Flow::Win } else { Flow::Lose };
                 match self.result {
@@ -413,6 +426,34 @@ impl RaceRun {
                 self.pass = Some(self.timers.add_countdown(self.params.pass_refresh_time));
             }
         }
+    }
+
+    /// Competitor `c`'s team (0 = the player's): Competitor[1 .. N/2].Team = 1, the rest 2 (setup_code @224-302).
+    pub fn team_of(&self, c: u32) -> usize {
+        usize::from(c >= self.params.competitors / 2)
+    }
+
+    /// A team heat's points and the rank 1 team (doc 42 "Team contests"). The single player heat ends at the player's
+    /// finish (run_heat.triggerentercollision @378-391), so the standings are the opponents ahead, then the player;
+    /// the rest did not finish. Place i scores N - i (run_heat @205-221); with N <= 4 every finisher but last gets
+    /// +1, a DNF 0 (end_heat @103-162). More points rank 1; level points: the winner's team (end_heat @486-542).
+    pub fn team_points(&self) -> ([u32; 2], Option<usize>) {
+        let n = self.params.competitors;
+        let bonus = u32::from(n <= 4);
+        let mut points = [0u32; 2];
+        let order: Vec<u32> = self.ahead.iter().copied().chain(self.time.map(|_| 0)).collect();
+        for (i, &c) in order.iter().enumerate() {
+            let place = i as u32 + 1;
+            if place < n {
+                points[self.team_of(c)] += n - place + bonus;
+            }
+        }
+        let leader = match points[0].cmp(&points[1]) {
+            std::cmp::Ordering::Greater => Some(0),
+            std::cmp::Ordering::Less => Some(1),
+            std::cmp::Ordering::Equal => order.first().map(|&c| self.team_of(c)),
+        };
+        (points, leader)
     }
 
     fn drop_heat_timers(&mut self) {
@@ -533,10 +574,56 @@ mod tests {
         assert_eq!(to_complete(&mut run, 3.1).last(), Some(&Command::Complete(Completion::Owned)));
     }
 
+    fn team_racing(competitors: u32) -> RaceRun {
+        let mut p = params();
+        (p.teams, p.competitors) = (true, competitors);
+        let mut run = RaceRun::new(p, 0.0);
+        run.start();
+        expire(&mut run, 1.5);
+        expire(&mut run, 3.0);
+        assert_eq!(run.state(), State::RunHeat);
+        run
+    }
+
+    #[test]
+    fn a_team_heat_is_won_by_the_team_with_more_points() {
+        // Four riders: the player and 1 against 2 and 3. 2 then 1 finish ahead: 2 gets 3 + 1, 1 gets 2 + 1, the
+        // player in third 1 + 1; 3 did not finish. Team 0: 5, team 1: 4.
+        let mut run = team_racing(4);
+        assert_eq!((run.team_of(0), run.team_of(1), run.team_of(2), run.team_of(3)), (0, 0, 1, 1));
+        run.handle(Event::OpponentFinished { competitor: 2 });
+        run.handle(Event::OpponentFinished { competitor: 1 });
+        let out = finish_after(&mut run, 8.0);
+        assert_eq!(run.team_points(), ([5, 4], Some(0)));
+        assert!(out.contains(&Command::Banner(Banner::KilledIt, true)), "third place still kills it with the team");
+        // Six riders (no bonus): 3, 4 and 5 ahead give team 1 5 + 4 + 3; the player in fourth gets 2.
+        let mut run = team_racing(6);
+        for c in [3, 4, 5] {
+            run.handle(Event::OpponentFinished { competitor: c });
+        }
+        let out = finish_after(&mut run, 8.0);
+        assert_eq!(run.team_points(), ([2, 12], Some(1)));
+        assert!(!out.iter().any(|c| matches!(c, Command::Banner(..))), "the other team ranks first: a loss");
+        // Level points (six riders, 1, 3, 4 ahead: 5 + 2 against 4 + 3): the heat winner.s team ranks first.
+        let mut run = team_racing(6);
+        for c in [1, 3, 4] {
+            run.handle(Event::OpponentFinished { competitor: c });
+        }
+        finish_after(&mut run, 8.0);
+        assert_eq!(run.team_points(), ([7, 7], Some(0)));
+        // The player in last scores 0.
+        let mut run = team_racing(4);
+        for c in [1, 2, 3] {
+            run.handle(Event::OpponentFinished { competitor: c });
+        }
+        finish_after(&mut run, 8.0);
+        assert_eq!(run.team_points(), ([4, 5], Some(1)));
+    }
+
     #[test]
     fn finishing_behind_an_ai_skater_loses_but_keeps_the_best_time() {
         let mut run = racing(0.0);
-        run.handle(Event::OpponentFinished);
+        run.handle(Event::OpponentFinished { competitor: 1 });
         let out = finish_after(&mut run, 5.0);
         assert!(!out.iter().any(|c| matches!(c, Command::Banner(..))));
         let out = to_complete(&mut run, 2.0);

@@ -37,6 +37,11 @@ impl ContestAi {
     /// exported lines. Each rider's start slot is rolled from `seed` with the race line-up shuffle (Fisher-Yates over
     /// slots 1..N, the player on 0; b992), once per contest.
     pub(crate) fn load(asset_root: &std::path::Path, contest: &str, competitors: &[String], seed: u64) -> Option<Self> {
+        Self::load_with(asset_root, contest, competitors, seed, true)
+    }
+
+    /// `shuffle`: 82566740 shuffles the AI order only when the row has RandomizeCompetitors and not Teams.
+    pub(crate) fn load_with(asset_root: &std::path::Path, contest: &str, competitors: &[String], seed: u64, shuffle: bool) -> Option<Self> {
         if competitors.is_empty() {
             return None;
         }
@@ -48,7 +53,7 @@ impl ContestAi {
         let looks = crate::race_ai_host::looks(asset_root);
         let mut rng = skate_core::living_world::rng::Rng::new(seed);
         let order: Vec<String> = (0..competitors.len()).map(|i| i.to_string()).collect();
-        let lineup = skate_core::challenges::race_ai::lineup(&order, true, || rng.next_u32());
+        let lineup = skate_core::challenges::race_ai::lineup(&order, shuffle, || rng.next_u32());
         let slots: Vec<u32> = (0..competitors.len())
             .map(|i| lineup.iter().find(|c| c.character.as_deref() == Some(order[i].as_str())).map_or(i as u32 + 1, |c| c.id))
             .collect();

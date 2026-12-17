@@ -117,6 +117,44 @@ pub(crate) struct Contest {
     /// C.OutroNIS: the scene a single player win plays (research b1078).
     #[serde(default)]
     pub outro_nis: Option<crate::challenge_objectives::SceneJson>,
+    #[serde(default)]
+    pub teams: TeamsRow,
+}
+
+/// A team row's fields (Teams, IsGVR, TeamNames; research b1080 §6, b1092).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct TeamsRow {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub gvr: bool,
+    #[serde(default)]
+    pub names: Vec<String>,
+}
+
+/// The AI riders' rows: on a team row the player's team first (the player plus `competitors - 1` career teammates,
+/// slots 1 .. N/2), then the listed competitors (8256D970 reads the selection, then Competitors). Which teammates
+/// retail selects is not decoded: NOT RETAIL YET, the first joined ones in order.
+pub(crate) fn rider_rows(contest: &Contest, teammates: &[String]) -> Vec<String> {
+    let listed = contest.competitors.iter().map(|c| c.character.clone());
+    if contest.demo {
+        return Vec::new();
+    }
+    if !contest.teams.enabled {
+        return listed.collect();
+    }
+    let mates = contest.competitors.len().saturating_sub(1);
+    teammates.iter().take(mates).cloned().chain(listed).collect()
+}
+
+/// The two team names as leaderboard names (text ids or #literals): teams::names with the player's team name.
+pub(crate) fn team_display_names(row: &TeamsRow, regular: bool, player_team: Option<&str>, pick: usize) -> [String; 2] {
+    use skate_core::challenges::teams::{names, NameTexts, TeamName};
+    names(row.gvr, regular, &row.names, pick, &NameTexts::default()).map(|n| match n {
+        TeamName::Text(id) => id,
+        TeamName::PlayerTeam => format!("#{}", player_team.unwrap_or_default()),
+        TeamName::Literal(s) => if s.starts_with('#') { s } else { format!("#{s}") },
+    })
 }
 
 #[derive(Deserialize)]
@@ -134,7 +172,7 @@ pub(crate) fn load(assets: &std::path::Path) -> Result<Vec<Contest>, String> {
 
 /// The contest's values for the run (eRunType 0 normal, 1 SoloRun, 3 TimedRunSingle; 4 TimedRunMulti and 5 run as
 /// normal rounds: NOT RETAIL YET).
-pub(crate) fn params(contest: &Contest, seed: u32) -> Params {
+pub(crate) fn params(contest: &Contest, seed: u32, riders: usize) -> Params {
     let rounds = contest.rounds.iter().map(|r| Round {
         round_time: r.round_time.max(1) as f32,
         run_type: match r.run_type {
@@ -147,8 +185,9 @@ pub(crate) fn params(contest: &Contest, seed: u32) -> Params {
         ai_adjustment: r.ai_adjustment,
         demo_target: r.demo_target.map(|t| t as f32),
     }).collect();
-    let mut p = Params::new(rounds, if contest.demo { 0 } else { contest.competitors.len() });
+    let mut p = Params::new(rounds, if contest.demo { 0 } else { riders });
     p.demo = contest.demo;
+    p.teams = contest.teams.enabled && !contest.demo;
     p.seed = seed;
     p
 }
@@ -184,6 +223,8 @@ impl Default for AiScoreStandIn {
 pub(crate) struct ContestState {
     pub contest: Contest,
     pub run: ContestRun,
+    /// A team row's two team names (teams::names; text ids or #literals).
+    team_names: Option<[String; 2]>,
     carry: f32,
     rng: u32,
     ai_scored: bool,
@@ -222,7 +263,10 @@ impl Contests {
     /// The contests and demos on `map` with a sign-up sphere, for the sign-up prompt (challenges.rs).
     pub(crate) fn offers<'a>(&'a self, map: Option<&'a std::path::Path>) -> impl Iterator<Item = crate::challenges::Offer> + 'a {
         self.contests.iter().filter_map(move |c| c.sign_up.offer(&c.id, if c.demo { "demos" } else { "contests" }, c.map.as_deref(),
-            c.title_id.as_ref(), c.title.as_ref(), map))
+            c.title_id.as_ref(), c.title.as_ref(), map).map(|mut o| {
+                o.team_size = (c.teams.enabled && !c.demo).then_some(c.competitors.len());
+                o
+            }))
     }
 }
 
@@ -230,7 +274,8 @@ impl Contests {
 /// sign-up (the prompt at the contest's sign-up sphere) starts its contest when nothing else runs.
 fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: Res<crate::map_transition::CurrentMap>,
     mut population: Option<ResMut<crate::living_world::PopulationState>>,
-    mut signed: MessageReader<crate::challenges::ChallengeSignUp>, challenges: Option<Res<crate::challenges::Challenges>>) {
+    mut signed: MessageReader<crate::challenges::ChallengeSignUp>, challenges: Option<Res<crate::challenges::Challenges>>,
+    career: Option<Res<crate::career::CareerState>>, skater: Option<Res<crate::physics::SkaterRuntime>>) {
     let mut wanted = None;
     if contests.generation != Some(map.generation) {
         contests.generation = Some(map.generation);
@@ -268,18 +313,26 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
         return;
     }
     let seed = (map.generation as u32).wrapping_mul(2_654_435_761) | 1;
-    let mut run = ContestRun::new(params(&contest, seed));
-    info!("SKATE_CONTEST start {} rounds={} ai={} demo={}", contest.id, contest.rounds.len(), contest.competitors.len(), contest.demo);
+    let teammates: Vec<String> = career.as_deref().map(|c| c.career.team.teammates.iter().filter(|t| t.joined).map(|t| t.character.clone()).collect())
+        .unwrap_or_default();
+    let rows = rider_rows(&contest, &teammates);
+    let mut run = ContestRun::new(params(&contest, seed, rows.len()));
+    info!("SKATE_CONTEST start {} rounds={} ai={} demo={} teams={} riders={rows:?}", contest.id, contest.rounds.len(), rows.len(), contest.demo,
+        contest.teams.enabled);
     let commands = run.start();
     let looks = crate::race_ai_host::looks(&config.asset_root);
     let mut names = vec![format!("#{}", crate::multiplayer::local_player_name(&config.asset_root))];
-    names.extend(contest.competitors.iter().map(|c| looks.get(&c.character).map_or_else(|| format!("#{}", c.character), |l| l.name_id.clone())));
+    names.extend(rows.iter().map(|c| looks.get(c).map_or_else(|| format!("#{c}"), |l| l.name_id.clone())));
     let ai = if contest.demo { None } else {
-        let rows: Vec<String> = contest.competitors.iter().map(|c| c.character.clone()).collect();
-        crate::contest_ai_host::ContestAi::load(&config.asset_root, &contest.id, &rows, crate::race_ai_host::start_seed(map.generation))
+        crate::contest_ai_host::ContestAi::load_with(&config.asset_root, &contest.id, &rows, crate::race_ai_host::start_seed(map.generation),
+            !contest.teams.enabled)
     };
-    let n = contest.competitors.len() + 1;
-    contests.run = Some(ContestState { contest, run, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false,
+    let n = rows.len() + 1;
+    let team_names = (contest.teams.enabled && !contest.demo).then(|| {
+        team_display_names(&contest.teams, skater.as_deref().is_some_and(|s| s.animation.regular_stance()),
+            career.as_deref().map(|c| c.career.team.name.as_str()), seed as usize)
+    });
+    contests.run = Some(ContestState { contest, run, team_names, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false,
         gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false });
     contests.pending = commands;
 }
@@ -508,6 +561,10 @@ fn update(
                     let variant = state.contest.rounds.get(round.saturating_sub(1)).map_or(0, |r| r.variant);
                     let title = state.contest.title.as_ref().map(|t| format!("#{t}")).or_else(|| state.contest.title_id.clone()).unwrap_or_default();
                     leaderboard_setup(&mut hud, &state.names, variant, title);
+                    if let Some(names) = state.team_names.clone() {
+                        let top = (0..state.names.len() as u32).filter(|&c| state.run.team_of(c as usize) == 0).collect();
+                        hud.leaderboard.teams = Some(crate::hud_challenge::TeamBoard { names, ranks: [2, 2], scores: [0.0; 2], highlight: [false; 2], top });
+                    }
                     if let (Some(ai), Some(pop)) = (state.ai.as_mut(), population.as_deref_mut()) {
                         let r = state.contest.rounds.get(round.saturating_sub(1));
                         let paths = r.map(|r| r.ai_paths.paths()).unwrap_or_default();
@@ -538,6 +595,14 @@ fn update(
             Command::Scores { round, total } => {
                 info!("SKATE_CONTEST {id} scores round={round:?} total={total:?}");
                 leaderboard_scores(&mut hud, &round);
+                // UpdateScore with teams: LeaderboardHUDSetTeamScore / SetTeamRank (setup_code @64-86, @337-415).
+                if state.run.teams() {
+                    let (scores, leader) = (state.run.team_round_scores(), state.run.team_leader());
+                    if let Some(t) = hud.leaderboard.teams.as_mut() {
+                        t.scores = scores;
+                        t.ranks = [0, 1].map(|k| if leader == Some(k) { 1 } else { 2 });
+                    }
+                }
             }
             Command::StartCountdownHud { .. } => {}
             // end_round: HUD off (setup_round shows the leaderboard again).
@@ -695,7 +760,7 @@ fn leaderboard_setup(hud: &mut ChallengeHudState, names: &[String], variant: i32
     let rows = names.iter().enumerate().map(|(i, n)| LeaderboardRow { id: i as u32, rank: 1, score: 0.0,
         score_text: score_text(int, 0.0), name: n.clone(), highlight: i == 0 }).collect();
     hud.leaderboard = LeaderboardHud { layout: if int { LEADERBOARD_RANK_NAME_SCORE } else { LEADERBOARD_RANK_NAME_FLOATSCORE },
-        title, variant: LEADERBOARD_NO_VARIANT.into(), rows };
+        title, variant: LEADERBOARD_NO_VARIANT.into(), rows, teams: None };
     hud.show(Component::Leaderboard, true);
 }
 
@@ -874,9 +939,18 @@ mod tests {
         let row = |run_type, solo_runs| ContestRound { run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
             solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new() };
         let c = Contest { id: "street_univ_01".into(), map: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
-            music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None };
-        let p = params(&c, 7);
-        assert_eq!(p.ai, 3);
+            music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None,
+            teams: Default::default() };
+        let p = params(&c, 7, c.competitors.len());
+        assert_eq!((p.ai, p.teams), (3, false));
+        let mut t = c.clone();
+        t.teams.enabled = true;
+        let mates = ["teammate_01".to_string(), "teammate_02".into(), "teammate_03".into()];
+        let rows = rider_rows(&t, &mates);
+        assert_eq!(rows, ["teammate_01", "teammate_02", "a", "a", "a"], "the player's team (player + 2 teammates), then the listed three");
+        let p = params(&t, 7, rows.len());
+        assert_eq!((p.ai, p.teams), (5, true));
+        assert_eq!(rider_rows(&c, &mates), ["a", "a", "a"]);
         assert_eq!(p.rounds[0].run_type, RunType::SoloRun { runs: 1, ai_min: 3500.0, ai_max: 2000.0 });
         assert_eq!((p.rounds[1].run_type, p.rounds[2].run_type), (RunType::TimedRunSingle, RunType::Normal));
         assert_eq!((p.rounds[0].round_time, p.rounds[0].ai_adjustment, p.rounds[0].cumulative), (90.0, 0.75, true));
