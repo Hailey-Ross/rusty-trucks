@@ -21,11 +21,13 @@ pub(crate) struct CentralMessage {
     /// ShowCustomCentralMessage's argument list (one comma-separated string, as the challenge graphs pass it),
     /// filled into the id's `{n:type}` placeholders.
     pub args: Option<String>,
+    /// Each argument is a text id (a skater's name id): shown as its text.
+    pub localize_args: bool,
 }
 
 impl CentralMessage {
     pub(crate) fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into(), style: 0, audio_hook: 0, seconds: None, modified: false, args: None }
+        Self { text: text.into(), style: 0, audio_hook: 0, seconds: None, modified: false, args: None, localize_args: false }
     }
     pub(crate) fn modified(text: impl Into<String>) -> Self {
         Self { modified: true, ..Self::new(text) }
@@ -211,7 +213,13 @@ impl Runtime {
     /// The modified slot: retail 826640F0 then the screen event 10 (its own timer; 11 hides it).
     pub fn show(&mut self, message: &CentralMessage) -> Result<(), String> {
         let known = self.bindings.movie.text_assets.language.contains_key(&message.text);
-        let text = if known { format_message(&self.bindings.movie.text_assets.localize(&message.text), message.args.as_deref()) } else { format!("#{}", message.text) };
+        let assets = &self.bindings.movie.text_assets;
+        let args = message.args.as_ref().map(|a| if message.localize_args {
+            a.split(',').map(|x| assets.localize(x).to_string()).collect::<Vec<_>>().join(",")
+        } else {
+            a.clone()
+        });
+        let text = if known { format_message(&assets.localize(&message.text), args.as_deref()) } else { format!("#{}", message.text) };
         let timer = Some((0.0, message.seconds.unwrap_or(DISPLAY_SECONDS)));
         let state = if message.modified {
             self.bindings.modified_text = text;

@@ -24,6 +24,8 @@ from .teleports import cstring, label_of, location_records, locator_slots
 from .vlt import hash64
 
 FORMAT = 'skate3rust.challenges'
+ANNOUNCER_FIELD = 'Hash_4F16BE5B61BCC625'
+NO_ANNOUNCER = 104
 VERSION = 1
 FAMILIES = ('own_the_spots',)
 CHALLENGE = 'Hash_A4F35B159D7432B5'  # challenge_global_data
@@ -994,6 +996,24 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                        final_ribbon=ribbon(params.get(RACE_FINAL_RIBBON)),
                        leg_finish_ribbon=ribbon(params.get(RACE_LEG_FINISH_RIBBON))))
 
+    def framework_field(by_hash, params, binary, key, field):
+        """A local field, else the first framework parent's that has it: (value, the .bin it points into)."""
+        if params.get(field):
+            return params[field], binary
+        ref, seen = (PARAMS, hash64(key)), set()
+        while ref in by_hash and ref not in seen:
+            seen.add(ref)
+            parent = by_hash[ref].get('parent')
+            ref = (PARAMS, key_hash(parent)) if parent else None
+        parent = ref[1] if ref else None
+        while parent in framework and parent not in seen:
+            seen.add(parent)
+            grand, own = framework[parent]
+            if own.get(field):
+                return own[field], framework_binary.get(parent)
+            parent = key_hash(grand) if grand else None
+        return None, None
+
     def framework_nis(by_hash, params, binary, key, field):
         """C.OutroNIS / C.IntroNIS (b1078, b1080): the local rows', else the first framework parent's that has one (its
         scene name points into that row's .bin)."""
@@ -1050,6 +1070,25 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             return {'i16': lambda: struct.unpack_from('>h', raw)[0], 'i32': lambda: struct.unpack_from('>i', raw)[0],
                     'f32': lambda: round(struct.unpack_from('>f', raw)[0], 6), 'bool': lambda: raw[0] != 0}[kind]()
 
+        def round_speech(f):
+            """The round's tSpeechInfo lines (b1096: {u32 character, u16 script id, u16}) and the lead timings."""
+            out = {}
+            for key, name in (('new_leader', 'AudioNewLeader'), ('lead_late', 'AudioLeadLate'), ('lead_early', 'AudioLeadEarly'),
+                              ('round_start', 'AudioRoundStart'), ('round_start_history', 'AudioRoundStartHistory'),
+                              ('round_end', 'AudioRoundEnd'), ('round_end_warning', 'AudioRoundEndWarning'),
+                              ('out_of_bounds_warning', 'AudioOutOfBoundsWarning')):
+                raw = bytes.fromhex((f.get(_field(name)) or {}).get('data') or '')
+                if len(raw) >= 6 and struct.unpack_from('>H', raw, 4)[0]:
+                    out[key] = dict(character=struct.unpack_from('>I', raw)[0], line=struct.unpack_from('>H', raw, 4)[0])
+            for key, name in (('new_leader_points', 'AudioNewLeaderPoints'), ('new_leader_time', 'AudioNewLeaderTime'),
+                              ('lead_late_time', 'AudioLeadLateTime'), ('lead_early_time', 'AudioLeadEarlyTime'),
+                              ('round_end_warning_time', 'AudioRoundEndWarningTime'),
+                              ('out_of_bounds_warning_time', 'AudioOutOfBoundsWarningTime')):
+                value = num(f, _field(name), 'i16')
+                if value is not None:
+                    out[key] = value
+            return out
+
         def locator(f, name):
             value = (f.get(name) or {}).get('data')
             return cstring(binary, int(value[:8], 16)).decode('utf-8') if value and int(value[:8], 16) else None
@@ -1094,6 +1133,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 _volume_refs=dict(boundary=volume_ref(bytes.fromhex(boundary)) if boundary else None,
                                   spots=[v for v in (volume_ref(bytes.fromhex(i)) for i in spots) if v]),
                 result_columns=[(r.get(c) or {}).get('data') or '' for c in RESULT_COLUMNS],
+                speech=round_speech(r),
                 ai_paths=dict(names=names,
                               all_paths=struct.unpack_from('>I', paths, 0x320)[0] == 1 if len(paths) >= 0x328 else True,
                               param=struct.unpack_from('>I', paths, 0x324)[0] if len(paths) >= 0x328 else 0)))
@@ -1159,7 +1199,9 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             competitors=competitors(COMPETITORS), rounds=rounds, outro_nis=outro,
             teams=dict(teams_of(fields, params, binary), competitors_regular=competitors(GVR_COMPETITORS_REGULAR),
                        competitors_goofy=competitors(GVR_COMPETITORS_GOOFY)),
-            intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS))
+            intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
+            lead_messages={k: v for k, v in ((k, (framework_field(by_hash, params, binary, key, _field(f))[0] or {}).get('data'))
+                                             for k, f in (('you', 'CentralMessageHALIDNewLeadYou'), ('other', 'CentralMessageHALIDNewLead'))) if v})
 
     def follow(key, fields, bank_binary, family=FOLLOW):
         """A row of the objectives_shared graph: follow the leader (b875 / b1006: the start with its slots, the player 0
@@ -1594,6 +1636,22 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             challenge_type=int(fields[CHALLENGE_TYPE]['data'], 16) if CHALLENGE_TYPE in fields else None, **params))
     lots = own_the_lots(rows, rows_by_hash, origin, global_locators, text, skipped)
     items = map_items(rows, origin, global_locators, text)
+
+    def announcer_of(key):
+        """The challenge's announcer character (audio system +1036, b1095): field 4F16BE5B61BCC625 of its local
+        data row (class 46A56ADDF284C381, key = the id's hash); 104 (nobody) without one."""
+        if key not in local:
+            return NO_ANNOUNCER
+        _, archive, vlt_entry, bin_entry = local[key]
+        data, _ = read_vault(archive, vlt_entry, bin_entry, 'local')
+        row = next((r for r in data['collections'] if r['class'] == PARAMS
+                    and key_hash(r['key']) == hash64(key)), None)
+        field = (row or {}).get('fields', {}).get(ANNOUNCER_FIELD)
+        return int(field['data'], 16) if field else NO_ANNOUNCER
+
+    for section in (result, tutorials, races, contests, follows, films, homs, photos, one_ups):
+        for row in section:
+            row['announcer'] = announcer_of(row['id'].casefold())
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({'format': FORMAT, 'version': VERSION, 'challenges': result, 'tutorials': tutorials,

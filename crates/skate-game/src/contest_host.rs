@@ -42,6 +42,9 @@ pub(crate) struct ContestRound {
     /// ResultsScreenHALIDCol1..3: the results tables' column titles.
     #[serde(default)]
     pub result_columns: Vec<String>,
+    /// The round's lead lines and timings (doc 42, Contest announcer).
+    #[serde(default)]
+    pub speech: RoundSpeech,
     /// The round's `Paths` (AI.FilterPaths): which lines its riders may take.
     #[serde(default)]
     pub ai_paths: RoundPathsJson,
@@ -119,6 +122,196 @@ pub(crate) struct Contest {
     pub outro_nis: Option<crate::challenge_objectives::SceneJson>,
     #[serde(default)]
     pub teams: TeamsRow,
+    /// CentralMessageHALIDNewLeadYou / CentralMessageHALIDNewLead (UpdateScore@611-631).
+    #[serde(default)]
+    pub lead_messages: LeadMessages,
+    /// The challenge's announcer character (its local data row, audio system +1036, research b1095); 104 = nobody.
+    #[serde(default)]
+    pub announcer: Option<u32>,
+}
+
+/// A round's tSpeechInfo: the speaking character and the script line id (b1096).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+pub(crate) struct SpeechInfo {
+    pub character: u32,
+    pub line: u16,
+}
+
+/// CurRound.AudioNewLeader / AudioLeadLate / AudioLeadEarly and their timings (seconds, points).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct RoundSpeech {
+    #[serde(default)]
+    pub new_leader: Option<SpeechInfo>,
+    #[serde(default)]
+    pub lead_late: Option<SpeechInfo>,
+    #[serde(default)]
+    pub lead_early: Option<SpeechInfo>,
+    #[serde(default)]
+    pub new_leader_points: i32,
+    #[serde(default)]
+    pub new_leader_time: i32,
+    #[serde(default)]
+    pub lead_late_time: i32,
+    #[serde(default)]
+    pub lead_early_time: i32,
+    #[serde(default)]
+    pub round_start: Option<SpeechInfo>,
+    #[serde(default)]
+    pub round_start_history: Option<SpeechInfo>,
+    #[serde(default)]
+    pub round_end: Option<SpeechInfo>,
+    #[serde(default)]
+    pub round_end_warning: Option<SpeechInfo>,
+    #[serde(default)]
+    pub out_of_bounds_warning: Option<SpeechInfo>,
+    #[serde(default)]
+    pub round_end_warning_time: Option<i32>,
+    #[serde(default)]
+    pub out_of_bounds_warning_time: Option<i32>,
+}
+
+/// countdown.stateenter (@103-180): AudioRoundStart with the round number as its modifier (event 0x6000: word 7 =
+/// 1 << (n - 1), sub_824AA378); from round 2 AudioRoundStartHistory when every earlier round's winner is the player.
+fn round_start_lines(speech: &RoundSpeech, round: usize, winners: &[Option<usize>]) -> Vec<crate::world_audio::AnnouncerSpeechEvent> {
+    let mut out: Vec<_> = lead_line(speech.round_start, None)
+        .map(|mut e| {
+            e.words = vec![0; 8];
+            e.words[7] = if round >= 1 { 1 << (round - 1) } else { 0 };
+            e
+        })
+        .into_iter()
+        .collect();
+    if round > 1 && winners.iter().all(|w| *w == Some(0)) {
+        out.extend(lead_line(speech.round_start_history, None));
+    }
+    out
+}
+
+/// The round's earlier winner the countdown records (RoundWinnerIndex[n - 1]): with teams the player when the
+/// player's team won every round so far, else none; without teams the standings' first place.
+fn round_winner(teams: bool, player_team_wins: u32, round: usize, leader: usize) -> Option<usize> {
+    if teams {
+        (player_team_wins as usize == round - 1).then_some(0)
+    } else {
+        Some(leader)
+    }
+}
+
+/// The standings' first place after the round scores change: a competitor passes the leader only with a strictly
+/// higher score (UpdateScore's one place at a time past strictly lower scores).
+fn next_leader(scores: &[f32], leader: usize) -> usize {
+    let mut best = leader;
+    for (c, s) in scores.iter().enumerate() {
+        if *s > scores.get(best).copied().unwrap_or(f32::MIN) {
+            best = c;
+        }
+    }
+    best
+}
+
+/// One lead line: the script id names the announcer event (`411` -> `411_new_lead`); `pro` the skater it is about
+/// (IndexToCharacterId: the player 0, a rider its voice; None = PlayNPCSpeechUsingAttribute without an index).
+fn lead_line(info: Option<SpeechInfo>, pro: Option<u32>) -> Option<crate::world_audio::AnnouncerSpeechEvent> {
+    let info = info.filter(|i| i.line != 0 && i.character != NO_ANNOUNCER)?;
+    Some(crate::world_audio::AnnouncerSpeechEvent { event: crate::world_audio::AnnouncerLine::Name(info.line.to_string()), pro, words: Vec::new() })
+}
+
+/// What UpdateScore says when competitor `c` takes the lead (setup_code @504-731), in order.
+fn lead_lines(speech: &RoundSpeech, teams: bool, solo: bool, elapsed: f32, left: f32, c: usize, pro: Option<u32>)
+    -> (Vec<crate::world_audio::AnnouncerSpeechEvent>, bool) {
+    let mut out = Vec::new();
+    if teams {
+        out.extend(lead_line(speech.new_leader, None));
+        return (out, false);
+    }
+    let late = c == 0 && left < speech.lead_late_time as f32;
+    let mut timer = false;
+    if solo {
+        out.extend(lead_line(speech.new_leader, pro));
+    } else if elapsed < speech.lead_early_time as f32 {
+        out.extend(lead_line(speech.lead_early, pro));
+    } else {
+        timer = true;
+    }
+    if late {
+        out.extend(lead_line(speech.lead_late, pro));
+    }
+    (out, timer)
+}
+
+/// run_round.timerexpired's NewLeaderTimerID (@249-297): the rank 1 competitor, when it leads rank 2 by at least
+/// AudioNewLeaderPoints.
+fn new_leader_on_expiry(scores: &[f32], min_points: i32) -> Option<usize> {
+    let mut order: Vec<usize> = (0..scores.len()).collect();
+    order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]).then(a.cmp(b)));
+    let first = *order.first()?;
+    let second = order.get(1).map_or(0.0, |&i| scores[i]);
+    (min_points as f32 <= scores[first] - second).then_some(first)
+}
+
+/// A contest's new lead text ids.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct LeadMessages {
+    #[serde(default)]
+    pub you: Option<String>,
+    #[serde(default)]
+    pub other: Option<String>,
+}
+
+/// The announcer character value for nobody (sub_82488330 writes it for no running challenge).
+const NO_ANNOUNCER: u32 = 104;
+/// `PlayAnnouncerSpeech(307, n)`'s event (script id 307 -> 24684 `307_TypeWrong`, table 8224ED38, research b1095).
+const TYPE_WRONG_EVENT: u16 = 24684;
+
+/// `PlayAnnouncerSpeech(483)`'s event (`483_GloryRun`, 24724): a competitor took the lead in a solo run round.
+const GLORY_RUN_EVENT: u16 = 24724;
+/// eRunType SoloRun / SoloRunCycle (values by the enum's string order, b877 [inferred]; the disc uses 1 only).
+const SOLO_RUN: i32 = 1;
+const SOLO_RUN_CYCLE: i32 = 2;
+
+/// UpdateScore's TookTheLead (contest_shared setup_code@415-503, read 2026-12-17): the scorer bubbles up one place
+/// at a time past a competitor with a strictly lower round score, and passing into first place takes the lead; so do
+/// the round's first points. A scorer tied with the leader before the score counts as not leading [inferred: retail's
+/// tie order follows the earlier places].
+fn took_the_lead(before: &[f32], after: &[f32], scorer: usize, first_points: bool) -> bool {
+    if first_points {
+        return true;
+    }
+    let others = |s: &[f32]| s.iter().enumerate().filter(|(i, _)| *i != scorer).map(|(_, v)| *v).fold(f32::MIN, f32::max);
+    let (was, now) = (before.get(scorer).copied().unwrap_or(0.0), after.get(scorer).copied().unwrap_or(0.0));
+    was <= others(before) && now > others(after)
+}
+
+/// UpdateScore's new lead message in a contest's other rounds (@611-631): the player gets CentralMessageHALIDNewLeadYou,
+/// a rider CentralMessageHALIDNewLead in White with its name, both in the modified slot.
+fn new_lead_message(texts: &LeadMessages, competitor: usize, name: Option<&String>) -> Option<crate::hud_central::CentralMessage> {
+    if competitor == 0 {
+        return texts.you.clone().map(crate::hud_central::CentralMessage::modified);
+    }
+    // The names are text ids (the look's name id) or `#` literals; as an argument the text goes in.
+    let (arg, localize) = match name.map(|n| n.strip_prefix('#').map_or((n.clone(), true), |l| (l.to_owned(), false))) {
+        Some((a, l)) => (Some(a), l),
+        None => (None, false),
+    };
+    texts.other.clone().map(|t| crate::hud_central::CentralMessage { args: arg, localize_args: localize, ..crate::hud_central::CentralMessage::modified(t) })
+}
+
+/// The request words of `307_TypeWrong` with the variant's modifier: word 17 = 1 << (n - 1) (sub_824AA378, b1095).
+fn type_wrong_words(modifier: u32) -> Vec<u32> {
+    let mut words = vec![0; 18];
+    words[17] = if modifier >= 1 { 1 << (modifier - 1) } else { 0 };
+    words
+}
+
+/// The running contest names the announcer (sub_82488330 binds +1036 from the challenge's row when the running
+/// challenge changes); no contest leaves it to nobody.
+fn sync_announcer(contests: Res<Contests>, audio: Option<ResMut<crate::world_audio::LivingWorldAudio>>) {
+    let Some(mut audio) = audio else { return };
+    let wanted = contests.run.as_ref().and_then(|s| s.contest.announcer).filter(|&m| m != NO_ANNOUNCER);
+    if audio.announcer != wanted {
+        info!("SKATE_CONTEST announcer {wanted:?}");
+        audio.announcer = wanted;
+    }
 }
 
 /// A team row's fields (Teams, IsGVR, TeamNames; research b1080 §6, b1092).
@@ -268,6 +461,19 @@ pub(crate) struct ContestState {
     inside: Vec<(bool, u64)>,
     wrong: skate_core::challenges::contest_run::WrongTricks,
     player_sequence: bool,
+    /// UpdateScore's PointsScoredInThisRound: some competitor scored points this round (reset at the round's start).
+    points_this_round: bool,
+    /// NewLeaderTimerID: seconds left on the new leader line's timer.
+    new_leader_timer: Option<f32>,
+    /// Each competitor's voice for the lead lines' skater (the player 0).
+    voices: Vec<Option<u32>>,
+    /// RoundStandings[1].CIndex: the standings' first place, kept into the next round's countdown.
+    leader: usize,
+    /// RoundWinnerIndex: each finished round's winner as the countdowns record it.
+    round_winners: Vec<Option<usize>>,
+    /// AudioRoundEndWarningTimerID and OOBTimerID: seconds left.
+    end_warning_timer: Option<f32>,
+    out_of_bounds_timer: Option<f32>,
 }
 
 #[derive(Resource, Default)]
@@ -352,12 +558,17 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
             !contest.teams.enabled)
     };
     let n = rows.len() + 1;
+    let npc_voices = std::fs::read(config.asset_root.join("private/living_world/skater_profiles.json"))
+        .map(|b| crate::living_world::npc_voices(&b)).unwrap_or_default();
+    let voices = std::iter::once(Some(0)).chain(rows.iter().map(|r| looks.get(r).and_then(|l| npc_voices.get(&l.look).copied()))).collect();
     let team_names = (contest.teams.enabled && !contest.demo).then(|| {
         team_display_names(&contest.teams, skater.as_deref().is_some_and(|s| s.animation.regular_stance()),
             career.as_deref().map(|c| c.career.team.name.as_str()), seed as usize)
     });
     contests.run = Some(ContestState { contest, run, team_names, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false,
-        gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false });
+        gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false,
+        points_this_round: false, new_leader_timer: None, voices, leader: 0, round_winners: Vec::new(), end_warning_timer: None,
+        out_of_bounds_timer: None });
     contests.pending = commands;
 }
 
@@ -393,7 +604,8 @@ fn update(
         Query<&mut crate::living_world::npc_skaters::NpcRaceClock>,
         Commands,
     ),
-    (mut career, presenter): (MessageWriter<crate::career::ChallengeResult>, Option<Res<crate::presentation_run::Presenter>>),
+    (mut career, presenter, mut announce): (MessageWriter<crate::career::ChallengeResult>, Option<Res<crate::presentation_run::Presenter>>,
+        MessageWriter<crate::world_audio::AnnouncerSpeechEvent>),
 ) {
     let mut commands = contests.take_pending();
     let Some(state) = contests.run.as_mut() else { return };
@@ -471,6 +683,13 @@ fn update(
                     state.gates[c].boundary(now_in);
                     if c == 0 {
                         info!("SKATE_CONTEST player {} the round boundary", if now_in { "entered" } else { "left" });
+                        // triggerexitcollision @35-44 starts OOBTimerID (AudioOutOfBoundsWarningTime) when the round
+                        // has the line; triggerentercollision @44-54 removes it.
+                        state.out_of_bounds_timer = if now_in {
+                            None
+                        } else {
+                            round.speech.out_of_bounds_warning.and(round.speech.out_of_bounds_warning_time).map(|t| t as f32)
+                        };
                     }
                 }
                 state.inside[c].0 = now_in;
@@ -518,14 +737,50 @@ fn update(
         let points = if gate == Gate::Scored { raw } else { 0.0 };
         if c == 0 && running && state.wrong.line(gate, points) {
             info!("SKATE_CONTEST wrong trick type warning (ID_CONTEST_WRONG_TYPE, speech 307 modifier {})", wrong_type_modifier(variant));
-            // The message takes the text id alone (default style, no format strings). NOT RETAIL YET: announcer line
-            // 307 with the variant's modifier (PlayAnnouncerSpeech arg 2) is not played.
+            // The message takes the text id alone (default style, no format strings), then PlayAnnouncerSpeech(307, n).
             central.write(crate::hud_central::CentralMessage::modified("ID_CONTEST_WRONG_TYPE"));
+            announce.write(crate::world_audio::AnnouncerSpeechEvent { event: crate::world_audio::AnnouncerLine::Id(TYPE_WRONG_EVENT),
+                pro: None, words: type_wrong_words(wrong_type_modifier(variant)) });
         }
         if c > 0 || gate != Gate::Scored {
             info!("SKATE_CONTEST competitor {c} line {raw} -> {points} ({gate:?})");
         }
+        let before = state.run.round_scores().to_vec();
+        let teams_before = state.run.team_round_scores();
         commands.extend(state.run.handle(Event::Score { competitor: c, points }));
+        let first = !state.points_this_round && points > 0.0;
+        state.points_this_round |= points > 0.0;
+        let round = state.contest.rounds.get(state.run.round().saturating_sub(1));
+        let solo = round.is_some_and(|r| matches!(r.run_type, SOLO_RUN | SOLO_RUN_CYCLE));
+        let teams = state.contest.teams.enabled;
+        let took = if teams {
+            let (t, after) = (state.run.team_of(c), state.run.team_round_scores());
+            teams_before[t] <= teams_before[1 - t] && after[t] > after[1 - t]
+        } else {
+            took_the_lead(&before, state.run.round_scores(), c, first)
+        };
+        if took && let Some(round) = round {
+            let total = round.round_time as f32;
+            let left = state.run.round_ticks().map_or(total, |t| t as f32 / TICKS_PER_SECOND);
+            let (lines, timer) = lead_lines(&round.speech, teams, solo, total - left, left, c, state.voices.get(c).copied().flatten());
+            if timer {
+                state.new_leader_timer = Some(round.speech.new_leader_time as f32);
+            }
+            for line in lines {
+                info!("SKATE_CONTEST competitor {c} took the lead: announcer {:?}", line.event);
+                announce.write(line);
+            }
+        }
+        if !teams && took {
+            if solo {
+                info!("SKATE_CONTEST competitor {c} took the lead: announcer 483 (483_GloryRun)");
+                announce.write(crate::world_audio::AnnouncerSpeechEvent { event: crate::world_audio::AnnouncerLine::Id(GLORY_RUN_EVENT),
+                    pro: None, words: Vec::new() });
+            } else if let Some(message) = new_lead_message(&state.contest.lead_messages, c, state.names.get(c)) {
+                info!("SKATE_CONTEST competitor {c} took the lead: {}", message.text);
+                central.write(message);
+            }
+        }
     }
     // run_round.grindcompleted / aircompleted: every competitor's counted grinds (Grind_Length) and clean airs (the air
     // rounds) score by their measure after that competitor's gates: the player's, and each riding rider's own.
@@ -562,6 +817,34 @@ fn update(
             commands.extend(state.run.handle(Event::Score { competitor: c, points: player * f }));
         }
     }
+    if let Some(left) = state.new_leader_timer.as_mut() {
+        *left -= time.delta_secs();
+        if *left <= 0.0 {
+            state.new_leader_timer = None;
+            let speech = state.contest.rounds.get(state.run.round().saturating_sub(1)).map(|r| r.speech.clone()).unwrap_or_default();
+            if state.run.state() == State::RunRound
+                && let Some(leader) = new_leader_on_expiry(state.run.round_scores(), speech.new_leader_points)
+                && let Some(line) = lead_line(speech.new_leader, state.voices.get(leader).copied().flatten()) {
+                info!("SKATE_CONTEST new leader timer: competitor {leader} leads, announcer {:?}", line.event);
+                announce.write(line);
+            }
+        }
+    }
+    // run_round.timerexpired: AudioRoundEndWarningTimerID (@212-228) and OOBTimerID (@229-248), single player.
+    let speech = state.contest.rounds.get(state.run.round().saturating_sub(1)).map(|r| r.speech.clone()).unwrap_or_default();
+    for (timer, info, name) in [(&mut state.end_warning_timer, speech.round_end_warning, "round end warning"),
+        (&mut state.out_of_bounds_timer, speech.out_of_bounds_warning, "out of bounds warning")] {
+        if let Some(left) = timer.as_mut() {
+            *left -= time.delta_secs();
+            if *left <= 0.0 {
+                *timer = None;
+                if let Some(line) = lead_line(info, None) {
+                    info!("SKATE_CONTEST {name}: announcer {:?}", line.event);
+                    announce.write(line);
+                }
+            }
+        }
+    }
     state.carry += time.delta_secs() * TICKS_PER_SECOND;
     while state.carry >= 1.0 {
         state.carry -= 1.0;
@@ -574,7 +857,15 @@ fn update(
     let mut queue: std::collections::VecDeque<Command> = commands.into();
     while let Some(c) = queue.pop_front() {
         match c {
-            Command::MusicTrigger(code) => music.push((code, playlist.clone())),
+            Command::MusicTrigger(code) => {
+                // AudioRoundEndTimerID (RoundTime - 3 s) plays AudioRoundEnd before the AlmostOver music (@188-211).
+                if code == 6
+                    && let Some(line) = state.contest.rounds.get(state.run.round().saturating_sub(1)).and_then(|r| lead_line(r.speech.round_end, None)) {
+                    info!("SKATE_CONTEST round end: announcer {:?}", line.event);
+                    announce.write(line);
+                }
+                music.push((code, playlist.clone()));
+            }
             Command::TeleportToStart { round } => {
                 // setup_round @173-224: every competitor starts the round in bounds, in no spot volume.
                 state.gates.iter_mut().for_each(|g| *g = Default::default());
@@ -609,6 +900,12 @@ fn update(
             }
             Command::RoundStart { round, run, ticks } => {
                 state.ai_scored = false;
+                state.points_this_round = false;
+                state.new_leader_timer = None;
+                state.out_of_bounds_timer = None;
+                // run_round.stateenter @117-129: the warning at RoundTime - AudioRoundEndWarningTime.
+                state.end_warning_timer = state.contest.rounds.get(round.saturating_sub(1))
+                    .and_then(|r| r.speech.round_end_warning_time.map(|w| (r.round_time - w) as f32));
                 state.go_shown = 0.0;
                 hud.show(Component::Timer, true);
                 if let Some(ai) = state.ai.as_mut() {
@@ -618,6 +915,7 @@ fn update(
             }
             Command::Scores { round, total } => {
                 info!("SKATE_CONTEST {id} scores round={round:?} total={total:?}");
+                state.leader = next_leader(&round, state.leader);
                 leaderboard_scores(&mut hud, &round);
                 // UpdateScore with teams: LeaderboardHUDSetTeamScore / SetTeamRank (setup_code @64-86, @337-415).
                 if state.run.teams() {
@@ -628,9 +926,23 @@ fn update(
                     }
                 }
             }
-            Command::StartCountdownHud { .. } => {}
+            Command::StartCountdownHud { .. } => {
+                let n = state.run.round();
+                if n > 1 {
+                    let wins = state.run.team_totals()[state.run.team_of(0)];
+                    let winner = round_winner(state.run.teams(), wins, n, state.leader);
+                    state.round_winners.push(winner);
+                }
+                let speech = state.contest.rounds.get(n.saturating_sub(1)).map(|r| r.speech.clone()).unwrap_or_default();
+                for line in round_start_lines(&speech, n, &state.round_winners) {
+                    info!("SKATE_CONTEST round {n} start: announcer {:?} words {:?}", line.event, line.words);
+                    announce.write(line);
+                }
+            }
             // end_round: HUD off (setup_round shows the leaderboard again).
             Command::RoundStop => {
+                state.end_warning_timer = None;
+                state.out_of_bounds_timer = None;
                 hud.show(Component::Timer, false);
                 hud.show(Component::Leaderboard, false);
                 if let Some(ai) = state.ai.as_mut() {
@@ -886,12 +1198,88 @@ pub(crate) fn register(app: &mut App) {
     app.init_resource::<Contests>()
         .init_resource::<AiScoreStandIn>()
         .add_systems(PreUpdate, arm.after(crate::map_transition::MapTransitionSet).run_if(crate::challenges::opted_in))
-        .add_systems(Update, update.after(crate::challenges::CareerResultSet).run_if(crate::challenges::opted_in));
+        .add_systems(Update, update.after(crate::challenges::CareerResultSet).run_if(crate::challenges::opted_in))
+        .add_systems(Update, sync_announcer.after(update));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passing_into_first_place_or_the_rounds_first_points_take_the_lead() {
+        assert!(took_the_lead(&[0.0, 0.0], &[50.0, 0.0], 0, true), "the round's first points");
+        assert!(took_the_lead(&[100.0, 300.0], &[400.0, 300.0], 0, false), "passed the leader");
+        assert!(!took_the_lead(&[100.0, 300.0], &[300.0, 300.0], 0, false), "a tie does not pass");
+        assert!(!took_the_lead(&[500.0, 300.0], &[600.0, 300.0], 0, false), "already leading");
+        assert!(!took_the_lead(&[100.0, 300.0, 50.0], &[200.0, 300.0, 50.0], 0, false), "second is not the lead");
+    }
+
+    #[test]
+    fn round_start_carries_the_round_bit_and_history_needs_every_round_won() {
+        let info = |line| Some(SpeechInfo { character: 36, line });
+        let speech = RoundSpeech { round_start: info(403), round_start_history: info(481), ..Default::default() };
+        let first = round_start_lines(&speech, 1, &[]);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].words[7], 1);
+        let third = round_start_lines(&speech, 3, &[Some(0), Some(0)]);
+        assert_eq!(third.len(), 2);
+        assert_eq!(third[0].words[7], 4);
+        assert_eq!(round_start_lines(&speech, 3, &[Some(0), Some(2)]).len(), 1);
+        assert_eq!(round_start_lines(&speech, 2, &[None]).len(), 1);
+        assert!(round_start_lines(&RoundSpeech::default(), 1, &[]).is_empty());
+        assert_eq!(round_winner(true, 1, 2, 3), Some(0));
+        assert_eq!(round_winner(true, 0, 2, 0), None);
+        assert_eq!(round_winner(false, 0, 2, 3), Some(3));
+        assert_eq!(next_leader(&[0.0, 0.0, 0.0], 2), 2);
+        assert_eq!(next_leader(&[5.0, 5.0, 3.0], 1), 1);
+        assert_eq!(next_leader(&[6.0, 5.0, 3.0], 1), 0);
+        assert_eq!(next_leader(&[0.0, 900.0, 1200.0, 700.0], 0), 2);
+    }
+
+    #[test]
+    fn lead_lines_follow_update_score_and_the_new_leader_timer() {
+        let info = |line| Some(SpeechInfo { character: 35, line });
+        let speech = RoundSpeech { new_leader: info(411), lead_late: info(413), lead_early: info(0), new_leader_points: 300,
+            new_leader_time: 2, lead_late_time: 20, lead_early_time: 1, ..Default::default() };
+        let names = |(lines, timer): (Vec<crate::world_audio::AnnouncerSpeechEvent>, bool)| {
+            (lines.into_iter().map(|l| match l.event { crate::world_audio::AnnouncerLine::Name(n) => (n, l.pro), other => panic!("{other:?}") }).collect::<Vec<_>>(), timer)
+        };
+        // Other rounds: the timer starts; the player's late lead adds 413; the lead early line (id 0) says nothing.
+        assert_eq!(names(lead_lines(&speech, false, false, 30.0, 40.0, 2, Some(24))), (vec![], true));
+        assert_eq!(names(lead_lines(&speech, false, false, 50.0, 10.0, 0, Some(0))), (vec![("413".into(), Some(0))], true));
+        assert_eq!(names(lead_lines(&speech, false, false, 0.5, 59.5, 1, Some(24))), (vec![], false));
+        // Solo runs: 411 about the leader at once, then the player's 413.
+        assert_eq!(names(lead_lines(&speech, false, true, 50.0, 10.0, 0, Some(0))), (vec![("411".into(), Some(0)), ("413".into(), Some(0))], false));
+        assert_eq!(names(lead_lines(&speech, false, true, 50.0, 10.0, 3, Some(7))), (vec![("411".into(), Some(7))], false));
+        // Teams: 411 without a skater.
+        assert_eq!(names(lead_lines(&speech, true, false, 50.0, 10.0, 0, Some(0))), (vec![("411".into(), None)], false));
+        // The timer: rank 1 by at least the points over rank 2.
+        assert_eq!(new_leader_on_expiry(&[100.0, 500.0, 150.0], 300), Some(1));
+        assert_eq!(new_leader_on_expiry(&[100.0, 500.0, 250.0], 300), None);
+        assert_eq!(new_leader_on_expiry(&[400.0], 300), Some(0));
+    }
+
+    #[test]
+    fn the_new_lead_message_names_the_rider_or_tells_the_player() {
+        let texts = LeadMessages { you: Some("ID_YOU_LEAD".into()), other: Some("ID_NEW_LEAD".into()) };
+        let you = new_lead_message(&texts, 0, Some(&"#me".to_owned())).unwrap();
+        assert_eq!((you.text.as_str(), you.modified, you.args), ("ID_YOU_LEAD", true, None));
+        let rider = new_lead_message(&texts, 2, Some(&"ID_SKATER_NAME_ROB".to_owned())).unwrap();
+        assert_eq!((rider.text.as_str(), rider.style, rider.args.as_deref(), rider.localize_args), ("ID_NEW_LEAD", 0, Some("ID_SKATER_NAME_ROB"), true));
+        let literal = new_lead_message(&texts, 1, Some(&"#Rob Dyrdek".to_owned())).unwrap();
+        assert_eq!((literal.args.as_deref(), literal.localize_args), (Some("Rob Dyrdek"), false));
+        assert!(new_lead_message(&LeadMessages::default(), 1, None).is_none(), "no text on the row: no message");
+    }
+
+    #[test]
+    fn the_wrong_type_line_carries_the_variants_modifier_bit_in_word_17() {
+        use skate_core::challenges::contest_run::{variant, wrong_type_modifier};
+        let words = type_wrong_words(wrong_type_modifier(variant::SEQUENCE_GRIND));
+        assert_eq!((words.len(), words[0], words[17]), (18, 0, 1 << 3), "modifier 4: bit 3; word 0 = the contest's announcer");
+        assert_eq!(type_wrong_words(1)[17], 1);
+        assert_eq!(type_wrong_words(0)[17], 0);
+    }
 
     #[test]
     fn a_row_score_is_a_grouped_int_or_one_decimal_for_the_distance_text() {
@@ -961,10 +1349,10 @@ mod tests {
     #[test]
     fn rows_become_params_with_solo_runs_and_timed_runs() {
         let row = |run_type, solo_runs| ContestRound { run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
-            solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new() };
+            solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new() };
         let c = Contest { id: "street_univ_01".into(), map: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
             music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None,
-            teams: Default::default() };
+            teams: Default::default(), announcer: Some(36), lead_messages: Default::default() };
         let p = params(&c, 7, c.competitors.len());
         assert_eq!((p.ai, p.teams), (3, false));
         let mut t = c.clone();
