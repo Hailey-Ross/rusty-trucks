@@ -102,6 +102,16 @@ $tools
 EOF
 
 if [ $install = 0 ]; then exit $missing_req; fi
+# Prebuilt versions only: install just what they need (the optional build tools stay as they are).
+if [ "${SKATE_LAUNCHER_RELEASES:-}" = 1 ]; then
+    req_missing=
+    while IFS="$tab" read -r id name req; do
+        [ "$req" = 1 ] && case " $missing " in *" $id "*) req_missing="$req_missing $id" ;; esac
+    done <<EOF
+$tools
+EOF
+    missing=$req_missing
+fi
 echo
 if [ -z "$missing" ]; then echo '  Everything is installed.'; exit 0; fi
 
@@ -115,7 +125,9 @@ if [ -z "$pm" ]; then
     fi
     exit 1
 fi
+steamos=0
 if [ -r /etc/os-release ] && grep -q '^ID=steamos' /etc/os-release; then
+    steamos=1
     echo '  SteamOS keeps its system read-only, so packages cannot be installed here directly. Use the prebuilt'
     echo '  versions (they need only Vulkan, which SteamOS has), or set up a Distrobox container for building.'
 fi
@@ -128,7 +140,7 @@ esac
 list=
 for id in $missing; do [ "$id" = rust ] || list="$list $(pkgs "$id")"; done
 list=$(echo $list)
-if [ -n "$list" ]; then
+if [ -n "$list" ] && [ $steamos = 0 ]; then
     echo "  Installing:$( [ "$pm" = brew ] || echo ' (asks for your password once)') $list"
     case "$pm" in
         apt-get) sudo sh -c "apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q $list" ;;
