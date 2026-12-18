@@ -197,6 +197,26 @@ fn scrubbing_interpolates_shared_pose_and_camera_without_recording() {
 }
 
 #[test]
+fn the_fade_amount_is_recorded_per_frame_and_played_back_at_the_cursor() {
+    let mut replay = Replay::default();
+    assert!(replay.record(pose(0.), 0.1, false));
+    replay.attach_fade(None);
+    assert!(replay.record(pose(1.), 0.1, false));
+    replay.attach_fade(Some(0.75));
+    assert!(replay.record(pose(2.), 0.1, false));
+    replay.attach_fade(Some(1.0));
+    assert_eq!(replay.fade_amount(), None, "no playback: the live fade drives the grade");
+    replay.enter();
+    assert!(!replay.record(pose(99.), 0.1, false), "playback records nothing");
+    replay.seek(0.0);
+    assert_eq!(replay.fade_amount(), None);
+    replay.seek(0.15);
+    assert_eq!(replay.fade_amount(), Some(0.75));
+    replay.seek(0.2);
+    assert_eq!(replay.fade_amount(), Some(1.0));
+}
+
+#[test]
 fn frame_steps_and_cuts_do_not_blend_through_teleports() {
     let mut replay = Replay::default();
     replay.record(pose(0.), 0.1, false);

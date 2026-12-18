@@ -330,6 +330,9 @@ struct Frame {
     /// The player's audio step of this frame (`Cues::raw`): playback publishes it again, as retail's audio runs on
     /// the recorded skater state (provider id 4, b375).
     riding: Option<crate::game_audio::skate_events::Riding>,
+    /// The presentation fade amount posted this frame (827AAF10 writes it into the frame record, 827AB790 reads it
+    /// back for live play and playback alike; research b904).
+    fade: Option<f32>,
 }
 
 /// At most this many recorded audio steps go to the host in one frame (a fast scrub merges the rest's pulses into
@@ -594,12 +597,12 @@ struct Marker {
 const MAX_MARKERS: usize = 50;
 
 impl Replay {
-    pub fn record(&mut self, pose: Snapshot, dt: f64, cut: bool) {
+    pub fn record(&mut self, pose: Snapshot, dt: f64, cut: bool) -> bool {
         if self.active || !dt.is_finite() || dt <= 0.0 {
-            return;
+            return false;
         }
         let time = self.frames.back().map_or(0.0, |f| f.time + dt);
-        self.frames.push_back(Frame { time, pose, cut, riding: None });
+        self.frames.push_back(Frame { time, pose, cut, riding: None, fade: None });
         // Keep one bracketing sample at the start for fractional-time scrubs.
         let window = self.window();
         while self.frames.len() > 2 && self.frames[1].time <= time - window {
@@ -609,6 +612,7 @@ impl Replay {
         while self.markers.front().is_some_and(|m| m.time < start) {
             self.markers.pop_front();
         }
+        true
     }
 
     fn window(&self) -> f64 {
@@ -634,6 +638,22 @@ impl Replay {
         if let Some(frame) = self.frames.back_mut().filter(|f| f.riding.is_none()) {
             frame.riding = Some(riding);
         }
+    }
+
+    /// The fade amount for the newest frame, right after its capture.
+    pub(crate) fn attach_fade(&mut self, amount: Option<f32>) {
+        if let Some(frame) = self.frames.back_mut() {
+            frame.fade = amount;
+        }
+    }
+
+    /// The recorded fade amount at the playback cursor; None outside playback.
+    pub(crate) fn fade_amount(&self) -> Option<f32> {
+        if !self.active {
+            return None;
+        }
+        let at = self.frames.partition_point(|f| f.time <= self.cursor).saturating_sub(1);
+        self.frames.get(at).and_then(|f| f.fade)
     }
 
     /// Recorded audio steps crossed going forward since the last call; nothing while paused (retail mutes it).

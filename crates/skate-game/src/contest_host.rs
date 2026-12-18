@@ -130,13 +130,25 @@ pub(crate) struct TeamsRow {
     pub gvr: bool,
     #[serde(default)]
     pub names: Vec<String>,
+    /// IsGVR rows: the riders for a regular player, and for a goofy one (RaceCompetitors_Get 8256D970 reads one of
+    /// these instead of Competitors by the player's stance setting; doc 42 "Team contests").
+    #[serde(default)]
+    pub competitors_regular: Vec<crate::race_host::CompetitorRow>,
+    #[serde(default)]
+    pub competitors_goofy: Vec<crate::race_host::CompetitorRow>,
 }
 
-/// The AI riders' rows: on a team row the player's team first (the player plus `competitors - 1` career teammates,
-/// slots 1 .. N/2), then the listed competitors (8256D970 reads the selection, then Competitors). Which teammates
-/// retail selects is not decoded: NOT RETAIL YET, the first joined ones in order.
-pub(crate) fn rider_rows(contest: &Contest, teammates: &[String]) -> Vec<String> {
-    let listed = contest.competitors.iter().map(|c| c.character.clone());
+/// The AI riders' rows: on a team row the player's team first (the player plus `competitors - 1` teammates,
+/// slots 1 .. N/2), then the listed competitors (8256D970 reads the selection, then Competitors). On a Goofy vs
+/// Regular row the teammates are the player's own stance list shuffled; on other rows slot k is joined teammate k,
+/// else `ambient_skater_0<k+1>` (8256D4F0's two name tables, at most two slots; doc 42 "Team contests").
+/// 8256D4F0's second table (83043F2C): who rides a slot no joined teammate fills.
+pub(crate) const FILL_INS: [&str; 2] = ["ambient_skater_01", "ambient_skater_02"];
+
+pub(crate) fn rider_rows(contest: &Contest, teammates: &[String], regular: bool, seed: u32) -> Vec<String> {
+    let gvr = if regular { &contest.teams.competitors_regular } else { &contest.teams.competitors_goofy };
+    let rows = if contest.teams.gvr && !gvr.is_empty() { gvr } else { &contest.competitors };
+    let listed = rows.iter().map(|c| c.character.clone());
     if contest.demo {
         return Vec::new();
     }
@@ -144,7 +156,19 @@ pub(crate) fn rider_rows(contest: &Contest, teammates: &[String]) -> Vec<String>
         return listed.collect();
     }
     let mates = contest.competitors.len().saturating_sub(1);
-    teammates.iter().take(mates).cloned().chain(listed).collect()
+    let own = if regular { &contest.teams.competitors_goofy } else { &contest.teams.competitors_regular };
+    if contest.teams.gvr && !own.is_empty() {
+        let mut order: Vec<usize> = (0..own.len().min(8)).collect();
+        let mut state = seed | 1;
+        skate_core::career_stats::shuffle(&mut order, &mut || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        });
+        return order.iter().take(mates).map(|&i| own[i].character.clone()).chain(listed).collect();
+    }
+    (0..mates.min(FILL_INS.len())).map(|k| teammates.get(k).cloned().unwrap_or_else(|| FILL_INS[k].to_owned())).chain(listed).collect()
 }
 
 /// The two team names as leaderboard names (text ids or #literals): teams::names with the player's team name.
@@ -315,7 +339,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     let seed = (map.generation as u32).wrapping_mul(2_654_435_761) | 1;
     let teammates: Vec<String> = career.as_deref().map(|c| c.career.team.teammates.iter().filter(|t| t.joined).map(|t| t.character.clone()).collect())
         .unwrap_or_default();
-    let rows = rider_rows(&contest, &teammates);
+    let rows = rider_rows(&contest, &teammates, skater.as_deref().is_some_and(|s| s.animation.regular_stance()), seed);
     let mut run = ContestRun::new(params(&contest, seed, rows.len()));
     info!("SKATE_CONTEST start {} rounds={} ai={} demo={} teams={} riders={rows:?}", contest.id, contest.rounds.len(), rows.len(), contest.demo,
         contest.teams.enabled);
@@ -946,11 +970,26 @@ mod tests {
         let mut t = c.clone();
         t.teams.enabled = true;
         let mates = ["teammate_01".to_string(), "teammate_02".into(), "teammate_03".into()];
-        let rows = rider_rows(&t, &mates);
+        let rows = rider_rows(&t, &mates, true, 7);
         assert_eq!(rows, ["teammate_01", "teammate_02", "a", "a", "a"], "the player's team (player + 2 teammates), then the listed three");
         let p = params(&t, 7, rows.len());
         assert_eq!((p.ai, p.teams), (5, true));
-        assert_eq!(rider_rows(&c, &mates), ["a", "a", "a"]);
+        assert_eq!(rider_rows(&c, &mates, true, 7), ["a", "a", "a"]);
+        assert_eq!(rider_rows(&t, &mates[..1], true, 7), ["teammate_01", "ambient_skater_02", "a", "a", "a"], "8256D4F0: a slot without a joined teammate");
+        assert_eq!(rider_rows(&t, &[], true, 7)[..2], ["ambient_skater_01", "ambient_skater_02"]);
+        // Goofy vs Regular (8256D970): the stance setting picks the list; regular the first, goofy the second.
+        let rider = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0 };
+        let mut g = t.clone();
+        g.teams.gvr = true;
+        g.teams.competitors_regular = vec![rider("r1"), rider("r2"), rider("r3")];
+        g.teams.competitors_goofy = vec![rider("g1"), rider("g2"), rider("g3")];
+        // 8256D4F0: the player's team comes from the other list (their own stance's riders), shuffled.
+        let r = rider_rows(&g, &mates, true, 7);
+        assert_eq!(&r[2..], ["r1", "r2", "r3"]);
+        assert!(r[..2].iter().all(|n| n.starts_with('g')) && r[0] != r[1], "two distinct goofy riders: {r:?}");
+        let r = rider_rows(&g, &mates, false, 7);
+        assert_eq!(&r[2..], ["g1", "g2", "g3"]);
+        assert!(r[..2].iter().all(|n| n.starts_with('r')) && r[0] != r[1], "two distinct regular riders: {r:?}");
         assert_eq!(p.rounds[0].run_type, RunType::SoloRun { runs: 1, ai_min: 3500.0, ai_max: 2000.0 });
         assert_eq!((p.rounds[1].run_type, p.rounds[2].run_type), (RunType::TimedRunSingle, RunType::Normal));
         assert_eq!((p.rounds[0].round_time, p.rounds[0].ai_adjustment, p.rounds[0].cumulative), (90.0, 0.75, true));

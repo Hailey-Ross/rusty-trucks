@@ -913,8 +913,9 @@ course from the split centers).
   lerps the built matrices and the two distances by t = curve(amount) toward the success look (`blend_success`);
   zombie mode and the replay's looks win over it. With disc data nothing changes on screen; a mod's curve or record
   shows. Mods get the amount as retail scripts can (cMsgFadeAmount): `sdk.presentation.state` returns `fade_amount`, and
-  `on_event {name="presentation_fade", amount}` comes each frame while a fade posts. NOT RETAIL YET: the amount is not recorded in the replay stream (retail records it, b904), and the NIS /
-  +0xD5C 0x800 priority states of 827F5450 are not checked. No retail Lua listens (2026-12-10, b1081 status): no challenge state graph
+  `on_event {name="presentation_fade", amount}` comes each frame while a fade posts. Each replay frame records the amount (827AAF10 writes it into the frame
+  record, b904); during playback the grade reads the frame at the cursor instead of the live fade (`replay.rs` `fade_amount`).
+  NOT RETAIL YET: the NIS / +0xD5C 0x800 priority states of 827F5450 are not checked. No retail Lua listens (2026-12-10, b1081 status): no challenge state graph
   in db.big (41 graphs, 1530 entries) handles cMsgFadeAmount (0x859AECE8) or reads NormalizedAmount, and neither do
   miscload's challenge scripts (data/script, 34 .stategraph files).
 - Tests: `presentation_fade` (FadeOut linear and held, second FadeOut at once, FadeIn clears held; FadeIn finishes
@@ -1709,7 +1710,22 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
   count), the name block's two team names (N + 2), and two team rows of [score text, rank, highlight]. Contests set
   the team scores and ranks on each score change; races highlight the player's team (the race layout hides team
   scores). Ours: `hud_challenge.rs` `TeamBoard`.
-- NOT RETAIL YET: which joined teammates ride (ours: the first ones in join order); the Goofy vs Regular lists; where
+- **Goofy vs Regular riders [code, 8256D970; checked 2026-12-17]:** on an IsGVR row (street_indu_03) the listed riders
+  come from one of two lists instead of Competitors, by the player's stance **setting** (the stance interface at
+  player +0x70C, vfunc 0x80, the read Stance.IsRegular uses): regular (0) -> Hash_59256683F52EC31E, goofy or no player
+  -> Hash_28A62C38AF3D1420. Export: `teams.competitors_regular` / `competitors_goofy`; ours: `contest_host::rider_rows`.
+  The player's team slots come from the other list (8256D4F0, checked 2026-12-17): goofy player -> 0x59256683F52EC31E,
+  else 0x28A62C38AF3D1420, so each list is one stance's riders; the first 8 indices are shuffled (a pool of 8 random
+  words at sel +0x28..+0x44, cursor +0x48) and the first `competitors - 1` fill the slots. Ours shuffles with the
+  contest seed (NOT RETAIL YET: the pool's writer is not read).
+- **Team slot fill [code, 8256D4F0]:** runs when the poster opens; returns at once (count 0) unless the challenge
+  system's vfunc 0 is false and the row's field 0x68341E15DD55A179 is set; then count = Race_GetCompetitorCount - 1.
+  Other rows: slot k = the k-th name of the table at 83043F24 ("teammate_01"..) while career teammates are usable and
+  k < unlocked members - 1, else the k-th name of the table at 83043F2C (dumped 2026-12-17: `teammate_01`,
+  `teammate_02` / `ambient_skater_01`, `ambient_skater_02`; both ambient skaters are ai_characters rows). Ours:
+  `contest_host::rider_rows` with `FILL_INS`. The poster's Pick Teammates page overwrites slots with picked members
+  (ChallengeMap_OnConfirm 82647830, research b1094); NOT RETAIL YET: that page is not ported, so the defaults ride.
+- NOT RETAIL YET: where
   a single player race gets its team names (ours: the contest rule); the team results screens (template 35
   endchallenge_teams; whether single player fills Mission.GetTeamResultsDataBlock is open, b1093 §2); the team
   countdown message (b1093 §3); the team intro NIS.

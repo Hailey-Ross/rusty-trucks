@@ -156,6 +156,10 @@ RESULT_COLUMNS = [_field('ResultsScreenHALIDCol%d' % i) for i in (1, 2, 3)]
 MUSIC_TYPE = 'Hash_44754347A934FDCD'  # eChallengeMusicType (research music-challenges section 6)
 MUSIC_PLAYLIST = 'Hash_874EC914B4D34708'  # the challenge's aud_playlists RefSpec (8248B258; default 614B4D4D82510720)
 ONLINE_COMPETITORS = 'Hash_598056F37D38D27A'
+# The Goofy vs Regular row's two rider lists (RaceCompetitors_Get 8256D970: on an IsGVR row the player's stance
+# setting picks the list; regular -> the first, goofy or no player -> the second). Names not in the string table.
+GVR_COMPETITORS_REGULAR = 'Hash_59256683F52EC31E'
+GVR_COMPETITORS_GOOFY = 'Hash_28A62C38AF3D1420'
 # Follow the leader (research b875 / b1006): family follow_the_leaders (ChallengeType 0x17), run by objectives_shared.
 FOLLOW = 'follow_the_leaders'
 # Films (b999) and anywhere films (b1003) run the same objectives_shared graph as follow the leader.
@@ -1153,7 +1157,9 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             sign_up_radius=radius(fields, SIGN_UP_RADIUS), discovery_radius=radius(fields, DISCOVERY_RADIUS),
             challenge_type=_u32(fields.get(CHALLENGE_TYPE)), music_type=num(params, MUSIC_TYPE, 'i32', num(fields, MUSIC_TYPE, 'i32')),
             competitors=competitors(COMPETITORS), rounds=rounds, outro_nis=outro,
-            teams=teams_of(fields, params, binary), intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS))
+            teams=dict(teams_of(fields, params, binary), competitors_regular=competitors(GVR_COMPETITORS_REGULAR),
+                       competitors_goofy=competitors(GVR_COMPETITORS_GOOFY)),
+            intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS))
 
     def follow(key, fields, bank_binary, family=FOLLOW):
         """A row of the objectives_shared graph: follow the leader (b875 / b1006: the start with its slots, the player 0

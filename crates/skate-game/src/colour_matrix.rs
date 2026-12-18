@@ -106,7 +106,11 @@ pub(crate) fn update_grade(
     // A presentation fade's amount (827F5450): t = functions_success(amount), the matrices and distances lerped by t
     // toward colour_matrix_success. Zombie mode and the replay's looks win over it. With the disc curve t is 0 for
     // every amount 0..1, so the picture does not change; a mod's curve or record shows.
-    let fade = presenter.as_ref().and_then(|p| p.fade_amount()).filter(|_| !zombie && look.is_none());
+    let fade = match replay.as_ref().filter(|r| r.active) {
+        Some(r) => r.fade_amount(),
+        None => presenter.as_ref().and_then(|p| p.fade_amount()),
+    }
+    .filter(|_| !zombie && look.is_none());
     if let (Some(amount), Some((success, curve))) = (fade, records.success.as_ref()) {
         blend_success(&mut next, record, success, curve.evaluate(amount), near);
     }
