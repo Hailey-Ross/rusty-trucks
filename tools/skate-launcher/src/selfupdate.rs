@@ -309,11 +309,11 @@ pub fn self_update(l: &Launcher, force: bool) -> Option<String> {
     }
     log(l, &format!("Updated to {s} from {url} {branch}: {}", changed.join(", ")));
     if !backed_up.is_empty() {
-        log(l, &format!("Local versions backed up to self-update-backup\\{stamp}: {}", backed_up.join(", ")));
+        log(l, &format!("Local versions backed up to self-update-backup{}{stamp}: {}", std::path::MAIN_SEPARATOR, backed_up.join(", ")));
     }
     let mut r = format!("Launcher updated to {s} ({} files).", changed.len());
     if !backed_up.is_empty() {
-        r.push_str(&format!(" Local changes to {} of them were backed up (self-update-backup\\{stamp}).", backed_up.len()));
+        r.push_str(&format!(" Local changes to {} of them were backed up (self-update-backup{}{stamp}).", backed_up.len(), std::path::MAIN_SEPARATOR));
     }
     if flavour_rust(l) {
         rust_binary_step(l, &mut r);

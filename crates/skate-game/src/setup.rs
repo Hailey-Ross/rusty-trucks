@@ -672,9 +672,8 @@ pub(crate) fn asset_root() -> Result<PathBuf, String> {
     }
     let setup = root.join("support/skate3setup.exe");
     if !setup.is_file() {
-        return Err(
-            "This copy has not been set up. Use the complete Windows package, pass --assets DIRECTORY, or set SKATE3_ASSETS for development.".into(),
-        );
+        let how = if cfg!(windows) { "Use the complete Windows package" } else { "Run ./SETUP.sh with your Skate 3 ISO or default.xex" };
+        return Err(format!("This copy has not been set up. {how}, pass --assets DIRECTORY, or set SKATE3_ASSETS for development.").into());
     }
     run_release_setup(&setup, &base, &exe, existing.as_ref().map(|(assets, _)| assets.as_path()))?;
     let (assets, marker) = installed(&base)?.ok_or("Setup did not publish a complete installation")?;
