@@ -21,11 +21,17 @@ pub(crate) struct CentralMessage {
     /// ShowCustomCentralMessage's argument list (one comma-separated string, as the challenge graphs pass it),
     /// filled into the id's `{n:type}` placeholders.
     pub args: Option<String>,
+    /// Each argument is a text id (a skater's name id): shown as its text.
+    pub localize_args: bool,
+    /// ShowTeamCentralMessage (82850AF0 -> 826642C8, research b1093 / b1097): the team banner for this team index
+    /// (0 red, 1 blue), the screen event 13 (`mTeamMessage`); hidden by the screen event 14 after
+    /// [`TEAM_DISPLAY_SECONDS`].
+    pub team: Option<i32>,
 }
 
 impl CentralMessage {
     pub(crate) fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into(), style: 0, audio_hook: 0, seconds: None, modified: false, args: None }
+        Self { text: text.into(), style: 0, audio_hook: 0, seconds: None, modified: false, args: None, localize_args: false, team: None }
     }
     pub(crate) fn modified(text: impl Into<String>) -> Self {
         Self { modified: true, ..Self::new(text) }
@@ -47,6 +53,9 @@ pub(crate) fn format_message(template: &str, args: Option<&str>) -> String {
 /// (`0xB4`), i.e. 6 s at the console's 30 updates a second; time-based here, so any frame rate gives the same.
 pub(crate) const DISPLAY_SECONDS: f32 = 180.0 / 30.0;
 
+/// The team banner's limit: 82664550 counts +0x1F0 while +0x1F4 is set and posts the screen event 14 at 0x78 (b1097).
+pub(crate) const TEAM_DISPLAY_SECONDS: f32 = 120.0 / 30.0;
+
 /// `ScreenManager` colors the movie reads (`source/helper/screenmanager`: `mColour_OffWhite` 0xFFFDEC,
 /// `mColour_Red` 9904651); that movie runs on the front-end stage, not here.
 pub(crate) const SCREEN_MANAGER_COLOURS: [(&str, f64); 2] = [("mColour_OffWhite", 16776940.0), ("mColour_Red", 9904651.0)];
@@ -58,6 +67,9 @@ pub struct Bindings {
     audio_hook: i32,
     modified_text: String,
     modified_style: i32,
+    /// Central_GetTeamMessageData 8265D828: the formatted text (+0x170) and the team index (+0x16C).
+    team_text: String,
+    team_index: i32,
     /// `Audio.PlaySound` names the movie asked for since the last update (`fe` record names).
     pub sounds: Vec<String>,
     random: u32,
@@ -71,6 +83,8 @@ pub struct Runtime {
     shown: Option<(f32, f32)>,
     /// The same for the modified slot (retail `+0x164`).
     modified: Option<(f32, f32)>,
+    /// The team banner (retail `+0x1F0` / `+0x1F4`).
+    team: Option<(f32, f32)>,
 }
 
 fn array(vm: &mut Vm, values: impl IntoIterator<Item = Value>) -> Result<Value, String> {
@@ -120,6 +134,11 @@ impl Host for Bindings {
             ("HUDComponents", "Central_GetModifiedMessageData") => array(vm, [Value::Text(self.modified_text.clone()),
                 Value::Number(self.modified_style as f64), Value::Number(0.0), Value::Number(0.0)]),
             ("HUDComponents", "Central_GetAudioHook") => Ok(Value::Number(self.audio_hook as f64)),
+            ("HUDComponents", "Central_GetTeamMessageData") => array(vm, [Value::Text(self.team_text.clone()), Value::Number(self.team_index as f64)]),
+            // SetState 13 passes it to ShowTeamMessage, whose body never reads it (b1097).
+            ("Mission", "GetTeamInfo") => array(vm, [Value::Text(String::new()), Value::Text(String::new())]),
+            // image_renderer's LoadTeamLogoTexture (825A5B20). NOT RETAIL YET: the team logo is not loaded.
+            ("Game", "ImageRenderer_LoadTeamLogo") => Ok(Value::Undefined),
             ("Audio", "PlaySound") => {
                 if let Some(Value::Text(name)) = args.first() {
                     self.sounds.push(name.clone());
@@ -163,6 +182,8 @@ impl Runtime {
             audio_hook: 0,
             modified_text: String::new(),
             modified_style: 0,
+            team_text: String::new(),
+            team_index: 0,
             sounds: Vec::new(),
             random: 0x9e3779b9,
         };
@@ -181,7 +202,7 @@ impl Runtime {
         }
         vm.begin_update();
         bindings.movie.initialize(&mut vm)?;
-        let mut runtime = Self { vm, bindings, controller: usize::MAX, shown: None, modified: None };
+        let mut runtime = Self { vm, bindings, controller: usize::MAX, shown: None, modified: None, team: None };
         runtime.drain()?;
         let Value::Object(controller) = runtime.vm.get(runtime.bindings.movie.root, "screen") else {
             return Err("Central HUD controller was not constructed".into());
@@ -211,9 +232,20 @@ impl Runtime {
     /// The modified slot: retail 826640F0 then the screen event 10 (its own timer; 11 hides it).
     pub fn show(&mut self, message: &CentralMessage) -> Result<(), String> {
         let known = self.bindings.movie.text_assets.language.contains_key(&message.text);
-        let text = if known { format_message(&self.bindings.movie.text_assets.localize(&message.text), message.args.as_deref()) } else { format!("#{}", message.text) };
+        let assets = &self.bindings.movie.text_assets;
+        let args = message.args.as_ref().map(|a| if message.localize_args {
+            a.split(',').map(|x| assets.localize(x).to_string()).collect::<Vec<_>>().join(",")
+        } else {
+            a.clone()
+        });
+        let text = if known { format_message(&assets.localize(&message.text), args.as_deref()) } else { format!("#{}", message.text) };
         let timer = Some((0.0, message.seconds.unwrap_or(DISPLAY_SECONDS)));
-        let state = if message.modified {
+        let state = if let Some(team) = message.team {
+            self.bindings.team_text = text;
+            self.bindings.team_index = team;
+            self.team = Some((0.0, message.seconds.unwrap_or(TEAM_DISPLAY_SECONDS)));
+            13.0
+        } else if message.modified {
             self.bindings.modified_text = text;
             self.bindings.modified_style = message.style;
             self.modified = timer;
@@ -242,7 +274,7 @@ impl Runtime {
 
     /// Whether a message is up in either slot (shown and not yet hidden).
     pub fn showing(&self) -> bool {
-        self.shown.is_some() || self.modified.is_some()
+        self.shown.is_some() || self.modified.is_some() || self.team.is_some()
     }
 
     /// Retail's central HUD update (`82664550`): `dt` seconds more on screen; at the limit the screen event 5
@@ -250,8 +282,8 @@ impl Runtime {
     /// The modified slot counts on its own and hides with the screen event 11. True when either hid now.
     pub fn tick(&mut self, dt: f32) -> Result<bool, String> {
         let mut hid = false;
-        for (modified, state) in [(false, 5.0), (true, 11.0)] {
-            let timer = if modified { &mut self.modified } else { &mut self.shown };
+        for (slot, state) in [(0, 5.0), (1, 11.0), (2, 14.0)] {
+            let timer = match slot { 0 => &mut self.shown, 1 => &mut self.modified, _ => &mut self.team };
             let Some((t, limit)) = timer.as_mut() else { continue };
             *t += dt;
             if *t < *limit {
@@ -314,5 +346,16 @@ mod tests {
         // Plain text from a mod stays as written.
         hud.show(&CentralMessage::new("Nice line")).unwrap();
         assert_eq!(hud.message_text(), "#Nice line");
+        assert!(hud.tick(DISPLAY_SECONDS).unwrap());
+        // The team banner (b1097): screen event 13 with the formatted text and the team index, hidden at 4 s by 14.
+        let team = CentralMessage { args: Some("#Red Team".into()), localize_args: true, team: Some(0), ..CentralMessage::new("ID_CHASE_TAZER_1") };
+        hud.show(&team).unwrap();
+        assert_eq!(hud.bindings.team_text, "ZAP!");
+        assert!(hud.showing());
+        for _ in 0..30 {
+            hud.update().unwrap();
+        }
+        assert!(!hud.tick(TEAM_DISPLAY_SECONDS - 0.5).unwrap(), "still up before 4 s");
+        assert!(hud.tick(0.5).unwrap() && !hud.showing(), "hidden at 4 s");
     }
 }

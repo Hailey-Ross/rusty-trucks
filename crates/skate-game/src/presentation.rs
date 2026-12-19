@@ -45,7 +45,7 @@ impl Presentation {
 
 pub(crate) fn capture(skater: Res<SkaterRuntime>, camera: Res<CameraRuntime>,
     time: Res<Time<Fixed>>, mut history: ResMut<Presentation>,
-    mut replay: ResMut<crate::replay::Replay>) {
+    mut replay: ResMut<crate::replay::Replay>, presenter: Option<Res<crate::presentation_run::Presenter>>) {
     if skater.pose_generation == history.generation && !camera.manual_cam.manual_cam_active() {
         return;
     }
@@ -63,7 +63,9 @@ pub(crate) fn capture(skater: Res<SkaterRuntime>, camera: Res<CameraRuntime>,
     let reset = frame.discontinuity
         || skater.player_input.processed.flags_2472 & (1 << 10) != 0
         || history.period != time.timestep();
-    replay.record(next.clone(), time.delta_secs_f64(), reset);
+    if replay.record(next.clone(), time.delta_secs_f64(), reset) {
+        replay.attach_fade(presenter.and_then(|p| p.fade_amount()));
+    }
     history.cuts += u64::from(reset);
     if let Some((previous, current)) = history.pair.as_mut() {
         if reset || current.bones.len() != next.bones.len() {

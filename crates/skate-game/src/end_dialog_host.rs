@@ -23,11 +23,18 @@ pub(crate) struct EndDialogScreen {
     pub other: Option<([u32; 4], skate_core::challenges::results::ResultsView)>,
     /// A page changed: the stage refills the shown movie (SetState 6).
     pub refill: bool,
+    /// A team challenge's results (endchallenge_teams); Some picks the team movie.
+    pub team_results: Option<skate_core::challenges::results::TeamResultsView>,
 }
 
 impl EndDialogScreen {
     /// A failure shows the failed dialog; a pass the table with two or more result rows, else the small one (b920).
     pub fn movie(&self) -> Movie {
+        if self.team_results.is_some() { Movie::Teams } else { self.plain_movie() }
+    }
+
+    /// The movie without the team flag (a set without endchallenge_teams).
+    pub fn plain_movie(&self) -> Movie {
         self.dialog.movie(self.results.as_ref().map_or(0, |r| r.rows.len()), false)
     }
 
@@ -58,6 +65,23 @@ pub struct EndDialogHost {
     pub dialog: EndDialog,
     pub title: Option<String>,
     pub results: Option<skate_core::challenges::results::ResultsView>,
+    pub team_results: Option<skate_core::challenges::results::TeamResultsView>,
+}
+
+fn cell_value(vm: &mut Vm, language: &BTreeMap<String, String>, cell: skate_core::challenges::results::Cell) -> Result<Value, String> {
+    use skate_core::challenges::results::Cell;
+    let literal = |id: &str| Value::Text(format!("#{}", crate::fe_language::template(language, id)));
+    Ok(match cell {
+        Cell::Number(n) => Value::Number(n as f64),
+        Cell::Bool(b) => Value::Bool(b),
+        Cell::Text(t) if t.starts_with("ID_") => literal(&t),
+        Cell::Text(t) if t.starts_with('#') => Value::Text(t),
+        Cell::Text(t) => Value::Text(format!("#{t}")),
+        Cell::Array(items) => {
+            let values = items.into_iter().map(|c| cell_value(vm, language, c)).collect::<Result<Vec<_>, _>>()?;
+            crate::hud_challenge::array(vm, values.into_iter())?
+        }
+    })
 }
 
 impl EndDialogHost {
@@ -107,15 +131,14 @@ impl EndDialogHost {
                 // The movie reads one row even when there are none (b925: a placeholder).
                 let cells = if cells.is_empty() { vec![Cell::Number(0.0), Cell::Text(String::new()), Cell::Number(0.0), Cell::Text(String::new()),
                     Cell::Text(String::new()), Cell::Bool(false), Cell::Number(0.0), Cell::Text(String::new())] } else { cells };
-                let values = cells.into_iter().map(|c| match c {
-                    Cell::Number(n) => Value::Number(n as f64),
-                    Cell::Bool(b) => Value::Bool(b),
-                    Cell::Text(t) if t.starts_with("ID_") => literal(&t),
-                    // Already a literal (the player's `#name`): as is, else the movie shows the `#`.
-                    Cell::Text(t) if t.starts_with('#') => Value::Text(t),
-                    Cell::Text(t) => Value::Text(format!("#{t}")),
-                });
+                let values = cells.into_iter().map(|c| cell_value(vm, language, c)).collect::<Result<Vec<_>, _>>()?;
                 crate::hud_challenge::array(vm, values)?
+            }
+            // endchallenge_teams' one block (825BD5A8, research b1097 section 3).
+            ("Mission", "GetTeamResultsDataBlock") => {
+                let cells = self.team_results.as_ref().map(|r| r.data_block()).unwrap_or_default();
+                let values = cells.into_iter().map(|c| cell_value(vm, language, c)).collect::<Result<Vec<_>, _>>()?;
+                crate::hud_challenge::array(vm, values.into_iter())?
             }
             _ => return Ok(None),
         }))
@@ -151,7 +174,7 @@ mod tests {
 
     #[test]
     fn natives_follow_the_slots() {
-        let host = EndDialogHost { dialog: EndDialog { passed: true, ..Default::default() }, title: None, results: None };
+        let host = EndDialogHost { dialog: EndDialog { passed: true, ..Default::default() }, title: None, results: None, team_results: None };
         let mut vm = Vm::new();
         let language = BTreeMap::from([("ID_COMMON_RETRY".to_string(), "Retry".to_string())]);
         let call = |vm: &mut Vm, m: &str, args: &[Value]| host.call(vm, &language, "Mission", m, args).unwrap().unwrap();

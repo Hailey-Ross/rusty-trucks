@@ -12,6 +12,10 @@ pub const LAYOUT_BEST_TRICK_NON_ELIM_INT: u32 = 5;
 /// eResultGroupType (Results_SetActiveResultsMenu 825ECDB0; Next 825F1768 picks 0, Previous 825F17C0 picks 1).
 pub const MENU_FINAL_RESULTS: u32 = 0;
 pub const MENU_ROUND_RESULTS: u32 = 1;
+/// eResultsLBType TeamChallengeResults / TeamChallengeInt / TeamChallengeFloat (b1093 2.2).
+pub const LAYOUT_TEAM_RESULTS: u32 = 8;
+pub const LAYOUT_TEAM_INT: u32 = 10;
+pub const LAYOUT_TEAM_FLOAT: u32 = 11;
 
 /// The race's texts and rules (retail values; data, so a mod can change them).
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +78,8 @@ pub enum Cell {
     Number(f32),
     Text(String),
     Bool(bool),
+    /// An AptArray item (the team block's row lists).
+    Array(Vec<Cell>),
 }
 
 impl ResultsView {
@@ -142,6 +148,118 @@ pub fn contest_results(scores: &[ContestScore], int: bool, title: &str, columns:
         rows,
         dnf: String::new(),
         active_menu,
+    }
+}
+
+/// One row of a team's round table (Results_SetPlayerData / Results_SetSecondLBPlayerData, rows of 0x4C).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TeamRow {
+    pub name: String,
+    /// The int score (+0x04) and the float (+0x0C).
+    pub score: i32,
+    pub value: f32,
+    pub local: bool,
+}
+
+/// A team's FinalResults row (R+0x13B8 + t*0x4C): place, int score, the 7th argument (rounds won).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TeamHeader {
+    pub name: String,
+    pub place: u32,
+    pub score: i32,
+    pub rounds_won: i32,
+}
+
+/// What endchallenge_teams shows (Mission.GetTeamResultsDataBlock 825BD5A8, research b1097 section 3).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TeamResultsView {
+    pub title: String,
+    /// R+0x1D7C (Results_SetIsFinalResults).
+    pub final_results: bool,
+    /// The local player's team (0-based).
+    pub local_team: usize,
+    /// The active table's menu type (+0x994).
+    pub layout: u32,
+    pub teams: [TeamHeader; 2],
+    /// The round tables: team 1 (R+0x3C) and team 2 (R+0x40).
+    pub tables: [Vec<TeamRow>; 2],
+}
+
+impl TeamResultsView {
+    fn float(&self) -> bool {
+        self.layout == LAYOUT_TEAM_FLOAT
+    }
+
+    /// 825BCDC8 with 825BCD58 / 825BCD90: a table's rows, the int score (or with layout 0xB the float) descending.
+    fn sorted(&self, t: usize) -> Vec<&TeamRow> {
+        let mut rows: Vec<&TeamRow> = self.tables[t].iter().collect();
+        if self.float() {
+            rows.sort_by(|a, b| b.value.total_cmp(&a.value));
+        } else {
+            rows.sort_by(|a, b| b.score.cmp(&a.score));
+        }
+        rows
+    }
+
+    /// 825BCE90: places across both teams; both sorted lists are walked together, the higher row takes the next
+    /// place, a tie gives both rows the place and skips one, the rest of a list counts on.
+    pub fn places(&self, t: usize) -> Vec<u32> {
+        let (a, b) = (self.sorted(0), self.sorted(1));
+        let key = |r: &TeamRow| if self.float() { f64::from(r.value) } else { f64::from(r.score) };
+        let (mut i, mut j, mut place) = (0, 0, 1u32);
+        let mut out = Vec::new();
+        while i < a.len() && j < b.len() {
+            let d = key(a[i]) - key(b[j]);
+            if d > 0.0 {
+                if t == 0 { out.push(place); }
+                i += 1;
+                place += 1;
+            } else if d < 0.0 {
+                if t == 1 { out.push(place); }
+                j += 1;
+                place += 1;
+            } else {
+                out.push(place);
+                i += 1;
+                j += 1;
+                place += 2;
+            }
+        }
+        let left = if t == 0 { a.len() - i } else { b.len() - j };
+        for _ in 0..left {
+            out.push(place);
+            place += 1;
+        }
+        out
+    }
+
+    /// 825BD398: a team's rows as 4 items: overall place, name, score text, time text (layout 0xE: the float as an int).
+    /// NOT RETAIL YET [inferred]: the float layout's distance text (guess_Text_FormatDistance) and the time-or-dash
+    /// text (no time: a dash) are not read.
+    fn rows(&self, t: usize) -> Vec<Cell> {
+        self.sorted(t).into_iter().zip(self.places(t)).map(|(r, place)| {
+            let score = if self.float() { format!("{:.2}", r.value) } else { r.score.to_string() };
+            let last = if self.layout == 0xE { (r.value as i32).to_string() } else { "-".into() };
+            Cell::Array(vec![Cell::Text(place.to_string()), Cell::Text(r.name.clone()), Cell::Text(score), Cell::Text(last)])
+        }).collect()
+    }
+
+    /// 825BD0C8: the local player's position in its team's sorted table, -1 when absent.
+    pub fn local_order(&self) -> i32 {
+        self.sorted(self.local_team.min(1)).iter().position(|r| r.local).map_or(-1, |p| p as i32)
+    }
+
+    /// The 17 items: isOnline, the table's +0x998 (0), title, final flag, the player's team, its row, the layout; then
+    /// per team its name, place, score text, rounds won text and its rows.
+    pub fn data_block(&self) -> Vec<Cell> {
+        let mut out = vec![Cell::Bool(false), Cell::Number(0.0), Cell::Text(self.title.clone()), Cell::Bool(self.final_results),
+            Cell::Number(self.local_team as f32), Cell::Number(self.local_order() as f32), Cell::Number(self.layout as f32)];
+        for t in 0..2 {
+            let h = &self.teams[t];
+            out.extend([Cell::Text(h.name.clone()), Cell::Number(h.place as f32), Cell::Text(h.score.to_string()),
+                Cell::Text(h.rounds_won.to_string()), Cell::Array(self.rows(t))]);
+        }
+        out
     }
 }
 
@@ -235,5 +353,24 @@ mod tests {
         assert_eq!(v.data_block()[1], Cell::Text("900".into()));
         let f = contest_results(&[c(0, 12.5)], false, "T", &[], MENU_FINAL_RESULTS);
         assert_eq!((f.layout, f.rows[0].score, f.rows[0].value), (LAYOUT_BEST_TRICK_NON_ELIM_FLOAT, Some(-1), 12.5));
+    }
+
+    #[test]
+    fn team_block_places_rows_across_both_teams() {
+        let row = |name: &str, score, local| TeamRow { name: name.into(), score, value: 0.0, local };
+        let v = TeamResultsView {
+            title: "T".into(), final_results: false, local_team: 0, layout: LAYOUT_TEAM_INT,
+            teams: [TeamHeader { name: "#Red".into(), place: 1, score: 900, rounds_won: 1 }, TeamHeader { name: "#Blue".into(), place: 2, score: 700, rounds_won: 0 }],
+            tables: [vec![row("a", 300, false), row("me", 600, true)], vec![row("b", 600, false), row("c", 100, false)]],
+        };
+        // 825BCE90: 600 / 600 tie at 1, then 3 and 4.
+        assert_eq!((v.places(0), v.places(1)), (vec![1, 3], vec![1, 4]));
+        assert_eq!(v.local_order(), 0);
+        let b = v.data_block();
+        assert_eq!(b.len(), 17);
+        assert_eq!((&b[4], &b[5], &b[6]), (&Cell::Number(0.0), &Cell::Number(0.0), &Cell::Number(10.0)));
+        assert_eq!((&b[7], &b[9], &b[10]), (&Cell::Text("#Red".into()), &Cell::Text("900".into()), &Cell::Text("1".into())));
+        let Cell::Array(red) = &b[11] else { panic!() };
+        assert_eq!(red[0], Cell::Array(vec![Cell::Text("1".into()), Cell::Text("me".into()), Cell::Text("600".into()), Cell::Text("-".into())]));
     }
 }

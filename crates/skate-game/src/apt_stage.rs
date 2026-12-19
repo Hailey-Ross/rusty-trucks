@@ -2269,7 +2269,7 @@ traces (last 40): {:?}", game.calls, &traces[traces.len().saturating_sub(40)..])
         let view = race_results(&standings, 75.0, false, 1, &ResultsRules::default());
         let mut dialog = skate_core::challenges::end_dialog::EndDialog::default();
         dialog.passed = true;
-        game.end_dialog = Some(crate::end_dialog_host::EndDialogHost { dialog, title: None, results: Some(view) });
+        game.end_dialog = Some(crate::end_dialog_host::EndDialogHost { dialog, title: None, results: Some(view), team_results: None });
         let mut stage = Stage::new(&game).unwrap();
         stage.load_root("source/screens/main", &movies, &mut game).unwrap();
         for _ in 0..4 {
