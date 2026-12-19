@@ -152,6 +152,7 @@ SOLO_AI_MAX = _field('SoloRunAIScoreMax')
 DEMO_TARGET = _field('DemoTargetScore')
 WAIT_LOCATION = _field('WaitLocation')
 ROUND_BOUNDARY = _field('RoundBoundary')
+PATH_END_VOLUME = _field('PathEndVolume')
 SPOT_VOLUMES = _field('SpotVolumes')
 ROUND_PATHS = _field('Paths')
 RESULT_COLUMNS = [_field('ResultsScreenHALIDCol%d' % i) for i in (1, 2, 3)]
@@ -1076,7 +1077,9 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             for key, name in (('new_leader', 'AudioNewLeader'), ('lead_late', 'AudioLeadLate'), ('lead_early', 'AudioLeadEarly'),
                               ('round_start', 'AudioRoundStart'), ('round_start_history', 'AudioRoundStartHistory'),
                               ('round_end', 'AudioRoundEnd'), ('round_end_warning', 'AudioRoundEndWarning'),
-                              ('out_of_bounds_warning', 'AudioOutOfBoundsWarning')):
+                              ('out_of_bounds_warning', 'AudioOutOfBoundsWarning'), ('run_complete', 'AudioRunComplete'),
+                              ('results', 'AudioResultsScreen'), ('results_win', 'AudioResultsScreenWin'),
+                              ('results_lose', 'AudioResultsScreenLose'), ('eliminated', 'AudioEliminated')):
                 raw = bytes.fromhex((f.get(_field(name)) or {}).get('data') or '')
                 if len(raw) >= 6 and struct.unpack_from('>H', raw, 4)[0]:
                     out[key] = dict(character=struct.unpack_from('>I', raw)[0], line=struct.unpack_from('>H', raw, 4)[0])
@@ -1120,6 +1123,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                     if name:
                         names.append(name)
             boundary = (r.get(ROUND_BOUNDARY) or {}).get('data')
+            path_end = (r.get(PATH_END_VOLUME) or {}).get('data')
             spots = ((r.get(SPOT_VOLUMES) or {}).get('array') or {}).get('items') or []
             rounds.append(dict(
                 key='%016x' % ref[1], variant=num(r, CONTEST_VARIANT, 'i32', 0), run_type=num(r, RUN_TYPE, 'i32', 0),
@@ -1131,7 +1135,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 boundary=volume_name(bytes.fromhex(boundary)) if boundary else None,
                 spot_volumes=[n for n in (volume_name(bytes.fromhex(i)) for i in spots) if n],
                 _volume_refs=dict(boundary=volume_ref(bytes.fromhex(boundary)) if boundary else None,
-                                  spots=[v for v in (volume_ref(bytes.fromhex(i)) for i in spots) if v]),
+                                  spots=[v for v in (volume_ref(bytes.fromhex(i)) for i in spots) if v],
+                                  path_end=volume_ref(bytes.fromhex(path_end)) if path_end else None),
                 result_columns=[(r.get(c) or {}).get('data') or '' for c in RESULT_COLUMNS],
                 speech=round_speech(r),
                 ai_paths=dict(names=names,
@@ -1185,6 +1190,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 return dict(name=ref['name'], id='%016x' % ref['instance'], volume=found) if found else None
             r['boundary_volume'] = shape(refs['boundary'])
             r['spot_volume_shapes'] = [v for v in (shape(x) for x in refs['spots']) if v]
+            r['path_end_volume'] = shape(refs['path_end'])
         # The challenge's music playlist (8248B258 reads challenge attrib 874EC914B4D34708; default 614B4D4D82510720).
         playlist = (params.get(MUSIC_PLAYLIST) or fields.get(MUSIC_PLAYLIST) or {}).get('data') or ''
         title_id = (fields.get(TITLE) or {}).get('data') or None
@@ -1201,7 +1207,9 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                        competitors_goofy=competitors(GVR_COMPETITORS_GOOFY)),
             intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
             lead_messages={k: v for k, v in ((k, (framework_field(by_hash, params, binary, key, _field(f))[0] or {}).get('data'))
-                                             for k, f in (('you', 'CentralMessageHALIDNewLeadYou'), ('other', 'CentralMessageHALIDNewLead'))) if v})
+                                             for k, f in (('you', 'CentralMessageHALIDNewLeadYou'), ('other', 'CentralMessageHALIDNewLead'))) if v},
+            return_to_area=(framework_field(by_hash, params, binary, key, RETURN_MESSAGE)[0] or {}).get('data'),
+            team_indication=(framework_field(by_hash, params, binary, key, _field('CentralMessageHALIDTeamIndication'))[0] or {}).get('data'))
 
     def follow(key, fields, bank_binary, family=FOLLOW):
         """A row of the objectives_shared graph: follow the leader (b875 / b1006: the start with its slots, the player 0

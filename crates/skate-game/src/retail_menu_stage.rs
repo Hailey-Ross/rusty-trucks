@@ -156,10 +156,11 @@ const REWARD_SCREENS: [(&str, &str, &str); 3] = [
 /// small, failed.
 /// Paths match the exported keys' case: the stage's movie lookup is case sensitive (laptop 2026-11-07: with
 /// `hudComponents/` the load failed and the dialog never constructed).
-const END_DIALOGS: [(&str, &str, &str); 3] = [
+const END_DIALOGS: [(&str, &str, &str); 4] = [
     ("source/screens/hudcomponents/endchallengeoptions", "hudcomponents/endchallengeoptions.swf", "EndChallengeOptions"),
     ("source/screens/hudcomponents/endchallenge_small", "hudcomponents/endchallenge_small.swf", "EndChallengeOptions_Small"),
     ("source/screens/hudcomponents/challengefailed_small", "hudcomponents/challengefailed_small.swf", "EndChallengeOptionsFail_Small"),
+    ("source/screens/hudcomponents/endchallenge_teams", "hudcomponents/endchallenge_teams.swf", "EndChallengeOptions_TeamChallenge"),
 ];
 /// The sign-up poster (FE 0x1B page 0, template 23; research b932, b935): movie key, path, template.
 const POSTER: (&str, &str, &str) = ("source/screens/challenge/challenge_signup", "challenge/challenge_signup.swf", "SignUp_Poster");
@@ -284,7 +285,7 @@ pub(crate) struct MenuStage {
     /// The PC overlay's suspend before a reward screen whose record suspends gameplay opened (restored at its close).
     reward_suspend_before: Option<bool>,
     /// The end dialog movies' AS ids, and the one open with whether its intro completed.
-    end_ids: [Option<i32>; 3],
+    end_ids: [Option<i32>; 4],
     end_open: Option<usize>,
     end_shown: bool,
     /// Updates since the end dialog / reward screen opened (the show fallback for movies that report no intro).
@@ -1211,7 +1212,7 @@ fn update(
         if e.available != available {
             e.available = available;
         }
-        fe.end_dialog = e.open.then(|| crate::end_dialog_host::EndDialogHost { dialog: e.dialog.clone(), title: e.title.clone(), results: e.results.clone() });
+        fe.end_dialog = e.open.then(|| crate::end_dialog_host::EndDialogHost { dialog: e.dialog.clone(), title: e.title.clone(), results: e.results.clone(), team_results: e.team_results.clone() });
     }
     fe.photo_select = photo_screen.as_ref().filter(|p| p.open).map(|p| crate::photo_picker::PhotoScreen { states: Vec::new(), ..(**p).clone() });
     fe.lesson = lessons.as_ref().and_then(|l| l.shown().cloned());
@@ -1348,7 +1349,10 @@ fn update(
             ms.reward_frames = 0;
         }
         // The end dialog (FE 4): opened while the run waits in its end options, closed once a pick was made.
-        let wanted_end = end_screen.as_ref().filter(|e| e.open).map(|e| e.movie() as usize);
+        let wanted_end = end_screen.as_ref().filter(|e| e.open).map(|e| match e.movie() as usize {
+            m if ms.end_ids[m].is_none() => e.plain_movie() as usize,
+            m => m,
+        });
         if wanted_end != ms.end_open {
             if let Some(id) = ms.end_open.and_then(|m| ms.end_ids[m]) {
                 close(&mut ms.stage, id, &mut fe)?;

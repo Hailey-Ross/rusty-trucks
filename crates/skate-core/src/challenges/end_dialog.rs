@@ -36,6 +36,8 @@ pub enum Movie {
     Small,
     /// Template 36 challengefailed_small.
     Failed,
+    /// Template 35 endchallenge_teams: picked by the running challenge's team flag before the others (b1093 2.1).
+    Teams,
 }
 
 /// What an option does (825F13F8).

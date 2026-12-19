@@ -92,6 +92,8 @@ MENU_ROOTS = (
     'source/screens/TeamSkater_Selection/team_management',
     'source/screens/hudcomponents/endchallengeoptions',
     'source/screens/hudcomponents/endchallenge_small',
+    # The team challenges' end dialog (template 35 EndChallengeOptions_TeamChallenge; research b1093 / b1097).
+    'source/screens/hudcomponents/endchallenge_teams',
     'source/screens/hudcomponents/challengefailed_small',
     # The sign-up poster and lot list (FE 0x1B, template 23; research b932, b935).
     'source/screens/challenge/challenge_signup',
