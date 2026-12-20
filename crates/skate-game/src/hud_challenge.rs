@@ -190,6 +190,9 @@ pub(crate) struct ChallengeHudState {
     pub throwdown: ThrowDownHud,
     #[serde(default)]
     pub abd: AbdHud,
+    /// The running team challenge's two logo textures (the central HUD's team banner, LoadTeamLogoTexture).
+    #[serde(default)]
+    pub team_logos: [String; 2],
 }
 
 /// The ABD component's list (+0x10, 0x104-byte entries): HUD2.ABDHUDRefreshFilmTrickList (82852730) writes each

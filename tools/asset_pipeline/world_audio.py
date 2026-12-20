@@ -255,6 +255,7 @@ PED_MODEL_FIELDS = {
     'Hash_14FD437D190677C8': ('cast_word', 'i32'),    # the special cast's bit (+88, word 2: characters 30-38)
     'Hash_D6EA428C2B43E23A': ('cast_word2', 'i32'),   # the second word another skater's lines read (150 / 151)
     'Hash_6F9C8A27E4CD37DC': ('announcer_id', 'i32'), # SPCH3Type_char_ID_Ann: the announcer characters 35 / 36 (1 / 2)
+    'Hash_90B7031571716686': ('announcer_ip', 'i32'),  # SPCH3Type_ip_id_Ann: word 11 of the lead lines (824AA378)
     'Hash_14B23B4527AF919E': ('announcer_pro', 'i32'),  # SPCH3Type_pro_id_ANN: the word 480_slam_pro names a pro by
 }
 

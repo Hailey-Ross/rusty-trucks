@@ -90,6 +90,9 @@ pub(crate) struct Race {
     /// The row's team fields (IsGVR, TeamNames) for the team names.
     #[serde(default, rename = "teams")]
     pub team_row: crate::contest_host::TeamsRow,
+    /// C.IntroNIS: the scene a team race plays before setup_challenge (dynamic_character_nis, research b1080).
+    #[serde(default)]
+    pub intro_nis: Option<crate::challenge_objectives::SceneJson>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -154,6 +157,8 @@ pub(crate) struct RaceState {
     /// A team row's two team names. NOT RETAIL YET: where a single player race sets TeamData names is not decoded
     /// (b1092 open 2); the contest's rule (setup_code @341-431) stands in.
     team_names: Option<[String; 2]>,
+    /// The teams' logo textures (`contest_host::team_logo_assets`).
+    team_logos: [String; 2],
     pub run: RaceRun,
     pub tracker: RaceTracker,
     pub ai: Option<crate::race_ai_host::RaceAi>,
@@ -180,6 +185,8 @@ pub(crate) struct RaceState {
     /// Seconds the dialog has been open (the autopilot answers it after `AUTOPILOT_DIALOG_SECONDS`).
     dialog_seconds: f32,
     killed: bool,
+    /// The team intro plays: the start commands wait for its end (dynamic_character_nis.nischallengenotify).
+    intro: Option<Vec<Command>>,
 }
 
 #[derive(Resource, Default)]
@@ -260,8 +267,19 @@ fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes
     let mut run = RaceRun::new(p, best);
     let commands = run.start();
     let player_name = crate::multiplayer::local_player_name(assets);
-    races.run = Some(RaceState { race, team_names, run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false });
+    races.run = Some(RaceState { race, team_names, team_logos: Default::default(), run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false, intro: None });
     commands
+}
+
+/// dynamic_character_nis.stateenter (b1080 section 1): a team race plays its IntroNIS with team 1 in slots 1..3 and
+/// team 2 after them (slots: the player 0, AI racer k at k + 1).
+fn play_intro(state: &RaceState, presenter: &crate::presentation_run::Presenter) -> bool {
+    let Some(intro) = state.race.intro_nis.as_ref().filter(|_| state.race.teams) else { return false };
+    let racers = state.ai.as_ref().map_or(&[][..], |ai| &ai.racers[..]);
+    let teams: Vec<usize> = std::iter::once(state.run.team_of(PLAYER)).chain(racers.iter().map(|r| state.run.team_of(r.ai.id))).collect();
+    let mut looks = vec![None];
+    looks.extend(racers.iter().map(|r| Some(r.look.clone())));
+    crate::contest_host::play_outro(presenter, intro, skate_core::challenges::teams::intro_cast(&teams, 0), looks)
 }
 
 /// A new map: read the races once, drop a run from the old map, start `SKATE_RACE` if it is on this one; a sign-up
@@ -278,6 +296,7 @@ fn arm(
     mut population: Option<ResMut<crate::living_world::PopulationState>>,
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>,
     career: Option<Res<crate::career::CareerState>>,
+    presenter: Option<Res<crate::presentation_run::Presenter>>,
 ) {
     let mut wanted = None;
     if races.generation != Some(map.generation) {
@@ -291,6 +310,7 @@ fn arm(
         }
         if let Some(run) = races.run.take() {
             info!("SKATE_RACE {} dropped by the map change", run.race.id);
+            crate::contest_host::stop_intro(run.intro.is_some(), presenter.as_deref());
             *hud = ChallengeHudState::default();
         }
         let count = races.races.iter().filter(|r| map.path.as_deref().is_some_and(|p| crate::teleport_menu::same_map(p, &r.map))).count();
@@ -322,6 +342,17 @@ fn arm(
     let team_names = race.teams.then(|| crate::contest_host::team_display_names(&race.team_row,
         skater.animation.regular_stance(), career.as_deref().map(|c| c.career.team.name.as_str()), seed as usize));
     let commands = start(&mut races, &mut volumes, best, race, &config.asset_root, seed, &teammates, team_names);
+    if let Some(r) = races.run.as_mut().filter(|r| r.race.teams) {
+        r.team_logos = crate::contest_host::team_logo_assets(&r.race.team_row, career.as_deref().and_then(|c| c.career.team.logo.as_deref()),
+            !skater.animation.regular_stance());
+    }
+    if let (Some(state), Some(p)) = (races.run.as_mut(), presenter.as_deref()) {
+        if play_intro(state, p) {
+            info!("SKATE_RACE {} intro {}", state.race.id, state.race.intro_nis.as_ref().map_or("", |s| s.scene.as_str()));
+            state.intro = Some(commands);
+            return;
+        }
+    }
     apply(&mut races, &mut challenges, &mut skater, &mut hud, None, population.as_deref_mut(), commands);
 }
 
@@ -350,6 +381,17 @@ fn update(
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
     let Some(state) = races.run.as_mut() else { return };
+    if hud.team_logos != state.team_logos {
+        hud.team_logos.clone_from(&state.team_logos);
+    }
+    let mut held = Vec::new();
+    if state.intro.is_some() {
+        if presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| h.finished)) == Some(false) {
+            return;
+        }
+        info!("SKATE_RACE {} intro ended", state.race.id);
+        held = state.intro.take().unwrap_or_default();
+    }
     // Gate hits: the furthest gate of the shown leg the player entered (a skipped gate counts as passed).
     if let Some(gates) = state.gate_leg.and_then(|l| state.race.heats[0].legs.get(l)).map(|l| &l.gates) {
         for volume in &entered {
@@ -361,7 +403,7 @@ fn update(
             }
         }
     }
-    let mut commands = Vec::new();
+    let mut commands = held;
     for volume in entered {
         commands.extend(state.run.handle(Event::TriggerEnter { volume }));
     }
@@ -432,6 +474,7 @@ fn update(
                     d.dialog.slots = [CONTINUE_RETRY, RETRY_QUIT, if passed { NONE } else { CHANGE_DIFFICULTY }, NONE];
                     d.title = state.race.title_id.clone();
                     d.results = Some(view);
+                    d.team_results = team_race_results(state);
                     d.open = true;
                     d.choice = None;
                     state.dialog_open = true;
@@ -591,6 +634,36 @@ fn standings(state: &RaceState) -> Vec<skate_core::challenges::results::Standing
         out.extend(ai.racers.iter().map(|r| entry(r.ai.id, r.name_id.clone(), false)));
     }
     out
+}
+
+/// build_results with teams (race_shared build_results.stateenter @3-414, read by main 2026-12-19; b1093 2.3): team
+/// rows ranked by TeamData (the heat's points), the round tables (PlaceNameScoreTime) list each team's racers in
+/// HeatTimeSorter order (finishers by time, then the rest) with their race points.
+fn team_race_results(state: &RaceState) -> Option<skate_core::challenges::results::TeamResultsView> {
+    use skate_core::challenges::results::{TeamHeader, TeamResultsView, TeamRow, LAYOUT_PLACE_NAME_SCORE_TIME};
+    let names = state.team_names.as_ref()?;
+    let (points, leader) = state.run.team_points();
+    // NOT RETAIL YET: with no finisher (no leader) both teams show rank 2; end_heat's rank for that case is not read.
+    let rank = |t: usize| if leader == Some(t) { 1 } else { 2 };
+    let teams = [0, 1].map(|t| TeamHeader { name: names[t].clone(), place: rank(t), score: points[t] as i32, rounds_won: 0 });
+    let heat = state.run.heat_points();
+    let tables = [0, 1].map(|t| {
+        let mut rows: Vec<(Option<f32>, TeamRow)> = standings(state).into_iter().filter(|s| state.run.team_of(s.id) == t)
+            .map(|s| {
+                let score = heat.iter().find(|(c, _)| *c == s.id).map_or(0, |(_, p)| *p) as i32;
+                (s.finish, TeamRow { name: s.name, score, value: 0.0, local: s.local, time: Some(s.finish.unwrap_or(-1.0)) })
+            })
+            .collect();
+        rows.sort_by(|a, b| match (a.0, b.0) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+        rows.into_iter().map(|(_, r)| r).collect()
+    });
+    Some(TeamResultsView { title: "ID_CHALLENGE_COMMON_ROUND_RESULTS".into(), final_results: false,
+        local_team: state.run.team_of(PLAYER), layout: LAYOUT_PLACE_NAME_SCORE_TIME, teams, tables, logos: state.team_logos.clone() })
 }
 
 /// A row's time: a finished racer's finish time, the leader's running race time, everyone else's gap behind the leader

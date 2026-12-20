@@ -438,22 +438,26 @@ impl RaceRun {
     /// the rest did not finish. Place i scores N - i (run_heat @205-221); with N <= 4 every finisher but last gets
     /// +1, a DNF 0 (end_heat @103-162). More points rank 1; level points: the winner's team (end_heat @486-542).
     pub fn team_points(&self) -> ([u32; 2], Option<usize>) {
-        let n = self.params.competitors;
-        let bonus = u32::from(n <= 4);
         let mut points = [0u32; 2];
-        let order: Vec<u32> = self.ahead.iter().copied().chain(self.time.map(|_| 0)).collect();
-        for (i, &c) in order.iter().enumerate() {
-            let place = i as u32 + 1;
-            if place < n {
-                points[self.team_of(c)] += n - place + bonus;
-            }
+        let order = self.heat_points();
+        for &(c, p) in &order {
+            points[self.team_of(c)] += p;
         }
         let leader = match points[0].cmp(&points[1]) {
             std::cmp::Ordering::Greater => Some(0),
             std::cmp::Ordering::Less => Some(1),
-            std::cmp::Ordering::Equal => order.first().map(|&c| self.team_of(c)),
+            std::cmp::Ordering::Equal => order.first().map(|&(c, _)| self.team_of(c)),
         };
         (points, leader)
+    }
+
+    /// Each finisher's race points in finish order (competitor, points); the rest did not finish and score 0.
+    pub fn heat_points(&self) -> Vec<(u32, u32)> {
+        let n = self.params.competitors;
+        let bonus = u32::from(n <= 4);
+        self.ahead.iter().copied().chain(self.time.map(|_| 0)).enumerate()
+            .map(|(i, c)| { let place = i as u32 + 1; (c, if place < n { n - place + bonus } else { 0 }) })
+            .collect()
     }
 
     fn drop_heat_timers(&mut self) {
@@ -595,6 +599,7 @@ mod tests {
         run.handle(Event::OpponentFinished { competitor: 1 });
         let out = finish_after(&mut run, 8.0);
         assert_eq!(run.team_points(), ([5, 4], Some(0)));
+        assert_eq!(run.heat_points(), vec![(2, 4), (1, 3), (0, 2)]);
         assert!(out.contains(&Command::Banner(Banner::KilledIt, true)), "third place still kills it with the team");
         // Six riders (no bonus): 3, 4 and 5 ahead give team 1 5 + 4 + 3; the player in fourth gets 2.
         let mut run = team_racing(6);
