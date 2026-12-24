@@ -143,6 +143,7 @@ mod nis_dof;
 mod nis_fisheye;
 mod one_up_host;
 mod activity_host;
+mod oob_static;
 mod hom_host;
 mod visual_indicators;
 mod challenge_map;

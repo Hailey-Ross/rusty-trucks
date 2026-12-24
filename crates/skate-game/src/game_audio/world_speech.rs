@@ -973,8 +973,13 @@ pub(crate) fn run(speech: &mut WorldSpeech, peds: &[(u64, u32)], native: &mut Na
         for (w, v) in block.iter_mut().zip(&r.words) {
             *w = *v;
         }
+        let model = r.pro.and_then(|p| library.world_tuning().ped_model(p));
         if block[2] == 0 {
-            block[2] = r.pro.and_then(|p| library.world_tuning().ped_model(p)).map_or(0, |m| m.announcer_pro);
+            block[2] = model.map_or(0, |m| m.announcer_pro);
+        }
+        // 824AA378: events 0x6004 / 0x6032 also take word 11 from the model's SPCH3Type_ip_id_Ann.
+        if matches!(event, 0x6004 | 0x6032) && block[11] == 0 {
+            block[11] = model.map_or(0, |m| m.announcer_ip);
         }
         let res = a.manager.request_announcer(&mut a.data.library, &a.data.table, event, &announcer_context, &block, &announcer_inputs, &mut speech.rng);
         speech.announcer_asked += 1;

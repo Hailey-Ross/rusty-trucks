@@ -16,6 +16,10 @@ pub const MENU_ROUND_RESULTS: u32 = 1;
 pub const LAYOUT_TEAM_RESULTS: u32 = 8;
 pub const LAYOUT_TEAM_INT: u32 = 10;
 pub const LAYOUT_TEAM_FLOAT: u32 = 11;
+/// eResultsLBType PlaceNameScoreTime: the race's team tables (b1093 2.3).
+pub const LAYOUT_PLACE_NAME_SCORE_TIME: u32 = 6;
+/// eResultsLBType Name (endchallenge_teams enum value 13): the contest end options' member tables.
+pub const LAYOUT_NAME: u32 = 13;
 
 /// The race's texts and rules (retail values; data, so a mod can change them).
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +84,8 @@ pub enum Cell {
     Bool(bool),
     /// An AptArray item (the team block's row lists).
     Array(Vec<Cell>),
+    /// 825BCC10: a distance, clamped at 0, `%.1f` (822217A0) into ID_COMMON_DISTANCE.
+    Distance(f32),
 }
 
 impl ResultsView {
@@ -159,6 +165,8 @@ pub struct TeamRow {
     pub score: i32,
     pub value: f32,
     pub local: bool,
+    /// Results_SetPlayerTime (+0x3C): a race racer's time, negative for no finish; None where nothing sets it (the reset 0.0).
+    pub time: Option<f32>,
 }
 
 /// A team's FinalResults row (R+0x13B8 + t*0x4C): place, int score, the 7th argument (rounds won).
@@ -183,6 +191,8 @@ pub struct TeamResultsView {
     pub teams: [TeamHeader; 2],
     /// The round tables: team 1 (R+0x3C) and team 2 (R+0x40).
     pub tables: [Vec<TeamRow>; 2],
+    /// The teams' logo textures (image_renderer LoadTeamLogo by team index; empty = none).
+    pub logos: [String; 2],
 }
 
 impl TeamResultsView {
@@ -234,13 +244,23 @@ impl TeamResultsView {
     }
 
     /// 825BD398: a team's rows as 4 items: overall place, name, score text, time text (layout 0xE: the float as an int).
-    /// NOT RETAIL YET [inferred]: the float layout's distance text (guess_Text_FormatDistance) and the time-or-dash
-    /// text (no time: a dash) are not read.
+    /// The time item is 825BCCB8: 0 and up as the race rows' time text, below 0 "%s" of ID_RACE_DNF (dump 822217BC /
+    /// 822217C8, 2026-12-19). A row no SetPlayerTime reached (contests) keeps the reset +0x3C, 0.0 (825EC878 from
+    /// 825ECD18), so its time text is empty (8290EB38 prints nothing for 0). NOT RETAIL YET: the DNF byte +0x48
+    /// (ID_SCORE_NOT_COUNTED via 825BCB08) stays clear.
     fn rows(&self, t: usize) -> Vec<Cell> {
         self.sorted(t).into_iter().zip(self.places(t)).map(|(r, place)| {
-            let score = if self.float() { format!("{:.2}", r.value) } else { r.score.to_string() };
-            let last = if self.layout == 0xE { (r.value as i32).to_string() } else { "-".into() };
-            Cell::Array(vec![Cell::Text(place.to_string()), Cell::Text(r.name.clone()), Cell::Text(score), Cell::Text(last)])
+            let score = if self.float() { Cell::Distance(r.value) } else { Cell::Text(r.score.to_string()) };
+            let last = if self.layout == 0xE {
+                (r.value as i32).to_string()
+            } else {
+                match r.time {
+                    Some(t) if t >= 0.0 => super::dpo::time_text(t),
+                    Some(_) => "ID_RACE_DNF".into(),
+                    None => super::dpo::time_text(0.0),
+                }
+            };
+            Cell::Array(vec![Cell::Text(place.to_string()), Cell::Text(r.name.clone()), score, Cell::Text(last)])
         }).collect()
     }
 
@@ -357,11 +377,11 @@ mod tests {
 
     #[test]
     fn team_block_places_rows_across_both_teams() {
-        let row = |name: &str, score, local| TeamRow { name: name.into(), score, value: 0.0, local };
+        let row = |name: &str, score, local| TeamRow { name: name.into(), score, value: 0.0, local, time: None };
         let v = TeamResultsView {
             title: "T".into(), final_results: false, local_team: 0, layout: LAYOUT_TEAM_INT,
             teams: [TeamHeader { name: "#Red".into(), place: 1, score: 900, rounds_won: 1 }, TeamHeader { name: "#Blue".into(), place: 2, score: 700, rounds_won: 0 }],
-            tables: [vec![row("a", 300, false), row("me", 600, true)], vec![row("b", 600, false), row("c", 100, false)]],
+            tables: [vec![row("a", 300, false), row("me", 600, true)], vec![row("b", 600, false), row("c", 100, false)]], logos: Default::default(),
         };
         // 825BCE90: 600 / 600 tie at 1, then 3 and 4.
         assert_eq!((v.places(0), v.places(1)), (vec![1, 3], vec![1, 4]));
@@ -371,6 +391,50 @@ mod tests {
         assert_eq!((&b[4], &b[5], &b[6]), (&Cell::Number(0.0), &Cell::Number(0.0), &Cell::Number(10.0)));
         assert_eq!((&b[7], &b[9], &b[10]), (&Cell::Text("#Red".into()), &Cell::Text("900".into()), &Cell::Text("1".into())));
         let Cell::Array(red) = &b[11] else { panic!() };
-        assert_eq!(red[0], Cell::Array(vec![Cell::Text("1".into()), Cell::Text("me".into()), Cell::Text("600".into()), Cell::Text("-".into())]));
+        assert_eq!(red[0], Cell::Array(vec![Cell::Text("1".into()), Cell::Text("me".into()), Cell::Text("600".into()), Cell::Text(String::new())]));
+    }
+
+    #[test]
+    fn race_team_rows_write_the_time_or_the_dnf_text() {
+        let row = |name: &str, score, time| TeamRow { name: name.into(), score, value: 0.0, local: false, time: Some(time) };
+        let v = TeamResultsView {
+            title: "T".into(), final_results: false, local_team: 0, layout: LAYOUT_PLACE_NAME_SCORE_TIME,
+            teams: Default::default(),
+            tables: [vec![row("a", 3, 65.25), row("b", 0, -1.0)], vec![]], logos: Default::default(),
+        };
+        let b = v.data_block();
+        let Cell::Array(red) = &b[11] else { panic!() };
+        assert_eq!(red[0], Cell::Array(vec![Cell::Text("1".into()), Cell::Text("a".into()), Cell::Text("3".into()), Cell::Text("01:05.25".into())]));
+        assert_eq!(red[1], Cell::Array(vec![Cell::Text("2".into()), Cell::Text("b".into()), Cell::Text("0".into()), Cell::Text("ID_RACE_DNF".into())]));
+    }
+
+    #[test]
+    fn end_options_name_tables_keep_member_order() {
+        let row = |name: &str, local| TeamRow { name: name.into(), score: 0, value: 0.0, local, time: None };
+        let v = TeamResultsView {
+            title: "T".into(), final_results: true, local_team: 1, layout: LAYOUT_NAME,
+            teams: [TeamHeader { name: "#Red".into(), place: 2, score: 1, rounds_won: 0 }, TeamHeader { name: "#Blue".into(), place: 1, score: 2, rounds_won: 0 }],
+            tables: [vec![row("a", false), row("b", false)], vec![row("c", false), row("me", true)]], logos: Default::default(),
+        };
+        // Every score 0: the 825BCE90 walk ties each pair, so both sides count 1, 3.
+        assert_eq!((v.places(0), v.places(1)), (vec![1, 3], vec![1, 3]));
+        assert_eq!(v.local_order(), 1);
+        let b = v.data_block();
+        assert_eq!((&b[3], &b[6]), (&Cell::Bool(true), &Cell::Number(13.0)));
+        let Cell::Array(blue) = &b[16] else { panic!() };
+        assert_eq!(blue[1], Cell::Array(vec![Cell::Text("3".into()), Cell::Text("me".into()), Cell::Text("0".into()), Cell::Text(String::new())]));
+    }
+
+    /// 825BD398 with layout 0xB: the score item is the distance (825BCC10), rows sorted by it.
+    #[test]
+    fn a_float_team_table_shows_distances() {
+        let row = |name: &str, value| TeamRow { name: name.into(), score: 0, value, local: false, time: None };
+        let v = TeamResultsView {
+            title: "T".into(), final_results: false, local_team: 0, layout: LAYOUT_TEAM_FLOAT, teams: Default::default(),
+            tables: [vec![row("a", 3.25), row("b", 7.5)], vec![]], logos: Default::default(),
+        };
+        let b = v.data_block();
+        let Cell::Array(red) = &b[11] else { panic!() };
+        assert_eq!(red[0], Cell::Array(vec![Cell::Text("1".into()), Cell::Text("b".into()), Cell::Distance(7.5), Cell::Text(String::new())]));
     }
 }

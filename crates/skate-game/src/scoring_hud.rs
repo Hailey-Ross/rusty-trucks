@@ -166,11 +166,43 @@ fn needle_draw(degrees: f32) -> apt_scene::Draw {
 /// The central message movie and its draw slots.
 struct Central {
     runtime: hud_central::Runtime,
+    libraries: crate::hud_imports::HudLibraries,
     source: serde_json::Value,
     shapes: apt_scene::Shapes,
     sounds: Vec<String>,
     slots: Vec<Slot>,
     failed: bool,
+    /// The menu set's logo textures by asset name (rgba path, size): what the team banner's image slots draw.
+    logos: BTreeMap<String, (PathBuf, [u32; 2])>,
+    /// Logos decoded so far.
+    logo_images: BTreeMap<String, Handle<Image>>,
+}
+
+/// The menu movie set's `fe/cas/logos` images by their asset name (the manifest's image list).
+fn logo_index(menu_root: &std::path::Path) -> BTreeMap<String, (PathBuf, [u32; 2])> {
+    let manifest: serde_json::Value = std::fs::read(menu_root.join("manifest.json")).ok()
+        .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    manifest["images"].as_object().into_iter().flatten().filter_map(|(key, image)| {
+        let name = crate::retail_menu_movies::image_key(key).strip_prefix("fe/cas/logos/")?.to_owned();
+        let path = image["rgba"].as_str().filter(|p| !p.contains(".."))?;
+        let size = [image["width"].as_u64()? as u32, image["height"].as_u64()? as u32];
+        Some((name, (menu_root.join(path), size)))
+    }).collect()
+}
+
+/// The image a central HUD `slot/<n>` draw shows: the slot's `asset/<name>` logo, decoded once.
+fn central_slot_image(central: &mut Central, images: &mut Assets<Image>, key: &str) -> Option<Handle<Image>> {
+    let name = central.runtime.bindings.image_slots.texture(key)?.strip_prefix(crate::image_renderer_host::ASSET_TEXTURE_PREFIX)?.to_ascii_lowercase();
+    if let Some(handle) = central.logo_images.get(&name) {
+        return Some(handle.clone());
+    }
+    let (path, size) = central.logos.get(&name)?;
+    let bytes = std::fs::read(path).ok().filter(|b| b.len() == size[0] as usize * size[1] as usize * 4)?;
+    let image = Image::new(Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, TextureDimension::D2, bytes,
+        TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
+    let handle = images.add(image);
+    central.logo_images.insert(name, handle.clone());
+    Some(handle)
 }
 /// Above the trick display's draws (`index * 0.01` from 0), below the retail menus (`MENU_Z` 50).
 const CENTRAL_Z: f32 = 30.0;
@@ -279,8 +311,10 @@ fn setup(
             Ok(bytes) => {
                 let source: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
                 let sounds = frontend_sounds(&config.asset_root);
-                let runtime = hud_central::Runtime::load(&source, &sounds)?;
-                let shapes: apt_scene::Shapes = serde_json::from_value(source["shapes"].clone()).map_err(|e| e.to_string())?;
+                let libraries = crate::hud_imports::HudLibraries::load(&root.join("../menu-movies"), &[&source]);
+                let runtime = hud_central::Runtime::load_linked(&source, &sounds, &libraries)?;
+                let mut shapes: apt_scene::Shapes = serde_json::from_value(source["shapes"].clone()).map_err(|e| e.to_string())?;
+                shapes.extend(libraries.imported_shapes(&runtime.bindings.movie));
                 for texture in shapes.values().flatten().filter_map(|s| s.texture.as_ref()) {
                     files.insert(texture.rgba.clone(), [texture.width, texture.height]);
                 }
@@ -290,7 +324,8 @@ fn setup(
                         files.insert(fg.texture.clone(), fg.size);
                     }
                 }
-                Some(Central { runtime, source, shapes, sounds, slots: Vec::new(), failed: false })
+                Some(Central { runtime, libraries, source, shapes, sounds, slots: Vec::new(), failed: false,
+                    logos: logo_index(&root.join("../menu-movies")), logo_images: BTreeMap::new() })
             }
         };
         let minimap = match std::fs::read(root.join("runtime/hudminimap.json")) {
@@ -636,7 +671,7 @@ fn reset(
         m.hidden_for = None;
     }
     if let Some(central) = hud.central.as_mut() {
-        match hud_central::Runtime::load(&central.source, &central.sounds) {
+        match hud_central::Runtime::load_linked(&central.source, &central.sounds, &central.libraries) {
             Ok(runtime) => {
                 central.runtime = runtime;
                 central.failed = false;
@@ -712,6 +747,9 @@ fn advance(
     }
     if hud.generation == map.generation {
         if let Some(central) = hud.central.as_mut().filter(|c| !c.failed) {
+            if central.runtime.bindings.image_slots.team_logos != challenge.team_logos {
+                central.runtime.bindings.image_slots.team_logos.clone_from(&challenge.team_logos);
+            }
             let result = (|| -> Result<(), String> {
                 for message in messages.read() {
                     central.runtime.show(message)?;
@@ -955,6 +993,18 @@ fn render_hud(
         &mut materials,
     );
     if let Some(central) = hud.central.as_mut() {
+        let slot_draws = central_draws.iter().filter(|d| d.texture.starts_with(crate::image_renderer_host::SLOT_TEXTURE_PREFIX));
+        for key in slot_draws.map(|d| d.texture.clone()).collect::<Vec<_>>() {
+            match central_slot_image(central, &mut images, &key) {
+                Some(handle) if hud.textures.get(&key) != Some(&handle) => {
+                    hud.textures.insert(key, handle);
+                }
+                Some(_) => {}
+                None => {
+                    hud.textures.remove(&key);
+                }
+            }
+        }
         let textures = &hud.textures;
         render_draws(&mut commands, &mut meshes, &mut materials, &mut central.slots, &central_draws, |t| textures.get(t).cloned(), CENTRAL_Z, true);
     }

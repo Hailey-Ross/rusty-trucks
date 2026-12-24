@@ -175,6 +175,20 @@ OWNED_MAP_PACK = Path(os.environ.get('SKATE3_TEST_MAP_PACK', r'F:\Libraries\Down
                                      r'\Skate 3 DLCs\Maloof Money Cup 2010 NYC'))
 
 
+class StanceLogos(unittest.TestCase):
+    def test_goofy_and_regular_come_from_createacharacter(self):
+        disc = Path(os.environ.get('SKATE3_DISC', main_checkout() / '.local/skate3-disc'))
+        if not (disc / 'data/content/createacharacter.big').is_file():
+            self.skipTest(f'no owned disc at {disc}')
+        with tempfile.TemporaryDirectory() as temp:
+            runtime = Path(temp) / 'runtime'
+            images = menus.stance_logos(disc, Path(temp) / 'work', runtime)
+            self.assertEqual(sorted(images), ['fe/cas/logos/logo_object_team_brand_logo_goofy_mat',
+                                              'fe/cas/logos/logo_object_team_brand_logo_regular_mat'])
+            for image in images.values():
+                self.assertEqual((runtime / image['rgba']).stat().st_size, image['width'] * image['height'] * 4)
+
+
 @unittest.skipUnless(OWNED_MAP_PACK.is_dir(), "the player's Maloof Money Cup 2010 NYC package is not here")
 class OwnedMapPackText(unittest.TestCase):
     def test_a_map_pack_names_its_location_in_the_menu_text(self):

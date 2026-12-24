@@ -316,7 +316,7 @@ fn update(
     ),
     mut hud: ResMut<ChallengeHudState>,
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
-    time: Res<Time>,
+    (time, mut oob): (Res<Time>, Option<ResMut<crate::oob_static::OobStatic>>),
     mut challenges: Option<ResMut<crate::challenges::Challenges>>,
     (mut autopilot, pad): (Option<ResMut<crate::autopilot::Autopilot>>, Option<Res<crate::input::ControllerInput>>),
     (mut replay, mut pause, tuning, config): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
@@ -466,6 +466,9 @@ fn update(
             },
             Command::StartCountdownHud { .. } => hud.show(Component::Countdown, true),
             Command::StartTimerHud { .. } => hud.show(Component::Timer, true),
+            Command::OutOfBoundsEffect(on) => if let Some(o) = oob.as_mut() {
+                if on { o.start(state.run.params().out_of_bounds_time) } else { o.reset() }
+            },
             Command::ReturnToChallengeArea => {
                 let text = state.data.central_messages.get("return_to_area").cloned().unwrap_or_else(|| crate::challenges::RETURN_TO_AREA.to_string());
                 central.write(crate::hud_central::CentralMessage::new(text));

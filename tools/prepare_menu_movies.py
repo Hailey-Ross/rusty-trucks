@@ -287,6 +287,37 @@ def team_logos(collections, images):
     return [{k: v for k, v in r.items() if k != 'hash'} for r in rows]
 
 
+# The stance team logos (challenge_team_logos logo_goofy / logo_regular, research b1098 section 2): retail's HUD
+# loads them from createacharacter.big; fedynamic.big has no copy. Named like the brand rows.
+STANCE_LOGOS = {'logo_goofy': '0x2c7f3818003700b5', 'logo_regular': '0x2c7f3818003700b6'}
+
+
+def stance_logos(game, work, runtime):
+    """{'fe/cas/logos/logo_object_team_brand_<row>_mat': image} for the two stance logos; copies their RGBA."""
+    from tools.owned_game.big import BigArchive  # chunked RefPack entries (the vendored reader has no compression 2)
+    from vendor.skate3_ui.rw4 import extract_textures
+    archive = BigArchive(Path(game) / 'data/content/createacharacter.big')
+    entries = {e.path.replace('\\', '/').lower(): e for e in archive.entries}
+    out = {}
+    for row, texture_id in STANCE_LOGOS.items():
+        entry = entries.get(f'data/content/createacharacter/texture/{texture_id}.rx2')
+        if entry is None:
+            raise FileNotFoundError(f'createacharacter.big: no {texture_id}.rx2 ({row})')
+        name = f'logo_object_team_brand_{row}_mat'
+        source = work / f'{name}.rx2'
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(archive.read(entry))
+        listed = extract_textures(source, work / name, force=True, decode_png=True)['textures']
+        if len(listed) != 1 or 'rgba_file' not in listed[0]:
+            raise ValueError(f'{row}: expected one decoded texture')
+        relative = f'data/fe/cas/logos/{name}/{listed[0]["rgba_file"]}'
+        target = _contained(runtime, relative)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(work / name / listed[0]['rgba_file'], target)
+        out[f'fe/cas/logos/{name}'] = {'rgba': relative, 'width': listed[0]['width'], 'height': listed[0]['height']}
+    return out
+
+
 def named_images(cache_root, runtime, prefixes):
     """{request key: {'rgba', 'width', 'height'}} for every single-texture .rx2 bundle under `prefixes`; copies the
     RGBA payloads into `runtime`. Key = the retail request path (ImageRenderer_Load 'fe\\source\\images\\map\\map1024')
@@ -520,6 +551,10 @@ def prepare(game, output, collections, roots=MENU_ROOTS, dlc=None):
         images.update(pack_textures(dynamic_root, runtime, TEXTURE_PACKS_DYNAMIC))
     except FileNotFoundError as error:
         images, missing_images = {}, str(error)
+    try:
+        images.update(stance_logos(game, output / 'stance-logos', runtime))
+    except (FileNotFoundError, ValueError) as error:
+        missing_images = (missing_images or '') + f' stance logos: {error}'
     images.update(named_images(cache_root, runtime, IMAGE_NAMES_CORE))
     try:
         maps = world_maps(game, collections, output / 'db')

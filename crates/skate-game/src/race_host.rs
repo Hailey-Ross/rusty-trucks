@@ -3,7 +3,7 @@
 //! the sign-up prompt at the race's sign-up sphere (challenges.rs), or `SKATE_RACE=<id>` on that race's map. No race HUD
 //! movies yet. Details: docs/hails-additions/42-challenges.md#change-races-in-play-race_hostrs
 use crate::challenges::{Start, Volume};
-use crate::hud_challenge::{ChallengeHudState, Component, DpoSlot, DpoValue, LeaderboardHud, LeaderboardRow, LEADERBOARD_NO_VARIANT, LEADERBOARD_RANK_NAME_TIME};
+use crate::hud_challenge::{ChallengeHudState, Component, DpoSlot, DpoValue, LeaderboardHud, LeaderboardRow, LEADERBOARD_RANK_NAME_TIME};
 use skate_core::challenges::dpo::{self, DpoFormat};
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -66,6 +66,12 @@ pub(crate) struct Heat {
     /// The heat's NISOutroDefinition: the scene a single player win plays (research b1078).
     #[serde(default)]
     pub outro_nis: Option<crate::challenge_objectives::SceneJson>,
+    /// RaceSpeechAIPassCode / RaceSpeechAIPassDelay (Int32; 908 and 1 on every disc heat): the pass speech id and
+    /// its delay in seconds.
+    #[serde(default)]
+    pub race_speech_ai_pass_code: i32,
+    #[serde(default)]
+    pub race_speech_ai_pass_delay: i32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -84,12 +90,18 @@ pub(crate) struct Race {
     /// any disc race and is skipped.
     #[serde(default)]
     pub competitors: Vec<CompetitorRow>,
+    /// Race.eRaceType (RaceType; 0 on every disc row, TrickForTime 4).
+    #[serde(default)]
+    pub race_type: i32,
     /// The row's Teams flag (its map item's `teams`): single player TeamsEnabled (race_shared setup_code).
     #[serde(skip)]
     pub teams: bool,
     /// The row's team fields (IsGVR, TeamNames) for the team names.
     #[serde(default, rename = "teams")]
     pub team_row: crate::contest_host::TeamsRow,
+    /// C.IntroNIS: the scene a team race plays before setup_challenge (dynamic_character_nis, research b1080).
+    #[serde(default)]
+    pub intro_nis: Option<crate::challenge_objectives::SceneJson>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -151,9 +163,10 @@ pub(crate) fn params(race: &Race) -> Result<Params, String> {
 
 pub(crate) struct RaceState {
     pub race: Race,
-    /// A team row's two team names. NOT RETAIL YET: where a single player race sets TeamData names is not decoded
-    /// (b1092 open 2); the contest's rule (setup_code @341-431) stands in.
+    /// A team row's two team names (race_shared setup_code @303-341).
     team_names: Option<[String; 2]>,
+    /// The teams' logo textures (`contest_host::team_logo_assets`).
+    team_logos: [String; 2],
     pub run: RaceRun,
     pub tracker: RaceTracker,
     pub ai: Option<crate::race_ai_host::RaceAi>,
@@ -164,6 +177,12 @@ pub(crate) struct RaceState {
     leaderboard_age: f32,
     /// The results screen's time and place, for the autopilot's result line.
     results: String,
+    /// run_heat's pass speech, the seconds left on its delay, and each competitor's voice (None = the player or no
+    /// voice).
+    pass: skate_core::challenges::race_run::PassSpeech,
+    pass_delay: Option<f32>,
+    speech: Vec<crate::presentation_run::CastSpeech>,
+    voices: Vec<Option<u32>>,
     /// The leg whose gates show (ShowGates .. RemoveGates), how many of its gates lie behind the player, and whether
     /// the minimap group needs a refresh.
     gate_leg: Option<usize>,
@@ -180,6 +199,8 @@ pub(crate) struct RaceState {
     /// Seconds the dialog has been open (the autopilot answers it after `AUTOPILOT_DIALOG_SECONDS`).
     dialog_seconds: f32,
     killed: bool,
+    /// The team intro plays: the start commands wait for its end (dynamic_character_nis.nischallengenotify).
+    intro: Option<Vec<Command>>,
 }
 
 #[derive(Resource, Default)]
@@ -260,8 +281,23 @@ fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes
     let mut run = RaceRun::new(p, best);
     let commands = run.start();
     let player_name = crate::multiplayer::local_player_name(assets);
-    races.run = Some(RaceState { race, team_names, run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false });
+    let looks = crate::race_ai_host::looks(assets);
+    let profiles = std::fs::read(assets.join("private/living_world/skater_profiles.json"))
+        .map(|b| crate::living_world::npc_voices(&b)).unwrap_or_default();
+    let voices = std::iter::once(None).chain(names.iter().map(|r| looks.get(r).and_then(|l| profiles.get(&l.look).copied()))).collect();
+    races.run = Some(RaceState { race, team_names, pass: Default::default(), pass_delay: None, speech: Vec::new(), voices, team_logos: Default::default(), run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false, intro: None });
     commands
+}
+
+/// dynamic_character_nis.stateenter (b1080 section 1): a team race plays its IntroNIS with team 1 in slots 1..3 and
+/// team 2 after them (slots: the player 0, AI racer k at k + 1).
+fn play_intro(state: &RaceState, presenter: &crate::presentation_run::Presenter) -> bool {
+    let Some(intro) = state.race.intro_nis.as_ref().filter(|_| state.race.teams) else { return false };
+    let racers = state.ai.as_ref().map_or(&[][..], |ai| &ai.racers[..]);
+    let teams: Vec<usize> = std::iter::once(state.run.team_of(PLAYER)).chain(racers.iter().map(|r| state.run.team_of(r.ai.id))).collect();
+    let mut looks = vec![None];
+    looks.extend(racers.iter().map(|r| Some(r.look.clone())));
+    crate::contest_host::play_outro(presenter, intro, skate_core::challenges::teams::intro_cast(&teams, 0), looks)
 }
 
 /// A new map: read the races once, drop a run from the old map, start `SKATE_RACE` if it is on this one; a sign-up
@@ -278,6 +314,7 @@ fn arm(
     mut population: Option<ResMut<crate::living_world::PopulationState>>,
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>,
     career: Option<Res<crate::career::CareerState>>,
+    presenter: Option<Res<crate::presentation_run::Presenter>>,
 ) {
     let mut wanted = None;
     if races.generation != Some(map.generation) {
@@ -291,6 +328,7 @@ fn arm(
         }
         if let Some(run) = races.run.take() {
             info!("SKATE_RACE {} dropped by the map change", run.race.id);
+            crate::contest_host::stop_intro(run.intro.is_some(), presenter.as_deref());
             *hud = ChallengeHudState::default();
         }
         let count = races.races.iter().filter(|r| map.path.as_deref().is_some_and(|p| crate::teleport_menu::same_map(p, &r.map))).count();
@@ -319,9 +357,22 @@ fn arm(
     let seed = crate::race_ai_host::start_seed(map.generation);
     let teammates: Vec<String> = career.as_deref().map(|c| c.career.team.teammates.iter().filter(|t| t.joined).map(|t| t.character.clone()).collect())
         .unwrap_or_default();
-    let team_names = race.teams.then(|| crate::contest_host::team_display_names(&race.team_row,
+    // setup_code @303-341: a single player race names team 1 after the player's team and team 2 from TeamNames; it
+    // has no IsGVR branch.
+    let team_names = race.teams.then(|| crate::contest_host::team_display_names(&crate::contest_host::TeamsRow { gvr: false, ..race.team_row.clone() },
         skater.animation.regular_stance(), career.as_deref().map(|c| c.career.team.name.as_str()), seed as usize));
     let commands = start(&mut races, &mut volumes, best, race, &config.asset_root, seed, &teammates, team_names);
+    if let Some(r) = races.run.as_mut().filter(|r| r.race.teams) {
+        r.team_logos = crate::contest_host::team_logo_assets(&r.race.team_row, career.as_deref().and_then(|c| c.career.team.logo.as_deref()),
+            !skater.animation.regular_stance());
+    }
+    if let (Some(state), Some(p)) = (races.run.as_mut(), presenter.as_deref()) {
+        if play_intro(state, p) {
+            info!("SKATE_RACE {} intro {}", state.race.id, state.race.intro_nis.as_ref().map_or("", |s| s.scene.as_str()));
+            state.intro = Some(commands);
+            return;
+        }
+    }
     apply(&mut races, &mut challenges, &mut skater, &mut hud, None, population.as_deref_mut(), commands);
 }
 
@@ -350,6 +401,17 @@ fn update(
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
     let Some(state) = races.run.as_mut() else { return };
+    if hud.team_logos != state.team_logos {
+        hud.team_logos.clone_from(&state.team_logos);
+    }
+    let mut held = Vec::new();
+    if state.intro.is_some() {
+        if presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| h.finished)) == Some(false) {
+            return;
+        }
+        info!("SKATE_RACE {} intro ended", state.race.id);
+        held = state.intro.take().unwrap_or_default();
+    }
     // Gate hits: the furthest gate of the shown leg the player entered (a skipped gate counts as passed).
     if let Some(gates) = state.gate_leg.and_then(|l| state.race.heats[0].legs.get(l)).map(|l| &l.gates) {
         for volume in &entered {
@@ -361,11 +423,19 @@ fn update(
             }
         }
     }
-    let mut commands = Vec::new();
+    let mut commands = held;
     for volume in entered {
         commands.extend(state.run.handle(Event::TriggerEnter { volume }));
     }
     state.tick_carry += time.delta_secs() * TICKS_PER_SECOND;
+    // run_heat.timerexpired @374-381: the PlayerPassedDelayID timer clears the way for the next pass line.
+    if let Some(left) = state.pass_delay.as_mut() {
+        *left -= time.delta_secs();
+        if *left <= 0.0 {
+            state.pass_delay = None;
+            state.pass.delay_ok = true;
+        }
+    }
     let mut ticked = false;
     while state.tick_carry >= 1.0 {
         state.tick_carry -= 1.0;
@@ -381,6 +451,9 @@ fn update(
         };
         positions.insert(PLAYER, feet);
         state.tracker.update(|id| positions.get(&id).copied(), |_| elapsed);
+        if state.run.state() == State::RunHeat {
+            race_stats_dpos(state.tracker.rank(PLAYER), state.tracker.racers.len(), elapsed, state.run.params().killed_it_time, &mut hud);
+        }
         if let (Some(ai), Some(index), Some(pop)) = (state.ai.as_mut(), index.as_deref(), population.as_deref()) {
             let finished = ai.step(&state.race.heats[0], &volumes, &positions, &mut state.tracker, PLAYER, elapsed, pop.world.tick(), index,
                 &mut clocks, &mut commands_ecs);
@@ -432,6 +505,7 @@ fn update(
                     d.dialog.slots = [CONTINUE_RETRY, RETRY_QUIT, if passed { NONE } else { CHANGE_DIFFICULTY }, NONE];
                     d.title = state.race.title_id.clone();
                     d.results = Some(view);
+                    d.team_results = team_race_results(state);
                     d.open = true;
                     d.choice = None;
                     state.dialog_open = true;
@@ -470,6 +544,13 @@ fn update(
         }
     }
     let messages = apply(&mut races, &mut challenges, &mut skater, &mut hud, Some(&mut career), population.as_deref_mut(), commands);
+    // PlaySkaterSpeech (82843C58 -> cMsgPlayMissionSpeech): the queued lines on their racers' voices.
+    if let Some(state) = races.run.as_mut().filter(|s| !s.speech.is_empty()) {
+        match presenter.as_deref().map(|p| p.cast_out.lock()) {
+            Some(Ok(mut out)) => out.append(&mut state.speech),
+            _ => state.speech.clear(),
+        }
+    }
     if races.run.as_ref().is_some_and(|s| s.gates_dirty) || races.run.is_none() {
         if let Some(ribbons) = ribbons.as_deref_mut() {
             gate_ribbons(&races, ribbons);
@@ -591,6 +672,64 @@ fn standings(state: &RaceState) -> Vec<skate_core::challenges::results::Standing
         out.extend(ai.racers.iter().map(|r| entry(r.ai.id, r.name_id.clone(), false)));
     }
     out
+}
+
+/// build_results with teams (race_shared build_results.stateenter @3-414, read by main 2026-12-19; b1093 2.3): team
+/// rows ranked by TeamData (the heat's points), the round tables (PlaceNameScoreTime) list each team's racers in
+/// HeatTimeSorter order (finishers by time, then the rest) with their race points.
+fn team_race_results(state: &RaceState) -> Option<skate_core::challenges::results::TeamResultsView> {
+    use skate_core::challenges::results::{TeamHeader, TeamResultsView, TeamRow, LAYOUT_PLACE_NAME_SCORE_TIME};
+    let names = state.team_names.as_ref()?;
+    let (points, leader) = state.run.team_points();
+    // end_heat @486-539: no leader (a tie with no finisher) = both teams rank 2.
+    let rank = |t: usize| if leader == Some(t) { 1 } else { 2 };
+    let teams = [0, 1].map(|t| TeamHeader { name: names[t].clone(), place: rank(t), score: points[t] as i32, rounds_won: 0 });
+    let heat = state.run.heat_points();
+    let tables = [0, 1].map(|t| {
+        let mut rows: Vec<(Option<f32>, TeamRow)> = standings(state).into_iter().filter(|s| state.run.team_of(s.id) == t)
+            .map(|s| {
+                let score = heat.iter().find(|(c, _)| *c == s.id).map_or(0, |(_, p)| *p) as i32;
+                (s.finish, TeamRow { name: s.name, score, value: 0.0, local: s.local, time: Some(s.finish.unwrap_or(-1.0)) })
+            })
+            .collect();
+        rows.sort_by(|a, b| match (a.0, b.0) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+        rows.into_iter().map(|(_, r)| r).collect()
+    });
+    Some(TeamResultsView { title: "ID_CHALLENGE_COMMON_ROUND_RESULTS".into(), final_results: false,
+        local_team: state.run.team_of(PLAYER), layout: LAYOUT_PLACE_NAME_SCORE_TIME, teams, tables, logos: state.team_logos.clone() })
+}
+
+/// RaceStats_Tick's DPO writes (82560468, b1101, recomp trace b1101_team_race): only with the TeamsEnabled position
+/// DPO; a single player race writes (place, racers) into slot 1 and (elapsed, max(KilledItTime - elapsed, 0)) into
+/// slot 0 every tick.
+/// setup_code @611-629: LeaderboardHUDSetVariantString with TrickForTime's line, else the downhill one.
+fn race_variant(race_type: i32) -> &'static str {
+    if race_type == RACE_TYPE_TRICK_FOR_TIME { "ID_RACE_VARIANT_TRICKFORTIME" } else { "ID_RACE_VARIANT_DOWNHILL" }
+}
+
+/// Race.eRaceType.TrickForTime (b833).
+const RACE_TYPE_TRICK_FOR_TIME: i32 = 4;
+
+fn race_stats_dpos(place: i32, racers: usize, elapsed: f32, killed_it_time: f32, hud: &mut ChallengeHudState) {
+    if !hud.dpo.iter().any(|d| d.title == "ID_DPO_POSITION") {
+        return;
+    }
+    let mut write = |slot: usize, numerator: f32, denominator: f32| {
+        if let Some(v) = hud.dpo[slot].value.as_mut() {
+            if (v.numerator, v.denominator) != (numerator, denominator) {
+                (v.numerator, v.denominator) = (numerator, denominator);
+            }
+        }
+    };
+    if place > 0 {
+        write(1, place as f32, racers as f32);
+    }
+    write(0, elapsed, (killed_it_time - elapsed).max(0.0));
 }
 
 /// A row's time: a finished racer's finish time, the leader's running race time, everyone else's gap behind the leader
@@ -723,15 +862,21 @@ fn apply(
                     value: Some(DpoValue { format: DpoFormat::Ints.value(), numerator: 1.0, denominator: of as f32 }), ..Default::default() };
                 hud.show(Component::Dpo, true);
             }
+            // The pass timer only plays the pass speech; the DPOs move in `race_stats_dpos` (b1101).
             Command::RacePassTimerUpdate => {
-                // NOT RETAIL YET: race_shared sets the position DPO once, (1, NumCompetitors); no race handler updates
-                // it, so what moves its numerator in retail (a native, or nothing) is open. Ours shows the place.
-                let place = state.tracker.rank(PLAYER);
-                let slot = usize::from(hud.two_dpos);
-                let position = hud.dpo[slot].title == "ID_DPO_POSITION";
-                if let Some(v) = hud.dpo[slot].value.as_mut().filter(|_| place > 0 && position) {
-                    if v.numerator != place as f32 {
-                        v.numerator = place as f32;
+                let mut order: Vec<u32> = state.tracker.racers.iter().map(|r| r.id).collect();
+                order.sort_by_key(|&c| state.tracker.rank(c));
+                // NOT RETAIL YET: a race without teams gives every racer its own team, so 911 never plays there;
+                // retail's Online.GetTeam (828463D8: slot +0x70, plus 1) is not read for single player.
+                let teams = state.race.teams;
+                let order: Vec<(u32, usize)> = order.into_iter().map(|c| (c, if teams { state.run.team_of(c) } else { c as usize + 2 })).collect();
+                let heat = &state.race.heats[0];
+                if let Some((who, speech)) = state.pass.check(&order, PLAYER, heat.race_speech_ai_pass_code) {
+                    state.pass_delay = Some(heat.race_speech_ai_pass_delay as f32);
+                    let voice = state.voices.get(who as usize).copied().flatten();
+                    match (voice, crate::presentation_run::cast_event(speech as u32)) {
+                        (Some(character), Some(event)) => state.speech.push(crate::presentation_run::CastSpeech { character, event, id: speech as u32, param: -1 }),
+                        _ => info!("SKATE_RACE {} pass speech {speech} by {who}: no voice {voice:?} or main-cast event", state.race.id),
                     }
                 }
             }
@@ -766,7 +911,7 @@ fn apply(
                 }
                 // Mission.GetTitle answers the running challenge's title, as on the end dialog.
                 hud.leaderboard = LeaderboardHud { layout: LEADERBOARD_RANK_NAME_TIME, title: state.race.title_id.clone().unwrap_or_default(),
-                    variant: LEADERBOARD_NO_VARIANT.into(), rows, teams: None };
+                    variant: race_variant(state.race.race_type).into(), rows, teams: None };
                 // Team rows: names, the player's team highlighted (setup_heat @361-378 SetTeamHighlight); the race
                 // layout hides team scores.
                 if let Some(names) = state.team_names.clone() {
@@ -854,6 +999,31 @@ pub(crate) fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_variant_line_follows_the_race_type() {
+        assert_eq!(race_variant(0), "ID_RACE_VARIANT_DOWNHILL");
+        assert_eq!(race_variant(RACE_TYPE_TRICK_FOR_TIME), "ID_RACE_VARIANT_TRICKFORTIME");
+    }
+
+    /// Recomp trace b1101_team_race (Deadly Ditch, KilledItTime 75, six racers): slot 1 = (place, 6), slot 0 =
+    /// (elapsed, 75 - elapsed) down to 0, every tick; a race without the position DPO keeps its DPOs.
+    #[test]
+    fn race_stats_move_the_place_and_the_killed_it_clock() {
+        let value = |n, d, f: DpoFormat| Some(DpoValue { format: f.value(), numerator: n, denominator: d });
+        let mut hud = ChallengeHudState::default();
+        hud.dpo[0] = DpoSlot { title: "ID_CHALLENGE_RACE_KILLED_IT_TIME".into(), value: value(0.0, 75.0, DpoFormat::Time), ..Default::default() };
+        hud.dpo[1] = DpoSlot { title: "ID_DPO_POSITION".into(), value: value(1.0, 6.0, DpoFormat::Ints), ..Default::default() };
+        race_stats_dpos(5, 6, 0.5, 75.0, &mut hud);
+        assert_eq!(hud.dpo[1].value, value(5.0, 6.0, DpoFormat::Ints));
+        assert_eq!(hud.dpo[0].value, value(0.5, 74.5, DpoFormat::Time));
+        race_stats_dpos(6, 6, 100.0, 75.0, &mut hud);
+        assert_eq!(hud.dpo[0].value, value(100.0, 0.0, DpoFormat::Time), "past the KilledIt time: 0 left");
+        let mut solo = ChallengeHudState::default();
+        solo.dpo[0] = DpoSlot { title: "ID_CHALLENGE_RACE_KILLED_IT_TIME".into(), value: value(0.0, 75.0, DpoFormat::Time), ..Default::default() };
+        race_stats_dpos(2, 6, 10.0, 75.0, &mut solo);
+        assert_eq!(solo.dpo[0].value, value(0.0, 75.0, DpoFormat::Time), "no TeamsEnabled position DPO, no writes");
+    }
 
     #[test]
     fn a_disc_shaped_race_row_loads_and_gives_run_params() {

@@ -176,9 +176,11 @@ pub(crate) struct PedModelJson {
     pub(crate) cast_word2: u32,
     /// `SPCH3Type_char_ID_Ann` (`6F9C8A27E4CD37DC`): the announcer characters' word (model 35 → 1,
     /// 36 → 2); `SPCH3Type_pro_id_ANN` (`14B23B4527AF919E`): the word `480_slam_pro` names this pro
-    /// by (0 = no announcer line about this model).
+    /// by (0 = no announcer line about this model); `SPCH3Type_ip_id_Ann` (`90B7031571716686`): word 11 of the
+    /// lead lines about this model (0x6004 / 0x6032, 824AA378).
     pub(crate) announcer_id: u32,
     pub(crate) announcer_pro: u32,
+    pub(crate) announcer_ip: u32,
 }
 
 impl PedModelJson {

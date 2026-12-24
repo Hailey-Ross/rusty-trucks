@@ -546,6 +546,26 @@ fn takeoff_on_the_ground_starts_a_sequence_and_plain_rolling_does_not() {
 }
 
 #[test]
+#[ignore = "requires private authored scoring data via SKATE3_ASSET_ROOT"]
+fn completed_trick_drops_the_wheel_hold_only_with_the_gate_clear() {
+    // 82DAB2A8 with +0x3B1 clear (a contest, b1104): a completed trick drops the wheel hold. Set (free skate): it stays.
+    for gate in [false, true] {
+        let mut r = Runtime::load(&authored()).unwrap();
+        r.score_gate = gate;
+        let mut f = frame(0, FilteredCategory::Ground, None);
+        f.flags = 0x0100_0000;
+        r.advance(f).unwrap();
+        r.seq_tricks[0] = 1;
+        for tick in 1..40 {
+            let mut f = frame(tick, FilteredCategory::Ground, None);
+            f.wheels = 2;
+            r.advance(f).unwrap();
+        }
+        assert_eq!(r.sequence_active(), gate, "gate {gate}");
+    }
+}
+
+#[test]
 fn ground_holds_follow_82dab2a8() {
     // The default thresholds are the retail constants (0x820641A8, 0x820BB0EC, wheels < 3, +0x3A0 <= 2 / <= 7).
     let h = SequenceHolds::default();

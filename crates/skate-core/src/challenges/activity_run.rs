@@ -328,6 +328,10 @@ pub struct ActivityRun {
 }
 
 impl ActivityRun {
+    pub fn params(&self) -> &Params {
+        &self.params
+    }
+
     pub fn new(params: Params) -> Self {
         let personal_best = params.personal_best;
         let competitor = Competitor::fresh(params.objective_count);

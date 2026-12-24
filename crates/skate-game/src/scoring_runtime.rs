@@ -143,6 +143,8 @@ pub(crate) struct Runtime {
     revert_id: Option<usize>,
     sequence_active: bool,
     pub(crate) holds: SequenceHolds,
+    /// Input +0xAE4 bit 30 -> Ground +0x3B1 (82DA3C68): set in free skate, clear while a contest runs (b1104).
+    pub(crate) score_gate: bool,
     sequence_score: f32,
     banked: Vec<BankedSequence>,
     /// Keys (hash of the scoring_trick row) of the tricks announced since the last take (retail's began list, research
@@ -235,6 +237,7 @@ impl Runtime {
             revert_id: None,
             sequence_active: false,
             holds: SequenceHolds::default(),
+            score_gate: true,
             sequence_score: 0.,
             banked: Vec::new(),
             announced: Vec::new(),
@@ -853,11 +856,12 @@ impl Runtime {
         // (82DAB2A8) starts a sequence on ScoringTrick bit 24 (the takeoff animation) even when none runs, and holds a
         // running one while a revert flag (bits 28 / 29) is up, while pumping, while the deck is steep, during its
         // first updates, or on fewer than 3 wheels until the sequence has a completed trick (then the update hold
-        // widens instead). The +0x3B1 gate (input +0xAE4 bit 30, writer not found) is taken as clear (b1075).
+        // widens instead). With the +0x3B1 gate set (free skate, b1104) the wheel hold stays while counter +0x3A4 < 7
+        // and the completed trick does not drop it; +0x3A4 is not ported (taken as 0, doc 42).
         let ground = self.collector == Collector::Ground;
         let ground_start = ground && f.flags & 0x0100_0000 != 0;
         let has_trick = self.seq_tricks.iter().any(|&c| c > 0);
-        let (wheel_hold, updates) = match (f.wheels < self.holds.wheels, has_trick) {
+        let (wheel_hold, updates) = match (f.wheels < self.holds.wheels, has_trick && !self.score_gate) {
             (true, true) => (false, self.holds.updates_after_trick),
             (low, _) => (low, self.holds.updates),
         };

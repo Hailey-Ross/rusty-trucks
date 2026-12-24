@@ -1213,6 +1213,9 @@ fn update(
             e.available = available;
         }
         fe.end_dialog = e.open.then(|| crate::end_dialog_host::EndDialogHost { dialog: e.dialog.clone(), title: e.title.clone(), results: e.results.clone(), team_results: e.team_results.clone() });
+        if let Some(t) = e.team_results.as_ref() {
+            fe.image_slots.team_logos.clone_from(&t.logos);
+        }
     }
     fe.photo_select = photo_screen.as_ref().filter(|p| p.open).map(|p| crate::photo_picker::PhotoScreen { states: Vec::new(), ..(**p).clone() });
     fe.lesson = lessons.as_ref().and_then(|l| l.shown().cloned());

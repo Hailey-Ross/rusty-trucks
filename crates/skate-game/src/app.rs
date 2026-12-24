@@ -235,6 +235,7 @@ pub(crate) fn build(
     crate::one_up_host::register(&mut app);
     crate::hom_host::register(&mut app);
     crate::activity_host::register(&mut app);
+    crate::oob_static::register(&mut app);
     crate::career::install(&mut app);
     crate::visual_indicators::install(&mut app);
     app.add_plugins(crate::multiplayer::MultiplayerPlugin);

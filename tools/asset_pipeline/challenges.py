@@ -132,6 +132,9 @@ RACE_LEG_FINISH_RIBBON = 'Hash_753B2FE8A30EADEA'
 TIME_LIMIT = 'Hash_F89BFDFC88990F17'
 TIME_LIMIT_WARNING = 'Hash_270125BF89FBBFDE'
 KILLED_IT_TIME = _field('KilledItTime')
+RACE_SPEECH_AI_PASS_CODE = _field('RaceSpeechAIPassCode')
+RACE_TYPE = _field('RaceType')
+RACE_SPEECH_AI_PASS_DELAY = _field('RaceSpeechAIPassDelay')
 AI_PATH_INDEX_OVERRIDE = 'Hash_A2D9488ABA12559C'
 AI_PATHS = 'Hash_0D46945C37C9C237'  # tRoundPaths: 200 u32 text offsets, u32 all paths (+0x320), u32 (+0x324)
 END_TIME_BONUS = 'Hash_5FB1236FD2CB7556'
@@ -556,6 +559,24 @@ MAP_CATEGORY_TAGS = _field('MapCategoryTags')
 TEAMS = _field('Teams')
 IS_GVR = _field('IsGVR')
 TEAM_NAMES = _field('TeamNames')
+TEAM_LOGOS = 'Hash_E10D67CDC096505D'
+TEAM_LOGO_BRANDS = ('baker', 'blackbox', 'cliche', 'deluxe', 'girl', 'hesh', 'planb')
+TEAM_LOGO_NAMES = {f'{hash64(n):016X}': n for n in (
+    'current', 'current_singleplayer', 'logo_goofy', 'logo_regular',
+    *(f'logo_{b}' for b in TEAM_LOGO_BRANDS),
+    *(f'logo_team_{c}_{i}' for c in ('red', 'blue') for i in range(1, 9)))}
+
+
+def team_logo_asset(name):
+    """A challenge_team_logos row's texture in the menu export: brand rows `logo_object_team_brand_<row>_mat`, the
+    picker / team color rows `logo_object_team_<row>_mat` (b1098 section 2); the career markers stay as they are."""
+    if name in ('current', 'current_singleplayer'):
+        return name
+    if name in {f'logo_{b}' for b in (*TEAM_LOGO_BRANDS, 'goofy', 'regular')}:
+        return f'logo_object_team_brand_{name}_mat'
+    if name.startswith('logo_team_'):
+        return f'logo_object_team_{name}_mat'
+    return ''
 INTRO_NIS = _field('IntroNIS')               # contest_shared / race_shared nis_with_characters (b1080)
 GLOBAL_TYPE = _field('Global')
 
@@ -965,6 +986,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 time_limit=i32(heat, TIME_LIMIT), time_limit_warning=i32(heat, TIME_LIMIT_WARNING),
                 killed_it_time=radius(heat, KILLED_IT_TIME),
                 ai_path_index_override=i32(heat, AI_PATH_INDEX_OVERRIDE, -1),
+                race_speech_ai_pass_code=i32(heat, RACE_SPEECH_AI_PASS_CODE, 0),
+                race_speech_ai_pass_delay=i32(heat, RACE_SPEECH_AI_PASS_DELAY, 0),
                 ai_paths=dict(names=names,
                               all_paths=struct.unpack_from('>I', paths, 0x320)[0] == 1 if len(paths) >= 0x328 else True,
                               param=struct.unpack_from('>I', paths, 0x324)[0] if len(paths) >= 0x328 else 0),
@@ -992,6 +1015,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             challenge_type=_u32(fields.get(CHALLENGE_TYPE)),
             competitors=competitors(COMPETITORS), online_competitors=competitors(ONLINE_COMPETITORS), heats=heats,
             teams=teams_of(fields, params, binary), intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
+            race_type=i32(params, RACE_TYPE, 0),
             gates=dict(skipable=flag(params, RACE_SKIPABLE), max_minimap_icons=i32(params, RACE_MAX_MINIMAP_ICONS),
                        grey_icon=refspec_name(params.get(RACE_GREY_ICON)), grey_ribbon=ribbon(params.get(RACE_GREY_RIBBON)),
                        final_ribbon=ribbon(params.get(RACE_FINAL_RIBBON)),
@@ -1043,7 +1067,15 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             if offset and binary is not None and offset < len(binary):
                 names.append(cstring(binary, offset).decode('utf-8'))
         on = lambda f: ((fields.get(f) or {}).get('data') or '00')[:2] == '01'
-        return dict(enabled=on(TEAMS), gvr=on(IS_GVR), names=names)
+        # The team logos (field E10D67CDC096505D, research b1098): per team the logo row's texture name in the menu
+        # export (fedynamic data/fe/cas/logos), `current_singleplayer` / `current` for the player's career logo, ''
+        # for an unknown row.
+        logos = [team_logo_asset(TEAM_LOGO_NAMES.get(item[:16].upper(), ''))
+                 for item in ((params.get(TEAM_LOGOS) or {}).get('array') or {}).get('items') or []]
+        if on(IS_GVR):
+            # 82561D50: an IsGVR row (8255B050 reads it) shows logo_goofy / logo_regular instead of its list.
+            logos = [team_logo_asset('logo_goofy'), team_logo_asset('logo_regular')]
+        return dict(enabled=on(TEAMS), gvr=on(IS_GVR), names=names, logos=logos)
 
     def contest(key, fields, bank_binary, family):
         """A contest or demo row (b1009): its rounds from the local vault; competitors from the bank row."""

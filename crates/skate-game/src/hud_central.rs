@@ -73,6 +73,10 @@ pub struct Bindings {
     /// `Audio.PlaySound` names the movie asked for since the last update (`fe` record names).
     pub sounds: Vec<String>,
     random: u32,
+    /// Linked library classes by Object.registerClass name (image_renderer's Image_Renderer_Component).
+    classes: std::collections::BTreeMap<String, usize>,
+    /// The image renderer's slots (`Game.ImageRenderer_*`): the team banner's logo loader.
+    pub image_slots: crate::image_renderer_host::ImageSlots,
 }
 
 pub struct Runtime {
@@ -126,6 +130,13 @@ impl Host for Bindings {
                 Ok(Value::Number(self.random as f64 / 4294967296.0))
             }
             ("global", "ASSetPropFlags") => Ok(Value::Undefined),
+            ("Object", "registerClass") => {
+                if let (Some(name), Some(Value::Object(class))) = (args.first(), args.get(1)) {
+                    self.classes.insert(name.text(), *class);
+                    return Ok(Value::Bool(true));
+                }
+                Ok(Value::Bool(false))
+            }
             ("FELanguage", "GetLanguage") => Ok(Value::Text("english".into())),
             ("HUDComponents", "Central_GetMessageData") => {
                 array(vm, [Value::Text(self.text.clone()), Value::Number(self.style as f64)])
@@ -137,8 +148,8 @@ impl Host for Bindings {
             ("HUDComponents", "Central_GetTeamMessageData") => array(vm, [Value::Text(self.team_text.clone()), Value::Number(self.team_index as f64)]),
             // SetState 13 passes it to ShowTeamMessage, whose body never reads it (b1097).
             ("Mission", "GetTeamInfo") => array(vm, [Value::Text(String::new()), Value::Text(String::new())]),
-            // image_renderer's LoadTeamLogoTexture (825A5B20). NOT RETAIL YET: the team logo is not loaded.
-            ("Game", "ImageRenderer_LoadTeamLogo") => Ok(Value::Undefined),
+            // image_renderer's natives (LoadTeamLogoTexture = 825A5B20 by team index; doc 42 "Team logos").
+            ("Game", m) if m.starts_with("ImageRenderer_") => Ok(self.image_slots.call("Game", m, &args).unwrap_or(Value::Undefined)),
             ("Audio", "PlaySound") => {
                 if let Some(Value::Text(name)) = args.first() {
                     self.sounds.push(name.clone());
@@ -158,8 +169,13 @@ impl Host for Bindings {
 impl Runtime {
     /// `sounds`: the `fe` record names, registered as `FE_SOUND_<NAME>` like the front end's RegisterAudioEnum.
     pub fn load(json: &serde_json::Value, sounds: &[String]) -> Result<Self, String> {
+        Self::load_linked(json, sounds, &crate::hud_imports::HudLibraries::default())
+    }
+
+    /// With the movie's imports linked from the menu movie set (source/controls/image_renderer for the team logo).
+    pub fn load_linked(json: &serde_json::Value, sounds: &[String], libraries: &crate::hud_imports::HudLibraries) -> Result<Self, String> {
         let mut vm = Vm::new();
-        for name in ["MovieClip", "FELanguage", "HUDComponents", "Math", "Audio", "Mission", "ScreenManager"] {
+        for name in ["MovieClip", "FELanguage", "HUDComponents", "Math", "Audio", "Mission", "ScreenManager", "Object", "Game"] {
             let object = vm.object(ObjectKind::Native(name.into()));
             let prototype = vm.object(ObjectKind::Plain);
             vm.set(object, "prototype", Value::Object(prototype))?;
@@ -176,7 +192,7 @@ impl Runtime {
         }
         vm.set(vm.global, "Screen_EdgeOffset", Value::Number(0.0))?;
         let mut bindings = Bindings {
-            movie: Movie::load(json)?,
+            movie: libraries.link("hud/runtime/hudcentral", json)?,
             text: String::new(),
             style: 0,
             audio_hook: 0,
@@ -186,7 +202,12 @@ impl Runtime {
             team_index: 0,
             sounds: Vec::new(),
             random: 0x9e3779b9,
+            classes: Default::default(),
+            image_slots: Default::default(),
         };
+        for code in &libraries.init {
+            vm.run(code, &mut bindings)?;
+        }
         let initial: Vec<_> = bindings
             .movie
             .characters
@@ -200,6 +221,13 @@ impl Runtime {
             let code = bindings.movie.actions[&offset.to_string()].clone();
             vm.run(&code, &mut bindings)?;
         }
+        // registerClass binds by linkage name: every clip of that character gets the class (as the challenge HUDs).
+        let movie = &bindings.movie;
+        let classes: std::collections::BTreeMap<i32, usize> = movie.linkage.iter().map(|(name, character)| (*character, name))
+            .chain(movie.class_links.iter().map(|(character, name)| (*character, name)))
+            .filter_map(|(character, name)| Some((character, *bindings.classes.get(name)?)))
+            .collect();
+        bindings.movie.classes.extend(classes);
         vm.begin_update();
         bindings.movie.initialize(&mut vm)?;
         let mut runtime = Self { vm, bindings, controller: usize::MAX, shown: None, modified: None, team: None };
@@ -215,10 +243,17 @@ impl Runtime {
 
     fn drain(&mut self) -> Result<(), String> {
         let mut calls = 0;
-        while let Some(crate::apt_movie::Pending { object, offset, .. }) = self.bindings.movie.next_action() {
+        while let Some(crate::apt_movie::Pending { object, offset, event }) = self.bindings.movie.next_action() {
             calls += 1;
             if calls > 4096 {
                 return Err("Central HUD frame action limit".into());
+            }
+            if event == crate::apt_movie::CLASS_CONSTRUCTOR {
+                let movie = &self.bindings.movie;
+                if let Some(class) = movie.instances.get(&object).and_then(|i| movie.classes.get(&i.character)).copied() {
+                    self.vm.call_function(class, object, vec![], &mut self.bindings)?;
+                }
+                continue;
             }
             let code = self.bindings.movie.actions.get(&offset.to_string()).ok_or("Missing central HUD action block")?.clone();
             self.vm.run_on(object, &code, &mut self.bindings)?;
@@ -357,5 +392,25 @@ mod tests {
         }
         assert!(!hud.tick(TEAM_DISPLAY_SECONDS - 0.5).unwrap(), "still up before 4 s");
         assert!(hud.tick(0.5).unwrap() && !hud.showing(), "hidden at 4 s");
+    }
+
+    #[test]
+    #[ignore = "requires the installed central HUD and menu movies (SKATE3_ASSET_ROOT=<install>/assets)"]
+    fn the_team_banner_loads_its_teams_logo_through_the_linked_image_renderer() {
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE3_ASSET_ROOT").unwrap());
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("private/hud/runtime/hudcentral.json")).unwrap()).unwrap();
+        let libraries = crate::hud_imports::HudLibraries::load(&root.join("private/menu-movies"), &[&json]);
+        assert!(libraries.failures.is_empty(), "{:?}", libraries.failures);
+        let mut hud = Runtime::load_linked(&json, &["central_message_default".to_owned()], &libraries).unwrap();
+        hud.bindings.image_slots.team_logos = ["red_logo".into(), "blue_logo".into()];
+        let team = CentralMessage { args: Some("#Blue Team".into()), localize_args: true, team: Some(1), ..CentralMessage::new("ID_CHASE_TAZER_1") };
+        hud.show(&team).unwrap();
+        for _ in 0..30 {
+            hud.update().unwrap();
+        }
+        let loaded: Vec<_> = hud.bindings.image_slots.slots.iter().filter_map(|s| s.image.clone()).collect();
+        eprintln!("image slots after the team banner: {loaded:?}");
+        assert!(loaded.iter().any(|i| i.ends_with("blue_logo")), "the banner's logo loader loads team 1's logo: {loaded:?}");
     }
 }

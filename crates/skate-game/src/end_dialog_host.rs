@@ -77,6 +77,8 @@ fn cell_value(vm: &mut Vm, language: &BTreeMap<String, String>, cell: skate_core
         Cell::Text(t) if t.starts_with("ID_") => literal(&t),
         Cell::Text(t) if t.starts_with('#') => Value::Text(t),
         Cell::Text(t) => Value::Text(format!("#{t}")),
+        Cell::Distance(v) => Value::Text(format!("#{}", crate::fe_language::format_string(&crate::fe_language::NumberFormat::default(),
+            &crate::fe_language::template(language, "ID_COMMON_DISTANCE"), &[crate::fe_language::Arg::Text(format!("{:.1}", v.max(0.0)))]))),
         Cell::Array(items) => {
             let values = items.into_iter().map(|c| cell_value(vm, language, c)).collect::<Result<Vec<_>, _>>()?;
             crate::hud_challenge::array(vm, values.into_iter())?

@@ -31,11 +31,13 @@ pub struct ImageSlots {
     pub slots: Vec<Slot>,
     /// Swatch slots: reserved, rgba.
     pub swatches: Vec<(bool, [f32; 4])>,
+    /// The running team challenge's two logo textures (team 0, every other team; empty = none).
+    pub team_logos: [String; 2],
 }
 
 impl Default for ImageSlots {
     fn default() -> Self {
-        Self { slots: vec![Slot::default(); SLOTS], swatches: vec![(false, [0.0, 0.0, 0.0, 1.0]); SWATCH_SLOTS] }
+        Self { slots: vec![Slot::default(); SLOTS], swatches: vec![(false, [0.0, 0.0, 0.0, 1.0]); SWATCH_SLOTS], team_logos: Default::default() }
     }
 }
 
@@ -78,6 +80,15 @@ impl ImageSlots {
             }
             // 825A59B8: a resident texture by name; no file is requested. LoadTeamLogo / LoadAsset with a name (the team
             // logos' asset names, research b1011 section 3) resolve the same way.
+            // 825A5B20 LoadTeamLogo(team, slot): a team index below 0 loads nothing, else that team's logo (b1098).
+            "LoadTeamLogo" if matches!(args.first(), Some(Value::Number(_))) => {
+                let team = args.first().map(to_integer).unwrap_or(-1);
+                let logo = (team >= 0).then(|| self.team_logos[usize::from(team >= 1)].clone()).filter(|l| !l.is_empty());
+                if let (Some(name), Some(i)) = (logo, index(1)) {
+                    self.slots[i].image = Some(format!("{ASSET_TEXTURE_PREFIX}{name}"));
+                    self.slots[i].lock = false;
+                }
+            }
             "LoadAssetByName" | "LoadTeamLogo" | "LoadAsset" => {
                 if let (Some(name), Some(i)) = (text(0), index(1)) {
                     self.slots[i].image = Some(format!("{ASSET_TEXTURE_PREFIX}{name}"));
@@ -194,5 +205,14 @@ mod tests {
             s.call("Game", "SwatchRenderer_ReserveIndex", &[]);
         }
         assert_eq!(s.call("Game", "SwatchRenderer_ReserveIndex", &[]), Some(n(-1.0)), "all 100 reserved");
+    }
+
+    #[test]
+    fn team_logos_load_by_team_index() {
+        let mut s = ImageSlots { team_logos: ["red".into(), "blue".into()], ..Default::default() };
+        s.call("Game", "ImageRenderer_LoadTeamLogo", &[n(1.0), n(3.0)]);
+        s.call("Game", "ImageRenderer_LoadTeamLogo", &[n(-1.0), n(4.0)]);
+        assert_eq!(s.slots[3].image, Some(format!("{ASSET_TEXTURE_PREFIX}blue")));
+        assert_eq!(s.slots[4].image, None, "a team below 0 loads nothing");
     }
 }

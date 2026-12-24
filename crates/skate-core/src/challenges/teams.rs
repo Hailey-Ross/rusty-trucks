@@ -43,6 +43,16 @@ pub fn cut(text: &str) -> &str {
     text.char_indices().nth(1).map_or("", |(i, _)| &text[i..])
 }
 
+/// The team intro's cast (contest nis_with_characters / race dynamic_character_nis, b1080 section 1): every competitor
+/// of team `first` in order, -1 up to slot 3, then the other team's. `team_of[c]` is competitor c's team (0 or 1).
+pub fn intro_cast(team_of: &[usize], first: usize) -> Vec<i32> {
+    let of = |t: usize| team_of.iter().enumerate().filter(move |&(_, &x)| x == t).map(|(c, _)| c as i32);
+    let mut cast: Vec<i32> = of(first).collect();
+    cast.resize(cast.len().max(3), -1);
+    cast.extend(of(1 - first));
+    cast
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +67,12 @@ mod tests {
         assert_eq!(names(false, true, &pool, 3, &t), [TeamName::PlayerTeam, TeamName::Text("ID_TEAMNAME_HESH".into())]);
         assert_eq!(names(false, false, &[], 0, &t)[1], TeamName::Literal("#Missing TeamNames. Fix Data".into()));
         assert_eq!((cut("_Cliche"), cut("a"), cut("")), ("Cliche", "", ""));
+    }
+
+    #[test]
+    fn intro_cast_pads_the_first_team_to_three_slots() {
+        assert_eq!(intro_cast(&[0, 0, 1, 1], 0), vec![0, 1, -1, 2, 3]);
+        assert_eq!(intro_cast(&[0, 0, 1, 1], 1), vec![2, 3, -1, 0, 1], "GVR with a regular player: the other team first");
+        assert_eq!(intro_cast(&[0, 0, 0, 1, 1, 1], 0), vec![0, 1, 2, 3, 4, 5]);
     }
 }
