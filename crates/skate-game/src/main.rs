@@ -128,6 +128,10 @@ mod challenge_objectives;
 mod tutorial_run;
 mod challenge_records;
 mod challenges;
+#[cfg_attr(not(test), allow(dead_code))]
+mod challenge_graphs;
+#[cfg_attr(not(test), allow(dead_code))]
+mod challenge_table;
 mod race_ai_host;
 mod race_host;
 mod contest_ai_host;

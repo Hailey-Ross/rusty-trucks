@@ -10,6 +10,7 @@ pub mod distance_meter;
 pub mod dpo;
 pub mod end_dialog;
 pub mod film_run;
+pub mod graph_vm;
 pub mod highlights;
 pub mod hom_run;
 pub mod lots;

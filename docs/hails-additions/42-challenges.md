@@ -309,6 +309,120 @@ world-script variables of three Hall of Meat rows and one park tutorial) transla
 yet, so those conditions give their default. Side effects a condition
 has on its group (Flow, Reset, fraction counters) still need a command path from the API into `objectives.rs`.
 
+### Challenge state graphs as data (2026-12-24)
+
+Decision: the retail challenge state graphs stay as data the engine runs. This replaces the 2026-11-06 plan above
+(state graphs rewritten in Rust) for the state graphs only. The objective predicates stay translated
+(`objective_lua.py`). Plan: research b1114; format: b830 section 1.
+
+The export (`tools/asset_pipeline/challenge_graphs.py`, tests `test_challenge_graphs.py`) reads every vault in
+`db.big data/db/challenge_stategraph/` (then the packs' BIGs; the first copy of a graph wins) and writes
+`assets/private/challenge_graphs/`:
+- `index.json`: format `skate3rust.challenge-graphs` v1; per graph its parent, its json and chunks file names and the
+  sha256 of the chunks file.
+- `<graph>.json`: name, parent, states in disc order, each with its handlers in disc order: message name, message id
+  (u32), handler name, offset and size in the chunks file.
+- `<graph>.chunks`: the graph's handler chunks back to back, each byte-identical to the disc.
+
+Rows: graph `challenge_stategraph` (field 3CB7BA2AFC9BDE42 = states), state `challenge_states` (810394ECEFE7E48B =
+handlers), handler `challenge_messagehandlers` (6931057318D2132E = message id, C3CD4B4183274819 = blob size and
+offset in the graph's `.bin`). Some rows carry the name in the hashed field 942AB8AEE4B414ED instead of `Name`.
+Each vault also holds copies of its ancestor graph rows. On the disc they match the ancestors' own rows, apart from
+which name field they use. The export takes each graph from its own vault.
+
+Checks that fail the export: every chunk starts with the Lua 5.1 header (`\x1bLuaQ`, format 0, little-endian, int,
+size_t, instruction and number 4 bytes, integral 0); a chunk outside the `.bin`; a state or handler reference that is
+not in the vault or is of the wrong class; a handler without a chunk; a known message id whose handler has another
+name; a parent that is not a graph. Message names come from the 75 ids on the disc, named from
+`tools/ghidra/skate3-tu3` (`cMsg<Name>`, lowercased). Each matches the handler's own `Name` on the disc. An unknown id
+gets `message: null`.
+
+Counts on the user's disc (scratch run, 2026-12-24): 41 graphs, 31 with handlers, 10 empty (`contest`, `default`,
+`flow`, `no_skate_zones`, `objectives`, `race_based`, `services`, `turn_based`, `turn_based_leader`, `unlock`), 398
+states, 955 handler chunks (1,344,554 bytes). Every chunk was found verbatim in its disc `.bin`. b1114's "30 with
+handlers" left out `freeskate` (1 handler). b830's 1221 handlers: this count is 955 handler rows, every one with a
+chunk, and the 41 summary reports list 1,467 lines; where 1221 came from: not found.
+
+`challenges.json` gains `graph` on every exported row (all sections with challenge ids): the `StateGraph` field
+(7867A00C3A6F893C, a tVaultedRefSpec: class, key) of the row's `challenges` class row (8876E0B556740E36), inherited
+through its parents. Rows without one, or whose reference is not a known graph, get `null` and are listed in the
+setup report (one bad row does not drop the file). Disc only (no packs, scratch run 2026-12-24): 311 of 312 rows have a graph
+(14 graphs used). `street_dtwn_01` has no `challenges` class row, so it gets `null`. Apart from `graph`, the output
+matches the HEAD exporter's output on the same disc.
+
+Install: `post_maps` runs the export after progression; on failure the folder is removed and a
+`challenge-graphs-availability.json` note is written. `challenge_graphs.py` is in the `maps` fingerprint group.
+
+r0, the handlers' first argument (research b1115), is a read-only view over three provider rows per challenge: the
+`challenges` row (key = the challenge id), the row its `GlobalData` RefSpec (24491BF00316AA45) points at
+(`challenge_global_data`), and the row its LocalData tVaultedRefSpec (D7BB2B160CAF8ED6) points at
+(`challenge_local_data`). A key is hashed with hash64; the first provider whose class defines the field answers (its
+row, then the parent chain, then the row's layout), else nil; writes are ignored. `challenge_table.py` (tests
+`test_challenge_table.py`) writes the rows the engine needs for that into the same folder, after the graphs:
+- `data.json` (format `skate3rust.challenge-table` v1): `classes` (every field each used class defines: type name,
+  array, size, flags, layout offset; the layout size and static bytes), `rows` (shared rows by class and key hash:
+  parent, vault, fields with type and raw hex, arrays as element hex, Text also as its string), `challenges` (per
+  challenge key hash: name, the three providers in retail order, and the rows from its own local vault), `missing`
+  (references to rows found in no vault) and `vaults` (name, offset, size, sha256 in `vaults.bin`).
+- `vaults.bin`: the fixed-up `.bin` of every vault a row comes from. Pointers inside field bytes (text, names in
+  structs) are offsets into the row's vault `.bin`.
+Rows come from the challenge banks, the framework vault, `skatercollections` and each challenge's local vault. The
+export follows parents and every reference type r0 pushes as a RefSpec (Attrib::RefSpec, tVaultedRefSpec, the
+race / contest / 1-Up definition structs, ClassRefSpec_world and ClassRefSpec_challenges); state graph references are
+left to the graph files. A reference resolves in the challenge's own local vault, then the referring row's vault, then
+the shared vaults, then the local vault named by the key (a lot's params row its gaps inherit from). This order is the
+export's choice; which copy retail's Attrib returns when several vaults hold a row was not checked. A challenge whose
+GlobalData or LocalData row is missing is skipped and reported.
+
+Counts on the user's disc (scratch run, 2026-12-24, no packs): 493 challenges with all three providers, 3,602 shared
+rows plus 1,123 local rows, 26 classes, 9 references to rows in no vault, `data.json` 3.6 MB and `vaults.bin` 3.1 MB
+(462 vaults). Of b1115's 198 keys, 194 are defined by one of the three provider classes; `ServiceType`,
+`ServiceDynamicHullUnlockValue` and `kActivityID` are defined by no exported class and `UseDemoSponsorCompetitors`
+only by class 1E04F6C0A209B06A (not a provider), so r0 gives nil for those four.
+
+The interpreter (`crates/skate-core/src/challenges/graph_vm/`, a port of the Lua 5.1 VM parts the chunks use; Lua
+5.1 is MIT licensed):
+- `chunk.rs` loads the retail chunks as they are: only the retail header, only the 26 opcodes the chunks use, no
+  upvalues, no varargs outside the main function, operands and jumps in range. A handler chunk's main function must
+  only set `h_<hex>` to a closure.
+- Numbers are f32 as in retail (b869); text from numbers is `%.14g` of the f32 widened to f64. Tables keep Lua 5.1's
+  array / hash split so `table.getn` follows the same border rule. `table.sort` is Lua 5.1's `auxsort` step for step
+  (not stable, so ties come out as in retail; main checked one tie case with an independent port). `string.format`
+  covers the conversions the chunks use: `%d` 419, `%s` 91, `%f` 27, `%i` 21, none with flags, width or precision.
+- `runner.rs`: the current state's handlers run first, then `global`'s (the order the hand-ported machines use, b832);
+  `ChangeState` applies after the handler returns (stateexit on the old state, stateenter on the new). Game functions
+  come from a `Host` trait by name, so a mod can register its own later. A failing handler is logged and the others
+  still run. An instruction budget per call stops a runaway handler.
+- `snapshot.rs`: the whole runner state saves and loads byte for byte (multiplayer snapshots); skate-core stays free
+  of dependencies.
+- Tests: 21 unit tests on hand-built chunks (no disc data in the repo), plus an ignored test that loads every chunk of
+  an export (`SKATE3_CHALLENGE_GRAPHS=<folder>`): 41 graphs, 955 chunks, 0 errors (2026-12-24).
+- Not checked against retail: ChangeState details (two calls in one handler, a call before an error, re-entering the
+  current state, how a graph starts), string compare (retail uses strcoll, ours byte order), float to int for `%d`,
+  rounding of exact decimal ties in `%f`. No game functions are bound yet (about 465), and no graph has run end to end.
+
+The game side (`crates/skate-game/src/challenge_graphs.rs`) reads `index.json` and each graph's json and chunks from
+a list of folders (the install's `private/challenge_graphs` first; a later folder, a mod's, replaces a graph of the
+same name) and builds a graph over its parent chain. Tests: 2 unit tests and an ignored test that loads all 41 retail
+graphs from the install (`SKATE3_ASSET_ROOT`): passed 2026-12-24 on install 8dd0d274.
+
+The engine side of r0 (`crates/skate-game/src/challenge_table.rs`) loads data.json and vaults.bin from the same
+folder list (a later folder, a mod's, replaces classes, rows and challenges) and answers the VM's userdata reads: per
+key the first provider whose class defines the field, then the row, its parent chain and the row's own layout; values
+by the b1115 push table (f32 numbers, booleans, strings through the vault's .bin, RefSpec / array / uint64 / light
+userdata). A type with no pusher reads as nil, as in retail. Tests: synthetic cases plus an ignored retail test over
+all 198 graph keys on all 493 challenges; race_dwtn_01 / ots_dwtn_02_ol / ots_indu_02 resolve 194 keys with 47 / 40 /
+43 values, the same as the exporter's own resolver (passed 2026-12-24). Not checked: IsDynamic (reads false), parent
+rows' layouts, and RefSpec / array / light handles across a VM snapshot (they live as long as the reader).
+
+Mods (Rust side not built yet; b1114 section 5): a mod graph is named `mod:<mod id>/<graph>`; a mod handler for (graph,
+state, message) wins over a mod graph of that name, which wins over the retail graph; a challenge row can point its
+`graph` at a mod graph; disabling the mod removes its graphs.
+
+Open: the full resolved challenge row the handlers read as their first argument (`table`, 198 fields per b1114) is
+not exported yet. Whether the DLC packs carry their own state graphs: not checked (the export reads them if present).
+The enum tables (b1114 `enums.json`): not exported.
+
 ## Change: empty arrays at the end of a vault (`tools/asset_pipeline/vlt.py`)
 
 Seven retail challenge local vaults (hom_dwtn_05_sp, hom_indu_03 / 04 / 05, street_indu_02, vert_indu_02 / 03) failed

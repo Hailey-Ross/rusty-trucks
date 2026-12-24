@@ -218,6 +218,29 @@ def chain(rows, cls, key):
     return fields, walked
 
 
+GRAPHS = 'data/db/challenge_stategraph/'
+CHALLENGES_CLASS = 'Hash_8876E0B556740E36'  # challenges: the rows that carry StateGraph
+STATE_GRAPH = _field('StateGraph')         # tVaultedRefSpec: class u64, key u64
+STATE_GRAPH_CLASS = hash64('challenge_stategraph')
+
+
+def state_graph(rows, key, graph_names, bad=None):
+    """The challenge's StateGraph (b830 section 1), inherited through its parent chain; None without one. A reference
+    to something that is not a known graph is listed in `bad` and gives None, so one row cannot drop the whole file."""
+    fields, _ = chain(rows, CHALLENGES_CLASS, key)
+    data = (fields.get(STATE_GRAPH) or {}).get('data') or ''
+    if len(data) < 32:
+        return None
+    cls, ref = struct.unpack_from('>QQ', bytes.fromhex(data), 0)
+    if not ref:
+        return None
+    if cls != STATE_GRAPH_CLASS or ref not in graph_names:
+        if bad is not None:
+            bad.append(f'{key} ({cls:016X}/{ref:016X})')
+        return None
+    return graph_names[ref]
+
+
 def key_hash(key):
     """A row key as its 64-bit hash (`Hash_<16 hex>` when its string is not in names.txt)."""
     return int(key[5:], 16) if key.startswith('Hash_') else hash64(key)
@@ -809,9 +832,12 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
     text = text or {}
     names = (Path(__file__).resolve().parent / 'names.txt').read_text(encoding='utf-8').splitlines()
 
-    local, banks, hulls, frameworks = {}, [], {}, []
+    local, banks, hulls, frameworks, graph_names = {}, [], {}, [], {}
     for source, archive in _sources(game_root, dlc_bigs):
         entries = {e.path.replace('\\', '/').lower(): e for e in archive.entries}
+        for path in entries:
+            if path.startswith(GRAPHS) and path.endswith('.vlt') and '/' not in path[len(GRAPHS):]:
+                graph_names[hash64(path[len(GRAPHS):-4])] = path[len(GRAPHS):-4]
         if FRAMEWORK + '.vlt' in entries and FRAMEWORK + '.bin' in entries:
             frameworks.append((archive, entries[FRAMEWORK + '.vlt'], entries[FRAMEWORK + '.bin']))
         for path, entry in entries.items():
@@ -1745,6 +1771,16 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
     for section in (result, tutorials, races, contests, follows, films, homs, photos, one_ups, activities):
         for row in section:
             row['objective_titles'] = objective_titles(row)
+    no_graph, bad_graph = [], []
+    for section in (result, tutorials, lots, races, contests, follows, films, homs, photos, one_ups, activities):
+        for row in section:
+            row['graph'] = state_graph(rows, row['id'], graph_names, bad_graph)
+            if row['graph'] is None:
+                no_graph.append(row['id'])
+    if no_graph:
+        report(f'Challenges without a state graph: {", ".join(no_graph)}')
+    if bad_graph:
+        report(f'Challenges whose StateGraph is not a known graph: {", ".join(bad_graph)}')
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({'format': FORMAT, 'version': VERSION, 'challenges': result, 'tutorials': tutorials,
