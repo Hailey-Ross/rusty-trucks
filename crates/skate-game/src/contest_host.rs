@@ -8,7 +8,7 @@ use crate::hud_challenge::{ChallengeHudState, Component, LeaderboardHud, Leaderb
 use skate_core::challenges::contest_run::{Command, ContestRun, Event, Params, Round, RunType, State};
 use skate_core::challenges::timers::TICKS_PER_SECOND;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct ContestRound {
     #[serde(default)]
     pub run_type: i32,
@@ -400,7 +400,7 @@ pub(crate) fn team_logo_assets(row: &TeamsRow, career_logo: Option<&str>, goofy:
 /// 8256D4F0's second table (83043F2C): who rides a slot no joined teammate fills.
 pub(crate) const FILL_INS: [&str; 2] = ["ambient_skater_01", "ambient_skater_02"];
 
-pub(crate) fn rider_rows(contest: &Contest, teammates: &[String], regular: bool, seed: u32) -> Vec<String> {
+pub(crate) fn rider_rows(contest: &Contest, teammates: &[String], regular: bool) -> Vec<String> {
     let gvr = if regular { &contest.teams.competitors_regular } else { &contest.teams.competitors_goofy };
     let rows = if contest.teams.gvr && !gvr.is_empty() { gvr } else { &contest.competitors };
     let listed = rows.iter().map(|c| c.character.clone());
@@ -413,14 +413,14 @@ pub(crate) fn rider_rows(contest: &Contest, teammates: &[String], regular: bool,
     let mates = contest.competitors.len().saturating_sub(1);
     let own = if regular { &contest.teams.competitors_goofy } else { &contest.teams.competitors_regular };
     if contest.teams.gvr && !own.is_empty() {
+        // 8256D704: positions 1.. upward, j = pool[cursor] % (i + 1); the pool at sel +0x28 stays zero (research b1104).
+        let pool = [0u32; 8];
         let mut order: Vec<usize> = (0..own.len().min(8)).collect();
-        let mut state = seed | 1;
-        skate_core::career_stats::shuffle(&mut order, &mut || {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            state
-        });
+        let mut cursor = 0;
+        for i in 1..order.len() {
+            cursor = (cursor + 1) % pool.len();
+            order.swap(i, pool[cursor] as usize % (i + 1));
+        }
         return order.iter().take(mates).map(|&i| own[i].character.clone()).chain(listed).collect();
     }
     (0..mates.min(FILL_INS.len())).map(|k| teammates.get(k).cloned().unwrap_or_else(|| FILL_INS[k].to_owned())).chain(listed).collect()
@@ -617,7 +617,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     let seed = (map.generation as u32).wrapping_mul(2_654_435_761) | 1;
     let teammates: Vec<String> = career.as_deref().map(|c| c.career.team.teammates.iter().filter(|t| t.joined).map(|t| t.character.clone()).collect())
         .unwrap_or_default();
-    let rows = rider_rows(&contest, &teammates, skater.as_deref().is_some_and(|s| s.animation.regular_stance()), seed);
+    let rows = rider_rows(&contest, &teammates, skater.as_deref().is_some_and(|s| s.animation.regular_stance()));
     let mut run = ContestRun::new(params(&contest, seed, rows.len()));
     info!("SKATE_CONTEST start {} rounds={} ai={} demo={} teams={} riders={rows:?}", contest.id, contest.rounds.len(), rows.len(), contest.demo,
         contest.teams.enabled);
@@ -689,6 +689,10 @@ fn update(
         MessageWriter<crate::world_audio::AnnouncerSpeechEvent>),
 ) {
     let mut commands = contests.take_pending();
+    let gate = contests.run.is_none();
+    if skater.scoring.score_gate != gate {
+        skater.scoring.score_gate = gate;
+    }
     let Some(state) = contests.run.as_mut() else { return };
     if hud.team_logos != state.team_logos {
         hud.team_logos.clone_from(&state.team_logos);
@@ -1020,6 +1024,9 @@ fn update(
                     let variant = state.contest.rounds.get(round.saturating_sub(1)).map_or(0, |r| r.variant);
                     let title = state.contest.title.as_ref().map(|t| format!("#{t}")).or_else(|| state.contest.title_id.clone()).unwrap_or_default();
                     leaderboard_setup(&mut hud, &state.names, variant, title);
+                    if let Some(r) = state.contest.rounds.get(round.saturating_sub(1)) {
+                        hud.leaderboard.variant = variant_line(r).into();
+                    }
                     if let Some(names) = state.team_names.clone() {
                         let top = (0..state.names.len() as u32).filter(|&c| state.run.team_of(c as usize) == 0).collect();
                         hud.leaderboard.teams = Some(crate::hud_challenge::TeamBoard { names, ranks: [2, 2], scores: [0.0; 2], highlight: [false; 2], top });
@@ -1323,6 +1330,29 @@ pub(crate) fn play_outro(presenter: &crate::presentation_run::Presenter, outro: 
 }
 
 /// setup_round's LeaderboardHUDReset + Init (layout by UseIntScore) with every round score 0 and rank 1.
+/// setup_round.stateenter @353-372, 1005-1034 (single player): a SoloRun / SoloRunCycle round shows
+/// ID_CONTEST_ROUND_VARIANT_SOLORUN; else LeaderboardHUDSetVariantType (828519E8) takes the eContestType row of the
+/// JAM table (83025D78) for cumulative rounds, else of 83025D30. ID_COMMON_UNKNOWN rows hide the line.
+fn variant_line(r: &ContestRound) -> &'static str {
+    const PLAIN: [&str; 18] = ["ID_CONTEST_VARIANT_SEQUENCE", "ID_CONTEST_VARIANT_SEQUENCE_GRAB", "ID_CONTEST_VARIANT_SEQUENCE_GRIND",
+        "ID_CONTEST_VARIANT_SEQUENCE_FLIP", "ID_CONTEST_VARIANT_SEQUENCE_FOOTPLANT", "ID_CONTEST_VARIANT_SEQUENCE_HANDPLANT",
+        "ID_CONTEST_VARIANT_SEQUENCE_HIPPYJUMP", "ID_CONTEST_VARIANT_GRIND_LENGTH", "ID_CONTEST_VARIANT_SPEED",
+        "ID_CONTEST_VARIANT_AIR_DISTANCE", "ID_CONTEST_VARIANT_AIR_GRAB_TIME", "ID_CONTEST_VARIANT_AIR_HEIGHT",
+        "ID_CONTEST_VARIANT_AIR_SPIN", "ID_CONTEST_VARIANT_AIR_TIME", "ID_CONTEST_VARIANT_AIR_LINE", "ID_CONTEST_VARIANT_AIR_ONLY",
+        "ID_CONTEST_VARIANT_GRIND_ONLY", LEADERBOARD_NO_VARIANT];
+    const JAM: [&str; 18] = ["ID_CONTEST_VARIANT_SEQUENCE_JAM", "ID_CONTEST_VARIANT_SEQUENCE_GRAB_JAM",
+        "ID_CONTEST_VARIANT_SEQUENCE_GRIND_JAM", "ID_CONTEST_VARIANT_SEQUENCE_FLIP_JAM", "ID_CONTEST_VARIANT_SEQUENCE_FOOTPLANT_JAM",
+        "ID_CONTEST_VARIANT_SEQUENCE_HANDPLANT_JAM", "ID_CONTEST_VARIANT_SEQUENCE_HIPPYJUMP_JAM", "ID_CONTEST_VARIANT_GRIND_LENGTH_JAM",
+        "ID_CONTEST_VARIANT_SPEED_JAM", "ID_CONTEST_VARIANT_AIR_DISTANCE_JAM", "ID_CONTEST_VARIANT_AIR_GRAB_TIME_JAM",
+        "ID_CONTEST_VARIANT_AIR_HEIGHT_JAM", "ID_CONTEST_VARIANT_AIR_SPIN_JAM", "ID_CONTEST_VARIANT_AIR_TIME_JAM", LEADERBOARD_NO_VARIANT,
+        "ID_CONTEST_VARIANT_AIR_ONLY_JAM", "ID_CONTEST_VARIANT_GRIND_ONLY_JAM", LEADERBOARD_NO_VARIANT];
+    if matches!(r.run_type, 1 | 2) {
+        return "ID_CONTEST_ROUND_VARIANT_SOLORUN";
+    }
+    let table = if r.cumulative { &JAM } else { &PLAIN };
+    usize::try_from(r.variant).ok().and_then(|i| table.get(i).copied()).unwrap_or(LEADERBOARD_NO_VARIANT)
+}
+
 fn leaderboard_setup(hud: &mut ChallengeHudState, names: &[String], variant: i32, title: String) {
     let int = uses_int_score(variant);
     let rows = names.iter().enumerate().map(|(i, n)| LeaderboardRow { id: i as u32, rank: 1, score: 0.0,
@@ -1611,6 +1641,16 @@ mod tests {
     }
 
     #[test]
+    fn the_variant_line_follows_the_round() {
+        let row = |run_type, variant, cumulative| ContestRound { run_type, variant, cumulative, ..Default::default() };
+        assert_eq!(variant_line(&row(0, 0, false)), "ID_CONTEST_VARIANT_SEQUENCE");
+        assert_eq!(variant_line(&row(0, 7, true)), "ID_CONTEST_VARIANT_GRIND_LENGTH_JAM");
+        assert_eq!(variant_line(&row(0, 14, true)), LEADERBOARD_NO_VARIANT, "no air line jam");
+        assert_eq!(variant_line(&row(1, 3, true)), "ID_CONTEST_ROUND_VARIANT_SOLORUN");
+        assert_eq!(variant_line(&row(0, 40, false)), LEADERBOARD_NO_VARIANT);
+    }
+
+    #[test]
     fn rows_become_params_with_solo_runs_and_timed_runs() {
         let row = |run_type, solo_runs| ContestRound { run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
             solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None };
@@ -1622,26 +1662,25 @@ mod tests {
         let mut t = c.clone();
         t.teams.enabled = true;
         let mates = ["teammate_01".to_string(), "teammate_02".into(), "teammate_03".into()];
-        let rows = rider_rows(&t, &mates, true, 7);
+        let rows = rider_rows(&t, &mates, true);
         assert_eq!(rows, ["teammate_01", "teammate_02", "a", "a", "a"], "the player's team (player + 2 teammates), then the listed three");
         let p = params(&t, 7, rows.len());
         assert_eq!((p.ai, p.teams), (5, true));
-        assert_eq!(rider_rows(&c, &mates, true, 7), ["a", "a", "a"]);
-        assert_eq!(rider_rows(&t, &mates[..1], true, 7), ["teammate_01", "ambient_skater_02", "a", "a", "a"], "8256D4F0: a slot without a joined teammate");
-        assert_eq!(rider_rows(&t, &[], true, 7)[..2], ["ambient_skater_01", "ambient_skater_02"]);
+        assert_eq!(rider_rows(&c, &mates, true), ["a", "a", "a"]);
+        assert_eq!(rider_rows(&t, &mates[..1], true), ["teammate_01", "ambient_skater_02", "a", "a", "a"], "8256D4F0: a slot without a joined teammate");
+        assert_eq!(rider_rows(&t, &[], true)[..2], ["ambient_skater_01", "ambient_skater_02"]);
         // Goofy vs Regular (8256D970): the stance setting picks the list; regular the first, goofy the second.
         let rider = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0 };
         let mut g = t.clone();
         g.teams.gvr = true;
         g.teams.competitors_regular = vec![rider("r1"), rider("r2"), rider("r3")];
         g.teams.competitors_goofy = vec![rider("g1"), rider("g2"), rider("g3")];
-        // 8256D4F0: the player's team comes from the other list (their own stance's riders), shuffled.
-        let r = rider_rows(&g, &mates, true, 7);
-        assert_eq!(&r[2..], ["r1", "r2", "r3"]);
-        assert!(r[..2].iter().all(|n| n.starts_with('g')) && r[0] != r[1], "two distinct goofy riders: {r:?}");
-        let r = rider_rows(&g, &mates, false, 7);
-        assert_eq!(&r[2..], ["g1", "g2", "g3"]);
-        assert!(r[..2].iter().all(|n| n.starts_with('r')) && r[0] != r[1], "two distinct regular riders: {r:?}");
+        // 8256D4F0: the player's team comes from the other list, in retail's fixed order (b1104: a goofy player got
+        // koston, busenitz from [busenitz, kalis, koston]).
+        let r = rider_rows(&g, &mates, true);
+        assert_eq!(r, ["g3", "g1", "r1", "r2", "r3"]);
+        let r = rider_rows(&g, &mates, false);
+        assert_eq!(r, ["r3", "r1", "g1", "g2", "g3"]);
         assert_eq!(p.rounds[0].run_type, RunType::SoloRun { runs: 1, ai_min: 3500.0, ai_max: 2000.0 });
         assert_eq!((p.rounds[1].run_type, p.rounds[2].run_type), (RunType::TimedRunSingle, RunType::Normal));
         assert_eq!((p.rounds[0].round_time, p.rounds[0].ai_adjustment, p.rounds[0].cumulative), (90.0, 0.75, true));

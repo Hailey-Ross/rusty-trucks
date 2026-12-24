@@ -84,6 +84,8 @@ pub enum Cell {
     Bool(bool),
     /// An AptArray item (the team block's row lists).
     Array(Vec<Cell>),
+    /// 825BCC10: a distance, clamped at 0, `%.1f` (822217A0) into ID_COMMON_DISTANCE.
+    Distance(f32),
 }
 
 impl ResultsView {
@@ -163,7 +165,7 @@ pub struct TeamRow {
     pub score: i32,
     pub value: f32,
     pub local: bool,
-    /// Results_SetPlayerTime (+0x3C): a race racer's time, negative for no finish; None where nothing sets it.
+    /// Results_SetPlayerTime (+0x3C): a race racer's time, negative for no finish; None where nothing sets it (the reset 0.0).
     pub time: Option<f32>,
 }
 
@@ -243,22 +245,22 @@ impl TeamResultsView {
 
     /// 825BD398: a team's rows as 4 items: overall place, name, score text, time text (layout 0xE: the float as an int).
     /// The time item is 825BCCB8: 0 and up as the race rows' time text, below 0 "%s" of ID_RACE_DNF (dump 822217BC /
-    /// 822217C8, 2026-12-19). NOT RETAIL YET: a row no SetPlayerTime reached (contests) shows a dash (the reset +0x3C
-    /// is not read); the float layout's distance text (guess_Text_FormatDistance) is not read; the DNF byte +0x48
+    /// 822217C8, 2026-12-19). A row no SetPlayerTime reached (contests) keeps the reset +0x3C, 0.0 (825EC878 from
+    /// 825ECD18), so its time text is empty (8290EB38 prints nothing for 0). NOT RETAIL YET: the DNF byte +0x48
     /// (ID_SCORE_NOT_COUNTED via 825BCB08) stays clear.
     fn rows(&self, t: usize) -> Vec<Cell> {
         self.sorted(t).into_iter().zip(self.places(t)).map(|(r, place)| {
-            let score = if self.float() { format!("{:.2}", r.value) } else { r.score.to_string() };
+            let score = if self.float() { Cell::Distance(r.value) } else { Cell::Text(r.score.to_string()) };
             let last = if self.layout == 0xE {
                 (r.value as i32).to_string()
             } else {
                 match r.time {
                     Some(t) if t >= 0.0 => super::dpo::time_text(t),
                     Some(_) => "ID_RACE_DNF".into(),
-                    None => "-".into(),
+                    None => super::dpo::time_text(0.0),
                 }
             };
-            Cell::Array(vec![Cell::Text(place.to_string()), Cell::Text(r.name.clone()), Cell::Text(score), Cell::Text(last)])
+            Cell::Array(vec![Cell::Text(place.to_string()), Cell::Text(r.name.clone()), score, Cell::Text(last)])
         }).collect()
     }
 
@@ -389,7 +391,7 @@ mod tests {
         assert_eq!((&b[4], &b[5], &b[6]), (&Cell::Number(0.0), &Cell::Number(0.0), &Cell::Number(10.0)));
         assert_eq!((&b[7], &b[9], &b[10]), (&Cell::Text("#Red".into()), &Cell::Text("900".into()), &Cell::Text("1".into())));
         let Cell::Array(red) = &b[11] else { panic!() };
-        assert_eq!(red[0], Cell::Array(vec![Cell::Text("1".into()), Cell::Text("me".into()), Cell::Text("600".into()), Cell::Text("-".into())]));
+        assert_eq!(red[0], Cell::Array(vec![Cell::Text("1".into()), Cell::Text("me".into()), Cell::Text("600".into()), Cell::Text(String::new())]));
     }
 
     #[test]
@@ -420,6 +422,19 @@ mod tests {
         let b = v.data_block();
         assert_eq!((&b[3], &b[6]), (&Cell::Bool(true), &Cell::Number(13.0)));
         let Cell::Array(blue) = &b[16] else { panic!() };
-        assert_eq!(blue[1], Cell::Array(vec![Cell::Text("3".into()), Cell::Text("me".into()), Cell::Text("0".into()), Cell::Text("-".into())]));
+        assert_eq!(blue[1], Cell::Array(vec![Cell::Text("3".into()), Cell::Text("me".into()), Cell::Text("0".into()), Cell::Text(String::new())]));
+    }
+
+    /// 825BD398 with layout 0xB: the score item is the distance (825BCC10), rows sorted by it.
+    #[test]
+    fn a_float_team_table_shows_distances() {
+        let row = |name: &str, value| TeamRow { name: name.into(), score: 0, value, local: false, time: None };
+        let v = TeamResultsView {
+            title: "T".into(), final_results: false, local_team: 0, layout: LAYOUT_TEAM_FLOAT, teams: Default::default(),
+            tables: [vec![row("a", 3.25), row("b", 7.5)], vec![]], logos: Default::default(),
+        };
+        let b = v.data_block();
+        let Cell::Array(red) = &b[11] else { panic!() };
+        assert_eq!(red[0], Cell::Array(vec![Cell::Text("1".into()), Cell::Text("b".into()), Cell::Distance(7.5), Cell::Text(String::new())]));
     }
 }

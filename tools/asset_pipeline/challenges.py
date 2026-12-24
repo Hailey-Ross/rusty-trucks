@@ -132,6 +132,9 @@ RACE_LEG_FINISH_RIBBON = 'Hash_753B2FE8A30EADEA'
 TIME_LIMIT = 'Hash_F89BFDFC88990F17'
 TIME_LIMIT_WARNING = 'Hash_270125BF89FBBFDE'
 KILLED_IT_TIME = _field('KilledItTime')
+RACE_SPEECH_AI_PASS_CODE = _field('RaceSpeechAIPassCode')
+RACE_TYPE = _field('RaceType')
+RACE_SPEECH_AI_PASS_DELAY = _field('RaceSpeechAIPassDelay')
 AI_PATH_INDEX_OVERRIDE = 'Hash_A2D9488ABA12559C'
 AI_PATHS = 'Hash_0D46945C37C9C237'  # tRoundPaths: 200 u32 text offsets, u32 all paths (+0x320), u32 (+0x324)
 END_TIME_BONUS = 'Hash_5FB1236FD2CB7556'
@@ -569,7 +572,7 @@ def team_logo_asset(name):
     picker / team color rows `logo_object_team_<row>_mat` (b1098 section 2); the career markers stay as they are."""
     if name in ('current', 'current_singleplayer'):
         return name
-    if name in {f'logo_{b}' for b in TEAM_LOGO_BRANDS}:
+    if name in {f'logo_{b}' for b in (*TEAM_LOGO_BRANDS, 'goofy', 'regular')}:
         return f'logo_object_team_brand_{name}_mat'
     if name.startswith('logo_team_'):
         return f'logo_object_team_{name}_mat'
@@ -983,6 +986,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 time_limit=i32(heat, TIME_LIMIT), time_limit_warning=i32(heat, TIME_LIMIT_WARNING),
                 killed_it_time=radius(heat, KILLED_IT_TIME),
                 ai_path_index_override=i32(heat, AI_PATH_INDEX_OVERRIDE, -1),
+                race_speech_ai_pass_code=i32(heat, RACE_SPEECH_AI_PASS_CODE, 0),
+                race_speech_ai_pass_delay=i32(heat, RACE_SPEECH_AI_PASS_DELAY, 0),
                 ai_paths=dict(names=names,
                               all_paths=struct.unpack_from('>I', paths, 0x320)[0] == 1 if len(paths) >= 0x328 else True,
                               param=struct.unpack_from('>I', paths, 0x324)[0] if len(paths) >= 0x328 else 0),
@@ -1010,6 +1015,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             challenge_type=_u32(fields.get(CHALLENGE_TYPE)),
             competitors=competitors(COMPETITORS), online_competitors=competitors(ONLINE_COMPETITORS), heats=heats,
             teams=teams_of(fields, params, binary), intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
+            race_type=i32(params, RACE_TYPE, 0),
             gates=dict(skipable=flag(params, RACE_SKIPABLE), max_minimap_icons=i32(params, RACE_MAX_MINIMAP_ICONS),
                        grey_icon=refspec_name(params.get(RACE_GREY_ICON)), grey_ribbon=ribbon(params.get(RACE_GREY_RIBBON)),
                        final_ribbon=ribbon(params.get(RACE_FINAL_RIBBON)),
@@ -1063,7 +1069,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         on = lambda f: ((fields.get(f) or {}).get('data') or '00')[:2] == '01'
         # The team logos (field E10D67CDC096505D, research b1098): per team the logo row's texture name in the menu
         # export (fedynamic data/fe/cas/logos), `current_singleplayer` / `current` for the player's career logo, ''
-        # for a row without an exported texture (logo_goofy / logo_regular, unknown rows).
+        # for an unknown row.
         logos = [team_logo_asset(TEAM_LOGO_NAMES.get(item[:16].upper(), ''))
                  for item in ((params.get(TEAM_LOGOS) or {}).get('array') or {}).get('items') or []]
         if on(IS_GVR):

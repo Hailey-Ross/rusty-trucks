@@ -117,7 +117,7 @@ pub enum Command {
     /// setup_heat's position DPO (TeamsEnabled only): ID_DPO_POSITION, Ints, (1, of); `second`: after the KilledIt
     /// DPO, in slot 1 (DPOUseSecondDPO), else the only DPO in slot 0.
     DpoPosition { of: u32, second: bool },
-    /// run_heat RacePassTimerUpdate (every `pass_refresh_time`): the host puts the player's place in the position DPO.
+    /// run_heat RacePassTimerUpdate (every `pass_refresh_time`): the pass speech check; the DPOs move per tick in the host.
     RacePassTimerUpdate,
     /// cleanup_heat: the DPOs go with the leaderboard.
     DpoHide,
@@ -478,6 +478,45 @@ impl RaceRun {
     }
 }
 
+/// run_heat's pass speech (race_shared run_heat.timerexpired @460-588, single player): setup_heat @20-21 starts
+/// LastPosition at 1 and PlayerPassedDelayOk true.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PassSpeech {
+    pub last: usize,
+    pub delay_ok: bool,
+}
+
+impl Default for PassSpeech {
+    fn default() -> Self {
+        Self { last: 1, delay_ok: true }
+    }
+}
+
+/// PlaySkaterSpeech's teammate line when the player passes a teammate (run_heat.timerexpired @578).
+pub const TEAMMATE_PASSED_SPEECH: i32 = 911;
+
+impl PassSpeech {
+    /// One RacePassTimerUpdate check. `order` = the competitors by place (index 0 = first) with their team, `player` =
+    /// the local competitor. Dropped a place while not first and the delay allows: the racer now just ahead says
+    /// `ai_pass_code` (RaceSpeechAIPassCode). Else moved up with a racer behind on the player's team: that racer
+    /// says 911 (no delay check). A line clears the delay flag (RaceSpeechAIPassDelay seconds re-arm it). Returns
+    /// (speaker, speech id).
+    pub fn check(&mut self, order: &[(u32, usize)], player: u32, ai_pass_code: i32) -> Option<(u32, i32)> {
+        let pos = order.iter().position(|&(c, _)| c == player)? + 1;
+        let mut line = None;
+        if pos > 1 && self.last < pos && self.delay_ok {
+            line = Some((order[pos - 2].0, ai_pass_code));
+        } else if pos < self.last && pos < order.len() && order[pos - 1].1 == order[pos].1 {
+            line = Some((order[pos].0, TEAMMATE_PASSED_SPEECH));
+        }
+        if line.is_some() {
+            self.delay_ok = false;
+        }
+        self.last = pos;
+        line
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -713,5 +752,19 @@ mod tests {
         let out = run.handle(Event::Abandon);
         assert_eq!(out.last(), Some(&Command::Complete(Completion::Abandoned)));
         assert!(run.finished());
+    }
+
+    /// run_heat.timerexpired @476-588: an AI passing the player speaks once, then waits for the delay; passing a
+    /// teammate makes the teammate speak.
+    #[test]
+    fn pass_speech_follows_the_place_changes() {
+        let mut s = PassSpeech::default();
+        assert_eq!(s.check(&[(0, 0), (1, 0), (2, 1)], 0, 908), None, "first place: nothing");
+        assert_eq!(s.check(&[(2, 1), (0, 0), (1, 0)], 0, 908), Some((2, 908)), "dropped to 2nd: the racer ahead");
+        assert_eq!(s.check(&[(2, 1), (1, 0), (0, 0)], 0, 908), None, "delay not over");
+        s.delay_ok = true;
+        assert_eq!(s.check(&[(2, 1), (0, 0), (1, 0)], 0, 908), Some((1, TEAMMATE_PASSED_SPEECH)), "passed a teammate");
+        assert!(!s.delay_ok);
+        assert_eq!(s.check(&[(0, 0), (2, 1), (1, 0)], 0, 908), None, "passed an opponent: no line");
     }
 }
