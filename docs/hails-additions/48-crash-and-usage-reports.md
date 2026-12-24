@@ -1,8 +1,8 @@
 # 48. Crash and usage reports
 
-Status: built on `launcher/submit`, not live. The server (submit.hails.app, protocol v2) is not running yet, so
-nothing has been sent to it. The usage counter names are still waiting for the owner's final OK on the server's
-list (protocol v2 section 11); usage stays off unless a player turns it on.
+Status: live in `hails-additions` (5fb6810d). submit.hails.app runs protocol v2 since 2026-12-24; a live test
+from a stamped build sent one crash report and one usage package, and the server accepted both (every check
+passed). The usage counter names match the server's list; usage stays off unless a player turns it on.
 
 ## Problem
 
@@ -43,7 +43,7 @@ Where the launcher counts:
 | `game.crash` | A new crash report is found |
 | `setup.run`, `setup.fail` | Tools > First-time setup, Refresh game files, and the first disc conversion |
 | `launcher.update` | The launcher updated its files or its program |
-| `map.<slug>.load` | Not counted yet: the launcher does not see which map the game loads (see open questions) |
+| `map.<slug>.load` | Each map the game loads: the launcher sets `SKATE_MAP_LOADS` to `map-loads.txt` in its state folder, the game adds the map's file name per load (startup and map switches, `map_transition.rs` `note_map_load`), and after the run the launcher counts the listed maps through the slug table and deletes the file. Maps not in the table (mod maps without a `reports-names.json` entry) are not counted |
 
 ### Limits
 
@@ -90,6 +90,7 @@ nothing.
   `mod.rs` (state, limits, the challenge and send through curl, the `reports` text commands), `tests.rs`.
 - `tools/skate-launcher/src/ui.rs`: the crash page at start, Tools > Crash and usage reports.
 - `tools/skate-launcher/src/play.rs`, `selfupdate.rs`: the counters.
+- `crates/skate-game/src/map_transition.rs`: `note_map_load`, the game's map-load list for the launcher.
 - State: `reports/state.json` in the launcher's state folder (settings, counts, which reports were handled, the
   daily counts).
 
@@ -112,7 +113,4 @@ choices with the scrubbed summary, the reports page shows the waiting report.
 
 ## Open questions
 
-- `map.<slug>.load` is not counted: the launcher starts the game but does not read its output, and no map-load
-  line for it to read was found. A small file the game writes per map load would let the launcher count it with
-  `submit::count_map` (already there and tested).
 - The usage names were approved on the server's list (protocol v2 section 11, 2026-12-24).

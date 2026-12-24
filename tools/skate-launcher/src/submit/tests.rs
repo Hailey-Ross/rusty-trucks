@@ -171,6 +171,24 @@ fn usage_stays_off_until_turned_on() {
 }
 
 #[test]
+fn map_loads_from_the_game_are_counted_once() {
+    let sd = temp("map-loads");
+    let mut st = State::load(&sd);
+    st.usage_on = true;
+    st.save(&sd);
+    std::fs::write(map_loads_file(&sd), "DownTown\nUniversity\n\nDownTown\nMyOwnMap\n").unwrap();
+    count_map_loads(&sd, &sd);
+    let st = State::load(&sd);
+    assert_eq!(st.counts.get("map.downtown.load"), Some(&2));
+    assert_eq!(st.counts.get("map.university.load"), Some(&1));
+    assert_eq!(st.counts.len(), 2, "maps the table does not know are not counted");
+    assert!(!map_loads_file(&sd).exists(), "the list is deleted after counting");
+    count_map_loads(&sd, &sd);
+    assert_eq!(State::load(&sd).counts.get("map.downtown.load"), Some(&2), "no list, nothing counted");
+    std::fs::remove_dir_all(&sd).ok();
+}
+
+#[test]
 fn daily_limits() {
     let mut st = State::default();
     for _ in 0..CRASH_PER_DAY {

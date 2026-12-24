@@ -260,10 +260,24 @@ pub fn count(state_dir: &Path, name: &str, n: u64) {
 }
 
 /// A map load, by the map's file name (the slug table turns it into its counter; unknown maps are not counted).
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn count_map(state_dir: &Path, here: &Path, file_name: &str) {
     if let Some(name) = usage::Names::load(here).map_counter(file_name) {
         count(state_dir, &name, 1);
+    }
+}
+
+/// The file the game lists its map loads in (`SKATE_MAP_LOADS`, one map file name per line).
+pub fn map_loads_file(state_dir: &Path) -> PathBuf {
+    state_dir.join("map-loads.txt")
+}
+
+/// Counts the map loads the game listed during the run, then deletes the list.
+pub fn count_map_loads(state_dir: &Path, here: &Path) {
+    let file = map_loads_file(state_dir);
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    for name in text.lines().map(str::trim).filter(|n| !n.is_empty()) {
+        count_map(state_dir, here, name);
     }
 }
 

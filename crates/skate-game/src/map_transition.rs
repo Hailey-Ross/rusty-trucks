@@ -130,10 +130,25 @@ impl Plugin for MapTransitionPlugin {
                 .before(crate::input::poll_controllers))
             .add_systems(PreUpdate, scripted_switch.before(MapTransitionSet))
             .add_systems(PreUpdate, crate::map_render::upload_slices.after(MapTransitionSet))
+            .add_systems(Update, note_map_load)
             .configure_sets(FixedUpdate, (
                 crate::app::SimulationSet::Input, crate::app::SimulationSet::Controls,
                 crate::app::SimulationSet::Physics,
             ).run_if(crate::graphics_menu::gameplay_active));
+    }
+}
+
+/// `SKATE_MAP_LOADS=<file>` (set by the Skate launcher for its usage counters, doc 48): each map that loads adds its
+/// file name as one line.
+fn note_map_load(config: Res<Config>, mut last: Local<Option<PathBuf>>) {
+    if !config.is_changed() || config.map_path == *last {
+        return;
+    }
+    last.clone_from(&config.map_path);
+    let (Some(path), Some(out)) = (config.map_path.as_deref(), std::env::var_os("SKATE_MAP_LOADS")) else { return };
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { return };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(out) {
+        let _ = std::io::Write::write_all(&mut f, format!("{stem}\n").as_bytes());
     }
 }
 

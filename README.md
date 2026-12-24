@@ -84,6 +84,7 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [ ] Own the lot: the progress bar and finishing a whole lot
   - [ ] The short videos that open the replay editor and Hall of Meat the first time
   - [ ] The lesson demo camera starting where Skate 3's does
+  - [ ] Challenges run Skate 3's own challenge scripts from your disc instead of rewritten copies. Setup already exports the 41 scripts and their data, and the engine can load and read them; next the game functions they call.
 - **NPC skaters:** finishing their landings, spins and grab releases.
 - **Further out:** the pros at their challenge spots, the Object Dropper, and multiplayer.
 
@@ -118,7 +119,7 @@ This is where you can help the most. A few things I'd love a second pair of eyes
 
 **Found something?** Every game the launcher starts saves a session log (without the launcher, use `PLAY-WITH-LOG.bat`). Tell me which opt-ins were on and roughly when and where it happened, attach the log (and a short video if you can) to a [test report](https://github.com/Hailey-Ross/rusty-trucks/issues/new?title=Test%20report%3A%20), and I'll dig in. One problem per session makes it much easier to track down.
 
-**Crash and usage reports:** once submit.hails.app is live, the launcher can send a crash report for you. After a crash it shows you the report and asks first (**Send** or **Don't send**), and it takes out passwords, tokens and keys. Daily usage counts (game starts, minutes played, setup runs, updates, crashes, mods on; no names, no files, no text) stay off unless you turn them on in **Tools > Crash and usage reports**, where you can also delete your report key. Nothing is sent from builds you make yourself.
+**Crash and usage reports:** the launcher can send a crash report for you. After a crash it shows you the report and asks first (**Send** or **Don't send**), and it takes out passwords, tokens and keys. Daily usage counts (game starts, minutes played, which maps load, setup runs, updates, crashes, mods on; no names, no files, no text) stay off unless you turn them on in **Tools > Crash and usage reports**, where you can also delete your report key. Nothing is sent from builds you make yourself.
 
 ## History
 

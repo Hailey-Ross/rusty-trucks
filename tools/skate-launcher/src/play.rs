@@ -425,6 +425,7 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
             }
         }
         envs.push(("SKATE_FIXED_EXECUTOR".into(), crate::status::fixed_executor_pub(l).into()));
+        envs.push(("SKATE_MAP_LOADS".into(), crate::submit::map_loads_file(&l.state_dir).display().to_string()));
         crate::streamsafe::prepare(l, v);
     }
     let since = std::time::SystemTime::now();
@@ -491,6 +492,7 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
         crate::submit::count(&l.state_dir, "game.launch", 1);
         crate::submit::count(&l.state_dir, "game.minutes", (secs + 30) / 60);
         if key == "rust-devmods" { crate::submit::count(&l.state_dir, "mods.enabled", 1); }
+        crate::submit::count_map_loads(&l.state_dir, &l.here);
     }
     println!("  Session ended.");
     let kind = entry_kind(e);
