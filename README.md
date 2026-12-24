@@ -22,7 +22,7 @@ Why the name? It's written in Rust, and trucks are the bits that hold your wheel
 - **Your disc, your game.** Every value, model, sound and menu movie comes from your own disc during setup. Nothing from the game lives in this repository.
 - **Made to be modded.** Every system gets a Lua entry point (the mod SDK, API 2) from day one, and the disc's values are just defaults a mod can change. If you want to build something on top of it, I want that to be easy.
 - **Ready for skating together.** New systems are written so they can be shared between players later (stable ids, events that can go over a network). There's no multiplayer yet, but I don't want to paint us into a corner.
-- **Give it back.** Every change gets a write-up in [`docs/hails-additions/`](docs/hails-additions/README.md) with the evidence and the tests, and goes to the upstream project as a pull request.
+- **Show the work.** Every change gets a write-up in [`docs/hails-additions/`](docs/hails-additions/README.md) with the evidence and the tests, so anyone can check it or build on it.
 
 ## Getting started
 
@@ -65,19 +65,27 @@ Everything here is in the `hails-additions` build, and the [release notes](https
 
 ## What I'm working on
 
-- **Career mode and challenges** (upstream draft [#68](https://github.com/SK8-ENGINE/skate-3-rust-engine/pull/68)): every challenge kind plays, and the career runs from Skate 3's intro to its photos and magazine. Next up:
-  - [ ] A full new career run from "Start your team!" through the first challenge
+Right now the whole project is one push: **make the engine match Skate 3 as closely as possible.** Here's the plan:
+
+- **Use everything on the disc.** I'm listing every file on the Skate 3 disc, checking which ones setup already converts, and closing the gaps. The biggest ones left:
+  - [ ] Particle effects: dust and pebbles under the wheels, grass, splashes, steam and smoke in the world. I've worked out how Skate 3 picks and triggers them; the engine work is next.
+  - [ ] Faces that move (facial animation)
+  - [ ] French and German speech and menu text
+  - [ ] The filmer's lines, the music stingers and the color grading tables
+- **Check what's already there.** I'm going back over everything built so far, mine and other people's, to find the parts that only look right: values somebody picked by eye, or logic that doesn't follow the game's own code. The living world (people, other skaters, cars), the skater's physics, and scoring and challenges come first; camera, audio, graphics, menus, replay, controls and props come after.
+- **Career mode and challenges:** every challenge kind plays, and the career runs from Skate 3's intro to its photos and magazine. Next up:
+  - [x] Own the lot activities get their real time limits (Rooftop Riot is 5 minutes). Setup was missing them for 145 challenges.
+  - [x] Goals like "air over a dumpster"
+  - [x] Team challenges: your teammates, team scores, the results screens and the team intro scenes
   - [x] The map tutorial screen, the magazine's text and team logo layers, and the challenge icons on the minimap
+  - [ ] A full new career run from "Start your team!" through the first challenge
+  - [ ] Own the lot: the progress bar, the last activity goal, and finishing a whole lot
   - [ ] The short videos that open the replay editor and Hall of Meat the first time
   - [ ] The lesson demo camera starting where Skate 3's does
-  - [x] Own the lot: the lot's activity list and its activities
-  - [ ] Own the lot: the progress bar, the last activity goal, and finishing a whole lot
-  - [x] Team contests and races: your career teammates, team scores and the team leaderboard
-  - [x] Team challenges: the team results screens and the team intro scenes
 - **NPC skaters:** finishing their landings, spins and grab releases.
 - **Further out:** the pros at their challenge spots, the Object Dropper, and multiplayer.
 
-Curious where things stand upstream? The living world, menus, replay and DLC are in [#52](https://github.com/SK8-ENGINE/skate-3-rust-engine/pull/52); career mode and challenges are in [#68](https://github.com/SK8-ENGINE/skate-3-rust-engine/pull/68).
+Every change and its evidence is written up in [`docs/hails-additions/`](docs/hails-additions/README.md). Anything that doesn't match Skate 3 yet is marked "NOT RETAIL YET" there, so you can see exactly what's left.
 
 ## What to test
 
