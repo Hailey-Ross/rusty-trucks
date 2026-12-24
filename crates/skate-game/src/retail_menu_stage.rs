@@ -862,7 +862,10 @@ fn setup(
                 trick_guide_fade_in: None,
                 trick_guide,
                 challenge_map_id: as_id(CHALLENGE_MAP),
-                challenge_map: Default::default(),
+                challenge_map: crate::challenge_map_host::ChallengeMapHost {
+                    titles: crate::objective_titles::load(&config.asset_root),
+                    ..Default::default()
+                },
                 offline_profile_id: as_id(OFFLINE_PROFILE),
                 offline_profile: Default::default(),
                 reward_summary: Default::default(),

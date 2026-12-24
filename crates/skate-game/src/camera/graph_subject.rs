@@ -28,6 +28,7 @@ pub(crate) struct CameraGraphEnvironment {
     /// Normal stock camera type0=Low, type1=High (graph-authored selection).
     pub camera_type: u32,
     pub on_road: bool,
+    pub under_threat: bool,
     pub ledge_left: bool,
     pub ledge_right: bool,
     pub volumes: Vec<String>,

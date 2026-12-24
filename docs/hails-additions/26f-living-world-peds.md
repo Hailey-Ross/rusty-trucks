@@ -1083,3 +1083,17 @@ Test descriptions moved out of the code comments of `crates/skate-data/tests/ped
 Data-gated checks of the ped navmesh (peds milestone M3) on the user's own export. Skips (passes with a note) without data. `SKATE3_ASSET_ROOT`: one or more asset roots joined like PATH; reads `private/living_world/navmesh.bin` (+ `roads.bin` and `tables.json` for the road and crosswalk checks).
 
 Expected values are the shipped DownTown NavPower graphs as decoded for M3 (asserted here, not embedded in the engine): 36443 polygons (24991 area 0x11, 8997 area 0xA1, 2455 area 0xF1).
+
+## The security chase camera (2026-12-24)
+
+- Problem: the stock camera graphs' NPC_Security state (SkaterIsUnderThreat and PredictedAirTime below 0.15, shot
+  bl_security) never ran: the condition was hard-wired false (parity audit b1116).
+- Retail (research b1125, main checked the recomp 2026-12-24) [code]: 82DF5878 returns slot 2 (826B4288) of the
+  LivingWorld part at 0x830854B8: true while the local player's chase group has chasers (+0x18A0, added by
+  826B49E8 from ChaseGroup_AddChaser 82D96C38, removed by 826B4C70), while peds warn the player (+0x18A4, added by
+  826B51C8 from ChannelWarnWantTarget 8269F7B0) or during a jack (+0x18BC bit 7, JackSkaterIfAppropriate, in no
+  stock state graph). The being-chased Lua bind reads slot 1 (chasers only).
+- Change: `living_world/peds.rs` publish_threat sets `CameraRuntime::under_threat` each ped tick from the player's
+  chase group; the camera environment carries it to the condition (`camera/graph_conditions.rs`).
+- NOT RETAIL YET: the warning count (+0x18A4) is not ported (its per-tick prune test, ped+1920 vfn 0x10, is not
+  decoded); the jack flag stays clear.

@@ -2,6 +2,8 @@
 //! Details: docs/hails-additions/23-input-controllers.md#rumble
 use std::collections::BTreeMap;
 
+pub mod sources;
+
 /// Retail ticks the rumble controller with a 1/60 rate scale (the console cadence).
 pub const TICK_HZ: f32 = 60.0;
 

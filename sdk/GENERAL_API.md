@@ -210,6 +210,13 @@ mix like retail's (sum, capped above the strongest). `sdk.input.stop_rumble(pad)
 pad, or on every pad with nil. Nothing starts while Game Settings > Control > Vibration is off; a mod's rumble
 stops when the mod stops or reloads.
 
+`sdk.input.rumble_source(name, o)` (capability `input_rumble`) changes one of retail's gameplay rumble sources (the
+`rumble` vault rows: skeleton, deck_impact, landing, powerslide, speed_wobble, push, wheel, truck, deck, foot_brake,
+deck_brake, foot_steps, pumping, carving, offboard_landing). `o` fields: `enabled`, `input_min`, `input_max`,
+`scale`, `surface`, `low_curve`, `high_curve`, `second_vector`, and the curves `decay` / `high` / `low` as
+`{x={8 numbers}, y={8 numbers}}`; a missing field keeps the row's value, `nil` restores the row. Example:
+`sdk.input.rumble_source("deck_brake", {enabled=false})`. One mod per source; undone when the mod stops.
+
 `sdk.input.override_action(id, value)` overrides mapped gameplay actions 64–81
 with a value in `[-1,1]`; nil releases the slot. It applies at the next input
 publication and lasts until released or cleaned up. It leaves raw pad/key

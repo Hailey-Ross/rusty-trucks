@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tools.asset_pipeline.challenges import (AUTO_HIGHLIGHT, CHALLENGE, DEFINITION, ENTERED, GROUP, KILLED_TIME, OBJECTIVES,
                                              OUT_OF_BOUNDS_TIME, OWNED_TIME, POINTS, RETURN_MESSAGE, activity_objectives, chain,
-                                             group_points, highlight_definition, objective_programs, parameters, photo_edits, photo_effects, photo_layout, photo_layout_two_page, photo_layout_kind,
+                                             group_points, highlight_definition, objective_programs, objective_titles, parameters, photo_edits, photo_effects, photo_layout, photo_layout_two_page, photo_layout_kind,
                                              REQUIRED_HULL, required_hulls, teleport_locators)
 from tools.asset_pipeline.retained import carry
 from tools.asset_pipeline.vlt import hash64
@@ -234,6 +234,23 @@ class ChallengeData(unittest.TestCase):
             self.assertEqual(counts['challenges'], 1)
             ids = [c['id'] for c in json.loads((new / 'challenges.json').read_text(encoding='utf-8'))['challenges']]
             self.assertEqual(ids, ['ots_dwtn_01', 'ots_dlc_01'])
+
+    def test_objective_titles_skip_flat_tutorial_lists(self):
+        self.assertEqual(objective_titles({'objectives': [{'title_id': 'X'}]}), dict(owned=[], killed=[]))
+
+    def test_objective_titles_follow_the_front_end_rules(self):
+        film = dict(challenge_type=7, objectives=dict(owned=[
+            dict(title_id='ID_A', title_arg='5'), dict(title_id='ID_HIDDEN', display_in_hud=False),
+            dict(title_id='ID_MASTER', master=True)], killed=[]))
+        self.assertEqual(objective_titles(film),
+                         dict(owned=[dict(id='ID_A', arg='5')], killed=[]))
+        spot = dict(challenge_type=9, owned_points=1000, killed_points=0,
+                    objectives=dict(owned=[dict(title_id=None)], killed=[dict(title_id=None)]))
+        self.assertEqual(objective_titles(spot),
+                         dict(owned=[dict(id='ID_OBJECTIVE_BEAT_SCORE', arg='1000')], killed=[dict(id=None)]))
+        race = dict(challenge_type=0x13, death_race_time=90.0)
+        self.assertEqual(objective_titles(race)['killed'], [dict(id='ID_OBJECTIVE_DEATH_RACE_KILL', seconds=90.0)])
+        self.assertEqual(objective_titles(dict(challenge_type=0x13))['killed'], [])
 
 
 if __name__ == '__main__':

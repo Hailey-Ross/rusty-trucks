@@ -20,9 +20,28 @@ pub struct ChallengeMapHost {
     pub selected: Option<EntryRef>,
     /// B at the root asked to close the screen.
     pub close: bool,
+    /// Each challenge's objective titles (8264C9C8 / 8264D130) and the time format a death race's title uses.
+    pub titles: crate::objective_titles::ObjectiveTitles,
+    pub numbers: crate::fe_language::NumberFormat,
+    pub durations: skate_core::challenges::timers::DurationFormat,
+}
+
+fn arg_flag(args: &[Value], i: usize) -> bool {
+    match args.get(i) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => *n != 0.0,
+        _ => false,
+    }
 }
 
 impl ChallengeMapHost {
+    /// The highlighted row's challenge titles (GetActiveChallengeData), none on a folder or location.
+    fn active_titles(&self, registry: &MenuRegistry, ctx: &MenuContext) -> Option<&crate::objective_titles::Sides> {
+        let rows = self.state.rows(registry, ctx);
+        let row = rows.get(self.state.hilight).filter(|r| r.entry.kind == EntryKind::Challenge)?;
+        self.titles.0.get(&row.entry.id)
+    }
+
     /// Screen init (`sub_826457E0`) on the mode root (`progression` offline).
     pub fn open(&mut self, registry: &MenuRegistry, ctx: &MenuContext, root: &str) {
         let (state, states) = ChallengeMapState::open(registry, ctx, root);
@@ -133,9 +152,17 @@ impl ChallengeMapHost {
             "GetPropertyPriceOrPaid" => Value::Text("#GetPropertyPriceOrPaid".into()),
             "IsPropertyOwned" | "IsChallengeTeamChallenge" | "HasOnlineDifficultySelector" => Value::Bool(false),
             "GetMapHelperInfoString" => Value::Text("#".into()),
-            // Challenge details: no challenge system yet (the challenge rows stay grayed).
-            "GetChallengeObjectiveTitle" => Value::Text("#OBJECTIVE NOT VALID!".into()),
-            "GetChallengeNumObjectives" | "GetChallengeComponentNumOptions" => Value::Number(0.0),
+            // The highlighted challenge's objectives (b947 section 1): arg 0 / 1 = index, killed it.
+            "GetChallengeNumObjectives" => {
+                let sides = self.active_titles(registry, ctx);
+                Value::Number(sides.map_or(0, |t| t.side(arg_flag(args, 0)).len()) as f64)
+            }
+            "GetChallengeObjectiveTitle" => {
+                let sides = self.active_titles(registry, ctx);
+                let entry = sides.and_then(|t| t.side(arg_flag(args, 1)).get(index(0)));
+                Value::Text(crate::objective_titles::text(entry, language, &self.numbers, &self.durations))
+            }
+            "GetChallengeComponentNumOptions" => Value::Number(0.0),
             "GetChallengeComponentOption" | "GetCurrentOnlineDifficultyName" => Value::Text(String::new()),
             // Xbox Live friends (online): empty.
             "GetChallengeFriendsLeaderboardData" => Value::Object(vm.array(vec![

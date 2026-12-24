@@ -26,7 +26,7 @@ pub use query::{with_host, DynamicsHost, RaycastFilter, RaycastOptions};
 pub use schema::{Manifest, Setting, SettingValue};
 pub use vm::{
     CaptureOptions, ChallengeBox, ChallengeDefinition, ChallengeOptions, ChallengePlace, Command, MusicCaptionOptions, TeleportOptions, TeleporterExit, TeleporterOptions, TriggerBoxOptions, TriggerShapeOptions,
-    TriggerTrackOptions, VolumeOptions, MinimapIconOptions,
+    TriggerTrackOptions, VolumeOptions, MinimapIconOptions, RumbleCurve, RumbleSourceOptions,
 };
 
 use serde::{Deserialize, Serialize};
