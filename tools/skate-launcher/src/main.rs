@@ -21,6 +21,7 @@ mod settings;
 mod state;
 mod status;
 mod streamsafe;
+mod submit;
 mod ui;
 mod wear;
 mod window;
@@ -157,6 +158,7 @@ fn main() -> ExitCode {
             }
         },
         "sizes" => builds::sizes(&launcher),
+        "reports" => submit::cli(&launcher, &args[1..]),
         "stream-safe" | "stream-safe-on" | "stream-safe-off" | "stream-safe-remove" => {
             let turn_on = arg(0) == "stream-safe-on" || (arg(0) == "stream-safe" && !streamsafe::enabled(&launcher));
             match arg(0) {

@@ -152,7 +152,7 @@ Change:
 
 Live: deck_brake (channel 10), offboard_landing (channel 15). NOT RETAIL YET (inactive until fed; `Source::missing`):
 - skeleton: PhysOut_Audio +0x5C..+0x78. deck_impact: PhysOut_Audio +0x24. landing: [PhysOut+0x3C] +14635 / +14636, PhysOut_Audio +0x34 / +0x44 / +0x58.
-- powerslide, wheel, truck, deck, carving: "on board" needs the [PhysOut+0x3C] +4264 contact list; also powerslide Reckoning +0, wheel Collision +0xD70 / +0xD80 and the E9CC33557E9EAA02 eval `8258FDA8`, truck Collision +3473 / +3474, carving Animation +152 and Motion +176.
+- powerslide, wheel, truck, deck, carving: "on board" is a foot in the deck box (Skeleton +600 / +601) or IsInCoffin, which reads the PhysOut_Scoring2 (+0x3C) trick records at +4264 for a valid coffin record (research b1127); we have no mirror of that list yet; also powerslide Reckoning +0, wheel Collision +0xD70 / +0xD80 and the E9CC33557E9EAA02 eval `8258FDA8`, truck Collision +3473 / +3474, carving Animation +152 and Motion +176.
 - foot_brake: State +53 (no writer in our port). push: Motion +275. foot_steps: PhysOut_Audio +214 / +215. pumping: Ground +0x10C as a PhysOut field, Motion +277. 17D814B04362DC66: OffBoard +4 / +16 / +24 / +332. speed_wobble: base input `82A9BF88` only, not mapped.
 - The rolling audio class table (`8259E660`) and the material -> class map `0x82494E18` are not ported (no live source uses them). The fallback record 0x820D0850 used when a field is missing is not read (the image holds other bytes there); ours gives zeros.
 

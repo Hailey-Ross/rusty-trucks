@@ -40,6 +40,12 @@ enum Action {
     SameMonitor,
     ShareOn,
     ShareOff,
+    /// A crash report: send it, keep it here, read it whole.
+    ReportSend(String),
+    ReportSkip(String),
+    ReportRead,
+    /// "crash-always" or "usage".
+    ReportsToggle(&'static str),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -59,6 +65,8 @@ enum PageKind {
     SetupCheck,
     Wizard,
     Text,
+    Reports,
+    Crash,
 }
 
 #[derive(Clone, Default)]
@@ -434,6 +442,9 @@ impl App {
         }
         self.refresh_status();
         self.pages.push(self.main_page());
+        if self.snapshot.is_none() && self.bench.is_none() && self.standby.is_none() {
+            self.reports_at_start();
+        }
         if self.status_of("setup_missing").is_some_and(|m| !m.is_empty()) {
             let p = self.setup_page();
             self.pages.push(p);
@@ -633,6 +644,13 @@ impl App {
             }
             "versions" => { let p = self.versions_page(); self.pages.push(p); }
             "tools" => self.open(PageKind::Tools),
+            "reports" => { let p = self.reports_page(); self.pages.push(p); }
+            "crash" => {
+                if let Some(name) = query(&self.exe, &["reports", "pending"]).first().and_then(|l| l.split('\t').next()).map(str::to_owned) {
+                    let p = self.crash_page(&name);
+                    self.pages.push(p);
+                }
+            }
             "setup" => self.open(PageKind::Wizard),
             "play" | "play-traceall" => {
                 self.open(PageKind::Play);
@@ -734,6 +752,7 @@ impl App {
         if kind == PageKind::Tools {
             let more = [
                 ("Opt-ins and settings", "The game's opt-ins and settings, the same ones as its Guide / F1 overlay.", Action::Open(PageKind::OptIns)),
+                ("Crash and usage reports", "What the launcher may send to help fix the game. Nothing is sent unless you say so.", Action::Open(PageKind::Reports)),
             ];
             items.extend(more.into_iter().map(|(t, h, a)| Item { text: t.into(), hint: h.into(), on: true, action: a, ..Default::default() }));
             items.extend(self.stream_safe_items());
@@ -836,6 +855,62 @@ impl App {
             action: if on { Action::ShareOff } else { Action::Open(PageKind::Share) },
             ..Default::default()
         }
+    }
+
+    fn reports_status(&self) -> Vec<(String, String)> {
+        query(&self.exe, &["reports", "status"]).iter().filter_map(|l| l.split_once('\t').map(|(k, v)| (k.to_owned(), v.to_owned()))).collect()
+    }
+
+    /// At every start: offer the newest crash report not yet answered (unless "always send" is on), then send what is
+    /// due in the background (always-send crash reports, the daily usage counts).
+    fn reports_at_start(&mut self) {
+        let st = self.reports_status();
+        let get = |k: &str| st.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str()).unwrap_or_default();
+        if get("can_send") != "1" { return; }
+        if get("crash_always") != "1" {
+            if let Some(name) = query(&self.exe, &["reports", "pending"]).first().and_then(|l| l.split('\t').next()).map(str::to_owned) {
+                let page = self.crash_page(&name);
+                self.pages.push(page);
+            }
+        }
+        let _ = crate::proc::cmd(&self.exe).args(["reports", "auto"]).env("SKATE_LAUNCHER_UI", "2")
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    }
+
+    /// Tools > Crash and usage reports.
+    fn reports_page(&self) -> Page {
+        let st = self.reports_status();
+        let get = |k: &str| st.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone()).unwrap_or_default();
+        let info = if get("can_send") != "1" { format!("This launcher sends nothing: {}.", get("can_send")) } else { String::new() };
+        let item = |t: String, h: &str, on: bool, a: Action| Item { text: t, hint: h.into(), on, action: a, ..Default::default() };
+        let onoff = |k: &str| if get(k) == "1" { "ON" } else { "OFF" };
+        let pending: usize = get("pending").parse().unwrap_or(0);
+        let mut items = vec![
+            item(format!("Always send crash logs: {}", onoff("crash_always")), "ON: after a crash the report is sent without asking. OFF: the launcher shows it and asks first.", true, Action::ReportsToggle("crash-always")),
+            item(format!("Usage counts: {}", onoff("usage")), "Sends numbers only, once a day: game starts, minutes played, setup runs, updates, crashes, mods on. No names, no files, no text. OFF unless you turn it on.", true, Action::ReportsToggle("usage")),
+        ];
+        for i in items.iter_mut() { i.info = info.clone(); }
+        if pending > 0 {
+            items.push(item(format!("Crash reports waiting: {pending}"), "Read the newest one and choose to send it or not.", true, Action::Open(PageKind::Crash)));
+        }
+        items.push(item("Delete my report key".into(), "Turns both off and deletes this PC's report key and counts. A new key is made if you turn them on again.", true,
+            Action::Confirm { text: "Turn reports off and delete the key?".into(), args: vec!["reports".into(), "forget".into()] }));
+        items.push(item("What is sent".into(), "Crash report: one summary line and the game's crash report, with passwords, tokens and keys taken out. It goes to submit.hails.app, where only the game's author reads it; it is deleted after 90 days. Nothing goes to GitHub.", false, Action::None));
+        Page { kind: PageKind::Reports, title: "Crash and usage reports".into(), items, ..Default::default() }
+    }
+
+    /// The consent page for one crash report: what would be sent, and Send / Don't send.
+    fn crash_page(&self, name: &str) -> Page {
+        let lines = query(&self.exe, &["reports", "show", name]);
+        let summary = lines.first().cloned().unwrap_or_default();
+        let always = self.reports_status().iter().any(|(k, v)| k == "crash_always" && v == "1");
+        let item = |t: String, h: &str, a: Action| Item { text: t, hint: h.into(), info: format!("{h}\n\nLast crash: {summary}"), on: true, action: a, ..Default::default() };
+        Page { kind: PageKind::Crash, title: "Crash report".into(), items: vec![
+            item("Send".into(), "Sends it to submit.hails.app. Passwords, tokens and keys are taken out.", Action::ReportSend(name.to_owned())),
+            item("Don't send".into(), "The report stays on this PC and is not offered again.", Action::ReportSkip(name.to_owned())),
+            item("Read the whole report".into(), "Opens the exact text that would be sent.", Action::ReportRead),
+            item(format!("Always send crash logs: {}", if always { "ON" } else { "OFF" }), "ON: later crash reports are sent without asking. Change it in Tools > Crash and usage reports.", Action::ReportsToggle("crash-always")),
+        ], ..Default::default() }
     }
 
     /// The page under the top one rebuilt (after a toggle changed what it shows), keeping its selection.
@@ -988,7 +1063,8 @@ impl App {
             PageKind::SetupCheck => self.setup_page(),
             PageKind::Wizard => self.wizard_page(),
             PageKind::Text => text_page("Last session", self.last_session(), None),
-            PageKind::Main | PageKind::Label => return,
+            PageKind::Reports => self.reports_page(),
+            PageKind::Main | PageKind::Label | PageKind::Crash => return,
         };
         self.pages.push(page);
     }
@@ -1080,7 +1156,46 @@ impl App {
                 page.sel = sel;
                 *self.pages.last_mut().expect("page") = page;
             }
+            Action::Open(PageKind::Crash) => {
+                if let Some(name) = query(&self.exe, &["reports", "pending"]).first().and_then(|l| l.split('\t').next()).map(str::to_owned) {
+                    let page = self.crash_page(&name);
+                    self.pages.push(page);
+                }
+            }
             Action::Open(k) => self.open(k),
+            Action::ReportSend(ref name) | Action::ReportSkip(ref name) => {
+                let what = if matches!(item.action, Action::ReportSend(_)) { "send" } else { "skip" };
+                let lines = query(&self.exe, &["reports", what, name]);
+                self.pages.pop();
+                if self.pages.last().is_some_and(|p| p.kind == PageKind::Reports) {
+                    let sel = self.pages.last().map_or(0, |p| p.sel);
+                    let mut page = self.reports_page();
+                    page.sel = sel.min(page.items.len().saturating_sub(1));
+                    *self.pages.last_mut().expect("page") = page;
+                }
+                self.pages.push(text_page("Crash report", lines, None));
+            }
+            Action::ReportRead => {
+                let file = crate::submit::dir(&self.state_dir).join("preview.txt");
+                let opener = if cfg!(windows) { "notepad.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                let _ = std::process::Command::new(opener).arg(&file).spawn();
+            }
+            Action::ReportsToggle(which) => {
+                let _ = query(&self.exe, &["reports", which]);
+                let (kind, sel) = self.pages.last().map(|p| (p.kind, p.sel)).unwrap_or_default();
+                let page = match kind {
+                    PageKind::Reports => Some(self.reports_page()),
+                    PageKind::Crash => match self.pages.last().and_then(|p| p.items.first()).map(|i| i.action.clone()) {
+                        Some(Action::ReportSend(name)) => Some(self.crash_page(&name)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(mut page) = page {
+                    page.sel = sel.min(page.items.len().saturating_sub(1));
+                    *self.pages.last_mut().expect("page") = page;
+                }
+            }
             Action::Begin { entry, ask } => {
                 if ask {
                     let items = LABELS.iter().map(|l| Item { text: (*l).into(), on: true, action: Action::BeginLabel { entry: entry.clone(), label: (*l).into() }, ..Default::default() }).collect();

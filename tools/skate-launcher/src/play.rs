@@ -343,6 +343,10 @@ fn run_tool(l: &Launcher, key: &str, v: &Value, path_arg: &str) -> bool {
     let failed = matches!(key, "tool-build" | "tool-refresh") && (r.starts_with("Build failed") || r.contains("could not be built")
         || r.starts_with("Refresh game files: exit code ") && !r.starts_with("Refresh game files: exit code 0")
         || (r.ends_with(").") && r.contains("(exit code ") && !r.contains("(exit code 0)")));
+    if matches!(key, "tool-setup" | "tool-refresh") {
+        crate::submit::count(&l.state_dir, "setup.run", 1);
+        if failed || r.contains("not finished") { crate::submit::count(&l.state_dir, "setup.fail", 1); }
+    }
     save_result(l, &format!("{stamp}  {key} [{}]\r\n{r}", text(v, "id")));
     println!();
     println!("  {r}");
@@ -401,6 +405,8 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
             } else {
                 let _ = crate::proc::cmd("bash").arg(d.join("SETUP.sh")).arg(disc).current_dir(&d).status();
             }
+            crate::submit::count(&l.state_dir, "setup.run", 1);
+            if !stock.exists() { crate::submit::count(&l.state_dir, "setup.fail", 1); }
         }
         if !l.use_release(v) && !stock.exists() {
             let how = if cfg!(windows) {
@@ -480,6 +486,12 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
         }
     }
     let _ = std::fs::remove_file(&playing);
+    if e.group == "rust" {
+        let secs = since.elapsed().map_or(0, |d| d.as_secs());
+        crate::submit::count(&l.state_dir, "game.launch", 1);
+        crate::submit::count(&l.state_dir, "game.minutes", (secs + 30) / 60);
+        if key == "rust-devmods" { crate::submit::count(&l.state_dir, "mods.enabled", 1); }
+    }
     println!("  Session ended.");
     let kind = entry_kind(e);
     let mut summary = check_session(l, kind, since, &l.version_dir(v));

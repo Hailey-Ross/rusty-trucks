@@ -134,6 +134,7 @@ fn rust_binary_step(l: &Launcher, r: &mut String) {
             if !r.is_empty() { r.push(' '); }
             r.push_str("The new launcher was updated and restarts into the new version.");
             log(l, &format!("Updated {} from the release.", rust_asset()));
+            crate::submit::count(&l.state_dir, "launcher.update", 1);
         }
         Ok(false) => {}
         Err(e) => log(l, &format!("New launcher update: {e}; kept the current one.")),
@@ -308,6 +309,7 @@ pub fn self_update(l: &Launcher, force: bool) -> Option<String> {
         return Some(r);
     }
     log(l, &format!("Updated to {s} from {url} {branch}: {}", changed.join(", ")));
+    crate::submit::count(&l.state_dir, "launcher.update", 1);
     if !backed_up.is_empty() {
         log(l, &format!("Local versions backed up to self-update-backup{}{stamp}: {}", std::path::MAIN_SEPARATOR, backed_up.join(", ")));
     }

@@ -51,6 +51,8 @@ jobs:
       - name: Build the game
         run: cargo build --release --locked -p skate-game --bin skate3rust --no-default-features
       - name: Build the launcher
+        env:
+          SKATE_BUILD_ID: build ${{ github.run_number }}
         run: cargo build --release --locked -p skate-launcher
       - name: Engine tests
         run: cargo test --release --locked -p skate-core -p skate-audio -p skate-data --lib -- --test-threads=2

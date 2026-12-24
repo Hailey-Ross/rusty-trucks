@@ -77,22 +77,21 @@ impl Source {
 
     /// NOT RETAIL YET: the PhysOut field (or method) a source still lacks; it stays inactive until it is fed.
     pub fn missing(self) -> Option<&'static str> {
-        const ON_BOARD: &str = "on board: the [PhysOut+0x3C] +4264 contact list (type 60 entries, 8259E3D0 ctx +14)";
         Some(match self {
             Source::Skeleton => "PhysOut_Audio +0x5C..+0x78 (input 8259C8A0)",
             Source::DeckImpact => "State +59 is mirrored, PhysOut_Audio +0x24 (input 8259C9A0) is not",
             Source::Landing => "[PhysOut+0x3C] +14635 / +14636 and PhysOut_Audio +0x34 / +0x44 / +0x58",
-            Source::Powerslide => "Reckoning +0 vector (input 8259CB68); also the on-board contact list",
+            Source::Powerslide => "Reckoning +0 vector (input 8259CB68); also on board (IsInCoffin)",
             Source::SpeedWobble => "base input 82A9BF88 only (no own methods); not mapped",
             Source::Push => "Motion +275 (active 8259CBD8)",
-            Source::Wheel => "Collision +0xD70 / +0xD80 and class E9CC33557E9EAA02 eval 8258FDA8; also the on-board contact list",
-            Source::Truck => "Collision +3473 / +3474 (active 8259CEA0); also the on-board contact list",
-            Source::Deck => ON_BOARD,
+            Source::Wheel => "Collision +0xD70 / +0xD80 and class E9CC33557E9EAA02 eval 8258FDA8; also on board (IsInCoffin)",
+            Source::Truck => "Collision +3473 / +3474 (active 8259CEA0); also on board (IsInCoffin)",
+            Source::Deck => "on board (IsInCoffin; the feet flags exist) and the grind material to class map 0x82494E18 for its surface",
             Source::FootBrake => "State +53 (active 8259CF70 reads +52 or +53; +53 has no writer in our port)",
             Source::FootSteps => "PhysOut_Audio +214 / +215 (active 8259CFF8)",
             Source::Pumping => "Ground +0x10C as a PhysOut field (input 8259D070) and Motion +277 (hook 8259D080)",
             Source::Row17D814B0 => "OffBoard +4 / +16 / +24 / +332 (input 8259D128)",
-            Source::Carving => "Animation +152 and Motion +176 (active 8259D2D0); also the on-board contact list",
+            Source::Carving => "Animation +152 and Motion +176 (active 8259D2D0); also on board (IsInCoffin)",
             Source::DeckBrake | Source::OffboardLanding => return None,
         })
     }

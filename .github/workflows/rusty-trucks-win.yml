@@ -95,6 +95,7 @@ jobs:
           RUSTC_WRAPPER: sccache
           RUSTFLAGS: -C target-feature=+crt-static
           CARGO_TARGET_DIR: target/launcher-build
+          SKATE_BUILD_ID: build ${{ github.run_number }}
         run: |
           cargo build --release --locked -p skate-launcher
           if ($LASTEXITCODE -ne 0) { exit 1 }
