@@ -144,6 +144,19 @@ def export(game_root, converted, dlc_vaults, dlc_bigs, work, output, text=None, 
             bank_rows.setdefault((row['class'], row['key'].casefold()), (row['parent'], fields))
     ribbons = {k: r['key'] for (c, k), r in collections.rows.items() if c == key_hash('ribbon_indicator')}
 
+    teleport_hulls = sorted(name for name in hulls if name.startswith(('tele_', 'teleport_')))
+    hull_cache = {}
+
+    def hull_volume(name, instance):
+        if name not in hull_cache:
+            hull_archive, entries = hulls[name]
+            folder = work / 'hulls' / MISSIONS / name
+            if not folder.is_dir():
+                hull_archive.extract_entries(entries, work / 'hulls')
+            hull_cache[name] = district_volumes(folder)
+        volume = next((v for v in hull_cache[name] if v['instance_id'] == '%016x' % instance), None)
+        return dict(volume, stream='missions/' + name) if volume else None
+
     result, skipped, unreadable, no_marker = [], [], [], []
     for challenge, (source, archive, vlt_entry, bin_entry) in sorted(local.items()):
         try:
@@ -174,14 +187,16 @@ def export(game_root, converted, dlc_vaults, dlc_bigs, work, output, text=None, 
                 raise ValueError('no exits')
             volume = None
             if challenge in hulls:
-                hull_archive, entries = hulls[challenge]
-                folder = work / 'hulls' / MISSIONS / challenge
-                if not folder.is_dir():
-                    hull_archive.extract_entries(entries, work / 'hulls')
-                volume = next((v for v in district_volumes(folder) if v['instance_id'] == '%016x' % instance), None)
+                volume = hull_volume(challenge, instance)
                 if volume is None:
                     raise ValueError(f'hull {challenge} lacks volume {instance:016x}')
-                volume['stream'] = 'missions/' + challenge
+            else:
+                # Retail streams every teleport package of the district (doc 24) and finds the volume by its id; a few
+                # packages are named by the mission, not the challenge (teleport_dwtn_01 for tele_dwtn_to_dwtnskpk).
+                found = [v for name in teleport_hulls if (v := hull_volume(name, instance))]
+                if len(found) > 1:
+                    raise ValueError(f'volume {instance:016x} is in {len(found)} teleport packages')
+                volume = found[0] if found else None
         except (KeyError, ValueError, StopIteration) as error:
             skipped.append(f'{challenge} ({error})')
             continue

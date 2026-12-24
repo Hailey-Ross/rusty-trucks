@@ -123,6 +123,13 @@ pub(crate) struct Teleporters {
     /// SKATE_VERIFY_TELEPORTER=<id> (with a verification capture): start in that teleporter's volume and press for
     /// the player once (no popup), so the run's capture shows the arrival (SKATE_VERIFY_TELEPORTER_PROMPT=1: no press).
     verify: Option<(String, bool)>,
+    /// Teleporters the retail graph drives (challenge_graph_runtime.rs, opt-in Graph Teleporters): their volumes and
+    /// popups are the graph's; this file only draws the prompt the graph shows and places the skater.
+    pub graph_driven: std::collections::BTreeSet<String>,
+    /// The teleporter whose prompt the graph shows (HUD2.ShowTeleportHUD).
+    pub graph_shown: Option<String>,
+    /// Sign-up presses on a graph prompt, for the graph runtime (teleportersignup).
+    pub graph_signups: Vec<String>,
 }
 
 impl Teleporters {
@@ -204,6 +211,8 @@ fn arm(
     teleporters.inside = None;
     teleporters.layout = map.layout.clone();
     teleporters.phase = Phase::Waiting;
+    teleporters.graph_shown = None;
+    teleporters.graph_signups.clear();
     if teleporters.retail.is_empty() {
         teleporters.retail = load(&config.asset_root).unwrap_or_else(|e| {
             info!("SKATE_TELEPORTERS none ({e})");
@@ -249,19 +258,29 @@ pub(crate) fn prompt(
     lines: Query<Entity, With<PromptLine>>,
 ) {
     let path = map.path.clone();
+    let hand_ported = |t: &Teleporter, all: &Teleporters| !all.graph_driven.contains(&t.id);
     for e in exited.read().filter(|e| e.body == crate::trigger_volumes::PLAYER) {
-        if teleporters.by_volume(path.as_deref(), &e.volume).map(|t| t.id.clone()) == teleporters.inside {
+        let id = teleporters.by_volume(path.as_deref(), &e.volume).filter(|t| hand_ported(t, &teleporters)).map(|t| t.id.clone());
+        if id.is_some() && id == teleporters.inside {
             teleporters.inside = None;
         }
     }
     for e in entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER) {
-        if let Some(t) = teleporters.by_volume(path.as_deref(), &e.volume) {
-            teleporters.inside = Some(t.id.clone());
+        let id = teleporters.by_volume(path.as_deref(), &e.volume).filter(|t| hand_ported(t, &teleporters)).map(|t| t.id.clone());
+        if id.is_some() {
+            teleporters.inside = id;
         }
+    }
+    if teleporters.inside.as_ref().is_some_and(|id| teleporters.graph_driven.contains(id)) {
+        teleporters.inside = None;
     }
     let choices: Vec<i32> = popups.engine_choices.iter().filter(|(c, _)| c == CONFIRM).map(|&(_, i)| i).collect();
     popups.engine_choices.retain(|(c, _)| c != CONFIRM);
-    let current = teleporters.inside.clone().and_then(|id| teleporters.get(path.as_deref(), &id).cloned());
+    let graph = teleporters.graph_shown.clone().and_then(|id| teleporters.get(path.as_deref(), &id).cloned());
+    let current = match &graph {
+        Some(t) => Some(t.clone()),
+        None => teleporters.inside.clone().and_then(|id| teleporters.get(path.as_deref(), &id).cloned()),
+    };
     if teleporters.phase == Phase::Confirm {
         if let Some(choice) = choices.last() {
             teleporters.phase = Phase::Waiting;
@@ -271,7 +290,7 @@ pub(crate) fn prompt(
         }
     }
     let gameplay = crate::graphics_menu::gameplay_active(menu) && !replay.active;
-    let show = gameplay && teleporters.phase == Phase::Waiting && current.is_some();
+    let show = gameplay && (graph.is_some() || teleporters.phase == Phase::Waiting) && current.is_some();
     // Retail input.cfg: D-pad Up pressed (LB + D-pad Up is the session marker's return).
     let (modifier, _, _) = input.session_marker_actions();
     let pressed = show && !modifier && input.dpad_up_pressed() && teleporters.last_batch != input.consumed_batches;
@@ -284,7 +303,10 @@ pub(crate) fn prompt(
             used.write(TeleporterUsed { body: crate::trigger_volumes::PLAYER.into(), teleporter: t.id.clone(), exit: 0 });
         }
     }
-    if pressed {
+    if pressed && graph.is_some() {
+        let t = current.as_ref().expect("shown with a teleporter");
+        teleporters.graph_signups.push(t.id.clone());
+    } else if pressed {
         let t = current.as_ref().expect("shown with a teleporter");
         if popups.stage_ready {
             popups.engine_requests.push(confirm_popup(t));

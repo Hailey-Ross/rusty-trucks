@@ -282,6 +282,10 @@ impl<'a> GraphHost<'a> {
         std::mem::take(&mut self.outbox)
     }
 
+    pub(crate) fn reader(&self) -> Option<&TableReader<'a>> {
+        self.reader.as_ref()
+    }
+
     pub(crate) fn drain_log(&mut self) -> Vec<String> {
         std::mem::take(&mut self.log)
     }
