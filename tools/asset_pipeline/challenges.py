@@ -291,6 +291,32 @@ def location_field(fields):
     return fields.get('Location') or fields.get(_field('Location'))
 
 
+DEATH_RACE_TIME = 'Hash_59D3D4996319A190'  # name unknown; float seconds (b947)
+OWN_THE_SPOT_TYPE, DEATH_RACE_TYPE = 9, 0x13
+
+
+def objective_titles(row):
+    """The front end's objective titles per side (b947 section 1): 8264C9C8 counts the visible objectives
+    (DisplayInHUD) of the side's groups, 8264CD98 picks the i-th, 8264D130 formats it: a death race has one owned
+    title and a killed one only with its time; own the spot titles beat the first group's score (below 1: invalid,
+    id None); others use the objective's title id and argument."""
+    kind = row.get('challenge_type')
+    if kind == DEATH_RACE_TYPE:
+        time = row.get('death_race_time')
+        return dict(owned=[dict(id='ID_OBJECTIVE_DEATH_RACE_OWN')],
+                    killed=[dict(id='ID_OBJECTIVE_DEATH_RACE_KILL', seconds=time)] if time is not None else [])
+    objectives = row.get('objectives')
+    if not isinstance(objectives, dict):
+        objectives = {}
+    def side(name):
+        shown = [o for o in objectives.get(name) or [] if o.get('display_in_hud', True) and not o.get('master')]
+        if kind == OWN_THE_SPOT_TYPE:
+            points = row.get(f'{name}_points') or 0
+            return [dict(id='ID_OBJECTIVE_BEAT_SCORE', arg=str(points)) if points >= 1 else dict(id=None) for _ in shown]
+        return [dict(id=o.get('title_id'), arg=o.get('title_arg')) for o in shown]
+    return dict(owned=side('owned'), killed=side('killed'))
+
+
 def radius(fields, key):
     value = fields.get(key)
     return struct.unpack('>f', bytes.fromhex(value['data'][:8]))[0] if value and value.get('data') else None
@@ -1040,6 +1066,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             location=sign_up_location(fields, bank_binary, district, folder),
             sign_up_radius=radius(fields, SIGN_UP_RADIUS), discovery_radius=radius(fields, DISCOVERY_RADIUS),
             challenge_type=_u32(fields.get(CHALLENGE_TYPE)),
+            death_race_time=radius(fields, DEATH_RACE_TIME),
             competitors=competitors(COMPETITORS), online_competitors=competitors(ONLINE_COMPETITORS), heats=heats,
             teams=teams_of(fields, params, binary), intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
             race_type=i32(params, RACE_TYPE, 0),
@@ -1715,6 +1742,9 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
     for section in (result, tutorials, races, contests, follows, films, homs, photos, one_ups):
         for row in section:
             row['announcer'] = announcer_of(row['id'].casefold())
+    for section in (result, tutorials, races, contests, follows, films, homs, photos, one_ups, activities):
+        for row in section:
+            row['objective_titles'] = objective_titles(row)
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({'format': FORMAT, 'version': VERSION, 'challenges': result, 'tutorials': tutorials,

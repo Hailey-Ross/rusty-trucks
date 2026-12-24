@@ -60,6 +60,7 @@ pub(crate) fn advance(
         // The player's Camera Angle (or a mod's), synced by camera::angle::sync_runtime.
         camera_type: camera.camera_type(),
         on_road: false,
+        under_threat: camera.under_threat,
         ledge_left: false,
         ledge_right: false,
         volumes: Vec::new(),

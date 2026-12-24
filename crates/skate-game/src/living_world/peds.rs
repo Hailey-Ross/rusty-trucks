@@ -2024,7 +2024,7 @@ pub(crate) fn install(app: &mut App) {
         .init_resource::<super::ped_alerts::PedAlerts>()
         .add_systems(PostStartup, super::ped_alerts::load_alert_textures)
         .add_systems(Update, super::ped_alerts::draw_ped_alerts.after(crate::app::FrameSet::Animation))
-        .add_systems(FixedUpdate, (load_ped_data, apply_ped_records, release_rejected, update_ped_obstacles, think_peds, super::ped_hand_props::sync_hand_props, apply_skater_takedowns, post_chase_messages, super::ped_alerts::update_ped_alerts, advance_peds, log_ped_readout).chain().after(super::step_population).distributive_run_if(crate::replay::world_live))
+        .add_systems(FixedUpdate, (load_ped_data, apply_ped_records, release_rejected, update_ped_obstacles, think_peds, super::ped_hand_props::sync_hand_props, apply_skater_takedowns, post_chase_messages, publish_threat, super::ped_alerts::update_ped_alerts, advance_peds, log_ped_readout).chain().after(super::step_population).distributive_run_if(crate::replay::world_live))
         .init_resource::<PedMaterials>()
             .init_resource::<PedLitMaterials>()
             .init_resource::<PedTintKeep>()
@@ -2297,6 +2297,17 @@ pub(crate) fn post_chase_messages(
 
 /// Obstacle / want target ids of the players (above every living-world id).
 pub(crate) const PLAYER_TARGET_BASE: u64 = u64::MAX - 64;
+
+/// The camera's SkaterIsUnderThreat (826B4288, research b1125): the local player has chasers (+0x18A0). NOT RETAIL
+/// YET: retail also counts peds warning the player (+0x18A4, ChannelWarnWantTarget); the jack flag (+0x18BC bit 7)
+/// stays clear, as no stock graph jacks.
+fn publish_threat(groups: Res<PedChaseGroups>, camera: Option<ResMut<crate::camera::CameraRuntime>>) {
+    let Some(mut camera) = camera else { return };
+    let threat = groups.0.get(&PLAYER_TARGET_BASE).is_some_and(|g| !g.chasers.is_empty());
+    if camera.under_threat != threat {
+        camera.under_threat = threat;
+    }
+}
 /// Want target ids of the props (top byte 0xFE: no living-world kind, below the players): base | DMO body id.
 pub(crate) const PROP_TARGET_BASE: u64 = 0xFE << 56;
 

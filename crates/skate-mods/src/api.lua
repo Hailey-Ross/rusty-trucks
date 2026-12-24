@@ -852,6 +852,12 @@ function sdk.input.rumble(o)
     submit{kind="input_rumble",pad=o.pad,channel=o.channel or 0,low=o.low or 0,high=o.high or 0,rate=o.rate or 0}
 end
 function sdk.input.stop_rumble(pad) submit{kind="input_stop_rumble",pad=pad} end
+-- Gameplay rumble sources (capability input_rumble): change retail's `rumble` row of a source by name (skeleton,
+-- deck_impact, landing, powerslide, speed_wobble, push, wheel, truck, deck, foot_brake, deck_brake, foot_steps,
+-- pumping, carving, offboard_landing). Fields: enabled, input_min, input_max, scale, surface, low_curve, high_curve,
+-- second_vector, decay / high / low = {x={8 numbers}, y={8 numbers}}; a missing field keeps the row's value, nil o =
+-- back to the row. One mod per source; undone when the mod stops.
+function sdk.input.rumble_source(name,o) submit{kind="input_rumble_source",source=name,options=o} end
 function sdk.input.override_action(id,value)
     if type(id)=='string' then id=action_id(id) end
     submit{kind="input_override",action=id,value=value}

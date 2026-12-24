@@ -2278,3 +2278,25 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
 **Verification.** `hom_run_tests.rs`: 13 tests (setup to the run through the countdown, bail teleport and the marker cancel, the best bail, the mod switch, owned after the pending window, killed inside it, the replay rule, scored low on each group, time up with a bailing skater, single player without a limit, the boundary, retry, abandon, the DPO bar); `a_wipeout_objective_arms_on_the_bail_and_reads_wipeout_over`, `reset_all_objectives_resets_then_reactivates_by_the_flow`, `a_body_tweak_objective_reads_the_pose_the_bail_closed_in`, `a_graph_holds_its_ends_and_interpolates_between_knots`, `the_bail_score_is_damage_plus_the_graphed_bonus_parts`, `an_air_still_open_at_close_scores_and_each_air_is_graphed_on_its_own`, `stock_hall_of_meat_tuning_loads` (data-gated: the disc's graphs, one judo kick = 10000), `hall_of_meat_record_getters_read_the_last_closed_bail`, `a_hall_of_meat_row_becomes_its_run_values`.
 
 **Not yet (NOT RETAIL YET).** The host is ported (above, `hom_host.rs`). Online branches (ghost restart, players-finished DPO, coop score) are not ported.
+
+## Challenge Map objectives
+
+- Problem: the Challenge Map's challenge card answered GetChallengeNumObjectives with 0 and every objective title with
+  `#OBJECTIVE NOT VALID!` (parity audit b1119).
+- Retail rule (research b947 section 1, checked 2026-12-24 in the pseudocode of 8264B838 / 8264B900 / 8264C9C8 /
+  8264CD98 / 8264D130 / 8264C908) [code]: the list is ObjectivesOwned or ObjectivesKilledIt; each group's Objectives
+  count when DisplayInHUD is true or absent; title i is the i-th visible one. Own the spot (type 9) titles are
+  ID_OBJECTIVE_BEAT_SCORE with the first group's PointRequirement (below 1: not valid). A death race (type 0x13) has
+  one owned title ID_OBJECTIVE_DEATH_RACE_OWN (`#%s`) and a killed one ID_OBJECTIVE_DEATH_RACE_KILL plus the time
+  (`#%s %s`) only when the row has field 0x59D3D4996319A190 (name unknown, float seconds). Others use the objective's
+  title id and argument. No valid title gives `#OBJECTIVE NOT VALID!`.
+- Change: setup writes `objective_titles` (owned / killed lists of id, arg, seconds) on every challenge row
+  (`tools/asset_pipeline/challenges.py` objective_titles; races also export `death_race_time`). The game loads the
+  table once (`crates/skate-game/src/objective_titles.rs`) and the map host answers both natives from the
+  highlighted challenge (`challenge_map_host.rs`). The table is data: a mod's challenges.json rows carry their own.
+- NOT RETAIL YET: the death race time uses the race rows' duration format; the flags value 1 8264D130 passes to the
+- NOT RETAIL YET: tutorial rows export their objectives as one flat list (no owned / killed groups), so they get no titles; whether the retail tutorial rows carry ObjectivesOwned / ObjectivesKilledIt is not checked.
+  formatter is not decoded. The owned-only fallback for activities follows the export's activity objectives; the
+  online list 0xD6345DFCB23DB55E is not exported (offline only). The sign-up poster still builds its own list.
+- Verification: exporter test test_objective_titles_follow_the_front_end_rules; game test
+  objective_titles::tests::titles_format_like_8264d130.

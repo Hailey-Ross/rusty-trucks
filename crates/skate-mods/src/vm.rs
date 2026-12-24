@@ -425,6 +425,28 @@ fn valid_peer(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// An 8-point curve of a `rumble` row (x ascending, y the value).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RumbleCurve { pub x:[f32;8], pub y:[f32;8] }
+
+/// `sdk.input.rumble_source` fields; a missing one keeps the row's value.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RumbleSourceOptions {
+    pub enabled:Option<bool>, pub surface:Option<bool>, pub low_curve:Option<bool>, pub high_curve:Option<bool>,
+    pub second_vector:Option<bool>, pub input_min:Option<f32>, pub input_max:Option<f32>, pub scale:Option<f32>,
+    pub decay:Option<RumbleCurve>, pub high:Option<RumbleCurve>, pub low:Option<RumbleCurve>,
+}
+
+impl RumbleSourceOptions {
+    pub fn validate(&self) -> bool {
+        let ok = |v:&f32| v.is_finite() && v.abs()<=1.0e6;
+        [self.input_min,self.input_max,self.scale].iter().flatten().all(ok)
+            && [&self.decay,&self.high,&self.low].into_iter().flatten().all(|c| c.x.iter().chain(&c.y).all(ok))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -823,6 +845,8 @@ pub enum Command {
     InputRumble { #[serde(default)] pad:Option<u8>, #[serde(default)] channel:u32, low:f32, high:f32, #[serde(default)] rate:f32 },
     /// Stop this mod's rumble on a pad (None = every pad).
     InputStopRumble { #[serde(default)] pad:Option<u8> },
+    /// Change a gameplay rumble source's `rumble` row by source name (None = back to the row).
+    InputRumbleSource { source:String, #[serde(default)] options:Option<RumbleSourceOptions> },
     NativeImpulse { body:crate::extensions::NativeBodyRef, impulse:[f32;3], point:Option<[f32;3]>, angular:bool },
     PlayerJoint { joint:usize, options:crate::extensions::JointOverride },
     PlayerResetJoint { joint:usize },
@@ -1105,6 +1129,7 @@ impl Command {
             Self::InputRumble {pad,channel,low,high,rate} => pad.is_none_or(|p|p<4) && *channel<1024
                 && [low,high].iter().all(|v|v.is_finite() && (0.0..=1.0).contains(*v)) && rate.is_finite() && (0.0..=600.0).contains(rate),
             Self::InputStopRumble {pad} => pad.is_none_or(|p|p<4),
+            Self::InputRumbleSource {source,options} => source.len()<=64 && options.as_ref().is_none_or(RumbleSourceOptions::validate),
             Self::NativeImpulse {body,impulse,point:p,..} => body.validate() && impulse.iter().all(|v|v.is_finite() && v.abs()<=100_000.) && p.as_ref().is_none_or(point),
             Self::Log { text } => text.len() <= 2048,
             Self::Overlay { key, text } | Self::MultiplayerDebug { key, text } => crate::schema::valid_id(key) && text.len() <= 1024,
@@ -1478,6 +1503,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::InputOverride {..} => "input_override",
         Command::InputRumble {..} => "input_rumble",
         Command::InputStopRumble {..} => "input_stop_rumble",
+        Command::InputRumbleSource {..} => "input_rumble_source",
         Command::NativeImpulse {..} => "native_impulse",
         Command::Log { .. } => "log",
         Command::Overlay { .. } => "overlay",

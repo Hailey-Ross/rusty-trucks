@@ -1196,6 +1196,10 @@ fn apply_one(
             world.resource_mut::<crate::rumble::RumbleOutput>().start_mod(id, pad, channel, skate_core::rumble::Rumble { low, high, rate });
         }
         Command::InputStopRumble {pad} => world.resource_mut::<crate::rumble::RumbleOutput>().stop_mod(id, pad.map(usize::from)),
+        Command::InputRumbleSource {source,options} => {
+            let mut g = world.get_resource_mut::<crate::rumble::sources::GameplayRumble>().ok_or("gameplay rumble rows not loaded")?;
+            g.set_override(id, &source, options.map(crate::rumble::sources::row_override))?;
+        }
         Command::NativeImpulse {body,impulse,point,angular} => {
             if mods.attach.is_some() || !mods.suspended_by.is_empty() {return Err("native player is attached or suspended".into());}
             player_physics::impulse(world,&body,impulse,point,angular)?;

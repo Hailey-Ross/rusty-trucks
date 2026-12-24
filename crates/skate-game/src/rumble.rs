@@ -3,6 +3,8 @@
 use bevy::prelude::*;
 use skate_core::rumble::{motor_speed, PadRumble, Rumble, RumbleTuning, TICK_HZ};
 
+pub(crate) mod sources;
+
 const VIBRATION: &str = "ID_GAMESETTINGS_VIBRATION_TOGGLE";
 /// Retail's settings test rumble (`sub_8260DF40`): channel 0, 0.5 / 0.5 at 0x8209975C, rate 5.0 at 0x821F1790.
 const TEST: Rumble = Rumble { low: 0.5, high: 0.5, rate: 5.0 };
@@ -98,7 +100,9 @@ pub(crate) struct RumblePlugin;
 
 impl Plugin for RumblePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<RumbleOutput>().add_systems(Update, update);
+        app.init_resource::<RumbleOutput>()
+            .add_systems(Startup, sources::load)
+            .add_systems(Update, (sources::update, update).chain());
     }
 }
 
@@ -171,6 +175,9 @@ pub(crate) fn stop_owner(world: &mut World, owner: &str) {
         out.stop_mod(owner, None);
         out.owners.remove(owner);
     }
+    if let Some(mut g) = world.get_resource_mut::<sources::GameplayRumble>() {
+        g.stop_owner(owner);
+    }
 }
 
 /// Every mod went (reload all).
@@ -181,6 +188,9 @@ pub(crate) fn clear_mods(world: &mut World) {
             out.stop_mod(&owner, None);
         }
         out.owners.clear();
+    }
+    if let Some(mut g) = world.get_resource_mut::<sources::GameplayRumble>() {
+        g.clear_mods();
     }
 }
 

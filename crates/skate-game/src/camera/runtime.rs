@@ -38,6 +38,8 @@ pub(crate) struct CameraRuntime {
     /// which the offboard camera (82DF69C0) applies by negating the look stick's x / y. Synced by
     /// `sync_look_invert`.
     pub invert_look: [bool; 2],
+    /// SkaterIsUnderThreat (82DF5878 -> 0x830854B8 slot 2, research b1125): published by the peds each tick.
+    pub under_threat: bool,
     /// Keeps the camera above water while the skater is in it.
     water: super::water::WaterView,
     /// Stock camera graph `IsCameraTypeActive` value: 0 Low, 1 High (camera/angle.rs).
@@ -80,6 +82,7 @@ impl CameraRuntime {
             manual_cam: ManualCam::default(),
             manual_cam_settings: settings::manual_cam_settings(&data)?,
             invert_look: [false; 2],
+            under_threat: false,
             water: Default::default(),
             camera_type: super::angle::CameraAngle::default().graph_type(),
             tuning_generation: 0, reselect_shot: false })
