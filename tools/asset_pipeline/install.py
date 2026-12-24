@@ -820,6 +820,25 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
                     except CONTENT_ERRORS as error:
                         (stage/'assets/private/progression.json').unlink(missing_ok=True)
                         note(private/'map-status'/'progression-availability.json','Progression',error,report=report)
+                    # Challenge state graphs (challenge_graphs.py, doc 42): the handlers' Lua chunks the engine runs as data.
+                    try:
+                        from .challenge_graphs import export as write_challenge_graphs
+                        write_challenge_graphs(game_root,bigs,work/'challenge-graphs',stage/'assets/private/challenge_graphs',report)
+                        (private/'map-status'/'challenge-graphs-availability.json').unlink(missing_ok=True)
+                    except CONTENT_ERRORS as error:
+                        shutil.rmtree(stage/'assets/private/challenge_graphs',ignore_errors=True)
+                        note(private/'map-status'/'challenge-graphs-availability.json','Challenge graphs',error,report=report)
+                    # The graphs' r0 rows (challenge_table.py, research b1115): written into challenge_graphs/ after the graphs.
+                    try:
+                        from .challenge_table import export as write_challenge_table, DATA as TABLE_DATA, BINS as TABLE_BINS
+                        if not (stage/'assets/private/challenge_graphs'/'index.json').is_file():
+                            raise ValueError('no challenge graphs to attach the table to')
+                        write_challenge_table(game_root,bigs,work/'challenge-table',stage/'assets/private/challenge_graphs',report)
+                        (private/'map-status'/'challenge-table-availability.json').unlink(missing_ok=True)
+                    except CONTENT_ERRORS as error:
+                        for leftover in (TABLE_DATA,TABLE_BINS):
+                            (stage/'assets/private/challenge_graphs'/leftover).unlink(missing_ok=True)
+                        note(private/'map-status'/'challenge-table-availability.json','Challenge table',error,report=report)
                     # Challenge visual indicators (visual_indicators.py, research b532 / b533): the teleporters' floating icons.
                     try:
                         from .visual_indicators import export as write_indicators
