@@ -129,6 +129,8 @@ mod tutorial_run;
 mod challenge_records;
 mod challenges;
 #[cfg_attr(not(test), allow(dead_code))]
+mod challenge_graph_host;
+#[cfg_attr(not(test), allow(dead_code))]
 mod challenge_graphs;
 #[cfg_attr(not(test), allow(dead_code))]
 mod challenge_table;
@@ -197,6 +199,8 @@ fn main() -> bevy::app::AppExit {
     if let Some(code) = extract_ocean_pca() { std::process::exit(code); }
     // Setup tool mode: `--extract-menu-tables <default.xex> <menu-tables.json>`.
     if let Some(code) = extract_menu_tables() { std::process::exit(code); }
+    // Setup tool mode: `--extract-graph-enums <default.xex> <enums.json>`.
+    if let Some(code) = extract_graph_enums() { std::process::exit(code); }
     if let Some(code) = pack_music() { std::process::exit(code); }
     if let Some(code) = pack_music_folder() { std::process::exit(code); }
     if let Some(code) = music_tools() { std::process::exit(code); }
@@ -585,6 +589,32 @@ fn extract_menu_tables() -> Option<i32> {
         }
         Err(error) => {
             eprintln!("Menu table extraction failed: {error}");
+            Some(1)
+        }
+    }
+}
+
+/// Writes the enum tables the challenge state graphs read for setup (see skate_data::graph_enums).
+fn extract_graph_enums() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != "--extract-graph-enums" {
+        return None;
+    }
+    let (Some(xex), Some(out), None) = (args.next(), args.next(), args.next()) else {
+        eprintln!("Usage: skate3rust --extract-graph-enums <default.xex> <enums.json>");
+        return Some(2);
+    };
+    let result = std::fs::read(&xex)
+        .map_err(|e| format!("{}: {e}", std::path::Path::new(&xex).display()))
+        .and_then(|bytes| skate_data::graph_enums::json_from_xex(&bytes))
+        .and_then(|json| std::fs::write(&out, json).map_err(|e| format!("{}: {e}", std::path::Path::new(&out).display())));
+    match result {
+        Ok(()) => {
+            println!("GRAPH_ENUMS_READY");
+            Some(0)
+        }
+        Err(error) => {
+            eprintln!("Graph enum extraction failed: {error}");
             Some(1)
         }
     }

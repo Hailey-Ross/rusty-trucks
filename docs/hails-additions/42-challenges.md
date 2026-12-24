@@ -415,6 +415,32 @@ all 198 graph keys on all 493 challenges; race_dwtn_01 / ots_dwtn_02_ol / ots_in
 43 values, the same as the exporter's own resolver (passed 2026-12-24). Not checked: IsDynamic (reads false), parent
 rows' layouts, and RefSpec / array / light handles across a VM snapshot (they live as long as the reader).
 
+The enum tables the graphs read as Lua globals (`Contest.eContestType.Air_Spin`; research b1116) go into the same
+folder as `enums.json` (format `skate3rust.challenge-graph-enums` v1: `libraries` = library, enum, entry, number;
+`constants` = kind 1 number rows, none in TU3). `crates/skate-data/src/graph_enums.rs` reads them from the player's
+default.xex (`skate3rust --extract-graph-enums <default.xex> <enums.json>`, called by `graph_enums.py` in `post_maps`
+after the table; on failure only `enums.json` is removed and a `challenge-enums-availability.json` note is written).
+Everything is found by content: the library row tables (16-byte rows, kind 3 = an enum pusher), the registrar as the
+call most table loads lead to, each library name from r4 at that call, and each pusher decoded linearly (name from
+`pushlstring(r4, r5)`, value from the stored `lfs` constant, or a second `pushlstring` for the few string tables such
+as `Broadcasters.Ports`; any branch, a value without a name or a name without a value fails the step).
+No value list is hard-coded. Three reads retail answers with nil stay absent: `AI.eSkillLevel.Invalid`,
+`Contest.eContestType.Trick_List` and the whole `Service` library (`Service.eServiceType` is not in TU3, so `Service`
+is nil there and reading it raises). Loader layering (not built yet): the install's file
+first, then each mod folder's `enums.json` adds or replaces single entries (library, enum, entry), so a mod can add
+an enum for its own graph without copying the retail tables.
+
+The natives the graphs call (`crates/skate-game/src/challenge_graph_host.rs`): a registry by qualified name
+(`HUD2.ShowTeleportHUD`) that a mod can add to, replace or remove from, and the enum tables loaded from enums.json in
+folder order (a later folder, a mod's, adds or replaces single entries; text values such as `Broadcasters.Ports` stay
+strings). Natives that ask the engine for something queue a serializable command (name, arguments, handle) for the
+game side; query natives read a state struct the game fills. The bring-up graphs `dummy`, `testing_dmo_reset` and
+`teleport` run end to end in tests on the exported graphs (the teleport flow from b421: prompt in the right volume,
+yes / no popup, exit list, teleport, re-arm). Not wired into the running game yet; not checked: the DMO natives' -2
+argument, retail return types of the handle natives, who sets `vars.kActivityID`.
+The b421 teleport table paired the global and setup_teleporter handlers the other way; the export follows the vault's
+own handler offsets.
+
 Mods (Rust side not built yet; b1114 section 5): a mod graph is named `mod:<mod id>/<graph>`; a mod handler for (graph,
 state, message) wins over a mod graph of that name, which wins over the retail graph; a challenge row can point its
 `graph` at a mod graph; disabling the mod removes its graphs.
