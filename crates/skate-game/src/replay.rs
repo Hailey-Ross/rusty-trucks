@@ -1785,7 +1785,7 @@ pub(crate) fn controls(
     // (`82C7FFB8`, research b386 / b387). Space is the PC key for RB.
     let stick = replay.editor.is_none() && pad.left.iter().chain(&pad.right).any(|v| v.abs() >= 0.18);
     let dpad = pressed & (DPAD_LEFT | DPAD_RIGHT | 0x0001 | 0x0002) != 0;
-    if pressed & RB != 0 || keys.just_pressed(KeyCode::Space) {
+    if (pressed & RB != 0 && replay.free_camera.is_none()) || keys.just_pressed(KeyCode::Space) {
         if !replay.playing && replay.cursor >= replay.bounds().1 {
             let start = replay.bounds().0;
             replay.seek(start);

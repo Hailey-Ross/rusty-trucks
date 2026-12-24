@@ -689,10 +689,6 @@ fn update(
         MessageWriter<crate::world_audio::AnnouncerSpeechEvent>),
 ) {
     let mut commands = contests.take_pending();
-    let gate = contests.run.is_none();
-    if skater.scoring.score_gate != gate {
-        skater.scoring.score_gate = gate;
-    }
     let Some(state) = contests.run.as_mut() else { return };
     if hud.team_logos != state.team_logos {
         hud.team_logos.clone_from(&state.team_logos);
@@ -1461,7 +1457,16 @@ pub(crate) fn register(app: &mut App) {
         .init_resource::<AiScoreStandIn>()
         .add_systems(PreUpdate, arm.after(crate::map_transition::MapTransitionSet).run_if(crate::challenges::opted_in))
         .add_systems(Update, update.after(crate::challenges::CareerResultSet).run_if(crate::challenges::opted_in))
-        .add_systems(Update, sync_announcer.after(update));
+        .add_systems(Update, sync_announcer.after(update))
+        .add_systems(Update, score_gate.after(update));
+}
+
+/// Score input bit 30 (82DA3C68 -> Ground +0x3B1): set in free skate, clear while a contest or race runs (research b1104, b1105).
+fn score_gate(contests: Res<Contests>, races: Option<Res<crate::race_host::Races>>, mut skater: ResMut<crate::physics::SkaterRuntime>) {
+    let gate = contests.run.is_none() && races.is_none_or(|r| r.run.is_none());
+    if skater.scoring.score_gate != gate {
+        skater.scoring.score_gate = gate;
+    }
 }
 
 #[cfg(test)]

@@ -52,6 +52,10 @@ pub(crate) const TAKEDOWN_LATCH_SECONDS: f32 = 2.0;
 pub(crate) struct SkaterRuntime {
     /// Teleport arrival fit-up values (retail defaults, b475); a mod or data can replace them.
     pub(crate) ground_fit: skate_core::physics::teleport_ground_fit::GroundFit,
+    /// The scoring context sets' over test values (retail defaults, b1100); a mod or data can replace them.
+    pub(crate) context_tuning: skate_core::challenges::context_set::Tuning,
+    /// The air collector's context part (ObjectiveContextual, b1100): the last finished air's records.
+    pub(crate) air_context: skate_core::challenges::context_set::AirCollector,
     /// The AI controller's physics record (an NPC skater; `None` for the local player). Retail:
     /// AIPhysicsInput `*(skater+1840)`, written by the PathController, with the actor's "input
     /// fresh" bit (`1904` bit 27) and the controller pointer (`1828`).
@@ -183,6 +187,7 @@ impl SkaterRuntime {
         self.grind.reset_for_new_actor();
         self.takedown = None;
         self.ai_physics = None;
+        self.air_context.reset();
         self.skitch_release_trace = 0;
         self.skitch_hold_peak = 0.0;
         Ok(())
@@ -431,6 +436,8 @@ impl SkaterRuntime {
         ];
         Ok(Self {
             ground_fit: Default::default(),
+            context_tuning: Default::default(),
+            air_context: Default::default(),
             ai_physics: None,
             takedown: None,
             vehicle_hits: Vec::new(),

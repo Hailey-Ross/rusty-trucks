@@ -4,6 +4,7 @@
 pub mod activity_run;
 pub mod api;
 pub mod callout;
+pub mod context_set;
 pub mod contest_run;
 pub mod distance_meter;
 pub mod dpo;

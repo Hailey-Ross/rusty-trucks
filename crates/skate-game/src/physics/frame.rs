@@ -391,13 +391,16 @@ pub(super) fn advance(
         front_flip:skater.player_input.physical.air.flag_445!=0,
         suspend_air:skater.player_input.physical.air.use_air_reckoning_452!=0,
         landing:skater.landing_quality,teleported,
-        // Revert Fill publishes its active lifetime in State66. State70 is unset.
+        // Revert Fill publishes its active lifetime in State66; State70 = a revert ended normally (b1105).
         reverting:skater.player_input.physical.state.flag_66 != 0,
+        revert_exited:skater.player_input.physical.state.flag_70 != 0,
+        metrics_124:true,
         pump_acceleration:skater.ground.pumping.pump_acceleration,
         wheels:skater.player_input.physical.collision.wheel_count_0 as i32,
     });
     crate::frame_timing::hitch::add_phase(crate::frame_timing::hitch::PHASE_SCORING, scoring_started);
     scoring?;
+    super::context_sets::update(physics, skater, teleported);
     super::climbing::approach::advance(physics, skater, controls);
     skater.animation_input.finish_output_publication();
     skater.player_input.player.update_count_1316 =

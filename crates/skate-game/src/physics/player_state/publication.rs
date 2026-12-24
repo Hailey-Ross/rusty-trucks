@@ -146,6 +146,7 @@ pub(super) fn publish(physics: &mut GamePhysics, skater: &mut SkaterRuntime) -> 
         //ProcessOutput82DB7104..7128: selector57 requests State69 here.
         //The next input/selection enters702; never reset inside selection.
         flag_69: u8::from(skater.player_state.selector.request_teleport),
+        flag_70: u8::from(skater.player_state.selector.revert_exited_normally),
         ..CurrentStateFields::default()
     };
     skater.player_state.state_flags[69 - 52] = physical.state.flag_69 != 0;

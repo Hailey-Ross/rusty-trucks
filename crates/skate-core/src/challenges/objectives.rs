@@ -127,7 +127,27 @@ pub struct Records {
     pub total_grind_in_sequence: f32,
     /// The rails ground while active, each id once (obj+0xB10; DidSpecificGrind 82C65A68).
     pub grinded: VecDeque<u64>,
+    /// ObjectiveContextual records (obj+0x350, b1100): unique, at most [`CONTEXTUAL_CAPACITY`], kept until a full reset.
+    pub contextual: Vec<Contextual>,
 }
+
+/// One ObjectiveContextual record {achievement, group, object id, entity type} (writer 82C74CA8, b1100).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Contextual {
+    /// eContextualAchievementType: AirOnto 0, AirOff 1, AirOver 2, Grind 3.
+    pub achievement: u32,
+    /// Context group: 0 peds, 1 vehicles, 2 skaters, 3 world objects, 4 other.
+    pub group: u32,
+    pub id: u32,
+    /// EEntityType (Dumpster 25); u32::MAX for none.
+    pub entity: u32,
+}
+
+pub const CONTEXTUAL_CAPACITY: usize = 16;
+pub const ACHIEVEMENT_AIR_ONTO: u32 = 0;
+pub const ACHIEVEMENT_AIR_OFF: u32 = 1;
+pub const ACHIEVEMENT_AIR_OVER: u32 = 2;
+pub const ACHIEVEMENT_GRIND: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Objective {
@@ -393,6 +413,18 @@ impl Group {
             r.last_grind_length = length;
             r.total_grind_in_sequence += length;
             r.max_grind_in_sequence = r.max_grind_in_sequence.max(length);
+        }
+    }
+
+    /// An air's or grind's contextual records into every active objective (82C74C40 -> 82C74CA8): a record is added
+    /// once, and only while the list has room (16, a full list drops new ones).
+    pub fn record_contextual(&mut self, records: &[Contextual]) {
+        for o in self.objectives.iter_mut().filter(|o| o.state == State::Active) {
+            for r in records {
+                if o.records.contextual.len() < CONTEXTUAL_CAPACITY && !o.records.contextual.contains(r) {
+                    o.records.contextual.push(*r);
+                }
+            }
         }
     }
 

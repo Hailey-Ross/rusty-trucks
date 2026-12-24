@@ -2177,7 +2177,8 @@ pub(crate) fn load_types(
                     None
                 });
                 let hom = crate::physics::prop_dynamics::dmo_type_hom(&collections, key);
-                types.insert(template.clone(), DmoType { key: key.to_owned(), blocks, priority, audio, hom });
+                let scoring = crate::physics::prop_dynamics::dmo_type_scoring(&collections, key);
+                types.insert(template.clone(), DmoType { key: key.to_owned(), blocks, priority, audio, hom, scoring });
             }
             Err(error) => warn!("SKATE_PROP_TYPES: {map_name} template {template}: {error}"),
         }

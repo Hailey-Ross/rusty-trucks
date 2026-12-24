@@ -45,6 +45,8 @@ pub struct CurrentStateFields {
     pub flag_61: u8,
     pub flag_66: u8,
     pub flag_69: u8,
+    /// ProcessOutput 82DB6EC0 copies selector +56 here: a revert ended normally this frame (research b1105).
+    pub flag_70: u8,
     pub flag_74: u8,
     pub signed_ground_step_84: u8,
 }

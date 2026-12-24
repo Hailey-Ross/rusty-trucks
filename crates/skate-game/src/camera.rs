@@ -89,6 +89,7 @@ pub(crate) fn present(mut runtime: ResMut<CameraRuntime>, windows: Query<&Window
     let manual_pose = crate::debug_cam::DebugCam::pose(&runtime);
     for (mut camera, mut transform, mut projection) in &mut cameras {
         *transform = crate::presentation::blend(previous.camera, current.camera, alpha);
+        let mut fov_set = false;
         if replay.active {
             // A highlight reel clip shows its NIS scene's camera around the recorded skater (research b1050).
             let root = crate::presentation::blend(previous.root, current.root, alpha);
@@ -99,6 +100,7 @@ pub(crate) fn present(mut runtime: ResMut<CameraRuntime>, windows: Query<&Window
                     // The shot picker's lens on a held photo NIS (82676D48: degrees added to the take's view angle).
                     let lens = if replay.reel_still { replay.photo_lens_degrees.to_radians() } else { 0.0 };
                     p.fov = (fov + lens).max(0.01);
+                    fov_set = true;
                 }
                 *guard = Default::default();
             } else if let Some(free) = replay.free_camera {
@@ -116,6 +118,7 @@ pub(crate) fn present(mut runtime: ResMut<CameraRuntime>, windows: Query<&Window
                 }
                 if let (Some(fov), Projection::Perspective(p)) = (fov, &mut *projection) {
                     p.fov = fov;
+                    fov_set = true;
                 }
                 // The editor's Shake row: retail multiplies the shake into the camera matrix (`82C8AF50`, b399).
                 if let Some(shake) = replay.shake() {
@@ -128,7 +131,8 @@ pub(crate) fn present(mut runtime: ResMut<CameraRuntime>, windows: Query<&Window
                 *transform = pose;
             }
         }
-        if let Projection::Perspective(p) = &mut *projection {
+        // The recorded view angle, unless the reel shot or the editor key set its own (audit b1116).
+        if let (false, Projection::Perspective(p)) = (fov_set, &mut *projection) {
             p.fov = previous.fov + (current.fov - previous.fov) * alpha;
         }
         // The watched skater's camera, blended by the overstep like the player's (it stepped at 60 Hz).

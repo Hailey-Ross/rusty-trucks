@@ -30,6 +30,8 @@ fn frame(tick: u32, category: FilteredCategory, descriptor: Option<AttributeName
         reverting: false,
         pump_acceleration: 0.,
         wheels: 4,
+        revert_exited: false,
+        metrics_124: true,
     }
 }
 
@@ -566,10 +568,37 @@ fn completed_trick_drops_the_wheel_hold_only_with_the_gate_clear() {
 }
 
 #[test]
+#[ignore = "requires private authored scoring data via SKATE3_ASSET_ROOT"]
+fn seven_revert_exits_into_a_manual_end_the_gated_wheel_hold() {
+    // 82DAA8E0 counts +0x3A4 on frames where a revert ends (State +70) with a nose / tail manual flag; with the gate
+    // set, 82DAB2A8 keeps the wheel hold only while +0x3A4 < 7 (b1105).
+    let run = |exits: u32| {
+        let mut r = Runtime::load(&authored()).unwrap();
+        r.score_gate = true;
+        let mut f = frame(0, FilteredCategory::Ground, None);
+        f.flags = 0x0100_0000;
+        r.advance(f).unwrap();
+        for tick in 1..=30 {
+            let mut f = frame(tick, FilteredCategory::Ground, None);
+            f.wheels = 2;
+            if tick <= exits {
+                f.flags = 0x0800_0000;
+                f.revert_exited = true;
+            }
+            r.advance(f).unwrap();
+        }
+        (r.manual_exits, r.sequence_active())
+    };
+    assert_eq!(run(6), (6, true), "six exits keep the two-wheel hold");
+    // The seventh exit ends the sequence; with no sequence running the counter clears again.
+    assert_eq!(run(7), (0, false), "the seventh exit ends the hold");
+}
+
+#[test]
 fn ground_holds_follow_82dab2a8() {
     // The default thresholds are the retail constants (0x820641A8, 0x820BB0EC, wheels < 3, +0x3A0 <= 2 / <= 7).
     let h = SequenceHolds::default();
-    assert_eq!((h.pump, h.deck_up_y, h.wheels, h.updates, h.updates_after_trick), (0.1, 0.65, 3, 3, 8));
+    assert_eq!((h.pump, h.deck_up_y, h.wheels, h.updates, h.updates_after_trick, h.manual_exits), (0.1, 0.65, 3, 3, 8, 7));
 }
 
 #[test]

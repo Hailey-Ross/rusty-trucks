@@ -1446,6 +1446,8 @@ mod draw_tests {
             reverting: false,
             pump_acceleration: 0.,
             wheels: 4,
+            revert_exited: false,
+            metrics_124: true,
         }
     }
     fn pct(sorted: &[f64], p: f64) -> f64 {

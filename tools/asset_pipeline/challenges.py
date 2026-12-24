@@ -223,15 +223,40 @@ def key_hash(key):
     return int(key[5:], 16) if key.startswith('Hash_') else hash64(key)
 
 
-def parameters(row, framework):
-    """The challenge parameters: the local row's fields, then its framework parents' (`framework`: hash ->
-    (parent key, fields))."""
-    fields, seen, parent = dict(row['fields']), set(), row['parent']
-    while parent and key_hash(parent) not in seen and key_hash(parent) in framework:
-        seen.add(key_hash(parent))
-        parent, own = framework[key_hash(parent)]
+def local_params(collections):
+    """A local vault's params rows: hash -> (parent key, fields)."""
+    return {key_hash(r['key']): (r['parent'], r['fields']) for r in collections if r['class'] == PARAMS}
+
+
+def ancestors(parent, local_rows, framework):
+    """(hash, fields, local) of each parent row, the same local vault's params rows before the framework's (a local
+    vault can carry its own copy of a family row, e.g. freeskate_activities_tricklist with TimeLimit 300; b1111)."""
+    seen = set()
+    while parent and key_hash(parent) not in seen:
+        h = key_hash(parent)
+        seen.add(h)
+        if h in local_rows:
+            parent, own = local_rows[h]
+            yield h, own, True
+        elif h in framework:
+            parent, own = framework[h]
+            yield h, own, False
+        else:
+            return
+
+
+def merged_fields(row, framework, local_rows=None):
+    """The row's fields, then its parents' (local rows first, then `framework`: hash -> (parent key, fields))."""
+    fields = dict(row['fields'])
+    for _, own, _ in ancestors(row['parent'], local_rows or {}, framework):
         for name, value in own.items():
             fields.setdefault(name, value)
+    return fields
+
+
+def parameters(row, framework, local_rows=None):
+    """The challenge parameters: the local row's fields, then its parents'."""
+    fields = merged_fields(row, framework, local_rows)
     out_of_bounds = fields.get(OUT_OF_BOUNDS_TIME)
     message = fields.get(RETURN_MESSAGE)
     return dict(
@@ -833,6 +858,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         data, binary = read_vault(archive, vlt_entry, bin_entry, 'local')
         own_row = next((r for r in data['collections'] if r['key'].casefold() == key), None)
         own = (own_row or {}).get('fields', {})
+        if own_row is not None and own_row['class'] == PARAMS:
+            own = merged_fields(own_row, framework, local_params(data['collections']))
         world = int((fields.get(WORLD) or {}).get('data', '0' * 16)[:16], 16)
         district = next((d for d, _ in global_locators() if hash64(d) == world), None)
         if district is None:
@@ -1261,18 +1288,16 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         own_row = next((r for r in data['collections'] if r['class'] == PARAMS and key_hash(r['key']) == hash64(key)), None)
         if own_row is None:
             raise ValueError('no params row')
-        p, seen, parent = dict(own_row['fields']), set(), own_row['parent']
+        p, parent = dict(own_row['fields']), own_row['parent']
         # The challenge's HighlightDefinition (C.HighlightDefinition, b1005: the Hall of Meat's best bail clip) with
         # the .bin its scene names point into: the row's own local vault, else the framework row it inherits from.
         highlight = None
         if (own_row['fields'].get(HIGHLIGHT) or {}).get('data'):
             highlight = highlight_definition(bytes.fromhex(own_row['fields'][HIGHLIGHT]['data']), binary)
-        while parent and key_hash(parent) not in seen and key_hash(parent) in framework:
-            seen.add(key_hash(parent))
-            parent_hash = key_hash(parent)
-            parent, more = framework[parent_hash]
+        for parent_hash, more, from_local in ancestors(parent, local_params(data['collections']), framework):
             if highlight is None and (more.get(HIGHLIGHT) or {}).get('data'):
-                highlight = highlight_definition(bytes.fromhex(more[HIGHLIGHT]['data']), framework_binary.get(parent_hash))
+                highlight = highlight_definition(bytes.fromhex(more[HIGHLIGHT]['data']),
+                                                 binary if from_local else framework_binary.get(parent_hash))
             for name, value in more.items():
                 p.setdefault(name, value)
         if highlight is None and (fields.get(HIGHLIGHT) or {}).get('data'):
@@ -1443,17 +1468,15 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         own_row = next((r for r in data['collections'] if r['class'] == PARAMS and key_hash(r['key']) == hash64(key)), None)
         if own_row is None:
             raise ValueError('no params row')
-        p, seen, parent = dict(own_row['fields']), set(), own_row['parent']
+        p, parent = dict(own_row['fields']), own_row['parent']
         # C.HighlightDefinition (the reel's best landed line, b1055 perform_run / highlight_reel), as Hall of Meat.
         highlight = None
         if (own_row['fields'].get(HIGHLIGHT) or {}).get('data'):
             highlight = highlight_definition(bytes.fromhex(own_row['fields'][HIGHLIGHT]['data']), binary)
-        while parent and key_hash(parent) not in seen and key_hash(parent) in framework:
-            seen.add(key_hash(parent))
-            parent_hash = key_hash(parent)
-            parent, more = framework[parent_hash]
+        for parent_hash, more, from_local in ancestors(parent, local_params(data['collections']), framework):
             if highlight is None and (more.get(HIGHLIGHT) or {}).get('data'):
-                highlight = highlight_definition(bytes.fromhex(more[HIGHLIGHT]['data']), framework_binary.get(parent_hash))
+                highlight = highlight_definition(bytes.fromhex(more[HIGHLIGHT]['data']),
+                                                 binary if from_local else framework_binary.get(parent_hash))
             for name, value in more.items():
                 p.setdefault(name, value)
         if highlight is None and (fields.get(HIGHLIGHT) or {}).get('data'):
@@ -1613,7 +1636,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             data, binary = read_vault(archive, vlt_entry, bin_entry, 'local')
             own_row = next(r for r in data['collections'] if SCORING_BOUNDARY in r['fields'])
             own = own_row['fields']
-            params = parameters(own_row, framework)
+            params = parameters(own_row, framework, local_params(data['collections']))
             _, spot_name, spot_id = parse_trigger(bytes.fromhex(own[SCORING_BOUNDARY]['data']), binary)
             if START not in own:
                 raise ValueError('no StartLocation')  # ots_ind_01: a leftover beside ots_indu_01..05

@@ -529,6 +529,11 @@ impl DataObjectives {
         }
     }
 
+    /// An air's ObjectiveContextual records into every active objective (82C74738 -> 82C74C40).
+    pub(crate) fn record_contextual(&mut self, records: &[skate_core::challenges::objectives::Contextual]) {
+        self.group.record_contextual(records);
+    }
+
     /// A completed grind's length into every active objective (82C74528: last, the line's sum and max).
     pub(crate) fn record_grind(&mut self, length: f32, rail: Option<[u64; 2]>) {
         self.group.record_grind(length, rail);
@@ -697,6 +702,13 @@ pub(crate) struct LiveFacts {
     pub push_off: PushOff,
     /// A gesture plays (its publication to MotionGraph +0xCE4, 8258FB30): Gesture.IsGesturing.
     pub gesturing: bool,
+    /// The last finished air's contextual records (the physics air collector, b1100).
+    pub air_context: skate_core::challenges::context_set::AirRecords,
+}
+
+/// The air states 200..202, the same test for the air collector and AirCompleted.
+pub(crate) fn in_air_state(state_id: u32) -> bool {
+    (200..=202).contains(&state_id)
 }
 
 /// XInput bumper bits in `RawInput::buttons` (input/platform.rs left_shoulder / right_shoulder).
@@ -720,6 +732,7 @@ pub(crate) fn live_facts(skater: &crate::physics::SkaterRuntime, raw: &crate::in
         push_off: PushOff { flag: skater.player_input.physical.skeleton.response_changed_605 != 0,
             score: skater.player_input.physical.skeleton.response_change_588 },
         gesturing: skater.animation.motion.gesture_publication.is_some(),
+        air_context: skater.air_context.last,
     }
 }
 
@@ -761,6 +774,8 @@ pub(crate) struct ObjectiveFeed {
     /// Wipeout / WipeoutOver waiting for the next evaluation.
     open_pending: bool,
     close_pending: bool,
+    /// The air collector result last seen, so one air's records are recorded once.
+    air_context_serial: u32,
 }
 
 impl ObjectiveFeed {
@@ -768,7 +783,7 @@ impl ObjectiveFeed {
     /// and the edges are still spent, but no message reaches the groups.
     pub(crate) fn step(&mut self, groups: &mut [&mut DataObjectives], input: &FeedInput, evaluating: bool) -> Vec<(usize, Event)> {
         let off = crate::tutorial_run::off_board(input.state_id);
-        let in_air = |s: u32| (200..=202).contains(&s);
+        let in_air = in_air_state;
         let air_completed = in_air(self.last_state) && !in_air(input.state_id) && input.state_id != 300;
         // Wipeout arms the mode 4 objectives on the edge into the wipeout (82DA4010 collector kind 3); WipeoutOver
         // re-arms them when "in bail" falls (82DAE4F0: wiping out without an auto-reset request, so the reset
@@ -839,10 +854,17 @@ impl ObjectiveFeed {
         let mut messages = Vec::new();
         messages.extend(input.exited.iter().map(|&volume| Message::TriggerExit { volume }));
         messages.extend(input.entered.iter().map(|&volume| Message::TriggerEnter { volume }));
+        let air_context = &input.live.air_context;
+        let new_air_context = air_context.serial != self.air_context_serial;
+        self.air_context_serial = air_context.serial;
         if air_completed {
-            // 82C74738: a clean air's spin into every active objective (obj+0x470) before the message's evaluation.
+            // 82C74738: a clean air's spin (obj+0x470) and contextual records (AirOff, AirOnto, AirOver) into every
+            // active objective before the message's evaluation.
             for g in groups.iter_mut() {
                 g.record_air(self.air_half_turns * 180, self.air_flips);
+                if new_air_context {
+                    g.record_contextual(air_context.as_slice());
+                }
             }
             self.air_half_turns = 0;
             self.air_flips = 0;
@@ -1142,6 +1164,30 @@ mod tests {
         let short = feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, grinds: &[3.0], ..Default::default() }, true);
         assert_eq!(short.iter().filter(|(_, e)| matches!(e, Event::Completed(_))).count(), 1, "rail only: {short:?}");
         let events = feed.step(&mut [&mut d], &FeedInput { ticks: 1, state_id: 100, grinds: &[9.5], ..Default::default() }, true);
+        assert!(events.iter().any(|(_, e)| matches!(e, Event::Completed(0))), "{events:?}");
+    }
+
+    /// b1100: a clean air's AirOver record reaches ObjectiveContextual.DidAchievement once, on the AirCompleted edge.
+    #[test]
+    fn an_air_over_a_dumpster_feeds_did_achievement() {
+        use skate_core::challenges::context_set::{AirCollector, ContextSet};
+        let row = tick_row("otl_0", 0, serde_json::json!([{"return": {"api": "ObjectiveContextual.DidAchievement",
+            "args": [{"lit": 25.0}, {"lit": 2.0}]}}]));
+        let mut d = DataObjectives::new("otl", &[row], Vec::new(), Default::default()).unwrap();
+        d.activate_flow();
+        let mut feed = ObjectiveFeed::default();
+        let mut collector = AirCollector::default();
+        let mut dumpster = ContextSet::default();
+        dumpster.add(3, 42, 25);
+        let mut frame = |d: &mut DataObjectives, collector: &mut AirCollector, state_id: u32, set: &ContextSet| {
+            collector.step(set, in_air_state(state_id));
+            let live = LiveFacts { air_context: collector.last, ..Default::default() };
+            feed.step(&mut [d], &FeedInput { ticks: 1, state_id, live, ..Default::default() }, true)
+        };
+        assert!(frame(&mut d, &mut collector, 100, &ContextSet::default()).is_empty());
+        assert!(frame(&mut d, &mut collector, 200, &ContextSet::default()).is_empty());
+        assert!(frame(&mut d, &mut collector, 200, &dumpster).is_empty());
+        let events = frame(&mut d, &mut collector, 100, &ContextSet::default());
         assert!(events.iter().any(|(_, e)| matches!(e, Event::Completed(0))), "{events:?}");
     }
 
