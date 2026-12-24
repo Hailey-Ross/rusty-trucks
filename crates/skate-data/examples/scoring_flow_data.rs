@@ -70,6 +70,8 @@ fn frame(
         reverting: false,
         pump_acceleration: 0.,
         wheels: 4,
+        revert_exited: false,
+        metrics_124: true,
     }
 }
 fn publish_hud(

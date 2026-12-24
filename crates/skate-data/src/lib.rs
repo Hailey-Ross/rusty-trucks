@@ -35,6 +35,7 @@ pub mod objective_program;
 pub mod progression;
 pub mod living_world;
 pub mod menu_tables;
+pub mod graph_enums;
 pub mod movie_rows;
 pub mod subtitles;
 pub mod ped_anim;

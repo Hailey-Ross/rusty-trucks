@@ -839,6 +839,17 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
                         for leftover in (TABLE_DATA,TABLE_BINS):
                             (stage/'assets/private/challenge_graphs'/leftover).unlink(missing_ok=True)
                         note(private/'map-status'/'challenge-table-availability.json','Challenge table',error,report=report)
+                    # The enum tables the graphs read as Lua globals (graph_enums.py, research b1116), from default.xex.
+                    try:
+                        from .graph_enums import convert as write_graph_enums, NAME as ENUMS
+                        if not (stage/'assets/private/challenge_graphs'/'index.json').is_file():
+                            raise ValueError('no challenge graphs to attach the enum tables to')
+                        count=write_graph_enums(game_exe,game_root/'default.xex',stage/'assets/private/challenge_graphs',log)
+                        report(f'Challenge graph enums: {count} tables')
+                        (private/'map-status'/'challenge-enums-availability.json').unlink(missing_ok=True)
+                    except CONTENT_ERRORS as error:
+                        (stage/'assets/private/challenge_graphs'/ENUMS).unlink(missing_ok=True)
+                        note(private/'map-status'/'challenge-enums-availability.json','Challenge graph enums',error,report=report)
                     # Challenge visual indicators (visual_indicators.py, research b532 / b533): the teleporters' floating icons.
                     try:
                         from .visual_indicators import export as write_indicators
