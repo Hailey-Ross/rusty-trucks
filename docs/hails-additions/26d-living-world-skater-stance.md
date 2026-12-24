@@ -185,9 +185,9 @@ flip, and its target is the whole recorded skater frame, not a per-node fold aga
 
   | Rule | Backwards frames | Spins |
   |---|---|---|
-  | `per_node` (fix 23, default, NOT RETAIL YET) | 353 | 29 |
+  | `per_node` (fix 23, mod option, NOT RETAIL YET) | 353 | 29 |
   | `per_node` + `keep_facing` (fix 16, mod option) | 16,026 | 3 |
-  | `riding_entry` (retail, mod option) | 84,776 | 128 |
+  | `riding_entry` (retail, the default: replay.rs FacingRule::RidingEntry, test replay_tests.rs:828) | 84,776 | 128 |
 
   The `per_node` and fix 16 numbers equal the fix 23 numbers above (behavior unchanged by default). Under the retail
   rule the flip was set at spawn on 19 of 212 rides and changed 2 times later. The counts are reported, not tuned.

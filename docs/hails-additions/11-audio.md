@@ -21,7 +21,8 @@ archives readable with `tools/owned_game/big.py`.
 | `audiofiles.big` | 376 ABKC `.abk` banks, 20 SPLC (Splice) `.bnk` banks, 23 per-map `.ems` emitter files, 9 MOIR `.csi` AEMS event scripts |
 | `grains.big` | 14 rolling "grains", 7 surfaces × soft/hard wheels (`asphalt_smooth`, `asphalt_rough`, `concrete_smooth`, `concrete_rough`, `concrete_aggregate`, `wood_ramp`, `metal_smooth` hard only) + `x_jet_rolling` |
 | `wheels.big` | `Whls_spins_Jump_1`, `Whls_spins_Man_1` (+ `.sek` seek tables) |
-| `post.big`, `english/…`, `music/…` | stingers, speech, cutscenes, licensed music: not used (`nis.big`'s presentation speech lines are used since 2026-11-10: doc 42 "Presentation speech") |
+| `english/…`, `music/…` | speech and licensed music: used (world speech and the announcer, doc 15; the soundtrack, doc 46; `nis.big` presentation speech since 2026-11-10, doc 42 "Presentation speech") |
+| `post.big`, `cameramanspeech.big`, French / German speech | 38 `.sns` in `post.big` (contents not identified), filmer lines, other languages: not exported yet (audit b1117) |
 
 ### Formats (worked out from the archives; `tools/asset_pipeline/audio_formats.py`)
 

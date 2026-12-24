@@ -413,13 +413,42 @@ obj+0x474, written with the spin on the air's landing; in conditions of 4 activi
 switch, live), Stance.IsRegular / IsGoofy (the profile's stance setting, not the riding stance), ObjectiveGameInfo.IsOnlineGame
 (false in single player; the stance calls sit in the hint rows of 3 activities and a failure row of 1),
 Reset.FailAllObjectives (every objective not inactive fails, as a flow command after the evaluation; otl_dwtn_03_tag_03).
-Test `api::tests::flips_stance_online_and_fail_all_answer_from_the_facts`. Still not ported:
-ObjectiveContextual.DidAchievement (otl_indu_02_gap_04, an air over a dumpster): retail tags world objects with an
-EEntityType and records air onto / off / over and grind per entity (b869; the AirCompleted writer's 10 contextual
-slots, b894 §3); we have no such tagging yet, so that activity does not load. Test
+Test `api::tests::flips_stance_online_and_fail_all_answer_from_the_facts`. ObjectiveContextual.DidAchievement
+(otl_indu_02_gap_04, an air over a dumpster): see "DidAchievement" below. Test
 `test_an_activity_lists_its_objectives_on_its_own_row`. Each row
 also carries `activity`: FreeskateActivityType, FreeskateAccumulationType, FreeskateRequiredPoints / RequiredTime,
 FreeskateGoalAdjustment and the ObjectivesSolo list (exported as programs). Needs Refresh Game Files.
+
+#### DidAchievement
+ObjectiveContextual (research b1100, `.local/research/b1100-did-achievement.md`), ported 2026-12-24. The one user is
+otl_indu_02_gap_04; online guides call it "Flat Blaster" (a gap to the flatbed plus an air over the dumpster, 3 minutes:
+search snippets, research b1107), which matches the export's TimeLimit 180.0 [data].
+- The objective side [code]: each objective keeps up to 16 unique records {achievement, group, object id, EEntityType}
+  (obj+0x350, writer 82C74CA8), kept until a full reset; DidAchievement / GetNumAchievements (entity, type) and the
+  OfGroup pair answer from them (skate-core `objectives.rs` `Group::record_contextual`, `api.rs`).
+- The skater's context set, group 3 world objects (82DA6F58) [code + trace]: every physics tick (`physics/context_sets.rs`,
+  right after the scoring step) each awake dynamic prop whose type names a `scoring_entities` row with an EEntityType
+  (DMO type field E356ED00ABF1D7F0, the same RefSpec the peds and cars use) goes through the over test 82DA6DB8: a
+  segment from A down 10 m clipped against the prop's box (slab clip 82DA6CB0, hit = where it leaves the box), passing
+  when B is more than 0.001 above that point. Two point pairs are tested; a prop passing either counts; at most 8 per
+  group (skate-core `challenges/context_set.rs`).
+- The air collector (82DA8078 / 82DA8A70 / 8550) [code]: the set at takeoff, the union over the air, and at the air's
+  end AirOff = takeoff - landing, AirOnto = landing - takeoff, AirOver = union - takeoff - landing, recorded in
+  82C74738's order (AirOff, AirOnto, AirOver) into every active objective on a clean air end, before AirCompleted
+  (`challenge_objectives.rs`). Takeoff and landing use the same air states (200..202) as AirCompleted.
+- Exporter: `objective_lua.py` ENUMS gain eContextualAchievementType and EEntityType.Dumpster (25.0 in the image)
+  [data]; needs Refresh Game Files so otl_indu_02_gap_04 loads.
+- Moddable: the segment, margin and probe length are `context_set::Tuning` on the skater runtime (retail defaults); a
+  mod prop type with a `scoring_entities` row goes through the same path. No Lua entry point for the tuning yet.
+- NOT RETAIL YET: A1 = the filtered center of mass and A2 = the deck body stand in for retail's X+0xC0 / X+0x90
+  [inferred from the b1100_airpts trace, 0.9 m apart]; B = our ground ray under A over the world, props and cars, 500 m
+  (retail's probe is not read; the trace shows B follows the prop's own height); retail's choice of which pair to test
+  by skater state and the X+0x13F / +0x140 flags is not ported (both are tested); the entry flag +0x3D (contact) path,
+  groups 0 / 1 / 2 / 4, the Grind record (82C74528) and the collector -> PhysOut +0x1CE0 copy are not ported or not
+  checked; takeoff is the first air tick's set [inferred]. No recomp trace of a real jump over a dumpster yet.
+- Tests: `context_set::tests` (over test: B on the lid 1, B on the box bottom 2, no box 2, box too far 2; a rotated box;
+  the set algebra; unique and capped sets), `context_sets::tests::a_turned_prop_pose_tests_in_its_own_frame`,
+  `challenge_objectives::tests::an_air_over_a_dumpster_feeds_did_achievement`.
 
 **The run** (skate-core `challenges/activity_run.rs`, research b1088 [data, graph bytecode]): one machine for the four
 leaf graphs (`Variant` from FreeskateActivityType: 0 accumulation, 1 / 2 gap and tag, 3 simultaneous trick, 5 trick
@@ -1781,7 +1810,7 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
 
 **Change (step 3, the host).** `crates/skate-game/src/contest_host.rs`: `SKATE_CONTEST=<id>` arms the contest on its own map (dropped on a map change) and feeds the run the player's banked sequences (`Challenges::banked_this_frame`, taken once per frame by the challenges system). `ContestRun` emits `TeleportToStart` at setup_round (SoloRun: before each run); the host puts the player at the round's `start_matrix`. Music: the contest's triggers go to `music_zones` `contest_trigger` (the playlist branch of 8248B258 -> 8249E1E8): 0 Countdown stops the music, 1 Start queues the challenge's playlist on the soundtrack graph, 12 StopChallengeMusic gives the music back to the zones, which wait while a contest owns it. Tests: contest_host rows to params, music_zones contest trigger.
 
-**Not retail yet (labeled in the code).** The AI competitors' scores are a data-driven stand-in from the round's AIScoreAdjustment / SoloRun ranges (retail's AI riders land their own tricks); the round results and end options screens are not ported, the host continues at once; every banked sequence counts (no trick-type, boundary or spot volume gates); trigger 6 AlmostOver's 3000 ms fade to level 2 is not played (no stream fades yet).
+**Not retail yet (labeled in the code).** The AI competitors' scores are a stand-in (retail's AI riders land their own tricks): solo runs roll from the round's SoloRun ranges (data), and in normal rounds a competitor without a riding NPC scores the player's round score times a seeded 0.7 to 1.3 (contest_host.rs `AiScoreStandIn`; no retail or disc source, audit b1114); the round results and end options screens are not ported, the host continues at once; every banked sequence counts (no trick-type, boundary or spot volume gates); trigger 6 AlmostOver's 3000 ms fade to level 2 is not played (no stream fades yet).
 
 **Verification (step 3, 2026-11-11).** Desktop dev build, `SKATE_CHALLENGES=1 SKATE_CONTEST=street_dwtn_04` on DownTown (install given the step 3 contests export, restored and hash-checked after, settings too): three 90 s rounds, the player placed at each round's start locator, a 3 s countdown per round, place points 3 / 6 / 9 to all four with an idle player (the stand-in scales the player's 0), end Owned (ties for first win, b1009 §1). With the soundtrack on no contest music plays (retail: Interactive Mode only); in Interactive Mode trigger 1 queues the challenge's playlist and its first song plays. Trigger 0 at an env start is dropped while the saved music mode is still being applied at map load (test start only).
 
@@ -2012,9 +2041,10 @@ The band's sign (2026-12-10, recomp 8246F300) [code]: offset = player - leader, 
 - `Frame` carries the pump acceleration.
 
 **Wheel and update holds (2026-12-03; research b1075).** 82DAB2A8 also holds a running ground sequence on fewer than 3 wheels down and during the Ground collector's first 3 updates (+0x3A0). With fewer than 3 wheels down and a completed trick in the sequence (Sequence +0x80, which `TrickState_CompleteCarrier` 82DA5F98 bumps per completed trick), the wheel hold is dropped and the update hold widens to 8 updates instead. `Score_ScoreModule_Publish` 82DA37B0 finishes the sequence on the first update with no hold.
-- Ours: `Frame.wheels` (PhysOut Collision +0), `SequenceHolds` wheels 3 / updates 3 / updates_after_trick 8, the update count is `collector_ticks`; the sequence now banks on the first update without a hold (the 3 idle frames were a stand-in).
+- `SequenceHolds` wheels 3 / updates 3 / updates_after_trick 8 / manual_exits 7 are 82DAB2A8's own compares (wheel count < 3, +0x3A0 < 3 / < 8, +0x3A4 <= 6; b1070, b1105) kept as mod-overridable defaults. Ours: `Frame.wheels` (PhysOut Collision +0), the update count is `collector_ticks`; the sequence now banks on the first update without a hold (the 3 idle frames were a stand-in).
 - The +0x3B1 gate [trace, b1104, 2026-12-23, per-skater SCOREIN hook]: the player's bit 30 is set in free skate (standing, pushing, rolling and grinding alike) and clear from the contest's load through its round; contest AI riders switch it on and off in spans of several seconds. With it set, a completed trick does not drop the wheel hold. Ours: `Runtime::score_gate`, cleared by `contest_host` while a contest runs.
-- NOT RETAIL YET: the gate in races and other challenge kinds was not traced (ours: set, as in free skate). The +0x3A4 counter that ends the gated wheel hold at 7 is not ported (it counts while motion graph word +0x30 bits 26 / 27 are set, whose producer is not recovered), so ours holds while fewer than 3 wheels are down.
+- Races (recomp run b1105_race_gate, 2026-12-24, team race Deadly Ditch) [trace]: the player's word goes from 0x44800002 to 0x04800002 when the race loads (about 21 s after sign-up, before the intro) and stays clear through the race; the race AI collectors stay 0x44000002 (set). Ours: `contest_host.rs` `score_gate` clears it while a contest or race runs.
+- NOT RETAIL YET: solo races, activities, films and the other challenge kinds were not traced (ours: set, as in free skate). The +0x3A4 counter that ends the gated wheel hold at 7 is not ported (it counts while motion graph word +0x30 bits 26 / 27 are set, whose producer is not recovered), so ours holds while fewer than 3 wheels are down.
 
 **Verification.** Test `takeoff_on_the_ground_starts_a_sequence_and_plain_rolling_does_not` covers:
 - plain rolling starts no sequence;

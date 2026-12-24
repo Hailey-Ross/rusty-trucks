@@ -207,6 +207,19 @@ class ChallengeData(unittest.TestCase):
         self.assertAlmostEqual(p['killed_display_time'], 4.0, places=5)
         self.assertEqual(parameters({'parent': 'missing', 'fields': {}}, framework)['out_of_bounds_time'], None)
 
+    def test_a_local_copy_of_a_family_row_is_walked_before_the_framework(self):
+        from tools.asset_pipeline.challenges import PARAMS, local_params, merged_fields
+        fw = {hash64('freeskate_activities'): ('', {'TimeLimit': 180.0, 'Warning': 10.0})}
+        rows = [
+            {'class': PARAMS, 'key': 'otl_dwtn_01_trick_02', 'parent': 'freeskate_activities_tricklist', 'fields': {}},
+            {'class': PARAMS, 'key': 'freeskate_activities_tricklist', 'parent': 'freeskate_activities',
+             'fields': {'TimeLimit': 300.0}},
+            {'class': 'other', 'key': 'freeskate_activities_tricklist', 'parent': '', 'fields': {'TimeLimit': 1.0}},
+        ]
+        fields = merged_fields(rows[0], fw, local_params(rows))
+        self.assertEqual((fields['TimeLimit'], fields['Warning']), (300.0, 10.0))
+        self.assertNotIn('TimeLimit', merged_fields(rows[0], fw))
+
     def test_kept_dlc_map_keeps_its_challenges(self):
         with tempfile.TemporaryDirectory() as folder:
             old, new = Path(folder) / 'old', Path(folder) / 'new'

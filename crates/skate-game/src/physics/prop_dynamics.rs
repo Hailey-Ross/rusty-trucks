@@ -634,6 +634,16 @@ pub(crate) struct DmoType {
     pub audio: Option<PropAudioType>,
     /// Hall of Meat (points override, category) ([`dmo_type_hom`]).
     pub hom: (i32, u32),
+    /// The type's `scoring_entities` row (numeric name) ([`dmo_type_scoring`]): its EEntityType for ObjectiveContextual.
+    pub scoring: Option<String>,
+}
+
+/// A DMO type's `scoring_entities` RefSpec key (field E356ED00ABF1D7F0, read through layout +0x60 by 82DA6F58,
+/// research b1100), as the row's numeric name; `None` when the type has none.
+pub(crate) fn dmo_type_scoring(collections: &skate_data::collections::Collections, record: &str) -> Option<String> {
+    let w = collections.words::<4>(DMO_TYPE_CLASS, record, "Hash_E356ED00ABF1D7F0").ok()?;
+    let key = (u64::from(w[2]) << 32) | u64::from(w[3]);
+    (key != 0).then(|| format!("Hash_{key:016X}"))
 }
 
 /// A DMO type's Hall of Meat (points override, category): layout +0x100 (Int32, -1 = none) and +0x104 (the
@@ -2045,6 +2055,16 @@ impl PropDynamics {
             let r = (h.x * h.x + h.y * h.y + h.z * h.z).sqrt() + pad;
             r * r > d2
         }).take(8).filter(|&(_, i)| self.bodies[i].touched_by.contains(&actor)).map(|(_, i)| self.bodies[i].id).collect()
+    }
+
+    /// Every awake body with a `scoring_entities` row, for the scoring context sets (82DA6F58, research b1100): id,
+    /// box center, basis, half extents and the row's numeric name. Id order.
+    pub(crate) fn context_boxes(&self) -> Vec<(u32, Vector3, Basis3, Vector3, &str)> {
+        let mut out: Vec<_> = self.bodies.iter().filter(|b| !b.dormant)
+            .filter_map(|b| Some((b.id, b.rates.position, b.rates.basis, b.half_extents, b.type_data.as_ref()?.scoring.as_deref()?)))
+            .collect();
+        out.sort_by_key(|b| b.0);
+        out
     }
 
     /// A prop's Hall of Meat (points override, category) by id; `None` without a type record.
@@ -5966,10 +5986,10 @@ mod tests {
             ..Default::default()
         };
         let mut types = std::collections::BTreeMap::new();
-        types.insert("other".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), key: "x".into(), blocks: PropMaterialBlocks::default() });
+        types.insert("other".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), scoring: None, key: "x".into(), blocks: PropMaterialBlocks::default() });
         assert_eq!(dynamics.set_type_data(&types), 0, "no type for this template id");
         assert_eq!(dynamics.body_material(0), authored);
-        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), key: "cart".into(), blocks: retail });
+        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), scoring: None, key: "cart".into(), blocks: retail });
         assert_eq!(dynamics.set_type_data(&types), 1);
         assert_eq!(dynamics.type_key(7), Some("cart"));
         // Upright fixture body: the upright pair.
@@ -5996,7 +6016,7 @@ mod tests {
         let authored = dynamics.bodies[0].inertia;
         assert_eq!(dynamics.body_inertia(0), authored, "no type data: authored damping");
         let mut types = std::collections::BTreeMap::new();
-        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), key: "lw_props".into(), blocks: PropMaterialBlocks {
+        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), scoring: None, key: "lw_props".into(), blocks: PropMaterialBlocks {
             linear_drag: Some(0.1), angular_drag: Some(0.35), ..Default::default() } });
         assert_eq!(dynamics.set_type_data(&types), 1);
         let inertia = dynamics.body_inertia(0);
@@ -6031,7 +6051,7 @@ mod tests {
         let authored = dynamics.bodies[0].inertia;
         let h = dynamics.bodies[0].authored_half_extents;
         let mut types = std::collections::BTreeMap::new();
-        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), key: "dt_keg".into(), blocks: PropMaterialBlocks {
+        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), scoring: None, key: "dt_keg".into(), blocks: PropMaterialBlocks {
             mass: Some(150.0), maximum_linear_velocity: Some(20.0), maximum_angular_velocity: Some(10.0),
             inertia_scale: Some([1.2; 3]), inertia_offset: Some([0.0, 0.5, 0.0]), ..Default::default() } });
         assert_eq!(dynamics.set_type_data(&types), 1);

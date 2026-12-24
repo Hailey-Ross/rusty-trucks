@@ -216,7 +216,7 @@ retail spawn push while on its node, then `GamePhysics::advance_npc_skater` (the
 in its own context). It is drawn from its simulated pose like the player (`render_pose`, puppet root at the origin);
 its population position and audio still follow the cursor. At most 3 at once; only the authority simulates.
 Engine choices (retail simulates every ambient skater and never hands over): the distance switch and the handover at
-the line's speed. Off by default until play-tested: `SKATE_NPC_SIM=1`, or the mod value `npc_simulated {enabled,
+the line's speed. On by default (npc_sim.rs `SimulatedTierSettings` `Default`); the mod value `npc_simulated {enabled,
 radius, max}`. Log: `NPC_SKATER_SIM` on every switch and every 2 s per replay-tier NPC with the reason it waits.
 
 **Verification.** Muted DownTown run with `SKATE_NPC_SIM=1` (40 s): andrew_reynolds switched at 39.9 m and stayed

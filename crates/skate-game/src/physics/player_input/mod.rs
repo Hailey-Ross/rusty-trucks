@@ -10,7 +10,7 @@ mod reset;
 mod services;
 use super::{ground_runtime::GroundRuntime, riding_outputs::RidingOutputs};
 pub(crate) use output_reset::reset_outputs;
-pub(crate) use services::{ArrivalSolids, InputHostFrame, PlayerInputCallbacks};
+pub(crate) use services::{arrival_hit, ArrivalSolids, InputHostFrame, PlayerInputCallbacks};
 use skate_core::{
     math::Vector3,
     physics::{

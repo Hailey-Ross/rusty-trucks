@@ -466,8 +466,8 @@ end
 -- eye rides the recorded gameplay camera, upright), 'camera_full' (with its pitch and roll) or 'skater';
 -- opts.fill_section = false keeps the recorded camera before the first key and makes every camera pick a plain insert
 -- (retail true: a camera picked on a clip with no keys covers the whole clip, and another camera picked inside a keyed
--- section asks "Change Camera" and replaces that section); opts.playback_collide = true also keeps keyed cameras out of
--- the world during editor playback (retail false: only the instant view does). nil restores retail's; the
+-- section asks "Change Camera" and replaces that section); opts.playback_collide (default true: retail's camera never
+-- clips) keeps keyed cameras out of the world during editor playback; false lets them pass through. nil restores the default; the
 -- override goes on disable.
 function sdk.replay.set_camera(opts)
   opts = opts or {}

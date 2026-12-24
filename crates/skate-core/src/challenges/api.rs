@@ -169,7 +169,7 @@ pub const PORTED: &[&str] = &["IsGesturing", "GetBoneState", "DidPushOffThisFram
     "DidSpecificTrick", "DidSpecificTrickGroup", "DidSpecificTrickThisFrame", "DidSpecificTrickGroupThisFrame",
     "GetNumTricksDoneInTrickGroup", "IsGrinding", "IsOnBoard", "IsOnGround", "AirCompleted", "IsInAir",
     "GetRawRightStickYValue", "IsLeftTriggerHeld", "IsRightTriggerHeld", "TailManualTime", "NoseManualTime",
-    "ManualTime", "IsManualing", "IsNoseManualing", "IsTailManualing", "GetNumPushes", "GetPumpingAcceleration", "IsLastPumpUserControlled", "IsGrindingGUID",
+    "ManualTime", "IsManualing", "IsNoseManualing", "IsTailManualing", "GetNumPushes", "DidAchievement", "GetNumAchievements", "DidAchievementOfGroup", "GetNumAchievementsOfGroup", "GetPumpingAcceleration", "IsLastPumpUserControlled", "IsGrindingGUID",
     "GetLastGrindLength", "GetTotalGrindLength", "GetMaxGrindLengthInSequence", "GetTotalGrindLengthInSequence", "DidSpecificGrind"];
 
 fn name_arg(args: &[Value]) -> Result<&str, Error> {
@@ -295,6 +295,19 @@ impl Api for ObjectiveApi<'_> {
             "IsNoseManualing" => Value::Bool(self.skater.manual.is_some_and(|m| !m.0 && m.1 > 0.0)),
             "IsTailManualing" => Value::Bool(self.skater.manual.is_some_and(|m| m.0 && m.1 > 0.0)),
             "GetNumPushes" => num(self.objective.records.pushes as i32),
+            // ObjectiveContextual (b1100): DidAchievement / GetNumAchievements(entity, type) match rec+0 and rec+12
+            // (82C6C780 / 82C6C900), the OfGroup pair (group, type) match rec+0 and rec+4 (82C6C6C0 / 82C6C840).
+            "DidAchievement" | "GetNumAchievements" | "DidAchievementOfGroup" | "GetNumAchievementsOfGroup" => {
+                let arg = |i: usize| match args.get(i) {
+                    Some(Value::Num(n)) => Ok(n.round() as i64 as u32),
+                    _ => Err(Error::Type("a number")),
+                };
+                let (key, kind) = (arg(0)?, arg(1)?);
+                let of_group = short.ends_with("OfGroup");
+                let n = self.objective.records.contextual.iter()
+                    .filter(|r| r.achievement == kind && if of_group { r.group == key } else { r.entity == key }).count();
+                if short.starts_with("Did") { Value::Bool(n > 0) } else { num(n as i32) }
+            }
             // The current pump controller values [inferred: retail keeps the last pump's per objective].
             "GetPumpingAcceleration" => num_f(self.skater.pump_acceleration),
             "IsLastPumpUserControlled" => Value::Bool(self.skater.last_pump_user),
@@ -484,6 +497,29 @@ mod tests {
         call(2, &mut flow);
         call(3, &mut flow);
         assert_eq!(flow, vec![FlowCommand::FollowIndicator { competitor: 1, on: true }, FlowCommand::FollowIndicator { competitor: 1, on: false }]);
+    }
+
+    #[test]
+    fn contextual_achievements_match_entity_or_group_and_type() {
+        use super::super::objectives::{Contextual, ACHIEVEMENT_AIR_OVER, ACHIEVEMENT_GRIND};
+        let names: Vec<String> = ["ObjectiveContextual.DidAchievement", "ObjectiveContextual.GetNumAchievements",
+            "ObjectiveContextual.DidAchievementOfGroup", "ObjectiveContextual.GetNumAchievementsOfGroup"]
+            .iter().map(|n| n.to_string()).collect();
+        let mut o = spot(&[]);
+        o.records.contextual = vec![Contextual { achievement: ACHIEVEMENT_AIR_OVER, group: 3, id: 7, entity: 25 },
+            Contextual { achievement: ACHIEVEMENT_AIR_OVER, group: 3, id: 8, entity: 25 },
+            Contextual { achievement: ACHIEVEMENT_GRIND, group: 3, id: 9, entity: 35 }];
+        let mut flow = Vec::new();
+        let mut api = ObjectiveApi { names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
+            statuses: &[], flow: &mut flow, skater: SkaterFacts::default(), tricks_this_frame: &[], tricks_began: &[],
+            trick_groups: &Default::default(), key: &|_: &str| 0u64 };
+        let n = |v: f32| Value::Num(v);
+        assert_eq!(api.call(0, &[n(25.0), n(2.0)]).unwrap(), Value::Bool(true));
+        assert_eq!(api.call(0, &[n(25.0), n(3.0)]).unwrap(), Value::Bool(false));
+        assert_eq!(api.call(1, &[n(25.0), n(2.0)]).unwrap(), n(2.0));
+        assert_eq!(api.call(2, &[n(3.0), n(3.0)]).unwrap(), Value::Bool(true));
+        assert_eq!(api.call(3, &[n(3.0), n(2.0)]).unwrap(), n(2.0));
+        assert_eq!(api.call(3, &[n(0.0), n(2.0)]).unwrap(), n(0.0));
     }
 
     #[test]

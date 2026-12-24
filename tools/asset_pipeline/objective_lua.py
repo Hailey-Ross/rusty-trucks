@@ -26,6 +26,10 @@ ENUMS.update({f'ObjectiveHOM.EDamageLevel.{n}': i for i, n in enumerate(
     ('Scrape', 'Bruise', 'Sprain', 'Dislocate', 'BreakPart', 'BreakAll'))})
 ENUMS.update({f'ObjectiveHOM.EWipeoutBodyTweakIndex.{n}': i for i, n in enumerate(('Cannonball', 'SwanDive', 'Judokick', 'Tweak4'))})
 ENUMS.update({'Pedestrian.ePedestrianState.Idle': 0, 'Pedestrian.ePedestrianState.KnockDown': 1})
+# ObjectiveContextual (research b1100): eContextualAchievementType (82C6A828) and EEntityType (82C6A9E0, sequential;
+# Dumpster is entry 25, constant 8209994C = 25.0). The other 77 entity names are not read yet.
+ENUMS.update({f'ObjectiveContextual.eContextualAchievementType.{n}': i for i, n in enumerate(('AirOnto', 'AirOff', 'AirOver', 'Grind'))})
+ENUMS.update({'ObjectiveContextual.EEntityType.Dumpster': 25})
 
 TOKEN = re.compile(r'''
     (?P<space>\s+)

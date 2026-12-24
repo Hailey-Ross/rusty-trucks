@@ -741,7 +741,7 @@ yaw correction through the axis displacement `82C07328`; sub-mode 4 only tilt, w
 
 **Engine choices.** NOT RETAIL YET: the grab point is the point on the record's chord; the board forward is the deck
 forward; the lean (`82D4A0C0`) and the extra output fields (animation 132 / 136 / 140, ground 280 / 284 / 288 / 308,
-state byte 53) are not composed yet. The riding latch is opt-in: start the game with `SKATE_SKITCH=1` to try it.
+state byte 53) are not composed yet. The riding latch is always on since 2026-10-15 (living_world/mod.rs LivingWorldPlugin).
 
 **Verification.** skate-game `skitching_is_connected_to_ground_and_back`; the skate-core skitching tests; skate-game
 bin 664 pass (only the known setup fingerprint failure).
@@ -929,7 +929,7 @@ the skitch entry. Cars count any holder as held (+4402 bit 0x02); only the playe
 steer target; `NpcSim::held_car` and `drive_traffic` mark cars held by simulated NPC skaters (`player_held` stays the
 local player's).
 
-**NOT RETAIL YET / open.** Needs `SKATE_SKITCH=1` and the simulated tier (`SKATE_NPC_SIM=1`); the controller gates
+**NOT RETAIL YET / open.** Skitching is always on and the simulated tier is on by default (npc_sim.rs `Default`); the controller gates
 `ctrl+568 != 4`, `ctrl+800` and the skater's +1904 bit 26 are not modeled; recorded node action 6 (also GrabWorld)
 is not handled; the candidate's skater direction uses the sample velocity (retail: the recorded step 3 nodes ahead
 when `ctrl+920` is set).

@@ -53,6 +53,10 @@ pub(crate) struct Frame {
     pub pump_acceleration: f32,
     /// Wheels on the ground (PhysOut Collision +0).
     pub wheels: i32,
+    /// PhysOut State +70: a revert ended normally this frame (82DB6EC0, b1105).
+    pub revert_exited: bool,
+    /// GlobalMetrics +0x14 input byte +0x7C (82DAA8E0); its writer is not found (b1105), taken as set.
+    pub metrics_124: bool,
 }
 
 /// The Ground collector's hold thresholds (82DAB2A8, research b1070), retail values as defaults.
@@ -68,10 +72,12 @@ pub(crate) struct SequenceHolds {
     pub updates: u32,
     /// ... and this many once the sequence has one.
     pub updates_after_trick: u32,
+    /// With the +0x3B1 gate set, the wheels hold lasts while counter +0x3A4 is below this (82DAB2A8).
+    pub manual_exits: u32,
 }
 impl Default for SequenceHolds {
     fn default() -> Self {
-        Self { pump: 0.1, deck_up_y: 0.65, wheels: 3, updates: 3, updates_after_trick: 8 }
+        Self { pump: 0.1, deck_up_y: 0.65, wheels: 3, updates: 3, updates_after_trick: 8, manual_exits: 7 }
     }
 }
 /// What the career stats read (`career_stats_host`, doc 31 "Career stats"), drained every fixed step.
@@ -140,6 +146,8 @@ pub(crate) struct Runtime {
     idle_ticks: u32,
     collector_ticks: u32,
     manual_revert_ticks: u32,
+    /// Ground +0x3A4 (82DAA8E0, b1105): revert exits into a nose / tail manual, kept while a sequence runs.
+    manual_exits: u32,
     revert_id: Option<usize>,
     sequence_active: bool,
     pub(crate) holds: SequenceHolds,
@@ -234,6 +242,7 @@ impl Runtime {
             idle_ticks: 0,
             collector_ticks: 0,
             manual_revert_ticks: 0,
+            manual_exits: 0,
             revert_id: None,
             sequence_active: false,
             holds: SequenceHolds::default(),
@@ -857,13 +866,22 @@ impl Runtime {
         // running one while a revert flag (bits 28 / 29) is up, while pumping, while the deck is steep, during its
         // first updates, or on fewer than 3 wheels until the sequence has a completed trick (then the update hold
         // widens instead). With the +0x3B1 gate set (free skate, b1104) the wheel hold stays while counter +0x3A4 < 7
-        // and the completed trick does not drop it; +0x3A4 is not ported (taken as 0, doc 42).
+        // and the completed trick does not drop it (+0x3A4 from 82DAA8E0, b1105).
         let ground = self.collector == Collector::Ground;
         let ground_start = ground && f.flags & 0x0100_0000 != 0;
         let has_trick = self.seq_tricks.iter().any(|&c| c > 0);
-        let (wheel_hold, updates) = match (f.wheels < self.holds.wheels, has_trick && !self.score_gate) {
-            (true, true) => (false, self.holds.updates_after_trick),
-            (low, _) => (low, self.holds.updates),
+        if f.flags & 0x0C00_0000 != 0 && f.metrics_124 && f.revert_exited {
+            self.manual_exits = self.manual_exits.saturating_add(1);
+        } else if !self.sequence_active {
+            self.manual_exits = 0;
+        }
+        let low = f.wheels < self.holds.wheels;
+        let (wheel_hold, updates) = if self.score_gate {
+            (low && self.manual_exits < self.holds.manual_exits, self.holds.updates)
+        } else if low && has_trick {
+            (false, self.holds.updates_after_trick)
+        } else {
+            (low, self.holds.updates)
         };
         let ground_hold = ground
             && self.sequence_active

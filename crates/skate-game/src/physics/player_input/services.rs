@@ -90,7 +90,7 @@ pub(crate) struct ArrivalSolids<'a> {
 }
 
 /// The nearest hit of the fit-up ray over the world, the props and the cars.
-pub(super) fn arrival_hit(
+pub(crate) fn arrival_hit(
     world: &skate_core::physics::board_world::BoardWorld,
     arrival: ArrivalSolids<'_>,
     fit: skate_core::physics::teleport_ground_fit::GroundFit,
