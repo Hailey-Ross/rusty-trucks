@@ -44,7 +44,10 @@ Where the two met (2026-11-10, merge `4583fe96`):
 for Git, the compiler / CMake / patchelf, the Linux build libraries, Python 3 with Tk, Rust, the GitHub CLI and
 Vulkan (MoltenVK on macOS); `--install` installs everything missing in one step through apt, dnf, pacman, zypper or
 Homebrew (one password prompt through sudo), then Rust for the user through rustup (never as root). On SteamOS it
-explains that the system is read-only and points to the prebuilt versions or Distrobox. Python's own packages
+explains that the system is read-only and points to the prebuilt versions or Distrobox, and never runs the package
+manager there (2026-12-17, found on SteamOS 3.8.14 in a test VM). With `SKATE_LAUNCHER_RELEASES=1` (prebuilt versions
+only) the build tools, libraries, Python and Rust are optional, so `--install` installs only the missing required
+items (Git, Vulkan) and no rustup. Python's own packages
 (numpy, Pillow) come from setup's venv bootstrap, which now finds the venv's Python on every OS. The Rust launcher
 will show it the same way as the Windows setup page. All of the launcher's features are ported (scope of the
 rewrite below); the doc 44a parity checklist decides when it replaces the old one.

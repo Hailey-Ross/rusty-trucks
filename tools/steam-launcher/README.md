@@ -20,7 +20,7 @@ What it does:
   `SkateLauncher.exe --snapshot <out.png> [main|versions|tools|setup|play|play-traceall|waiting|fetching|checking|job|build|failed][@<0..1>][#<seed>] [<w>x<h>]` draws one screen at 1920x1080
   into a PNG and exits (checking the look without opening the window; `@0.5` = halfway through the power-on, `#7` = the
   sticker from seed 7). `SkateLauncher.exe --bench <out.txt> [<w>x<h>]` writes the time per frame through the power-on.
-  The window opens centred on the main monitor. `SkateLauncher.exe --same-monitor` (or Tools > "Open on", saved as
+  The window opens centered on the main monitor. `SkateLauncher.exe --same-monitor` (or Tools > "Open on", saved as
   `open-on-launching-monitor.txt` in the state folder) opens it on the monitor of the window it was started from
   (Steam, Explorer), or under the mouse when there is none.
 - **Builds:** while a version builds, the window shows cargo's own step count as a progress bar, the crate being
@@ -32,8 +32,8 @@ What it does:
   Two are always there: **hails-additions** (the fork's newest pushed branch) and **Upstream main** (SK8-ENGINE).
   Launching a version that isn't built yet, or whose branch has new pushed commits, fetches and builds it first
   (fast-forward only; local work is never touched).
-- **Greyed out until set up:** every entry is listed; one that isn't set up yet (the recomp, RPCS3, sending logs, the
-  recomp share, a trace a version doesn't have) is grey and says what to set up.
+- **Grayed out until set up:** every entry is listed; one that isn't set up yet (the recomp, RPCS3, sending logs, the
+  recomp share, a trace a version doesn't have) is gray and says what to set up.
 - **Tools:** Refresh Game Files (the game's start-up check without starting the game, and the refresh when it finds a
   problem), build a version now, send the logs now, the recomp's newest build and save from the main PC, and the
   first-time setup.
@@ -65,8 +65,8 @@ the first-time setup installs the rest.
 
 ## Linux and macOS: get your computer ready
 
-The launcher window itself is Windows-only for now (a version for every OS is being built). Until then, this gets a
-Linux or macOS computer ready to build and play:
+The Skate launcher runs on Linux and macOS too (see **Launcher-only download** below); its installer runs this check for you.
+To build and play from this folder without the launcher, this gets a Linux or macOS computer ready:
 
 1. Open a terminal in this folder (Linux: right-click an empty spot, **Open in Terminal**; macOS: right-click the
    folder in Finder, **New Terminal at Folder**).
@@ -212,7 +212,7 @@ A shortcut without launch options opens the menu.
 | `rust-trace` | play + `SKATE_AUDIO_TRACE=1` (native sound starts in `logs\game-*.log`) |
 | `rust-devmods` | play with the version's `mods_enable` mod(s) on |
 | `rust-perf` | play + Bevy performance trace (`PLAY.bat -trace`) |
-| `tool-refresh` | `skate3rust.exe --update-game-files`: the game's start-up file check without starting the game; out of date = the same refresh as the game's Extras > Refresh Game Files. Versions built before it are greyed out |
+| `tool-refresh` | `skate3rust.exe --update-game-files`: the game's start-up file check without starting the game; out of date = the same refresh as the game's Extras > Refresh Game Files. Versions built before it are grayed out |
 | `tool-build` | update the launcher, then fetch and build the selected version now |
 | `tool-self-update` | update the launcher to the newest `hails-additions` on the fork (see Updating the launcher itself) |
 | `tool-send` | the `after_session` send now |
