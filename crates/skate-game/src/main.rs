@@ -51,6 +51,7 @@ mod map_library;
 mod layered_upload;
 mod map_render;
 mod map_pages;
+mod native_store;
 mod cpu_threads;
 mod map_transition;
 mod map_read_ahead;

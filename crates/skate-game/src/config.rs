@@ -171,6 +171,7 @@ fn load_map(path: &std::path::Path) -> Result<(skate_data::skate_map::SkateMap, 
             Err(_) => map_fingerprint(Some(path))?,
         };
         crate::map_pages::register(&map.name, Some(path), hash);
+        crate::native_store::register(&map.name, Some(path));
         Ok((map, hash))
     })
 }

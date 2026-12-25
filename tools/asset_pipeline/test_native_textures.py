@@ -131,6 +131,73 @@ class PackedTail(unittest.TestCase):
         self.assertEqual(nt.packed_mip_level(16, 16), 0)
 
 
+def _read_level_scalar(payload, address, pitch, ox, oy, bw, bh, bpb_log2):
+    size = 1 << bpb_log2
+    out = bytearray(bw * bh * size)
+    for by in range(bh):
+        for bx in range(bw):
+            src = address + nt.tiled_offset_2d(ox + bx, oy + by, pitch, bpb_log2)
+            dst = (by * bw + bx) * size
+            out[dst:dst + size] = payload[src:src + size]
+    return nt._swap16(bytes(out))
+
+
+def _decode(fmt, width, height, level):
+    if fmt == 'bc1':
+        return rx2_parser._decode_blocks(nt._swap16(level), width, height, 8, lambda b: rx2_parser._dxt1_block(b, True))
+    return rx2_parser._decode_blocks(nt._swap16(level), width, height, 16, rx2_parser._dxt5_block)
+
+
+def _flip_rgba(rgba, width, height):
+    row = width * 4
+    return b''.join(rgba[(height - 1 - y) * row:(height - y) * row] for y in range(height))
+
+
+class VectorReader(unittest.TestCase):
+    def test_matches_scalar_reader(self):
+        rng = random.Random(9)
+        payload = bytes(rng.randrange(256) for _ in range(3 * 32 * 32 * 16))
+        for args in ((0, 32, 0, 0, 16, 16, 3), (8192, 32, 4, 0, 4, 4, 3), (0, 64, 0, 2, 32, 8, 4),
+                     (16384, 32, 0, 8, 1, 1, 4)):
+            self.assertEqual(nt._read_level(payload, *args), _read_level_scalar(payload, *args), str(args))
+
+    def test_rejects_short_payload(self):
+        with self.assertRaises(nt.NativeTextureError):
+            nt._read_level(b'\0' * 64, 0, 32, 0, 0, 16, 16, 3)
+
+
+class FlipRows(unittest.TestCase):
+    SIZES = ((4, 4), (16, 8), (8, 16), (12, 4), (4, 2), (8, 1), (2, 2), (1, 1), (4, 3))
+
+    def test_decode_of_flip_is_flipped_decode(self):
+        rng = random.Random(3)
+        for fmt, size in (('bc1', 8), ('bc3', 16)):
+            for width, height in self.SIZES:
+                count = ((width + 3) // 4) * ((height + 3) // 4)
+                level = bytes(rng.randrange(256) for _ in range(count * size))
+                flipped = nt.flip_rows(fmt, width, height, level)
+                self.assertEqual(_decode(fmt, width, height, flipped),
+                                 _flip_rgba(_decode(fmt, width, height, level), width, height),
+                                 '%s %dx%d' % (fmt, width, height))
+                self.assertEqual(nt.flip_rows(fmt, width, height, flipped), level, '%s %dx%d twice' % (fmt, width, height))
+
+    def test_chain_from_disc_layout(self):
+        width = 512
+        rgba = _rgba(width, width, 4)
+        rx2 = bytearray(rx2_parser.encode_rx2_texture(_template(), width, width, rgba, min_mip=128))
+        rx2[INFO + 28:INFO + 52] = _fetch(20, width, width, 3, (width // 4) ** 2 * 16, 0)
+        fmt, w, h, levels = nt.extract_native_dxt(bytes(rx2))
+        flipped = nt.flip_levels(fmt, w, h, levels)
+        self.assertEqual(nt.flip_levels(fmt, w, h, flipped), levels)
+        self.assertEqual(_decode(fmt, 128, 128, flipped[2]), _flip_rgba(_decode(fmt, 128, 128, levels[2]), 128, 128))
+
+    def test_rejects_partial_block_rows(self):
+        with self.assertRaises(nt.NativeTextureError):
+            nt.flip_rows('bc1', 4, 6, b'\0' * 16)
+        with self.assertRaises(nt.NativeTextureError):
+            nt.flip_rows('bc3', 4, 4, b'\0' * 8)
+
+
 class Conversion(unittest.TestCase):
     def test_swap16_gives_little_endian_bc1(self):
         disc = bytes([0xF8, 0x00, 0x00, 0x1F, 0x11, 0x00, 0x33, 0x22])

@@ -428,8 +428,20 @@ def convert_map(archive,work,maps,stage,game_exe,log,report,district=None,label=
         placed,unresolved=pending_props.result()
     finished('props')
     report(f'{label}: placed {placed} authored DMO instances, {unresolved} unresolved templates')
+    sha256=digest(final)
+    # Disc BC1 / BC3 levels for the engine's native texture classes. Optional: without it the map draws through RGBA8.
+    from .map_bctex import write as write_bctex
+    native=final.with_suffix('.bctex')
+    try:
+        stored=write_bctex(stream,manifest_path,native,final,sha256)
+        (stage/'assets/private/map-status'/(label+'-bctex-availability.json')).unlink(missing_ok=True)
+        report(f"{label}: {stored['entries']} native BC textures ({stored['bytes']} bytes), kept RGBA8: {stored['skipped']}")
+    except CONTENT_ERRORS as error:
+        native.unlink(missing_ok=True)
+        note(stage/'assets/private/map-status'/(label+'-bctex-availability.json'),label+' native BC textures',error,report=report)
+    finished('bctex')
     # Validation runs in the parent (_install, MapValidator) as each map finishes.
-    entry={'name':label,'path':'maps/'+final.name,'sha256':digest(final)}
+    entry={'name':label,'path':'maps/'+final.name,'sha256':sha256}
     if source:entry['source']=source
     remove_intermediate(district_work,work)
     finished('hash_and_cleanup')
@@ -891,6 +903,7 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
                         except CONTENT_ERRORS as error:
                             completed.pop(label,None)
                             (maps/(label+'.skate')).unlink(missing_ok=True)
+                            (maps/(label+'.bctex')).unlink(missing_ok=True)
                             props=private/'native-props'/(label+'.skate')
                             if props.is_dir():remove_intermediate(props,private)
                             note(private/'map-status'/(label+'-availability.json'),label,error,report=report)

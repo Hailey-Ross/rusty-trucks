@@ -211,8 +211,8 @@ fn refresh(
         let (w, h) = image.dimensions();
         for place in &places {
             let (bytes, levels) = layer_bytes(image.as_raw(), w, h, place);
-            crate::layered_upload::replace_layer(place.page.id(), place.layer, place.layers, place.width, place.height,
-                levels, bytes);
+            crate::layered_upload::replace_layer(place.page.id(), place.layer, place.layers,
+                bevy::render::render_resource::TextureFormat::Rgba8Unorm, place.width, place.height, levels, bytes);
         }
         info!("SKATE_TEAMBRAND texture 0x{texture:016x} shows career photo {slot} ({} placements)", places.len());
         state.applied.insert(texture, (slot, stamp));

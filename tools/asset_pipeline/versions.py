@@ -29,7 +29,8 @@ SOURCES = {
              'asset_pipeline/challenges.py', 'asset_pipeline/challenge_graphs.py', 'asset_pipeline/challenge_table.py', 'asset_pipeline/graph_enums.py', 'asset_pipeline/objective_lua.py', 'asset_pipeline/progression.py', 'asset_pipeline/team_brand.py',
              'asset_pipeline/progression_lua.py', 'asset_pipeline/visual_indicators.py', 'asset_pipeline/park_layout.py', 'asset_pipeline/dynamic_props.py', 'asset_pipeline/hand_props.py',
              'asset_pipeline/environment.py', 'asset_pipeline/irradiance.py',
-             'asset_pipeline/retail_material.py', 'asset_pipeline/backdrop.py', 'asset_pipeline/sky.py'),
+             'asset_pipeline/retail_material.py', 'asset_pipeline/backdrop.py', 'asset_pipeline/sky.py',
+             'asset_pipeline/native_textures.py'),
     'audio': ('asset_pipeline/optional_content.py', 'asset_pipeline/audio_export.py', 'asset_pipeline/audio_formats.py', 'asset_pipeline/music_export.py',
               'asset_pipeline/world_audio.py'),
     # Living world (peds + NPC skaters + vehicles): the exporters, the vault reader and names, the region-layer

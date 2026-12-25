@@ -1,6 +1,8 @@
-//! World texture pages built at setup (`<map>.pages` next to the `.skate`): the exact bytes
-//! `retail_render::Slab::upload_page` builds at load (resampled layers plus their mip chains), so a map loads them
-//! instead of rebuilding them. Plan: .local/research/b1133-asset-addressing-and-storage.md phase 2.
+//! World texture pages baked ahead of time (`<map>.pages` next to the `.skate`, written by `--bake-map-pages`; setup
+//! does not run it yet, doc 25): the exact bytes `retail_render::Slab::upload_page` builds at load (layers plus their
+//! mip chains), so a map loads them instead of rebuilding them. The bake runs without a render device, so it holds the
+//! eight-binding path's pages; the binding array path's pages miss and are built at load. Plan:
+//! .local/research/b1133-asset-addressing-and-storage.md phase 2.
 //!
 //! Layout (little endian): `SKPG`, version u32, the map fingerprint u64 (`config::map_fingerprint` of the `.skate`
 //! the pages were built from), entry count u32, then per entry key u64, width u32, height u32, layers u32, levels
