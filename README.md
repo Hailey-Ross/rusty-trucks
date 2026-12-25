@@ -72,7 +72,8 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [ ] Particle effects: dust and pebbles under the wheels, grass, splashes, steam and smoke in the world. I've worked out how Skate 3 picks and triggers them; the engine work is next.
   - [ ] Faces that move (facial animation)
   - [ ] French and German speech and menu text
-  - [ ] The filmer's lines, the music stingers and the color grading tables
+  - [ ] The filmer's lines and the music stingers: setup exports them now; the game plays them next
+  - [ ] The color grading tables
 - **Check what's already there.** I'm going back over everything built so far, mine and other people's, to find the parts that only look right: values somebody picked by eye, or logic that doesn't follow the game's own code. The living world (people, other skaters, cars), the skater's physics, and scoring and challenges come first; camera, audio, graphics, menus, replay, controls and props come after.
 - **Career mode and challenges:** every challenge kind plays, and the career runs from Skate 3's intro to its photos and magazine. Next up:
   - [x] Own the lot activities get their real time limits (Rooftop Riot is 5 minutes). Setup was missing them for 145 challenges.
@@ -86,6 +87,12 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [ ] The lesson demo camera starting where Skate 3's does
   - [ ] Challenges run Skate 3's own challenge scripts from your disc instead of rewritten copies. Setup already exports the 41 scripts, their data and their value tables, and the teleporters can already run on Skate 3's own teleport script (the Graph Teleporters opt-in, still in test); the other challenges come next.
 - **NPC skaters:** finishing their landings, spins and grab releases.
+- **Lower-end machines** (Steam Deck first, phones and Switch later; [doc 49](docs/hails-additions/49-lower-end-machines.md)): frame-time tests for the game and the launcher on the full PC and on 8 CPUs, and a new way to store textures.
+  - [x] Frame-time tests and a first baseline
+  - [x] The game sizes its worker threads to the CPUs Windows lets it use
+  - [ ] Keep textures compressed the way Skate 3 did on the Xbox (about 90% less texture memory per map) instead of unpacking them
+  - [ ] No single huge texture upload in one frame at start-up
+  - [ ] Packed files for speech and menus, and loading character parts only when needed
 - **Further out:** the pros at their challenge spots, the Object Dropper, and multiplayer.
 
 Every change and its evidence is written up in [`docs/hails-additions/`](docs/hails-additions/README.md). Anything that doesn't match Skate 3 yet is marked "NOT RETAIL YET" there, so you can see exactly what's left.
