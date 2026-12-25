@@ -522,6 +522,11 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
                 raise RuntimeError('Select default.xex inside your extracted Skate 3 game folder')
             game_root=selected.parent
     base=base.resolve();base.mkdir(parents=True,exist_ok=True)
+    from . import settings_home
+    try:
+        moved=settings_home.migrate(base,previous[0] if previous else None)
+        if isinstance(moved,int):report(f'Moved your settings ({moved} files) into {settings_home.fixed(base)}')
+    except OSError as e:report(str(e))
     from .setup_state import source_directory
     if game_root is not None:
         game_root=source_directory(game_root, require_core=not previous)
@@ -568,6 +573,7 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
         unchanged={p.resolve() for g in LINKED_GROUPS if g not in groups for p in group_files(previous[0],g)}
         for entry in previous[0].iterdir():
             if entry.name in {'conversion','setup-report.json'} or setup_log_name(entry.name):continue
+            if entry.name=='settings' and settings_home.fixed(base).is_dir():continue
             # Unchanged maps and immutable character generations share storage.
             # Mutable user data and rebuilt outputs get independent files.
             def copy_map(src,dst):
@@ -961,14 +967,18 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
         report('Validating installed runtime inputs')
         validate('TEST_WORLD')
         if validator is not None:validator.close()
-        settings=stage/'settings';settings.mkdir(exist_ok=True)
-        if not previous:
+        home=settings_home.fixed(base)
+        settings=home if home.is_dir() or not previous else stage/'settings'
+        settings.mkdir(parents=True,exist_ok=True)
+        if not previous and not (settings/'default-map.json').is_file():
             (settings/'default-map.json').write_text(json.dumps(next((m['path'] for m in catalog if m['name']=='University'),catalog[0]['path'])),encoding='utf-8')
         if 'maps' in groups:
             (stage/'maps.json').write_text(json.dumps(catalog,indent=2),encoding='utf-8')
             selected=settings/'default-map.json'
-            if selected.is_file() and not (stage/json.loads(selected.read_text())).is_file():
+            pointer=json.loads(selected.read_text()) if selected.is_file() else None
+            if pointer is not None and not (stage/pointer).is_file():
                 selected.write_text(json.dumps(catalog[0]['path']))
+        if settings==home:settings_home.copy_for_older_builds(base,stage)
         remove_intermediate(work,stage)
         if customiser is not None:customiser.join()
         elif finalize:finalize(stage)

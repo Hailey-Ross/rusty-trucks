@@ -88,12 +88,30 @@ class AssetVersions(unittest.TestCase):
                 new=install(source,base,Path('unused.exe'),lambda _:None,refresh=True)
             self.assertEqual((new/'maps/University.skate').read_bytes(),b'unchanged map')
             self.assertEqual((new/'settings/default-map.json').read_text(),'"custom.skate"')
+            self.assertEqual((base/'settings/default-map.json').read_text(),'"custom.skate"')
             self.assertFalse(old.exists())
             self.assertTrue((new/'assets/private/hud/old.txt').exists())
             self.assertEqual(v.installed(base)[0],new)
             self.assertEqual(v.installed(base)[1]['pipelines'],current)
             self.assertTrue(any(any('prepare_runtime_huds.py' in a for a in args) for args in calls))
             self.assertFalse(any(any('map_job.py' in a for a in args) for args in calls))
+
+    def test_refresh_keeps_the_moved_settings_folder_and_copies_it_for_older_builds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base,old,source,current,marker=self.fixture(Path(temp))
+            (old/'settings/graphics.json').write_text('old')
+            (old/'settings/camera.json').write_text('only in the old folder')
+            (base/'settings/profiles/local').mkdir(parents=True)
+            (base/'settings/graphics.json').write_text('new')
+            (base/'settings/profiles/local/career.json').write_text('career')
+            with patch.object(v,'fingerprints',return_value=current), patch('tools.asset_pipeline.install.run'):
+                new=install(source,base,Path('unused.exe'),lambda _:None,refresh=True)
+            self.assertEqual((base/'settings/graphics.json').read_text(),'new')
+            self.assertFalse((base/'settings/camera.json').exists())
+            self.assertFalse((base/'settings/default-map.json').exists())
+            self.assertEqual((new/'settings/graphics.json').read_text(),'new')
+            self.assertEqual((new/'settings/profiles/local/career.json').read_text(),'career')
+            self.assertFalse((new/'settings/camera.json').exists())
 
     def test_successful_refresh_removes_abandoned_installations(self):
         with tempfile.TemporaryDirectory() as temp:

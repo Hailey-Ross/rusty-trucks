@@ -894,7 +894,24 @@ function Send-Sessions {
 $ShareSettings = Join-Path $Repo 'share-sessions.txt'
 # Tools > Opt-ins and settings (USER-ASKS 337): the game's own saved settings (settings\*.json beside the converted game
 # files), the same files the PC overlay writes, so the two always agree. A field a file lacks is the game's default.
-function Game-SettingsDir { Join-Path (Split-Path (Current-Assets) -Parent) 'settings' }
+function Game-SettingsDir {
+    # The game's rule (user_settings.rs): data\settings beside the real installations folder once it exists.
+    function Resolve-Link([string]$Path) {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if (-not $item -or -not $item.LinkType) { return $Path }
+        $target = @($item.Target)[0]
+        if (-not [IO.Path]::IsPathRooted($target)) { $target = Join-Path (Split-Path $Path -Parent) $target }
+        $target
+    }
+    $install = Split-Path (Resolve-Link (Current-Assets)) -Parent
+    $legacy = Join-Path $install 'settings'
+    $installations = Resolve-Link (Split-Path $install -Parent)
+    if ((Split-Path $installations -Leaf) -eq 'installations' -and (Split-Path $install -Leaf) -match '^[0-9a-f]{32}$') {
+        $fixed = Join-Path (Split-Path $installations -Parent) 'settings'
+        if ((Test-Path -LiteralPath $fixed -PathType Container) -or -not (Test-Path -LiteralPath $legacy -PathType Container)) { return $fixed }
+    }
+    $legacy
+}
 function Read-GameJson([string]$File) {
     $p = Join-Path (Game-SettingsDir) $File
     $o = $null

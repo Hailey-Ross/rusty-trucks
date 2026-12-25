@@ -95,9 +95,26 @@ pub fn current_assets(l: &Launcher) -> PathBuf {
     std::fs::read_link(&link).unwrap_or(link)
 }
 
+/// The game's settings folder for these assets, by the game's rule (`crates/skate-game/src/user_settings.rs`):
+/// `<data>/settings` beside the real installations folder once it exists, else the installation's own `settings`.
+pub fn settings_dir(assets: &Path) -> PathBuf {
+    let assets = assets.canonicalize().unwrap_or_else(|_| assets.to_path_buf());
+    let install = assets.parent().unwrap_or(&assets);
+    let legacy = install.join("settings");
+    let id = install.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let installations = install.parent().filter(|p| p.file_name().is_some_and(|n| n == "installations"));
+    let fixed = installations.and_then(Path::parent).map(|data| data.join("settings")).filter(|_| {
+        assets.file_name().is_some_and(|n| n == "assets") && id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    });
+    match fixed {
+        Some(fixed) if fixed.is_dir() || !legacy.is_dir() => fixed,
+        _ => legacy,
+    }
+}
+
 /// `Fixed-Executor`: the game's physics thread setting.
 fn fixed_executor(l: &Launcher) -> &'static str {
-    let settings = current_assets(l).parent().map(|p| p.join("settings").join("graphics.json"));
+    let settings = Some(settings_dir(&current_assets(l)).join("graphics.json"));
     let multi = settings.and_then(|p| read_text(&p)).and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.get("physics_threads_multi").and_then(Value::as_bool)).unwrap_or(false);
     if multi { "multi" } else { "single" }
@@ -171,4 +188,23 @@ pub fn status(l: &Launcher) -> Vec<String> {
         format!("launcher\t{}", short(&launcher_commit)),
         format!("launcher_newer\t{newer}"),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_dir_follows_the_game_rule() {
+        let data = std::env::temp_dir().join(format!("launcher-settings-dir-{}", std::process::id())).join("data");
+        let assets = data.join("installations").join("0123456789abcdef0123456789abcdef").join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let canonical = |p: PathBuf| p.canonicalize().unwrap();
+        assert_eq!(settings_dir(&assets), canonical(data.clone()).join("settings"));
+        std::fs::create_dir_all(assets.parent().unwrap().join("settings")).unwrap();
+        assert_eq!(settings_dir(&assets), canonical(assets.parent().unwrap().join("settings")), "not moved yet");
+        std::fs::create_dir_all(data.join("settings")).unwrap();
+        assert_eq!(settings_dir(&assets), canonical(data.join("settings")));
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
+    }
 }

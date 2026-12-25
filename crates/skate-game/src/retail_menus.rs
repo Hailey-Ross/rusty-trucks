@@ -451,8 +451,7 @@ fn json_value(v: &Value) -> Option<SettingValue> {
 }
 
 fn load_stored(mut commands: Commands, config: Res<crate::config::Config>) {
-    let root = config.asset_root.parent().unwrap_or(&config.asset_root);
-    commands.insert_resource(StoredSettings::load(root.join("settings/game-settings.json")));
+    commands.insert_resource(StoredSettings::load(crate::user_settings::file(&config.asset_root, "game-settings.json")));
 }
 
 /// The value in force for a settings row (a mod's layer, an engine binding, the stored setting, or retail's

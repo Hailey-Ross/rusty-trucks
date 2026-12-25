@@ -134,7 +134,7 @@ pub(crate) fn career_photo_path(asset_root: &std::path::Path, slot: u32, challen
     if slot == 0 {
         return None;
     }
-    let dir = asset_root.parent().unwrap_or(asset_root).join("settings/profiles/local/career-photos");
+    let dir = crate::user_settings::file(asset_root, "profiles/local/career-photos");
     if let Err(e) = std::fs::create_dir_all(&dir) {
         warn!("SKATE_PHOTO career photos folder {}: {e}", dir.display());
         return None;

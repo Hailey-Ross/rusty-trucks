@@ -223,7 +223,7 @@ pub(crate) struct RetailVolumeOverrides {
 }
 impl AudioSettings {
     fn load(config: &crate::config::Config) -> Self {
-        let path = config.asset_root.parent().unwrap_or(&config.asset_root).join("settings/audio.json");
+        let path = crate::user_settings::file(&config.asset_root, "audio.json");
         let saved = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice::<SavedSettings>(&bytes).unwrap_or_else(|e| {
                 warn!("Audio settings: {e}");
@@ -242,7 +242,7 @@ impl AudioSettings {
     /// [`Self::more_audible_world`] as `load` would give it, without `load`'s side effects (the migration write, the
     /// stale mark): for the audio start begun in `main` (`native::begin_early`).
     pub(crate) fn more_audible_world_at_start(config: &crate::config::Config) -> bool {
-        let path = config.asset_root.parent().unwrap_or(&config.asset_root).join("settings/audio.json");
+        let path = crate::user_settings::file(&config.asset_root, "audio.json");
         let saved = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<SavedSettings>(&b).ok()).unwrap_or_default();
         saved.more_audible_world || std::env::var("SKATE_AUDIO_MORE_AUDIBLE").is_ok_and(|v| v == "1")
     }

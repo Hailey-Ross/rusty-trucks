@@ -51,7 +51,8 @@ pub(crate) fn discover(assets: &Path) -> Vec<Entry> {
 pub(crate) fn default_map(assets: &Path) -> Result<Option<PathBuf>, String> {
     // Only a completed release installation creates this pointer. Existing
     // development checkouts continue to boot the test world.
-    let pointer = assets.parent().unwrap_or(assets).join("settings/default-map.json");
+    let pointer = crate::user_settings::file(assets, "default-map.json");
+    // The pointer is relative to the installation, which holds the maps.
     let bytes = match std::fs::read(&pointer) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -72,7 +73,7 @@ pub(crate) fn save_default(assets: &Path, map: Option<&Path>) -> Result<(), Stri
     let relative = map.map(|path| path.strip_prefix(root)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .map_err(|_| "Map is outside this installation; default map unchanged".to_string())).transpose()?;
-    let directory = root.join("settings");
+    let directory = crate::user_settings::dir(assets);
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let temporary = directory.join("default-map.json.tmp");
     std::fs::write(&temporary, serde_json::to_vec_pretty(&relative).map_err(|e| e.to_string())?)

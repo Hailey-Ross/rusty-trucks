@@ -215,6 +215,10 @@ foreach ($n in 'assets', 'maps') {
     if (-not (Test-Path $link)) { New-Item -ItemType Junction -Path $link -Target (Join-Path $Install $n) | Out-Null }
 }
 $settingsDir = Join-Path $Install 'settings'
+$instRoot = Get-Item -LiteralPath (Split-Path $Install -Parent) -Force
+$instRoot = if ($instRoot.LinkType) { @($instRoot.Target)[0] } else { $instRoot.FullName }
+$fixedSettings = Join-Path (Split-Path $instRoot -Parent) 'settings'
+if ((Split-Path $instRoot -Leaf) -eq 'installations' -and ((Test-Path -LiteralPath $fixedSettings -PathType Container) -or -not (Test-Path -LiteralPath $settingsDir -PathType Container))) { $settingsDir = $fixedSettings }
 # A leftover "{}" means an earlier run did not restore: never back that up as the user's settings.
 $gj = Join-Path $settingsDir 'graphics.json'
 if ((Test-Path $gj) -and ([IO.File]::ReadAllText($gj).Trim() -eq '{}')) { Stop-Suite "installation graphics.json is the suite's defaults file; restore it from the backup first" }

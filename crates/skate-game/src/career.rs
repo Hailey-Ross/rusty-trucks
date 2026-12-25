@@ -464,13 +464,13 @@ pub(crate) struct Prepared {
 }
 
 fn read(asset_root: PathBuf) -> Result<Prepared, String> {
-    let root = asset_root.parent().unwrap_or(&asset_root).to_path_buf();
+    let root = crate::user_settings::dir(&asset_root);
     let base: serde_json::Value = std::fs::read_to_string(asset_root.join("private/progression.json")).map_err(|e| e.to_string())
         .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))?;
     let data = skate_data::progression::parse_value(&base)?;
-    let path = root.join("settings/profiles/local/career.json");
+    let path = root.join("profiles/local/career.json");
     let existing = std::fs::read_to_string(&path).ok().and_then(|t| CareerFile::parse(&t).ok());
-    let old_challenges = existing.is_none().then(|| std::fs::read_to_string(root.join("settings/challenges.json")).ok()).flatten();
+    let old_challenges = existing.is_none().then(|| std::fs::read_to_string(root.join("challenges.json")).ok()).flatten();
     let (mut summary, mut tiers, mut rows, mut reward_tabs, mut presets) = Default::default();
     match skate_data::collections::Collections::load(&asset_root) {
         Ok(c) => {
@@ -486,10 +486,10 @@ fn read(asset_root: PathBuf) -> Result<Prepared, String> {
         }
         Err(e) => info!("SKATE_CAREER no summary, tier or achievement rows ({e})"),
     }
-    let achievements_path = root.join("settings/profiles/local/achievements.json");
+    let achievements_path = root.join("profiles/local/achievements.json");
     let achievements = std::fs::read_to_string(&achievements_path).ok()
         .and_then(|t| skate_data::career_save::AchievementsFile::parse(&t).ok()).unwrap_or_default();
-    let looks_path = root.join("settings/profiles/local/cac.json");
+    let looks_path = root.join("profiles/local/cac.json");
     let looks = match std::fs::read_to_string(&looks_path) {
         Ok(t) => skate_data::cac_save::CacFile::parse(&t).unwrap_or_else(|e| {
             warn!("SKATE_CAREER cac.json unreadable, kept as cac.json.bad; looks start empty ({e})");

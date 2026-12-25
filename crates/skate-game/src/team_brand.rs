@@ -83,7 +83,7 @@ fn read_slots(asset_root: &Path) -> HashMap<u64, u32> {
 }
 
 pub(crate) fn photo_file(asset_root: &Path, slot: u32) -> PathBuf {
-    asset_root.parent().unwrap_or(asset_root).join(format!("settings/profiles/local/career-photos/{slot}.png"))
+    crate::user_settings::file(asset_root, &format!("profiles/local/career-photos/{slot}.png"))
 }
 
 /// The photo as one page layer: resampled to the page, rows bottom first as the map writer stores textures, with the

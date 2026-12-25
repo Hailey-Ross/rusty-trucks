@@ -181,11 +181,10 @@ fn write(path: &std::path::Path, text: &[u8]) -> bool {
 }
 
 fn load(mut commands: Commands, config: Res<crate::config::Config>) {
-    let root = config.asset_root.parent().unwrap_or(&config.asset_root);
     let tables = std::fs::read_to_string(config.asset_root.join(crate::retail_menus::TABLES))
         .ok()
         .and_then(|t| skate_data::menu_tables::MenuTables::from_json(&t).ok());
-    commands.insert_resource(CareerStatsHost::load(root.join("settings/career-stats.json"), tables));
+    commands.insert_resource(CareerStatsHost::load(crate::user_settings::file(&config.asset_root, "career-stats.json"), tables));
 }
 
 /// One fixed step of the local player: time played, distance on and off the board, skitching, push starts, bails and

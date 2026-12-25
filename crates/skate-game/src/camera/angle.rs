@@ -80,7 +80,7 @@ pub(crate) struct CameraAngleSettings {
 
 impl CameraAngleSettings {
     pub fn path(asset_root: &Path) -> PathBuf {
-        asset_root.parent().unwrap_or(asset_root).join("settings/camera.json")
+        crate::user_settings::file(asset_root, "camera.json")
     }
 
     pub fn new(selected: CameraAngle, path: PathBuf) -> Self {

@@ -56,8 +56,7 @@ fn rows() -> Vec<Row> {
 }
 
 fn settings_dir(l: &Launcher) -> PathBuf {
-    let assets = crate::status::current_assets(l);
-    assets.parent().map_or_else(|| PathBuf::from("settings"), |p| p.join("settings"))
+    crate::status::settings_dir(&crate::status::current_assets(l))
 }
 
 fn get<'a>(o: &'a Value, path: &str) -> Option<&'a Value> {

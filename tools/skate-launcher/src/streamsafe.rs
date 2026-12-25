@@ -239,8 +239,7 @@ pub fn remove(l: &Launcher) -> Vec<String> {
 }
 
 fn mod_prefs(l: &Launcher, id: &str) -> PathBuf {
-    let assets = crate::status::current_assets(l);
-    assets.parent().map_or_else(|| PathBuf::from("settings"), |p| p.join("settings")).join("mods").join(format!("{id}.json"))
+    crate::status::settings_dir(&crate::status::current_assets(l)).join("mods").join(format!("{id}.json"))
 }
 
 fn mod_enabled(l: &Launcher, id: &str) -> Option<bool> {
