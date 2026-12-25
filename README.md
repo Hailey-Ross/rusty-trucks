@@ -84,7 +84,7 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [ ] Own the lot: the progress bar and finishing a whole lot
   - [ ] The short videos that open the replay editor and Hall of Meat the first time
   - [ ] The lesson demo camera starting where Skate 3's does
-  - [ ] Challenges run Skate 3's own challenge scripts from your disc instead of rewritten copies. Setup already exports the 41 scripts, their data and their value tables, and the first small scripts (teleport among them) run start to finish in tests; next is connecting them to the game.
+  - [ ] Challenges run Skate 3's own challenge scripts from your disc instead of rewritten copies. Setup already exports the 41 scripts, their data and their value tables, and the teleporters can already run on Skate 3's own teleport script (the Graph Teleporters opt-in, still in test); the other challenges come next.
 - **NPC skaters:** finishing their landings, spins and grab releases.
 - **Further out:** the pros at their challenge spots, the Object Dropper, and multiplayer.
 
