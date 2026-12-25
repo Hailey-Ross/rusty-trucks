@@ -1853,6 +1853,16 @@ impl Slab {
                 resample(&texture.rgba, texture.width, texture.height, page.width, page.height).into()
             }
         };
+        let kind = if page.mips { crate::map_pages::MIPS } else { crate::map_pages::PLAIN };
+        let layers = page.layers.len() as u32;
+        let built = crate::map_pages::lookup(&map.name).filter(|_| !crate::map_pages::recording());
+        let key = (built.is_some() || crate::map_pages::recording()).then(|| {
+            let signatures = parallel_map(&page.layers, |&id| crate::map_pages::texture_signature(id, &map.textures[id as usize - 1]));
+            crate::map_pages::key(page.width, page.height, kind, &signatures)
+        });
+        if let Some((levels, bytes)) = built.zip(key).and_then(|(file, key)| file.read(key, page.width, page.height, layers)) {
+            return images.add(array_image(page.width, page.height, layers, levels, bytes, TextureViewDimension::D2Array));
+        }
         let mut bytes = Vec::new();
         let mut levels = 1;
         if page.mips {
@@ -1866,14 +1876,10 @@ impl Slab {
                 bytes.extend_from_slice(&pixels(id));
             }
         }
-        images.add(array_image(
-            page.width,
-            page.height,
-            page.layers.len() as u32,
-            levels,
-            bytes,
-            TextureViewDimension::D2Array,
-        ))
+        if let Some(key) = key.filter(|_| crate::map_pages::recording()) {
+            crate::map_pages::push(crate::map_pages::Page { key, width: page.width, height: page.height, layers, levels, bytes: bytes.clone() });
+        }
+        images.add(array_image(page.width, page.height, layers, levels, bytes, TextureViewDimension::D2Array))
     }
 
     fn upload_cubes(&self, map: &SkateMap, images: &mut impl AssetSink<Image>) -> Handle<Image> {
@@ -1881,6 +1887,17 @@ impl Slab {
             return placeholder_cube(images);
         };
         let size = map.textures[first as usize - 1].width;
+        let built = crate::map_pages::lookup(&map.name).filter(|_| !crate::map_pages::recording());
+        let key = (built.is_some() || crate::map_pages::recording()).then(|| {
+            let signatures: Vec<u64> = self.cubes.iter().map(|&id| crate::map_pages::texture_signature(id, &map.textures[id as usize - 1])).collect();
+            crate::map_pages::key(size, size, crate::map_pages::CUBES, &signatures)
+        });
+        if let Some((file, key)) = built.zip(key) {
+            let faces = 6 * self.cubes.iter().filter(|&&id| map.textures[id as usize - 1].width == size).count() as u32;
+            if let Some((levels, bytes)) = file.read(key, size, size, faces).filter(|_| faces > 0) {
+                return images.add(array_image(size, size, faces, levels, bytes, TextureViewDimension::CubeArray));
+            }
+        }
         let mut bytes = Vec::new();
         let mut levels = 1;
         let mut faces = 0;
@@ -1904,14 +1921,10 @@ impl Slab {
         if faces == 0 {
             return placeholder_cube(images);
         }
-        images.add(array_image(
-            size,
-            size,
-            faces,
-            levels,
-            bytes,
-            TextureViewDimension::CubeArray,
-        ))
+        if let Some(key) = key.filter(|_| crate::map_pages::recording()) {
+            crate::map_pages::push(crate::map_pages::Page { key, width: size, height: size, layers: faces, levels, bytes: bytes.clone() });
+        }
+        images.add(array_image(size, size, faces, levels, bytes, TextureViewDimension::CubeArray))
     }
 }
 
@@ -2297,6 +2310,82 @@ pub(crate) fn world_changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Recorded<A: Asset>(Vec<A>);
+
+    impl<A: Asset> crate::map_render::AssetSink<A> for Recorded<A> {
+        fn add(&mut self, asset: A) -> Handle<A> {
+            self.0.push(asset);
+            Handle::default()
+        }
+    }
+
+    fn fnv(bytes: &[u8], mut h: u64) -> u64 {
+        for &b in bytes {
+            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+        h
+    }
+
+    fn page_images(map: &SkateMap, root: &std::path::Path) -> (std::time::Duration, u64, usize, usize) {
+        let tuning = MaterialTuning::load(root);
+        let environment = RetailScene::for_map(map)
+            .then(|| crate::retail_sky::SkyPackage::load(root, &map.name).ok())
+            .flatten()
+            .map(|sky| sky.environment())
+            .unwrap_or_default();
+        let (mut materials, mut images, mut buffers) = (Recorded(vec![]), Recorded(vec![]), Recorded(vec![]));
+        let t = std::time::Instant::now();
+        MaterialTable::build(map, &tuning, &environment, &mut materials, &mut images, &mut buffers);
+        let took = t.elapsed();
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut bytes = 0usize;
+        for image in &images.0 {
+            let data = image.data.as_deref().unwrap_or_default();
+            bytes += data.len();
+            let d = image.texture_descriptor.size;
+            hash = fnv(&[d.width, d.height, d.depth_or_array_layers, image.texture_descriptor.mip_level_count]
+                .map(u32::to_le_bytes).concat(), hash);
+            hash = fnv(data, hash);
+        }
+        (took, hash, bytes, images.0.len())
+    }
+
+    /// `SKATE3_ASSET_ROOT=<assets>` + `SKATE3_PAGE_MAPS=<a.skate>;<b.skate>`: builds each map's page file the way
+    /// setup does, then loads the map's pages from it and checks every page image is byte-identical to the load-time
+    /// build (same hash over sizes, levels and bytes), and that the pages really came from the file.
+    #[test]
+    #[ignore]
+    fn setup_built_pages_are_byte_identical_on_installed_maps() {
+        let (Ok(root), Ok(list)) = (std::env::var("SKATE3_ASSET_ROOT"), std::env::var("SKATE3_PAGE_MAPS")) else { return };
+        let root = std::path::PathBuf::from(root);
+        let dir = std::env::var_os("SKATE3_PAGE_DIR").map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+            .join(format!("skpg-maps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for path in list.split(';').filter(|p| !p.is_empty()) {
+            let map = SkateMap::load(std::path::Path::new(path)).expect("map loads");
+            crate::map_pages::install(&map.name, None);
+            let (built_ms, reference, bytes, images) = page_images(&map, &root);
+            let t = std::time::Instant::now();
+            let pages = crate::map_pages::build_pages(&map, &root);
+            let bake_ms = t.elapsed();
+            let file = dir.join(format!("{}.pages", map.name));
+            crate::map_pages::write(&file, 0, &pages).unwrap();
+            let size = std::fs::metadata(&file).unwrap().len();
+            crate::map_pages::install(&map.name, Some(crate::map_pages::PageFile::open(&file).unwrap()));
+            let hits = crate::map_pages::HITS.load(std::sync::atomic::Ordering::Relaxed);
+            let (loaded_ms, from_file, _, _) = page_images(&map, &root);
+            let hits = crate::map_pages::HITS.load(std::sync::atomic::Ordering::Relaxed) - hits;
+            crate::map_pages::install(&map.name, None);
+            std::fs::remove_file(&file).unwrap();
+            println!("MAP_PAGES {} pages={} images={images} image_mb={:.1} file_mb={:.1} build_ms={} bake_ms={} from_file_ms={} identical={}",
+                map.name, pages.len(), bytes as f64 / 1048576.0, size as f64 / 1048576.0, built_ms.as_millis(),
+                bake_ms.as_millis(), loaded_ms.as_millis(), from_file == reference);
+            assert_eq!(from_file, reference, "{}: pages from the file differ from the load-time build", map.name);
+            assert_eq!(hits, pages.len(), "{}: every page should come from the file", map.name);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn world_shadow_view_is_retails_camera_centered_height_map() {

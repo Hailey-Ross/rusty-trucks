@@ -49,6 +49,8 @@ mod setup;
 mod map_library;
 mod layered_upload;
 mod map_render;
+mod map_pages;
+mod cpu_threads;
 mod map_transition;
 mod map_read_ahead;
 mod difficulty;
@@ -202,6 +204,8 @@ fn main() -> bevy::app::AppExit {
     if let Some(code) = extract_menu_tables() { std::process::exit(code); }
     // Setup tool mode: `--extract-graph-enums <default.xex> <enums.json>`.
     if let Some(code) = extract_graph_enums() { std::process::exit(code); }
+    // Setup tool mode: `--bake-map-pages <assets root> <map.skate>...` (map_pages.rs).
+    if let Some(code) = map_pages::cli() { std::process::exit(code); }
     if let Some(code) = pack_music() { std::process::exit(code); }
     if let Some(code) = pack_music_folder() { std::process::exit(code); }
     if let Some(code) = music_tools() { std::process::exit(code); }

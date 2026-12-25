@@ -63,6 +63,7 @@ Each document stands alone. File paths are relative to the repository root.
 | 45 | [Ghidra function names](45-ghidra-function-names.md) | Tools | On `world/challenges` (#68): 32,954 decoded Skate 3 (TU3) function names (guesses labeled) for Ghidra, loadable with the built-in ImportSymbolsScript.py or ApplyNames.java (descriptions as comments). |
 | 46 | [Stream-safe music](46-stream-safe-music.md) | Launcher + engine + mod | On `world/challenges` (#68): Tools > Stream-safe mode downloads credited CC0 / CC BY music, packs it into music banks and plays it instead of the soundtrack (mod stream-safe-music); CREDITS.txt for stream descriptions. |
 | 47 | [Movie player](47-movie-player.md) | Engine | On `world/challenges` (#68), in progress: the disc's VP6 movies decoded in pure Rust (vendored nihav-vp6, byte-identical to FFmpeg), the EA container reader; the FE 24 player, audio and the boot / career hooks next. |
+| 49 | [Lower-end machines](49-lower-end-machines.md) | Engine, setup, launcher | On `world/challenges`, in progress (2026-12-24): frame-time baseline (full desktop vs 8 CPUs), thread pools sized to the usable CPUs, the start-up upload burst, how retail stores assets, texture decode vs the Xbox 360, native DXT classes per map (about 90% less texture memory), modern techniques that fit our stack, the plan |
 
 ## Environment used for verification
 
