@@ -23,10 +23,7 @@ struct LayoutFile {
 }
 
 pub(crate) fn path(asset_root: &Path, map: &str) -> PathBuf {
-    asset_root
-        .parent()
-        .unwrap_or(asset_root)
-        .join(format!("settings/prop-layouts/{map}.json"))
+    crate::user_settings::file(asset_root, &format!("prop-layouts/{map}.json"))
 }
 
 /// Saved poses for `map`, or None when absent/invalid/foreign. Invalid

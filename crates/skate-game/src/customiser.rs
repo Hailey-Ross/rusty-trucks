@@ -674,11 +674,7 @@ fn menu(lib: &Library, extras: Vec<Entry>) -> Entry {
     root
 }
 fn setup(mut commands: Commands, config: Res<crate::config::Config>, parts: Res<Parts>) {
-    let settings = config
-        .asset_root
-        .parent()
-        .unwrap_or(&config.asset_root)
-        .join("settings/character.json");
+    let settings = crate::user_settings::file(&config.asset_root, "character.json");
     let mut draft = parts
         .library
         .defaults

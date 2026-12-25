@@ -263,7 +263,7 @@ pub(crate) struct WaterLookSettings {
 
 impl WaterLookSettings {
     pub fn path(asset_root: &Path) -> PathBuf {
-        asset_root.parent().unwrap_or(asset_root).join("settings/water-look.json")
+        crate::user_settings::file(asset_root, "water-look.json")
     }
 
     pub fn new(selected: WaterLook, path: PathBuf) -> Self {

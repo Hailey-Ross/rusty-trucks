@@ -162,14 +162,7 @@ impl Plugin for ModdingPlugin {
         info!("Mod packages folder: {}", root.display());
         let settings = std::env::var_os("SKATE3_MOD_SETTINGS")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                app.world()
-                    .resource::<crate::config::Config>()
-                    .asset_root
-                    .parent()
-                    .unwrap_or_else(|| std::path::Path::new("."))
-                    .join("settings/mods")
-            });
+            .unwrap_or_else(|| crate::user_settings::file(&app.world().resource::<crate::config::Config>().asset_root, "mods"));
         app.insert_resource(Mods::new(Manager::new(root, settings)))
         .init_resource::<ModMenu>();
         menu::install(app);

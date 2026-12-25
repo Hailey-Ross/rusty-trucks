@@ -29,7 +29,7 @@ impl Difficulty {
             .ok_or_else(|| format!("Unknown difficulty {value:?}; expected easy, normal, hardcore, motorized or custom"))
     }
     pub fn path(root: &Path) -> PathBuf {
-        root.parent().unwrap_or(root).join("settings/gameplay.json")
+        crate::user_settings::file(root, "gameplay.json")
     }
     pub fn load(root: &Path) -> Result<Self, String> {
         match std::fs::read(Self::path(root)) {

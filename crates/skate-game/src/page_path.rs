@@ -82,7 +82,7 @@ pub(crate) fn array_bound() {
 }
 
 pub(crate) fn settings_file(asset_root: &Path) -> PathBuf {
-    asset_root.parent().unwrap_or(asset_root).join("settings/graphics.json")
+    crate::user_settings::file(asset_root, "graphics.json")
 }
 
 pub(crate) fn adapter_key(info: &RenderAdapterInfo) -> PageArrayFallback {

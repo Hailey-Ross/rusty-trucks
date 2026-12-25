@@ -118,7 +118,7 @@ pub(crate) fn physics_threads_multi(asset_root: &std::path::Path) -> bool {
         Ok("single") => return false,
         _ => {}
     }
-    let path = asset_root.parent().unwrap_or(asset_root).join("settings/graphics.json");
+    let path = crate::user_settings::file(asset_root, "graphics.json");
     std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<GraphicsSettings>(&b).ok()).is_some_and(|s| s.physics_threads_multi)
 }
 impl GraphicsSettings {
@@ -710,11 +710,7 @@ fn setup(
     mut time: ResMut<Time<Virtual>>,
     living: Option<ResMut<crate::living_world::LivingWorldSettings>>,
 ) {
-    let path = config
-        .asset_root
-        .parent()
-        .unwrap_or(&config.asset_root)
-        .join("settings/graphics.json");
+    let path = crate::user_settings::file(&config.asset_root, "graphics.json");
     let settings = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice::<GraphicsSettings>(&bytes).unwrap_or_else(|e| {
             warn!("Graphics settings: {e}");
@@ -725,13 +721,15 @@ fn setup(
     .validated();
     // The session log shows what a run started with (later changes log as PC_OVERLAY).
     info!(
-        "GRAPHICS_SETTINGS {}x{} scale {}% framerate cap {} npc draw distance {:.2} frame stats {}",
+        "GRAPHICS_SETTINGS {}x{} scale {}% framerate cap {} npc draw distance {:.2} frame stats {} (read from {}{})",
         settings.width,
         settings.height,
         settings.scale,
         if settings.fps == 0 { "unlimited".to_string() } else { settings.fps.to_string() },
         settings.npc_draw_distance,
-        settings.frame_stats
+        settings.frame_stats,
+        crate::user_settings::describe(&config.asset_root),
+        if path.is_file() { "" } else { ", no graphics.json" }
     );
     if let Some(mut living) = living {
         living.set_user_draw_distance(settings.npc_draw_distance);

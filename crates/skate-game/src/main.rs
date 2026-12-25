@@ -46,6 +46,7 @@ mod assets;
 mod camera;
 mod config;
 mod setup;
+mod user_settings;
 mod map_library;
 mod layered_upload;
 mod map_render;

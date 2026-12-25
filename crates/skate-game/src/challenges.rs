@@ -537,8 +537,7 @@ fn arm(
     challenges.generation = Some(map.generation);
     if !challenges.loaded {
         challenges.loaded = true;
-        let root = config.asset_root.parent().unwrap_or(&config.asset_root);
-        challenges.records = crate::challenge_records::Records::load(root.join("settings/challenges.json"));
+        challenges.records = crate::challenge_records::Records::load(crate::user_settings::file(&config.asset_root, "challenges.json"));
         // A mod's own challenges added before the first map keep their place behind the disc's.
         let keys = challenges.mods.added.clone();
         let added: Vec<Challenge> = challenges.retail.drain(..).filter(|c| keys.contains_key(&c.id)).collect();

@@ -111,6 +111,11 @@ impl Config {
             .asset_root
             .canonicalize()
             .map_err(|e| format!("Asset root {}: {e}", config.asset_root.display()))?;
+        match crate::user_settings::migrate(&config.asset_root) {
+            Ok(crate::user_settings::Migration::Copied(files)) => eprintln!("SETTINGS: moved {files} files into data/settings"),
+            Ok(_) => {}
+            Err(e) => eprintln!("SETTINGS: {e}"),
+        }
         config.difficulty = match difficulty_override {
             Some(mode) => mode,
             None => crate::difficulty::Difficulty::load(&config.asset_root)?,

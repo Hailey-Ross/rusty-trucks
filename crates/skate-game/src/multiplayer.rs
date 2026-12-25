@@ -723,10 +723,7 @@ pub(crate) fn send_pose(mut net: ResMut<Multiplayer>, skater: Res<SkaterRuntime>
 }
 
 fn player_name_path(asset_root: &std::path::Path) -> std::path::PathBuf {
-    asset_root
-        .parent()
-        .unwrap_or(asset_root)
-        .join("settings/player.json")
+    crate::user_settings::file(asset_root, "player.json")
 }
 
 /// The local player's name (`settings/player.json`, "Player" when unset): the race leaderboard's own row.
