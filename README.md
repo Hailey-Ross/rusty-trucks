@@ -10,7 +10,7 @@
   <a href="https://github.com/Hailey-Ross/rusty-trucks/actions/workflows/rusty-trucks-macos.yml"><img src="https://github.com/Hailey-Ross/rusty-trucks/actions/workflows/rusty-trucks-macos.yml/badge.svg" alt="Rusty Trucks macOS build"></a>
 </p>
 
-Rusty Trucks is a custom flavor of the [Skate 3 Rust Engine](https://github.com/SK8-ENGINE/skate-3-rust-engine), the Rust and Bevy rewrite of Skate 3. It's where I build and try out new things before they head upstream: a living city to skate through, Skate 3's own menus, the instant replay, your DLC, and now career mode and challenges. The `hails-additions` branch is the rolling build, so whatever I'm working on lands here first.
+Rusty Trucks is a custom flavor of the [Skate 3 Rust Engine](https://github.com/SK8-ENGINE/skate-3-rust-engine), the Rust and Bevy rewrite of Skate 3. It's where I build and try out new things: a living city to skate through, Skate 3's own menus, the instant replay, your DLC, and now career mode and challenges. The `hails-additions` branch is the rolling build, so whatever I'm working on lands here first.
 
 Why the name? It's written in Rust, and trucks are the bits that hold your wheels on. It felt right.
 
@@ -90,8 +90,9 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
 - **Lower-end machines** (Steam Deck first, phones and Switch later; [doc 49](docs/hails-additions/49-lower-end-machines.md)): frame-time tests for the game and the launcher on the full PC and on 8 CPUs, and a new way to store textures.
   - [x] Frame-time tests and a first baseline
   - [x] The game sizes its worker threads to the CPUs Windows lets it use
-  - [ ] Keep textures compressed the way Skate 3 did on the Xbox (about 90% less texture memory per map) instead of unpacking them
-  - [ ] No single huge texture upload in one frame at start-up
+  - [x] Keep map textures compressed the way Skate 3 did on the Xbox instead of unpacking them, on cards that support the newer texture path (DownTown about 88% less texture memory)
+  - [x] No single huge texture upload in one frame at start-up
+  - [ ] Check the newer texture path on unknown graphics cards before trusting it, and on the Steam Deck and Mac
   - [ ] Packed files for speech and menus, and loading character parts only when needed
 - **Further out:** the pros at their challenge spots, the Object Dropper, and multiplayer.
 
@@ -122,6 +123,7 @@ This is where you can help the most. A few things I'd love a second pair of eyes
 - **New:** team contests and races from start to end. Does the team intro scene play before the countdown, and do the team results screens show both teams the way Skate 3's do? (Run **Refresh Game Files** in the launcher once first.)
 - **New:** the contest announcer and race speech. Does the announcer call the rounds, the new leader and the results, and does a racer say something when it passes you?
 - **New:** leave a contest's area while it runs. Does the static grow over the screen and put you back inside, as in Skate 3?
+- **New:** the newer map texture path. Do the maps look right, with sharp tree bark and nothing missing or flickering? If something looks wrong, set Graphics > Performance > Texture Path to Compatibility, see if it goes away, and tell me. (Run **Refresh Game Files** in the launcher once first.)
 - **New:** props in shade. Push a bench or bin under a bridge or next to a tall building: does it darken like the ground around it?
 
 **Found something?** Every game the launcher starts saves a session log (without the launcher, use `PLAY-WITH-LOG.bat`). Tell me which opt-ins were on and roughly when and where it happened, attach the log (and a short video if you can) to a [test report](https://github.com/Hailey-Ross/rusty-trucks/issues/new?title=Test%20report%3A%20), and I'll dig in. One problem per session makes it much easier to track down.

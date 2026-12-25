@@ -16,8 +16,8 @@ The current known issues of the `hails-additions` branch, kept in step with the 
 - **Linux and macOS:** not play-tested yet, the Skate launcher on them included; the setup window is Windows-only for
   now.
 - **Career:** a lesson's demo scene films from a different spot than Skate 3's.
-- **Own the lot:** the progress bar, one gap goal (an air over a marked object) and finishing a whole lot are not in
-  yet; activities with no time of their own in the game files run for 2 minutes until Skate 3's behavior is checked.
+- **Own the lot:** the progress bar and finishing a whole lot are not in yet.
+- **Controller rumble:** only the deck brake and off-board landings rumble from riding so far.
 - **Team challenges:** the Pick Teammates page is not in yet, so the default teammates ride; the team intro scene
   starts at once, while Skate 3 first plays its intro overview and waits for the riders to load.
 

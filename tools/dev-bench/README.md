@@ -30,7 +30,9 @@ the shell scripts run in Git Bash, the `.ps1` scripts in Windows PowerShell 5.1,
 | Script | What it does |
 |---|---|
 | `lw_bench.sh <exe> <out> [s]` | Muted living-world bench at the University library: NPC Skater Physics on, the player off the board, the frame log and the timing readouts, then a summary (percentiles, LIVING_TIMING / FIXED_TIMING per frame). `PLAIN=1` keeps only the frame log. |
-| `frame-time-run.ps1 -Checkout <dir> -Map <.skate>` | Minimised trace-all run of a checkout's build: median / p90 / p99 frame time of frames 100+, error and hitch lines. |
+| `frame-time-run.ps1 -Checkout <dir> -Map <.skate>` | Minimized trace-all run of a checkout's build: median / p90 / p99 frame time of frames 100+, error and hitch lines. |
+| `perf-suite.ps1 -Install <dir> [-Bin <dir>]` | Frame-time suite: maps x machine shapes (full, or the CPUs in `-LowMask`) x repeats, alternating, one muted game at a time; median / p90 / p99 / 1% low / worst frame / hitches per run from `SKATE_FRAME_LOG`, a `--verify` capture per run, and the installation's settings restored and hash-checked after every run. `-GpuPass` (with `-GpuShape`, `-TraceSeconds`) adds a trace-all run per map for the GPU pass times. Options in its header. |
+| `launcher-perf.ps1 -Exe <SkateLauncher.exe>` | Idle cost of the Skate launcher window, minimized and shown without focus: CPU, working set, animated frames per phase, early and late captures, and how long it takes to close. |
 | `map-switch-run.ps1 -Checkout <dir>` | Starts on one map, switches to another after N seconds (`SKATE_MAP_SWITCH`), prints the hitches after the switch. |
 | `traceall-gpu-bench.ps1` | Frame-time cost of trace-all's GPU queries, one run per mode. |
 | `water-look-bench.ps1` | Frame-time cost of the Better Water look and each of its pieces, two rounds in opposite order. |
@@ -64,7 +66,7 @@ the shell scripts run in Git Bash, the `.ps1` scripts in Windows PowerShell 5.1,
 |---|---|
 | `fountain-capture.sh <map> <teleport> <out.png>` | One muted `--verify` capture with `mods/fountain-cam` (Better Water on, a fixed camera; edit its `SPOT`). |
 | `falls-capture.sh <out.png> <on\|off> "<player>" "<eye>" "<look>"` | The same for any spot, writing its camera mod per run. |
-| `crop-stats.py <png> x0 y0 x1 y1` | Colour statistics of a rectangle in a capture. |
+| `crop-stats.py <png> x0 y0 x1 y1` | Color statistics of a rectangle in a capture. |
 
 The audio benches (render cost, byte-identity of the native audio) are in `tools/audio-bench`, the map / spawn /
-customiser checks in `tools/regression-checks`, and the per-topic helpers in `tools/claude-skills/<skill>/tools`.
+customizer checks in `tools/regression-checks`, and the per-topic helpers in `tools/claude-skills/<skill>/tools`.
