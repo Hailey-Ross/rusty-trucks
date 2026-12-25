@@ -22,6 +22,7 @@
     "program": ["skate3rust.exe", "PLAY.sh"],
     "opens": "game"
   },
+  "saves": ["{install}/data/settings"],
   "folders": {
     "logs": [{ "path": "{install}/logs" }],
     "mods": [{ "path": "{install}/mods" }]

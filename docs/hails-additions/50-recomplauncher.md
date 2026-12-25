@@ -32,7 +32,7 @@ The Windows path through `--task` skips setup.py's long-paths UAC prompt (`enabl
 
 ## Open questions
 
-- **Saves.** Settings and career saves live in `data/installations/<id>/settings`, and the id changes on every refresh (`install.py` `uuid.uuid4()`). The manifest's `saves` allows `*` only in the last part of a path, so they cannot be listed; without `saves` the launcher backs up nothing. Fix: keep settings in a fixed folder (or honor `RECOMPLAUNCHER_DATA`), then add `saves`.
+- **Saves.** Solved: settings and career saves now live in `data/settings` beside the installations folder, which survives Refresh Game Files (doc 08, "Settings folder that survives a refresh"), and the manifest lists it as `"saves": ["{install}/data/settings"]`.
 - **Writes outside the game folder.** Crash reports (`crash_report.rs`) and imported characters (`custom_models.rs`) go to `%LOCALAPPDATA%\Skate3RustEngine`, which the guide does not allow.
 - **ISO downloads.** Setup from an ISO downloads extract-xiso (`install.py` `XISO_URL`) on Windows; the guide wants everything in the release file.
 - **Pre-release.** Our only release (`hails-additions`) is a pre-release; the guide treats pre-releases as betas and keeps normal players on the latest full release.
