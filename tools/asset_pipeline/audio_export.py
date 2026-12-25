@@ -481,6 +481,52 @@ def music_overlays(archive: Path, output: Path, work: Path, vgmstream: Path, log
     return out
 
 
+# Stingers (`post.big`, research b1131): one bare .sns body per sting named 99_<id>_<name>, its 8-byte .snr header in
+# the nested postresident.big. Keyed by the id, the stable name a mod overrides.
+STINGER_NAME = re.compile(r'99_(\d+)_(.+)')
+
+
+def stinger_index(archive_path: Path) -> list[dict]:
+    """[{id, name, file, snr}] in postresident.big's order, for every header with a body."""
+    import tempfile
+    from tools.owned_game.big import BigArchive
+    archive = BigArchive(archive_path)
+    bodies = {Path(e.path).stem for e in archive.entries if e.path.lower().endswith('.sns')}
+    resident = next(e for e in archive.entries if Path(e.path).name.lower() == 'postresident.big')
+    with tempfile.TemporaryDirectory() as tmp:
+        nested = Path(tmp)/'postresident.big'
+        nested.write_bytes(archive.read(resident))
+        headers = BigArchive(nested)
+        out = []
+        for e in headers.entries:
+            stem = Path(e.path).stem
+            m = STINGER_NAME.fullmatch(stem)
+            if m and stem in bodies:
+                out.append({'id': int(m[1]), 'name': m[2], 'file': stem, 'snr': headers.read(e).hex()})
+    return out
+
+
+def stingers(archive_path: Path, output: Path, work: Path, vgmstream: Path, log) -> dict[str, dict]:
+    """Each sting decoded and downmixed to output/<file>.wav (they are 1 to 6 channels), by id."""
+    from tools.owned_game.big import BigArchive
+    archive = BigArchive(archive_path)
+    by_name = {Path(e.path).name: e for e in archive.entries}
+    work.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
+
+    def sting(line):
+        name = line['file']
+        (work/(name + '.snr')).write_bytes(bytes.fromhex(line['snr']))
+        (work/(name + '.sns')).write_bytes(archive.read(by_name[name + '.sns']))
+        _decode(vgmstream, work, [name + '.snr'], log)
+        decoded = work/(name + '.snr.wav')
+        with _NUMPY:
+            info = _stereo(decoded, output/(name + '.wav'))
+        decoded.unlink()
+        return str(line['id']), {'name': line['name'], 'file': f'stingers/{name}.wav', **info}
+    return dict(_in_order(sting, stinger_index(archive_path)))
+
+
 def music_interactive(collections: list[dict]) -> dict[str, dict]:
     """aud_interactive by record name (default and the score multiplier tiers), parents resolved."""
     resolved = _resolved(collections, INTERACTIVE_CLASS, INTERACTIVE_FIELDS)
@@ -1718,6 +1764,21 @@ def _convert(game_root: Path, private: Path, work: Path, vgmstream: Path, report
                           events=ANNOUNCER_EVENTS)
             entry['audio'] = 'speech/announcer'
         manifest.setdefault('speech', {})['announcer'] = entry
+    cameraman = audio_root/'english'/'cameramanspeech.big'
+    if cameraman.is_file():
+        # The filmer's lines (film challenges, research b1131): presentation speech like nis.big, so always decoded.
+        report('Decoding filmer speech')
+        from .world_audio import decode_speech, speech_index
+        index = speech_index(cameraman, 'cameraman')
+        (output/'speech').mkdir(parents=True, exist_ok=True)
+        (output/'speech'/'cameraman.json').write_text(json.dumps(index), encoding='utf-8')
+        decode_speech(cameraman, index, output/'speech'/'cameraman', work/'speech_cameraman', vgmstream, _decode, log,
+                      events=frozenset(clip['event'] for clip in index['clips']))
+        manifest.setdefault('speech', {})['cameraman'] = {'index': 'speech/cameraman.json', 'audio': 'speech/cameraman'}
+    post = audio_root/'post.big'
+    if post.is_file():
+        report('Decoding stingers')
+        manifest['stingers'] = stingers(post, output/'stingers', work/'stingers', vgmstream, log)
     overlays = audio_root/'music'/'overlays.big'
     if overlays.is_file():
         report('Decoding music overlays')

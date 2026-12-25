@@ -69,6 +69,7 @@ Playing this branch's rolling build on a second PC (couch testing): [second-pc-t
 | 46 | [Stream-safe music](46-stream-safe-music.md) | Launcher + engine + mod | On `world/challenges` (#68): Tools > Stream-safe mode downloads credited CC0 / CC BY music, packs it into music banks and plays it instead of the soundtrack (mod stream-safe-music); CREDITS.txt for stream descriptions. |
 | 47 | [Movie player](47-movie-player.md) | Engine | On `world/challenges` (#68), in progress: the disc's VP6 movies decoded in pure Rust (vendored nihav-vp6, byte-identical to FFmpeg), the EA container reader, the FE 24 player with sound, the skip prompt and subtitles, the boot and career movies; a Lua movie API next. |
 | 48 | [Crash and usage reports](48-crash-and-usage-reports.md) | Launcher | In `hails-additions`, live: the launcher offers the game's crash reports (scrubbed of secrets, sent only after a yes or with "Always send crash logs" on) and, only when turned on, daily usage counts to submit.hails.app (protocol v2, a signed package per send, a per-install key). |
+| 49 | [Lower-end machines](49-lower-end-machines.md) | Engine, setup, launcher | On `world/challenges`, in progress (2026-12-24): frame-time baseline (full desktop vs 8 CPUs), thread pools sized to the usable CPUs, the start-up upload burst, how retail stores assets, texture decode vs the Xbox 360, native DXT classes per map (about 90% less texture memory), modern techniques that fit our stack, the plan |
 
 ## Environment used for verification
 

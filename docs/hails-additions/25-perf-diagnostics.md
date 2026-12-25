@@ -720,7 +720,7 @@ Change (`crates/skate-game/src/performance.rs`):
 - Bevy smooths render diagnostics over about 0.1 s, so with every frame sampled the report already held roughly the newest frames; with one frame in 30 it holds the newest sampled frame. Readbacks in flight are collected on the next sampled frame, so values arrive up to one interval late.
 - Nothing else changes: frame log, audio state log, perf windows, render phase split and log lines are written by the same code as before.
 
-Measured (release build, same build and scene for every mode: University spawn, idle, muted, windowed 1280x800, FPS limit off through a separate settings folder, RTX 4080 SUPER, Vulkan; 60 s per run, first 25 s dropped; two rounds, the second in reverse order; tool `tools/dev-bench/traceall-gpu-bench.ps1`):
+Measured (release build, same build and scene for every mode: University spawn, idle, muted, windowed 1280x800, FPS limit off through a separate settings folder (correction 2026-12-24: the game reads settings from the real install because `--assets` is canonicalized, `config.rs:110-113`, so these runs used the install's own settings; see [doc 49](49-lower-end-machines.md#frame-time-baseline)), RTX 4080 SUPER, Vulkan; 60 s per run, first 25 s dropped; two rounds, the second in reverse order; tool `tools/dev-bench/traceall-gpu-bench.ps1`):
 
 | Mode | Round 1 frame ms median / p95 | Round 2 frame ms median / p95 | Main ms median (r1 / r2) |
 |---|---|---|---|
@@ -1545,3 +1545,20 @@ Per-system wall time of the game audio's frame systems, summed per frame and rea
 - Evidence: file markers on the exit path stopped right after the log queue drain; with the pump switched off (a temporary experiment) the check exited with code 0.
 - Change: on Windows the drain now ends the pump. It restores the original stderr, closes the pipe's write end, and waits (within the limit) until the pump has forwarded the rest and read end of file. Nothing queries the read end any more. Linux / macOS keep `FIONREAD` (no such serialization).
 - Verification: three desktop runs of `--check-assets` against the dev install exited with code 0 in 2.4 to 2.9 s, each with every line through `SKATE_ASSETS_READY`.
+
+## World texture pages built at setup (2026-12-24)
+
+Plan: `.local/research/b1133-asset-addressing-and-storage.md` phase 2. Code: `crates/skate-game/src/map_pages.rs`, `retail_render.rs` (`Slab::upload_page`, `upload_cubes`).
+
+- `skate3rust --bake-map-pages <assets root> <map.skate>...` writes `<map>.pages` next to each map: the page images the material table builds at load (resampled layers, mip chains, the cube array), from the same Rust code.
+- A load uses a page from the file only when the file was built from the same `.skate` bytes (map fingerprint) and the page key matches: the page code (a hash of `retail_render.rs`), the size, the kind (plain, mips, cubes) and every layer's slot, name, size and pixels. Anything else is built as before. `SKATE_MAP_PAGES=0` ignores the files.
+- Proof: `retail_render::tests::setup_built_pages_are_byte_identical_on_installed_maps` (ignored; `SKATE3_ASSET_ROOT`, `SKATE3_PAGE_MAPS`, `SKATE3_PAGE_DIR`) bakes each map, loads it back from the file and compares every page image (sizes, levels, bytes) with the load-time build; it also asserts every page came from the file.
+
+| Map | Pages | Size | Build at load | Bake | Load from file (warm cache) | Identical |
+|---|---|---|---|---|---|---|
+| University | 9 | 948.7 MB | 1028 ms | 1307 ms | 629 ms | yes |
+| DownTown | 9 | 1207.7 MB | 1232 ms | 1587 ms | 808 ms | yes |
+| Industrial | 9 | 635.8 MB | 607 ms | 830 ms | 426 ms | yes |
+| DownTownSkatePark | 9 | 117.7 MB | 118 ms | 156 ms | 89 ms | yes |
+
+- The load-from-file times are with the file just written (in the OS cache); a cold read from disk is slower and not measured. As RGBA8 the files are as large as the pages (about 2.9 GB for these four maps), so setup does not write them yet: the format is the container for the compressed pages (phase 4, BC7 per research b1134), which are about four times smaller and are encoded once at setup.

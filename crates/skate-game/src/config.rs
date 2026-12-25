@@ -170,6 +170,7 @@ fn load_map(path: &std::path::Path) -> Result<(skate_data::skate_map::SkateMap, 
             Ok(handle) => handle.join().map_err(|_| "the map fingerprint thread panicked".to_owned())??,
             Err(_) => map_fingerprint(Some(path))?,
         };
+        crate::map_pages::register(&map.name, Some(path), hash);
         Ok((map, hash))
     })
 }

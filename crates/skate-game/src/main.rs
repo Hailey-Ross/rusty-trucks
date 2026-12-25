@@ -50,6 +50,8 @@ mod setup;
 mod map_library;
 mod layered_upload;
 mod map_render;
+mod map_pages;
+mod cpu_threads;
 mod map_transition;
 mod map_read_ahead;
 mod difficulty;
@@ -207,6 +209,8 @@ fn main() -> bevy::app::AppExit {
     // The display name for every window this process starts (setup, updater, crash report child): still one thread.
     // SAFETY: no other thread exists yet, so nothing reads the environment concurrently.
     unsafe { std::env::set_var("SKATE_BRAND", brand::NAME) };
+    // Setup tool mode: `--bake-map-pages <assets root> <map.skate>...` (map_pages.rs).
+    if let Some(code) = map_pages::cli() { std::process::exit(code); }
     if let Some(code) = pack_music() { std::process::exit(code); }
     if let Some(code) = pack_music_folder() { std::process::exit(code); }
     if let Some(code) = music_tools() { std::process::exit(code); }

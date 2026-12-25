@@ -22,7 +22,8 @@ archives readable with `tools/owned_game/big.py`.
 | `grains.big` | 14 rolling "grains", 7 surfaces × soft/hard wheels (`asphalt_smooth`, `asphalt_rough`, `concrete_smooth`, `concrete_rough`, `concrete_aggregate`, `wood_ramp`, `metal_smooth` hard only) + `x_jet_rolling` |
 | `wheels.big` | `Whls_spins_Jump_1`, `Whls_spins_Man_1` (+ `.sek` seek tables) |
 | `english/…`, `music/…` | speech and licensed music: used (world speech and the announcer, doc 15; the soundtrack, doc 46; `nis.big` presentation speech since 2026-11-10, doc 42 "Presentation speech") |
-| `post.big`, `cameramanspeech.big`, French / German speech | 38 `.sns` in `post.big` (contents not identified), filmer lines, other languages: not exported yet (audit b1117) |
+| `post.big`, `cameramanspeech.big` | 38 stingers (character 99 SFXPost) and the filmer's lines: exported since 2026-12-24, not played yet ("Filmer speech and stingers" below) |
+| French / German speech | other languages: not exported yet (audit b1117) |
 
 ### Formats (worked out from the archives; `tools/asset_pipeline/audio_formats.py`)
 
@@ -5260,6 +5261,22 @@ The ending plays the race overlay first (`Library::race_overlay`: the settings' 
 The race control (8249E9B8, research section 8): setup exports the race tuning records (`audio_export.race_music`, class 4ADAC090BCE2A930: delay, starting control, places, mode, speed scale, rise / fall, the 8-point curve); every disc race uses `default` (delay 5, start 77, 75 km/h, rise 1, fall 1.7). The race starts the control at the record's value, then after the delay it moves toward curve(speed km/h / scale) x 127 by at most rise / fall per call; off the board it drops to 0 (`music_zones::curve` = 82481E10, clamped piecewise-linear). An install without the records keeps the graph's own control until its next Refresh Game Files.
 
 **Verification.** Unit tests `a_race_owns_the_music_from_the_countdown_to_its_end_hold`, `the_race_control_starts_at_the_tuning_then_follows_the_speed_curve_after_the_delay`, `the_curve_is_clamped_piecewise_linear`, `test_race_music_reads_fields_and_the_curve`; desktop run (race_dwtn_02, the test autopilot, music mode 1, settings restored and hash-checked): the heat start queues the race piece and the game graph plays it.
+
+## Filmer speech and stingers
+
+2026-12-24, world/challenges; research `.local/research/b1131-filmer-stingers.md`.
+
+**Disc [data].** `english/cameramanspeech.big` has the speech-library layout of the other speech archives: 76 clips, 977 takes, rules bank 4 with 45 events (0x8001..0x81DC, `701_40_start` .. `1706_pass`). `post.big` holds 38 bare `.sns` stingers named `99_<id>_<name>` (ids 9100..9138) with their `.snr` headers in the nested `postresident.big`, the `nis.big` shape; 48 kHz, 1 to 6 channels. Character 99 is `SFXPost` in the speaker table.
+
+**Export.** In the audio group (`tools/asset_pipeline/audio_export.py`):
+- `speech.cameraman` = `{index: speech/cameraman.json, audio: speech/cameraman}`: the index from `world_audio.speech_index(..., 'cameraman')` and every take decoded to `speech/cameraman/<clip stem>/<take>.wav`, always (presentation speech, like `nis.big`). The speech mod keys (`speech.cameraman.<clip stem>`) work as for the other archives.
+- `stingers` = `{"<id>": {name, file: stingers/<file>.wav, channels, sample_rate, seconds, source_channels}}` (`stinger_index`, `stingers`): each decoded and downmixed to stereo like the ambience beds; the id is the stable key a mod overrides.
+
+**Retail [code].** Speech_Play `824A4EE8` sends character 40 with an id below 5000 to `824ACBC0`, which maps the script id through the 45-row table 0x8224F400 to a cameraman event and posts it on bank 4 (`824ACD00`); the film / photo challenge rows name those ids in their `Audio*` speech fields (for example AudioPlayerSucceedChallenge (40, 705), AudioPlayerQuitChallenge (40, 801)). Native code posts the collide, head / groin, absence / return, time warning and `1002_amb_chat` / `1014_bored` lines directly. No caller or data row requests the stinger ids (open).
+
+**NOT RETAIL YET.** Nothing plays either set: no cameraman channel in `game_audio/world_speech.rs`, no router from the challenge speech fields, no stinger poster (plan in the research file, section 5).
+
+**Verification.** `test_stingers.py` (synthetic archives: index order, ids, a 6-channel sting downmixed to stereo, no leftovers); a scratch export of both archives on the disc (research file section 2).
 
 ## PathFinder waits, ramps, pause and stop
 

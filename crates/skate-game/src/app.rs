@@ -112,6 +112,7 @@ pub(crate) fn build(
     crate::modding::register_source(&mut app);
     app.add_plugins(
         DefaultPlugins
+            .set(bevy::app::TaskPoolPlugin { task_pool_options: crate::cpu_threads::task_pools() })
             .set(AssetPlugin {
                 file_path: config.asset_root.to_string_lossy().into_owned(),
                 ..default()
