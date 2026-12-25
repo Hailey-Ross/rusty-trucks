@@ -5,7 +5,10 @@ texture layout as documented in Xenia and the ReXGlue SDK (texture_util GetGuest
 GetTiledOffset2D).
 """
 
+import contextlib
 import struct
+import sys
+import threading
 
 import numpy as np
 
@@ -176,9 +179,11 @@ def extract_from_fetch(fetch, payload):
         raise NativeTextureError('mip_min_level %d is not handled' % f['mip_min_level'])
     name, bpb_log2 = FORMATS[hw_format]
     width, height = f['width'], f['height']
-    max_level = min(f['mip_max_level'], max(width, height).bit_length() - 1) if f['mip_address'] else 0
+    packed_base = f['packed_mips'] and packed_mip_level(width, height) == 0
+    mip_address = f['base_address'] if packed_base else f['mip_address']
+    max_level = min(f['mip_max_level'], max(width, height).bit_length() - 1) if mip_address or packed_base else 0
     layout = level_layout(width, height, f['pitch_texels'], max_level + 1, f['packed_mips'],
-                          f['base_address'], f['mip_address'], bpb_log2)
+                          f['base_address'], mip_address, bpb_log2)
     return name, width, height, [_read_level(payload, *entry, bpb_log2) for entry in layout]
 
 
@@ -199,3 +204,105 @@ def extract_native_dxt(rx2_data, entry=None):
         raise NativeTextureError('texture info block is truncated')
     start = rx2.data_base + entry.data_offset
     return extract_from_fetch(fetch, rx2.data[start:start + (entry.buffer_size or 0)])
+
+
+# utt format byte -> (texels per block side, log2 bytes per block)
+UTT_UNITS = {0x52: (4, 3), 0x53: (4, 4), 0x54: (4, 4), 0x71: (4, 4), 0x7C: (4, 3),
+             0x86: (1, 2), 0x44: (1, 1), 0x02: (1, 0)}
+
+
+def packed_base_level(raw, fetch, fmt):
+    """Level 0 of a small texture whose base sits in the packed tail (retail D3D 82B81668: packed bit and a pow2
+    side of 16 or less): ('linear', units row-major) for raw formats, ('tiled', a copy of `raw` with the base moved
+    to the tile origin, where the utt DXT decoders read it). None when the base is not packed."""
+    f = parse_fetch(fetch)
+    unit = UTT_UNITS.get(fmt)
+    if (unit is None or not f['packed_mips'] or f['dimension'] != 1 or not f['tiled']
+            or packed_mip_level(f['width'], f['height'])):
+        return None
+    texels, bpb_log2 = unit
+    width, height = f['width'], f['height']
+    bx, by = packed_mip_offset(width, height, 0)
+    ox, oy = bx * 4 // texels, by * 4 // texels
+    uw, uh = (width + texels - 1) // texels, (height + texels - 1) // texels
+    ys, xs = np.mgrid[0:uh, 0:uw].astype(np.int64)
+    size = 1 << bpb_log2
+    src = tiled_offset_2d(xs + ox, ys + oy, _align(f['pitch_texels'], texels) // texels, bpb_log2)
+    dst = tiled_offset_2d(xs, ys, uw, bpb_log2)
+    if max(int(src.max()), int(dst.max())) + size > len(raw):
+        return None
+    data = np.frombuffer(raw, np.uint8)
+    units = data[src[..., None] + np.arange(size)]
+    if texels == 1:
+        return 'linear', units.tobytes()
+    out = data.copy()
+    out[dst[..., None] + np.arange(size)] = units
+    return 'tiled', out.tobytes()
+
+
+def decode_packed_base(raw, fetch, fmt, rx2_parser):
+    """RGBA8 of a packed small texture's level 0 with the utt decoders, or None when its base is not packed."""
+    level = packed_base_level(raw, fetch, fmt)
+    if level is None:
+        return None
+    f = parse_fetch(fetch)
+    kind, data = level
+    if kind == 'tiled':
+        return rx2_parser._decode_texture_data(data, f['width'], f['height'], fmt, fetch[0])
+    if fmt == rx2_parser.FMT_A8R8G8B8:
+        return rx2_parser._decode_raw_a8r8g8b8(data, f['width'], f['height'])
+    if fmt == rx2_parser.FMT_B5G6R5:
+        return rx2_parser._decode_raw_b5g6r5(data, f['width'], f['height'])
+    return rx2_parser._decode_raw_a8(data, f['width'], f['height'])
+
+
+def fix_packed_bases(rx2, rx2_parser):
+    """Re-decode level 0 of every packed small texture of a parsed RX2 from its packed-tail spot."""
+    entries = {e.index: e for e in rx2.entries if e.is_texture}
+    for tex in rx2.textures:
+        entry = entries.get(tex.index)
+        if entry is None or tex.cube_faces != 1 or entry.info_offset is None:
+            continue
+        hdr = rx2.data[entry.info_offset:entry.info_offset + FETCH_OFFSET + 24]
+        if len(hdr) < FETCH_OFFSET + 24:
+            continue
+        fetch = hdr[FETCH_OFFSET:]
+        f = parse_fetch(fetch)
+        if (f['width'], f['height']) != (tex.width, tex.height):
+            continue
+        rgba = decode_packed_base(rx2.data[tex.data_offset:tex.data_offset + tex.buffer_size], fetch, hdr[35],
+                                  rx2_parser)
+        if rgba is not None:
+            tex.rgba = rgba
+    return rx2
+
+
+_packed_scope = threading.local()
+
+
+def _install_packed_fix(rx2_parser):
+    if hasattr(rx2_parser, '_parse_rx2_unfixed'):
+        return
+    unfixed = rx2_parser.parse_rx2
+
+    def parse_rx2(source):
+        rx2 = unfixed(source)
+        if getattr(_packed_scope, 'depth', 0):
+            fix_packed_bases(rx2, rx2_parser)
+        return rx2
+    rx2_parser._parse_rx2_unfixed = unfixed
+    rx2_parser.parse_rx2 = parse_rx2
+
+
+@contextlib.contextmanager
+def packed_small_bases(utt_root):
+    """While active on this thread, `rx2_parser.parse_rx2` reads packed small textures' base from the packed tail."""
+    if str(utt_root) not in sys.path:
+        sys.path.insert(0, str(utt_root))
+    import rx2_parser
+    _install_packed_fix(rx2_parser)
+    _packed_scope.depth = getattr(_packed_scope, 'depth', 0) + 1
+    try:
+        yield
+    finally:
+        _packed_scope.depth -= 1

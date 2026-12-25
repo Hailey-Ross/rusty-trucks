@@ -23,6 +23,7 @@ working research notes (local, not tracked) are named per section.
 - [Native pages, step 3](#native-pages-step-3)
 - [Native store (setup)](#native-store-setup)
 - [Native pages, step 5 (engine)](#native-pages-step-5-engine)
+- [Packed small textures](#packed-small-textures)
 - [Open questions](#open-questions)
 
 ## Frame-time baseline
@@ -70,8 +71,8 @@ Findings:
   the option only switches Bevy's scheduler, `app.rs:28-34`, `:186-190`).
 - Start-up: frame 1 takes 509-808 ms; in one low run frame 2 took 580 ms while moving 438 MB of images to the render
   world.
-- Not measured yet: Industrial, DownTownSkatePark, a low-shape trace-all split of render prepare, a run at normal
-  priority.
+- Not measured yet: Industrial, DownTownSkatePark. The low-shape trace-all split and a normal-priority rerun are under
+  [Thread pools sized to the usable CPUs](#thread-pools-sized-to-the-usable-cpus).
 
 ## Thread pools sized to the usable CPUs
 
@@ -436,6 +437,59 @@ Texture Path = Compatibility logged `world pages: eight fixed bindings (Texture 
 exit 0 with `GAME_VERIFY_OK` and a textured DownTown capture; installation settings hash-identical afterward.
 Not run in game: a real crash on the array path (the supervisor path is covered by the unit test above).
 
+### Page array self-test
+
+Option 3 of research note b1143: the only check for a driver that accepts the binding array and then draws wrong
+(wgpu issue #10920: RADV, the Steam Deck's driver, returned one element's result for every invocation of a
+non-uniform binding-array access that NVIDIA got right).
+
+- When: in `PagePathPlugin::finish`, right after the trial passes, before any map layout or pipeline exists. Every
+  start on the array path runs it (no cached verdict); `SKATE_NATIVE_PAGES=0`, Compatibility, a marker or missing
+  features skip it with the array path.
+- What (`page_path.rs`, `self_test`): five known elements in a 128-slot `binding_array<texture_2d_array<f32>, 128>`
+  with the real layout's bindings 3, 11 and 13: RGBA8 2x2 with 3 layers at slot 0, BC1 4x4 with 2 layers at slot 1,
+  BC3 8x4 (two blocks, alpha 60 and 200) at slot 37, RGBA8 4x2 at slot 127, and a 1x1 placeholder in every other slot
+  (read at slot 64). A 16x8 pass: pixel (x, y) takes case `(x + 3y) % 5` from the storage buffer at 13, so the four
+  pixels of every 2x2 quad read four different elements through a non-uniform index. Each pixel writes the
+  `textureSampleLevel` color (given layer and texel) to an RGBA8 target and `textureDimensions`, `textureNumLayers` and
+  the case to an `Rgba32Uint` target. Both are copied to one buffer, mapped and waited for (`device.poll` with a 5 s
+  timeout), all inside the same three error scopes as the trial.
+- Compare (`compare`): sizes, layers and case exact; RGBA8 colors exact; BC colors within 2 per channel. The BC colors
+  are picked so the 565 decode by bit replication, by truncation and by float rounding all land within 2 (BC1
+  (11, 40, 6) = 90, 162, 49; BC3 (3, 12, 10) = 24, 48, 82, alpha 200).
+- Pass: `world pages: self-test ok (5 elements, <ms> ms; <ms> ms to the bind group)`, then the usual
+  `world pages: binding array (...)`.
+- Fail (a wrong pixel, a wgpu error, a map or wait failure): `world pages: eight fixed bindings (self-test failed:
+  element <slot> (<format> <w>x<h>x<layers>) at pixel <x>,<y>: expected rgba [...] size ..., got rgba [...] size ...;
+  <n> of 128 pixels wrong)`, and the child writes the crash guard's `page_array_fallback` marker for this adapter and
+  driver into graphics.json itself, so the next start takes the fixed path without running anything; a driver update
+  tries again. The marker's fixed reason now reads `crash guard: an earlier start on this GPU and driver crashed or
+  failed the self-test on the binding array path`. The Graphics menu row still says "Compatibility after a crash".
+- Not covered: the world shader's own codegen (the test uses its own small shader with the same binding shape), mip
+  levels above 0, and RADV / lavapipe / MoltenVK, where it was not run.
+
+Mods: nothing to reach; the result is in the session log and the menu row's help text (the path and its reason).
+
+Tests (`cargo test -p skate-game --release --bin skate3rust --locked`: 1310 passed, 0 failed, 261 ignored):
+- `page_path::tests::self_test_comparison_allows_bc_rounding_only_and_names_the_element`: the BC expectations, a pass,
+  BC off by 2 passes and by 3 fails naming `element 37 (BC3 8x4x1) at pixel 2,0` and `1 of 128 pixels wrong`, RGBA8
+  exact, and every element reporting one element's size (a collapsed index) fails at the first other element.
+- `page_path::tests::self_test_passes_on_the_real_gpu` (Vulkan device with the array features, skipped without one):
+  passed on the RTX 4080 SUPER in 110.4 ms (a fresh device in the test process).
+- `page_path::tests::a_failed_self_test_takes_the_fixed_path_and_writes_the_marker`: one wrong RGBA8 expectation fails
+  on the GPU naming `element 127 (RGBA8 4x2x1) at pixel 4,0`, `after_self_test` returns the fixed path with
+  `self-test failed: ...`, the marker for that adapter and driver is in the settings file and `choose` then takes the
+  fixed path; the next self-test on the same device passes.
+
+In game (DownTown, `--verify` at 30 s, RTX 4080 SUPER, driver NVIDIA 621.40, script
+`.local/research/b1143-page-safety-check.ps1` unchanged): Automatic logged
+`world pages: self-test ok (5 elements, 16.9 ms; 15.8 ms to the bind group)`, then `world pages: binding array (adapter
+NVIDIA GeForce RTX 4080 SUPER (10de:2702), driver NVIDIA 621.40)` and 4.9 s later `world pages: binding array ok (300
+frames)`; Compatibility logged `world pages: eight fixed bindings (Texture Path is set to Compatibility)` with no
+self-test. Both exit 0 with `GAME_VERIFY_OK` and a textured DownTown capture; installation settings hash-identical
+afterward. Almost all of the 16.9 ms is creating the objects (shader, pipeline, textures, bind group); the draw and
+readback take about 1 ms.
+
 ## Native pages, step 3
 
 Step 3 of research note b1142: on the binding array path every page texture keeps its own size; the eight-binding path
@@ -607,6 +661,10 @@ hard links to the dev install's map files, the install untouched):
   `WORLD_NATIVE_STORE map=DownTown entries=2687 used=2657 kept_rgba8=2 bc_classes=43 bc_mib=134.2 rgba8_mib=6.8`;
   backdrop 3.3 -> 0.8 MiB; `world pages: binding array ok (300 frames)`; no `UPLOAD_WHOLE`, dropped layer or wgpu error.
 - Without it (file renamed): 29 classes, `page_mib=1209.7`, as in step 3. World pages: 1209.7 -> 141.0 MiB (88.3% less).
+- The other maps, same store check on the refreshed install 62793de4 (world table): University `page_mib=123.1`
+  (`bc_mib=117.1`, 1967 of 1994 entries used, 1 kept RGBA8); Industrial `page_mib=83.5` (`bc_mib=77.6`, 1539 of 1553,
+  2 kept); DownTownSkatePark `page_mib=13.4` (`bc_mib=12.4`, 131 of 132). All reached `binding array ok`; the
+  DownTown team brand test pattern run replaced its 9 team brand textures with no upload errors.
 - Fixed path before (step 4 build) vs after, Compatibility: same log numbers (1201.7 MiB, 674 resampled), 0 of
   1,024,000 pixels differ.
 - Store vs no store: mean max-channel difference 3.39; 27.4% of pixels differ by 4 or more, 1.9% by 16 or more, 0.48%
@@ -617,6 +675,23 @@ hard links to the dev install's map files, the install untouched):
 Mods: a mod map gets BC classes from its own `<map>.bctex` in this layout (`map_bctex.write_store`); without one it draws
 through RGBA8. No world texture override exists yet; when one does, the replaced id goes into the RGBA8 set the same way
 as the team brand ids, so the mod texture is an RGBA8 member of the class of its own size.
+
+## Packed small textures
+
+(2026-12-25, research b1147, change b1148)
+- Problem: an Xbox 360 texture with the packed-mips bit and a pow2 side of 16 or less keeps its whole chain in the
+  packed tail at the base address, base included (retail D3D 82B81668 guess_D3DTexture_ComputeLevelOffsets via
+  82B80F40). The vendored utt decoder read level 0 at tile (0,0), which holds the small mips and black.
+- Change (setup, maps group only): `native_textures.packed_small_bases` wraps `rx2_parser.parse_rx2` around
+  `prepare()` in `install.convert_map`. Packed small textures get level 0 from the packed-tail offset in every utt
+  format; other textures decode byte-identically. `extract_from_fetch` takes the levels of a packed base from the
+  tail (mip address = base address), so the two 16x256 DXT textures enter the native store with 9 levels, not 1.
+- Effect on the 4 main maps: 5 / 160 / 172 / 296 textures read from the packed spot. B5G6R5 was already right (the map
+  decoder `decode_b5g6r5` reads the packed spot) and does not change; A8R8G8B8 (34 / 41 / 48) and the DXT pair change.
+  Every new base equals an independent reference exactly; tail level 1 vs a box of the new base: median 33 to 36 dB.
+  Non-packed tiled B5G6R5 reads identically through utt and the Xenia offsets (1,575 textures).
+- Open: RGBA8 formats still box their mips at load (disc tail levels not exported); what the hardware samples with
+  mip address 0 is not settled; the DMO prop catalog was not checked for the same read.
 
 ## Open questions
 

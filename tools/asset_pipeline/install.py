@@ -360,7 +360,8 @@ def convert_map(archive,work,maps,stage,game_exe,log,report,district=None,label=
     stream=district_work/'raw/data/content/world/stream'/district
     if not stream.is_dir():raise RuntimeError('Missing district stream '+str(stream))
     spawn=SpawnSelector(district)
-    manifest_path=prepare(stream_directory=stream,output_root=district_work/'intermediate',
+    from .native_textures import packed_small_bases
+    with packed_small_bases(TOOLS/'vendor/utt'):manifest_path=prepare(stream_directory=stream,output_root=district_work/'intermediate',
         utt_root=TOOLS/'vendor/utt',district_name=district,map_name=label,
         package_name='Skate 3 owned DLC' if source else 'Skate 3 owned disc',cache_format='skate3-rust-map-v1',
         # Smaller parks keep their textures in Pres rather than a Tex stream.
