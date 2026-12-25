@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 struct Pending {
     id: AssetId<Image>,
     bytes: Vec<u8>,
+    format: TextureFormat,
     width: u32,
     height: u32,
     layers: u32,
@@ -37,48 +38,94 @@ pub(crate) fn busy() -> bool {
     BUSY.load(Relaxed)
 }
 
-/// Called as `id` goes into `Assets<Image>`: an RGBA8 2D array larger than the frame budget keeps its texture
-/// description and hands its layer-major bytes to the render world's writer.
+/// Page storage formats the layer writer knows (native pages, b1142 section 3).
+fn writable(format: TextureFormat, width: u32, height: u32) -> bool {
+    let (bw, bh) = format.block_dimensions();
+    matches!(format, TextureFormat::Rgba8Unorm | TextureFormat::Bc1RgbaUnorm | TextureFormat::Bc3RgbaUnorm)
+        && width % bw == 0 && height % bh == 0
+}
+
+/// Called as `id` goes into `Assets<Image>`: a 2D array in a writable format larger than the frame budget keeps its
+/// texture description and hands its layer-major bytes to the render world's writer.
 pub(crate) fn defer(id: AssetId<Image>, image: &mut Image) {
     let Some(budget) = crate::map_render::render_upload_budget() else { return };
     let d = &image.texture_descriptor;
     let array = image.texture_view_descriptor.as_ref().and_then(|v| v.dimension) == Some(TextureViewDimension::D2Array);
-    if !array || d.format != TextureFormat::Rgba8Unorm || d.size.depth_or_array_layers < 2
+    if !array || !writable(d.format, d.size.width, d.size.height) || d.size.depth_or_array_layers < 2
         || image.data_order != bevy::render::render_resource::TextureDataOrder::LayerMajor
         || image.data.as_ref().is_none_or(|b| b.len() <= budget) {
         return;
     }
-    let (width, height, layers, levels) = (d.size.width, d.size.height, d.size.depth_or_array_layers, d.mip_level_count);
+    let (format, width, height, layers, levels) =
+        (d.format, d.size.width, d.size.height, d.size.depth_or_array_layers, d.mip_level_count);
     let bytes = image.data.take().expect("checked above");
-    if bytes.len() != layer_bytes(width, height, levels) * layers as usize {
+    if bytes.len() != layer_bytes(format, width, height, levels) * layers as usize {
         image.data = Some(bytes);
         return;
     }
     BUSY.store(true, Relaxed);
     QUEUE.lock().unwrap_or_else(|e| e.into_inner())
-        .push(Pending { id, bytes, width, height, layers, total: layers, first: 0, levels, next: 0, queued: Instant::now(),
-            started: false });
+        .push(Pending { id, bytes, format, width, height, layers, total: layers, first: 0, levels, next: 0,
+            queued: Instant::now(), started: false });
 }
 
 /// Replaces one layer (with its mip chain, layer-major) of an already published array image, after any upload of that
-/// image still queued (team brand billboards, research b1068).
-pub(crate) fn replace_layer(id: AssetId<Image>, layer: u32, total: u32, width: u32, height: u32, levels: u32, bytes: Vec<u8>) {
-    if bytes.len() != layer_bytes(width, height, levels) || layer >= total {
-        warn!("replace_layer: {} bytes do not fit a {width}x{height} layer with {levels} levels", bytes.len());
+/// image still queued (team brand billboards, research b1068). Dropped if the image's format differs.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn replace_layer(id: AssetId<Image>, layer: u32, total: u32, format: TextureFormat, width: u32, height: u32,
+    levels: u32, bytes: Vec<u8>) {
+    if !writable(format, width, height) || bytes.len() != layer_bytes(format, width, height, levels) || layer >= total {
+        warn!("replace_layer: {} bytes do not fit a {width}x{height} {format:?} layer with {levels} levels", bytes.len());
         return;
     }
     BUSY.store(true, Relaxed);
     QUEUE.lock().unwrap_or_else(|e| e.into_inner())
-        .push(Pending { id, bytes, width, height, layers: 1, total, first: layer, levels, next: 0, queued: Instant::now(),
-            started: false });
+        .push(Pending { id, bytes, format, width, height, layers: 1, total, first: layer, levels, next: 0,
+            queued: Instant::now(), started: false });
 }
 
 fn mip(size: u32, level: u32) -> u32 {
     (size >> level).max(1)
 }
 
-fn layer_bytes(width: u32, height: u32, levels: u32) -> usize {
-    (0..levels).map(|m| mip(width, m) as usize * mip(height, m) as usize * 4).sum()
+/// One level's copy as wgpu's `create_texture_with_data` makes it (wgpu `util/device.rs:118-157`): the physical size
+/// in whole blocks, `width_blocks * block_bytes` per row, `height_blocks` rows.
+#[derive(Debug, PartialEq)]
+struct LevelCopy {
+    size: Extent3d,
+    bytes_per_row: u32,
+    rows: u32,
+    len: usize,
+}
+
+fn level_copy(format: TextureFormat, width: u32, height: u32, level: u32) -> LevelCopy {
+    let size = Extent3d { width: mip(width, level), height: mip(height, level), depth_or_array_layers: 1 }
+        .physical_size(format);
+    let (bw, bh) = format.block_dimensions();
+    let bytes_per_row = size.width / bw * format.block_copy_size(None).unwrap_or(4);
+    let rows = size.height / bh;
+    LevelCopy { size, bytes_per_row, rows, len: bytes_per_row as usize * rows as usize }
+}
+
+fn layer_bytes(format: TextureFormat, width: u32, height: u32, levels: u32) -> usize {
+    (0..levels).map(|m| level_copy(format, width, height, m).len).sum()
+}
+
+/// Writes one layer's mip chain (`bytes` holds exactly that layer) into array layer `z`.
+#[allow(clippy::too_many_arguments)]
+fn write_layer(queue: &wgpu::Queue, texture: &wgpu::Texture, format: TextureFormat, width: u32, height: u32,
+    levels: u32, z: u32, bytes: &[u8]) {
+    let mut offset = 0;
+    for level in 0..levels {
+        let copy = level_copy(format, width, height, level);
+        queue.write_texture(
+            TexelCopyTextureInfo { texture, mip_level: level, origin: Origin3d { x: 0, y: 0, z }, aspect: TextureAspect::All },
+            &bytes[offset..offset + copy.len],
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(copy.bytes_per_row), rows_per_image: Some(copy.rows) },
+            copy.size,
+        );
+        offset += copy.len;
+    }
 }
 
 /// Render world, after `PrepareAssets`: write whole layers of the queued images until the frame's budget is used
@@ -110,22 +157,17 @@ pub(crate) fn write_layers(images: Res<RenderAssets<GpuImage>>, queue: Res<Rende
         if gpu.size.depth_or_array_layers != p.total || gpu.mip_level_count != p.levels {
             return false;
         }
+        if gpu.texture_format != p.format {
+            warn!("layered upload dropped: {}x{}x{} image is {:?}, its {} queued layers are {:?}", gpu.size.width,
+                gpu.size.height, p.total, gpu.texture_format, p.layers, p.format);
+            return false;
+        }
         p.started = true;
-        let per_layer = layer_bytes(p.width, p.height, p.levels);
+        let per_layer = layer_bytes(p.format, p.width, p.height, p.levels);
         while p.next < p.layers && (!wrote || left >= per_layer) {
-            let mut offset = p.next as usize * per_layer;
-            for level in 0..p.levels {
-                let (w, h) = (mip(p.width, level), mip(p.height, level));
-                let len = w as usize * h as usize * 4;
-                queue.write_texture(
-                    TexelCopyTextureInfo { texture: &gpu.texture, mip_level: level,
-                        origin: Origin3d { x: 0, y: 0, z: p.first + p.next }, aspect: TextureAspect::All },
-                    &p.bytes[offset..offset + len],
-                    TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
-                    Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                );
-                offset += len;
-            }
+            let offset = p.next as usize * per_layer;
+            write_layer(&queue, &gpu.texture, p.format, p.width, p.height, p.levels, p.first + p.next,
+                &p.bytes[offset..offset + per_layer]);
             p.next += 1;
             left = left.saturating_sub(per_layer);
             written += per_layer;
@@ -162,9 +204,123 @@ pub(crate) fn log_whole_uploads(mut events: MessageReader<AssetEvent<Image>>, im
 mod tests {
     use super::*;
 
+    const RGBA: TextureFormat = TextureFormat::Rgba8Unorm;
+    const BC1: TextureFormat = TextureFormat::Bc1RgbaUnorm;
+    const BC3: TextureFormat = TextureFormat::Bc3RgbaUnorm;
+
     #[test]
     fn layer_bytes_sum_the_mip_chain() {
-        assert_eq!(layer_bytes(4, 2, 3), 4 * 2 * 4 + 2 * 1 * 4 + 1 * 1 * 4);
-        assert_eq!(layer_bytes(1, 1, 1), 4);
+        assert_eq!(layer_bytes(RGBA, 4, 2, 3), 4 * 2 * 4 + 2 * 1 * 4 + 1 * 1 * 4);
+        assert_eq!(layer_bytes(RGBA, 1, 1, 1), 4);
+    }
+
+    #[test]
+    fn bc_layers_count_whole_blocks_down_to_one() {
+        assert_eq!(layer_bytes(BC1, 4, 4, 3), 8 + 8 + 8);
+        assert_eq!(layer_bytes(BC3, 4, 4, 3), 16 + 16 + 16);
+        assert_eq!(layer_bytes(BC1, 8, 8, 4), 2 * 2 * 8 + 8 + 8 + 8);
+        assert_eq!(layer_bytes(BC3, 256, 128, 9), [64 * 32, 32 * 16, 16 * 8, 8 * 4, 4 * 2, 2, 1, 1, 1].iter().sum::<usize>() * 16);
+        assert_eq!(level_copy(BC1, 8, 8, 2), LevelCopy { size: Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+            bytes_per_row: 8, rows: 1, len: 8 });
+        assert_eq!(level_copy(BC3, 16, 8, 1), LevelCopy { size: Extent3d { width: 8, height: 4, depth_or_array_layers: 1 },
+            bytes_per_row: 32, rows: 1, len: 32 });
+        assert!(writable(BC1, 8, 8) && writable(BC3, 4, 12) && !writable(BC1, 6, 8) && writable(RGBA, 3, 5));
+        assert!(!writable(TextureFormat::Rgba8UnormSrgb, 8, 8) && !writable(TextureFormat::Bc7RgbaUnorm, 8, 8));
+    }
+
+    /// The RGBA8 copies are the ones written before BC support: `w * h * 4` bytes, `w * 4` per row, `h` rows.
+    #[test]
+    fn rgba8_copies_match_the_old_math() {
+        for (width, height) in [(1u32, 1u32), (3, 5), (4, 2), (256, 256), (512, 128), (100, 300)] {
+            let levels = 32 - width.max(height).leading_zeros();
+            let mut old_layer = 0;
+            for level in 0..levels {
+                let (w, h) = (mip(width, level), mip(height, level));
+                let len = w as usize * h as usize * 4;
+                assert_eq!(level_copy(RGBA, width, height, level), LevelCopy {
+                    size: Extent3d { width: w, height: h, depth_or_array_layers: 1 }, bytes_per_row: w * 4, rows: h, len });
+                old_layer += len;
+            }
+            assert_eq!(layer_bytes(RGBA, width, height, levels), old_layer);
+        }
+    }
+
+    /// A 2-layer 8x8 BC1 array with 4 levels goes up through `write_layer` without a validation error and reads back
+    /// as written. Skipped without a Vulkan adapter with BC support.
+    #[test]
+    fn bc1_array_uploads_through_write_layer() {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
+        let Ok(adapter) = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            eprintln!("no Vulkan adapter: BC upload skipped");
+            return;
+        };
+        if !adapter.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
+            eprintln!("adapter lacks BC compression: BC upload skipped");
+            return;
+        }
+        let descriptor = wgpu::DeviceDescriptor { required_features: wgpu::Features::TEXTURE_COMPRESSION_BC, ..Default::default() };
+        let Ok((device, queue)) = bevy::tasks::block_on(adapter.request_device(&descriptor)) else {
+            eprintln!("request_device failed: BC upload skipped");
+            return;
+        };
+        let (size, layers, levels) = (8, 2, 4);
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("bc1 test array"),
+            size: Extent3d { width: size, height: size, depth_or_array_layers: layers },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: BC1,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let per_layer = layer_bytes(BC1, size, size, levels);
+        assert_eq!(per_layer, 56);
+        let bytes: Vec<u8> = (0..per_layer * layers as usize).map(|i| (i * 7 + i / 13) as u8).collect();
+        for z in 0..layers {
+            let offset = z as usize * per_layer;
+            write_layer(&queue, &texture, BC1, size, size, levels, z, &bytes[offset..offset + per_layer]);
+        }
+        const PITCH: u32 = 256;
+        let slot = |z: u32, level: u32| ((z * levels + level) * PITCH * 2) as u64;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bc1 readback"),
+            size: slot(layers, 0),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        for z in 0..layers {
+            for level in 0..levels {
+                let copy = level_copy(BC1, size, size, level);
+                encoder.copy_texture_to_buffer(
+                    TexelCopyTextureInfo { texture: &texture, mip_level: level, origin: Origin3d { x: 0, y: 0, z },
+                        aspect: TextureAspect::All },
+                    wgpu::TexelCopyBufferInfo { buffer: &readback, layout: TexelCopyBufferLayout {
+                        offset: slot(z, level), bytes_per_row: Some(PITCH), rows_per_image: Some(copy.rows) } },
+                    copy.size,
+                );
+            }
+        }
+        queue.submit([encoder.finish()]);
+        readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map readback"));
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let error = bevy::tasks::block_on(device.pop_error_scope());
+        assert!(error.is_none(), "validation error: {error:?}");
+        let data = readback.slice(..).get_mapped_range();
+        let mut offset = 0;
+        for z in 0..layers {
+            for level in 0..levels {
+                let copy = level_copy(BC1, size, size, level);
+                for row in 0..copy.rows {
+                    let at = (slot(z, level) + (row * PITCH) as u64) as usize;
+                    let row_len = copy.bytes_per_row as usize;
+                    assert_eq!(&data[at..at + row_len], &bytes[offset..offset + row_len], "layer {z} level {level} row {row}");
+                    offset += row_len;
+                }
+            }
+        }
+        assert_eq!(offset, bytes.len());
     }
 }

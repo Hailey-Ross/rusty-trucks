@@ -63,11 +63,17 @@ pub(crate) enum PagePath {
 }
 
 static DECIDED: std::sync::OnceLock<PagePath> = std::sync::OnceLock::new();
+static ARRAY_LAYERS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 static ARRAY_BOUND: AtomicBool = AtomicBool::new(false);
 
 /// The path this process uses and why; `None` before the render device exists.
 pub(crate) fn decided() -> Option<&'static PagePath> {
     DECIDED.get()
+}
+
+/// On the binding array path: the device's `max_texture_array_layers`, which splits a page class into several arrays.
+pub(crate) fn array_layers() -> Option<u32> {
+    (decided() == Some(&PagePath::Array)).then(|| ARRAY_LAYERS.get().copied()).flatten()
 }
 
 /// Called once a world material bind group with the page array exists.
@@ -145,6 +151,7 @@ impl Plugin for PagePathPlugin {
         {
             path = PagePath::Fixed(format!("trial failed: {error}"));
         }
+        let _ = ARRAY_LAYERS.set(device.limits().max_texture_array_layers);
         if DECIDED.set(path.clone()).is_err() {
             warn!("world pages: decided before the trial ran; keeping the earlier path");
             return;

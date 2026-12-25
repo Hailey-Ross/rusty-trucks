@@ -173,7 +173,7 @@ impl MaterialSlots {
 }
 
 fn pack_slot(class: usize, layer: usize, clamp: bool) -> u32 {
-    debug_assert!(class < PAGE_CLASSES && layer < MAX_PAGE_LAYERS);
+    debug_assert!(class < PAGE_SLOTS as usize && layer < MAX_PAGE_LAYERS);
     (u32::from(clamp) << 31) | ((class as u32) << 16) | layer as u32
 }
 
@@ -632,7 +632,8 @@ impl RenderClass {
 #[derive(Asset, TypePath, Clone, Debug)]
 pub(crate) struct WorldMaterial {
     pub shared: WorldShared,
-    pub pages: [Handle<Image>; PAGE_CLASSES],
+    /// Eight on the fixed path; up to [PAGE_SLOTS] on the array path.
+    pub pages: std::sync::Arc<[Handle<Image>]>,
     pub class: RenderClass,
 }
 
@@ -714,7 +715,7 @@ impl WorldMaterial {
     fn with_pages(
         params: Handle<ShaderStorageBuffer>,
         slots: Handle<ShaderStorageBuffer>,
-        pages: &[Handle<Image>; PAGE_CLASSES],
+        pages: &std::sync::Arc<[Handle<Image>]>,
         cubes: Handle<Image>,
         class: RenderClass,
     ) -> Self {
@@ -733,7 +734,9 @@ impl WorldMaterial {
     }
 
     fn eight_pages(&self) -> EightPages {
-        let [page_0, page_1, page_2, page_3, page_4, page_5, page_6, page_7] = self.pages.clone();
+        // The array path uses only page 0's sampler from these.
+        let [page_0, page_1, page_2, page_3, page_4, page_5, page_6, page_7] =
+            std::array::from_fn(|i| self.pages.get(i).or(self.pages.first()).cloned().unwrap_or_default());
         EightPages { page_0, page_1, page_2, page_3, page_4, page_5, page_6, page_7 }
     }
 }
@@ -824,7 +827,8 @@ impl AsBindGroup for WorldMaterial {
         let (images, fallback, _) = param;
         let mut views = Vec::with_capacity(PAGE_SLOTS as usize);
         if native_pages(render_device) {
-            for page in &self.pages {
+            debug_assert!(self.pages.len() <= PAGE_SLOTS as usize);
+            for page in self.pages.iter() {
                 views.push(&*images.get(page).ok_or(AsBindGroupError::RetryNextUpdate)?.texture_view);
             }
             views.resize(PAGE_SLOTS as usize, &*fallback.d2_array.texture_view);
@@ -1271,6 +1275,164 @@ struct Page {
     height: u32,
     layers: Vec<u32>,
     mips: bool,
+    /// RGBA8 pages build their levels from `mips`; BC pages hold the store's disc levels.
+    format: TextureFormat,
+    levels: u32,
+}
+
+impl Page {
+    fn new(class: PageClass) -> Self {
+        Self { width: class.width, height: class.height, layers: Vec::new(), mips: false, format: class.format, levels: class.levels }
+    }
+
+    fn class(&self) -> PageClass {
+        PageClass::of(self.width, self.height, self.levels, self.format)
+    }
+}
+
+/// What textures share one page array on the binding array path: docs/hails-additions/49-lower-end-machines.md#native-pages-step-3
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PageClass {
+    pub width: u32,
+    pub height: u32,
+    pub levels: u32,
+    pub format: TextureFormat,
+}
+
+impl PageClass {
+    /// Only the texture's own shape and storage format decide its class, so a replaced texture joins the class of
+    /// its new shape.
+    pub(crate) fn of(width: u32, height: u32, levels: u32, format: TextureFormat) -> Self {
+        Self { width, height, levels, format }
+    }
+
+    /// An RGBA8 page texture with the levels [mip_chain] gives it.
+    pub(crate) fn rgba8(width: u32, height: u32) -> Self {
+        Self::of(width, height, 32 - width.max(height).leading_zeros(), TextureFormat::Rgba8Unorm)
+    }
+
+    fn native(&self) -> bool {
+        self.format != RGBA_PAGE
+    }
+
+    fn format_rank(&self) -> u8 {
+        match self.format {
+            TextureFormat::Rgba8Unorm => 0,
+            TextureFormat::Bc1RgbaUnorm => 1,
+            _ => 2,
+        }
+    }
+}
+
+/// Multi-level entries go BC; a single-level one only when nothing but the lightmap channel binds it.
+fn takes_bc(levels: u32, tiled: bool) -> bool {
+    levels > 1 || !tiled
+}
+
+/// The page textures a map's native store (`native_store`) supplies, by canonical texture id, with the store's bytes
+/// read once for this table: docs/hails-additions/49-lower-end-machines.md#native-pages-step-5-engine
+pub(crate) struct NativeSet {
+    textures: HashMap<u32, crate::native_store::Entry>,
+    bytes: Vec<u8>,
+    entries: usize,
+    /// Single-level entries left RGBA8 because a non-lightmap channel binds them.
+    kept_rgba8: usize,
+}
+
+impl NativeSet {
+    /// Store entries for the page textures `ids` whose `.skate` texture has the same size, minus the team brand ids
+    /// (their swaps write RGBA8 layers). World textures replaced by a mod would be left out the same way; no such
+    /// override exists yet.
+    /// A single-level entry bound to any channel but the lightmap (read at level 0 only) also stays RGBA8, so a tiled
+    /// texture keeps today's box mips instead of shimmering. `ids`: (canonical id, used outside the lightmap channel).
+    fn for_map(map: &SkateMap, ids: &HashMap<u32, bool>) -> Option<Self> {
+        let store = crate::native_store::lookup(&map.name)?;
+        let mut textures = HashMap::new();
+        let mut kept_rgba8 = 0;
+        for (&id, &tiled) in ids {
+            let texture = &map.textures[id as usize - 1];
+            let asset = texture.name.strip_prefix("0x").and_then(|h| u64::from_str_radix(h, 16).ok());
+            if asset.is_some_and(|a| store.rgba8_ids.contains(&a)) {
+                continue;
+            }
+            if let Some(entry) = store.entry(&texture.name).filter(|e| (e.width, e.height) == (texture.width, texture.height)) {
+                if takes_bc(entry.levels, tiled) {
+                    textures.insert(id, entry);
+                } else {
+                    kept_rgba8 += 1;
+                }
+            }
+        }
+        if textures.is_empty() {
+            info!("WORLD_NATIVE_STORE map={} entries={} used=0 kept_rgba8={kept_rgba8}", map.name, store.len());
+            return None;
+        }
+        let mut hits: Vec<&mut crate::native_store::Entry> = textures.values_mut().collect();
+        match store.read_blobs(&mut hits) {
+            Ok(bytes) => Some(Self { textures, bytes, entries: store.len(), kept_rgba8 }),
+            Err(error) => {
+                warn!("WORLD_NATIVE_STORE map={}: the store could not be read ({error}); pages stay RGBA8", map.name);
+                None
+            }
+        }
+    }
+
+    fn class(&self, id: u32) -> Option<PageClass> {
+        self.textures.get(&id).map(|e| PageClass::of(e.width, e.height, e.levels, e.format))
+    }
+
+    /// A BC page's layer-major bytes: the members' blobs in layer order, no decode.
+    fn page_bytes(&self, layers: &[u32]) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(layers.iter().map(|id| self.textures[id].len as usize).sum());
+        for id in layers {
+            let entry = &self.textures[id];
+            bytes.extend_from_slice(&self.bytes[entry.offset as usize..][..entry.len as usize]);
+        }
+        bytes
+    }
+}
+
+/// The classes that get their own arrays.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct ClassPlan {
+    /// Most used first.
+    pub classes: Vec<PageClass>,
+    /// Arrays they take; a class past the layer limit takes several.
+    pub arrays: usize,
+    /// Classes left without a slot, and their textures, resampled into the nearest class by area.
+    pub overflow_classes: usize,
+    pub resampled: usize,
+}
+
+/// `demand`: (class, channel uses, distinct textures). Most used first, each class takes
+/// `ceil(textures / layers)` arrays while the `slots` last; a class that does not fit is resampled.
+pub(crate) fn plan_classes(demand: &[(PageClass, usize, usize)], slots: usize, layers: usize) -> ClassPlan {
+    let mut order: Vec<_> = demand.iter().filter(|(_, _, textures)| *textures > 0).collect();
+    order.sort_unstable_by_key(|(class, uses, _)| (std::cmp::Reverse(*uses), class.width, class.height, class.levels, class.format_rank()));
+    let mut plan = ClassPlan::default();
+    for &&(class, _, textures) in &order {
+        let arrays = textures.div_ceil(layers.max(1));
+        if plan.arrays + arrays <= slots {
+            plan.arrays += arrays;
+            plan.classes.push(class);
+        } else {
+            plan.overflow_classes += 1;
+            plan.resampled += textures;
+        }
+    }
+    plan
+}
+
+/// The pages a slab may open: fixed = one page per size, sealed when one is full; array = a full page opens another
+/// of its size while slots are left.
+#[derive(Clone)]
+struct SlabLayout {
+    classes: Vec<PageClass>,
+    layers: usize,
+    slots: usize,
+    split: bool,
+    /// Array path with a native store: the textures that go to BC classes.
+    native: Option<std::sync::Arc<NativeSet>>,
 }
 
 /// Box-filters decoded UNORM faces down to 1x1. The same chain the native
@@ -1384,6 +1546,13 @@ pub(crate) struct MaterialTable {
     /// Where each retail texture (by its asset id, the map's `0x...` texture name) sits in the pages, for the team
     /// brand swaps (team_brand.rs).
     pub(crate) texture_layers: HashMap<u64, Vec<TextureLayer>>,
+    /// Page image bytes (all levels) and non-empty page arrays over every slab, for the `WORLD_PAGES` line.
+    page_bytes: u64,
+    page_arrays: usize,
+    /// The BC part of those, and the distinct textures placed in BC pages.
+    bc_bytes: u64,
+    bc_arrays: usize,
+    bc_textures: usize,
 }
 
 /// One placement of a texture in a page: the page image, its layer and the page's shape.
@@ -1537,29 +1706,82 @@ impl MaterialTable {
         }
 
         // Pass 2: choose page sizes from the actual demand, most-used first.
-        let mut demand: HashMap<(u32, u32), usize> = HashMap::new();
-        for request in requests.iter().flatten() {
-            for channel in request.channels.iter().flatten() {
-                if channel.cube {
-                    continue;
+        let page_ids = || requests.iter().flatten().flat_map(|r| r.channels.iter().flatten()).filter(|c| !c.cube).map(|c| c.id);
+        let array_layers = crate::page_path::array_layers();
+        let native = array_layers
+            .and_then(|_| {
+                let mut uses: HashMap<u32, bool> = HashMap::new();
+                for request in requests.iter().flatten() {
+                    for (index, channel) in request.channels.iter().enumerate() {
+                        if let Some(channel) = channel.filter(|c| !c.cube) {
+                            *uses.entry(channel.id).or_default() |= index != LIGHTMAP_CHANNEL;
+                        }
+                    }
                 }
-                let texture = &map.textures[channel.id as usize - 1];
-                *demand.entry((texture.width, texture.height)).or_default() += 1;
-            }
+                NativeSet::for_map(map, &uses)
+            })
+            .map(std::sync::Arc::new);
+        if array_layers.is_none() && crate::native_store::lookup(&map.name).is_some() {
+            info!("WORLD_NATIVE_STORE map={} unused: eight fixed bindings", map.name);
         }
-        let mut sizes: Vec<((u32, u32), usize)> = demand.into_iter().collect();
-        sizes.sort_unstable_by_key(|&(size, count)| (std::cmp::Reverse(count), size));
-        let page_sizes: Vec<(u32, u32)> = sizes
-            .iter()
-            .take(PAGE_CLASSES)
-            .map(|&(size, _)| size)
-            .collect();
-        let rescaled: usize = sizes.iter().skip(PAGE_CLASSES).map(|&(_, n)| n).sum();
-        if rescaled > 0 {
-            warn!(
-                "{rescaled} world textures fall outside the {PAGE_CLASSES} most common sizes and were rescaled to the nearest page"
+        let class_of = |id: u32| {
+            let texture = &map.textures[id as usize - 1];
+            native.as_ref().and_then(|n| n.class(id)).unwrap_or_else(|| PageClass::rgba8(texture.width, texture.height))
+        };
+        let mut demand: HashMap<PageClass, usize> = HashMap::new();
+        let mut distinct: HashMap<PageClass, std::collections::HashSet<u32>> = HashMap::new();
+        for id in page_ids() {
+            let class = class_of(id);
+            *demand.entry(class).or_default() += 1;
+            distinct.entry(class).or_default().insert(id);
+        }
+        let layout = if let Some(limit) = array_layers {
+            let layers = (limit as usize).clamp(1, MAX_PAGE_LAYERS);
+            let classes: Vec<(PageClass, usize, usize)> = demand
+                .iter()
+                .map(|(&class, &uses)| (class, uses, distinct[&class].len()))
+                .collect();
+            let plan = plan_classes(&classes, PAGE_SLOTS as usize, layers);
+            info!(
+                "WORLD_PAGE_CLASSES path=array classes={} of {} arrays={} slots={PAGE_SLOTS} layer_limit={layers} resampled={} overflow_classes={} bc_classes={}",
+                plan.classes.len(),
+                classes.len(),
+                plan.arrays,
+                plan.resampled,
+                plan.overflow_classes,
+                plan.classes.iter().filter(|c| c.native()).count()
             );
-        }
+            if plan.resampled > 0 {
+                warn!(
+                    "{} world textures in {} classes past the {PAGE_SLOTS} page slots were rescaled to the nearest page",
+                    plan.resampled, plan.overflow_classes
+                );
+            }
+            SlabLayout { classes: plan.classes, layers, slots: PAGE_SLOTS as usize, split: true, native: native.clone() }
+        } else {
+            // No store on this path: every class is RGBA8, one per size.
+            let mut sizes: Vec<((u32, u32), usize)> = demand.into_iter().map(|(c, n)| ((c.width, c.height), n)).collect();
+            sizes.sort_unstable_by_key(|&(size, count)| (std::cmp::Reverse(count), size));
+            let page_sizes: Vec<(u32, u32)> = sizes
+                .iter()
+                .take(PAGE_CLASSES)
+                .map(|&(size, _)| size)
+                .collect();
+            let rescaled: usize = sizes.iter().skip(PAGE_CLASSES).map(|&(_, n)| n).sum();
+            if rescaled > 0 {
+                warn!(
+                    "{rescaled} world textures fall outside the {PAGE_CLASSES} most common sizes and were rescaled to the nearest page"
+                );
+            }
+            info!(
+                "WORLD_PAGE_CLASSES path=fixed classes={} of {} resampled={}",
+                page_sizes.len(),
+                sizes.len(),
+                sizes.iter().skip(PAGE_CLASSES).map(|&((w, h), _)| distinct[&PageClass::rgba8(w, h)].len()).sum::<usize>()
+            );
+            let classes = page_sizes.into_iter().map(|(w, h)| PageClass::rgba8(w, h)).collect();
+            SlabLayout { classes, layers: MAX_PAGE_LAYERS, slots: PAGE_CLASSES, split: false, native: None }
+        };
 
         // After page sizing, so the donor's extra demand leaves the retail page layout as it was.
         bind_fountain_donor(&mut requests);
@@ -1573,20 +1795,46 @@ impl MaterialTable {
             slabs: 0,
             screens,
             texture_layers: HashMap::new(),
+            page_bytes: 0,
+            page_arrays: 0,
+            bc_bytes: 0,
+            bc_arrays: 0,
+            bc_textures: 0,
         };
-        let mut slab = Slab::new(&page_sizes);
+        let mut slab = Slab::new(&layout);
         for (source, request) in requests.iter().enumerate() {
             let Some(request) = request else { continue };
-            if !slab.fits(request, map) {
+            if !slab.fits(request, &map.textures) {
                 table.seal(slab, map, materials, images, buffers);
-                slab = Slab::new(&page_sizes);
+                slab = Slab::new(&layout);
             }
             // `seal` is what increments the count, so the slab being filled is
             // always the next index.
-            let entry = slab.insert(request, map, table.slabs);
+            let entry = slab.insert(request, &map.textures, table.slabs);
             table.entries[source] = Some(entry);
         }
         table.seal(slab, map, materials, images, buffers);
+        let mib = |bytes: u64| bytes as f64 / (1024. * 1024.);
+        info!(
+            "WORLD_PAGES slabs={} arrays={} page_mib={:.1} bc_arrays={} bc_mib={:.1}",
+            table.slabs,
+            table.page_arrays,
+            mib(table.page_bytes),
+            table.bc_arrays,
+            mib(table.bc_bytes)
+        );
+        if let Some(native) = &native {
+            info!(
+                "WORLD_NATIVE_STORE map={} entries={} used={} kept_rgba8={} bc_classes={} bc_mib={:.1} rgba8_mib={:.1}",
+                map.name,
+                native.entries,
+                table.bc_textures,
+                native.kept_rgba8,
+                layout.classes.iter().filter(|c| c.native()).count(),
+                mib(table.bc_bytes),
+                mib(table.page_bytes - table.bc_bytes)
+            );
+        }
         table
     }
 
@@ -1623,7 +1871,20 @@ impl MaterialTable {
             RenderAssetUsages::RENDER_WORLD,
         ));
 
-        let pages: [Handle<Image>; PAGE_CLASSES] = std::array::from_fn(|class| slab.upload_page(class, map, images));
+        let count = if slab.layout.split { slab.pages.len().max(1) } else { PAGE_CLASSES };
+        let pages: std::sync::Arc<[Handle<Image>]> = (0..count)
+            .map(|class| {
+                let (handle, bytes) = slab.upload_page(class, map, images);
+                self.page_bytes += bytes;
+                if slab.pages.get(class).is_some_and(|p| p.format != RGBA_PAGE && !p.layers.is_empty()) {
+                    self.bc_bytes += bytes;
+                    self.bc_arrays += 1;
+                    self.bc_textures += slab.pages[class].layers.len();
+                }
+                handle
+            })
+            .collect();
+        self.page_arrays += slab.pages.iter().filter(|p| !p.layers.is_empty()).count();
         for (&id, &(class, layer)) in &slab.placed {
             let Some(asset) = map.textures.get(id as usize - 1)
                 .and_then(|t| u64::from_str_radix(t.name.strip_prefix("0x")?, 16).ok()) else { continue };
@@ -1639,6 +1900,9 @@ impl MaterialTable {
         }
     }
 }
+
+/// [Request::channels] index of the lightmap, which the shaders read at level 0 only.
+const LIGHTMAP_CHANNEL: usize = 1;
 
 /// One material's decoded shading inputs, before page assignment.
 struct Request {
@@ -1879,6 +2143,7 @@ fn bind_fountain_donor(requests: &mut [Option<Request>]) {
 
 /// Accumulates one slab: its pages, its cube array and its GPU arrays.
 struct Slab {
+    layout: SlabLayout,
     pages: Vec<Page>,
     /// Canonical texture id to (class, layer) within this slab.
     placed: HashMap<u32, (usize, usize)>,
@@ -1889,17 +2154,10 @@ struct Slab {
 }
 
 impl Slab {
-    fn new(page_sizes: &[(u32, u32)]) -> Self {
+    fn new(layout: &SlabLayout) -> Self {
         Self {
-            pages: page_sizes
-                .iter()
-                .map(|&(width, height)| Page {
-                    width,
-                    height,
-                    layers: Vec::new(),
-                    mips: false,
-                })
-                .collect(),
+            layout: layout.clone(),
+            pages: layout.classes.iter().map(|&class| Page::new(class)).collect(),
             placed: HashMap::new(),
             cubes: Vec::new(),
             cube_layer: HashMap::new(),
@@ -1908,33 +2166,31 @@ impl Slab {
         }
     }
 
-    /// The page a texture of this size belongs to: exact match, else the closest
-    /// by area so a rescale changes resolution as little as possible.
-    fn class_for(&self, width: u32, height: u32) -> Option<usize> {
-        if self.pages.is_empty() {
-            return None;
+    /// The page class a texture goes to: its native BC class when planned, else the RGBA8 class of its size, else the
+    /// closest RGBA8 class by area so a rescale changes resolution as little as possible.
+    fn class_for(&self, id: u32, texture: &skate_data::skate_map::Texture) -> Option<PageClass> {
+        let classes = &self.layout.classes;
+        if let Some(class) = self.layout.native.as_ref().and_then(|n| n.class(id)).filter(|c| classes.contains(c)) {
+            return Some(class);
         }
-        if let Some(index) = self
-            .pages
-            .iter()
-            .position(|p| p.width == width && p.height == height)
-        {
-            return Some(index);
+        let exact = PageClass::rgba8(texture.width, texture.height);
+        if classes.contains(&exact) {
+            return Some(exact);
         }
-        let area = u64::from(width) * u64::from(height);
-        self.pages
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, p)| {
-                (u64::from(p.width) * u64::from(p.height)).abs_diff(area)
-            })
-            .map(|(index, _)| index)
+        let area = u64::from(texture.width) * u64::from(texture.height);
+        classes.iter().filter(|c| !c.native()).min_by_key(|c| (u64::from(c.width) * u64::from(c.height)).abs_diff(area)).copied()
     }
 
-    /// Layer capacity is the only reason to seal a slab: the page *sizes* are
-    /// chosen once for the whole map and every slab shares them.
-    fn fits(&self, request: &Request, map: &SkateMap) -> bool {
-        let mut needed = [0usize; PAGE_CLASSES];
+    /// The page of this class new layers go to: the last one opened.
+    fn open_page(&self, class: PageClass) -> usize {
+        self.pages.iter().rposition(|p| p.class() == class).expect("every planned class has a page")
+    }
+
+    /// Layer capacity (and on the array path, the slots for more pages) is the
+    /// only reason to seal a slab: the page *sizes* are chosen once for the
+    /// whole map and every slab shares them.
+    fn fits(&self, request: &Request, textures: &[skate_data::skate_map::Texture]) -> bool {
+        let mut needed: Vec<(PageClass, usize)> = Vec::new();
         let mut counted: Vec<u32> = Vec::new();
         for channel in request.channels.iter().flatten() {
             if channel.cube || self.placed.contains_key(&channel.id) || counted.contains(&channel.id)
@@ -1942,18 +2198,28 @@ impl Slab {
                 continue;
             }
             counted.push(channel.id);
-            let texture = &map.textures[channel.id as usize - 1];
-            if let Some(class) = self.class_for(texture.width, texture.height) {
-                needed[class] += 1;
+            let texture = &textures[channel.id as usize - 1];
+            if let Some(size) = self.class_for(channel.id, texture) {
+                match needed.iter_mut().find(|(s, _)| *s == size) {
+                    Some((_, n)) => *n += 1,
+                    None => needed.push((size, 1)),
+                }
             }
         }
-        self.pages
-            .iter()
-            .enumerate()
-            .all(|(class, page)| page.layers.len() + needed[class] <= MAX_PAGE_LAYERS)
+        let mut opened = 0;
+        for (size, n) in needed {
+            let room = self.layout.layers - self.pages[self.open_page(size)].layers.len();
+            if n > room {
+                if !self.layout.split {
+                    return false;
+                }
+                opened += (n - room).div_ceil(self.layout.layers);
+            }
+        }
+        self.pages.len() + opened <= self.layout.slots
     }
 
-    fn insert(&mut self, request: &Request, map: &SkateMap, slab: u16) -> MaterialEntry {
+    fn insert(&mut self, request: &Request, textures: &[skate_data::skate_map::Texture], slab: u16) -> MaterialEntry {
         let index = self.params.len() as u32;
         let mut slots = MaterialSlots::default();
         for (channel_index, channel) in request.channels.iter().enumerate() {
@@ -1972,18 +2238,23 @@ impl Slab {
                 slots.0[channel_index] = pack_slot(0, layer, true);
                 continue;
             }
-            let texture = &map.textures[channel.id as usize - 1];
-            let Some(class) = self.class_for(texture.width, texture.height) else {
+            let texture = &textures[channel.id as usize - 1];
+            let Some(size) = self.class_for(channel.id, texture) else {
                 continue;
             };
-            let layer = match self.placed.get(&channel.id) {
-                Some(&(_, layer)) => layer,
+            let (class, layer) = match self.placed.get(&channel.id) {
+                Some(&placed) => placed,
                 None => {
+                    let mut class = self.open_page(size);
+                    if self.pages[class].layers.len() >= self.layout.layers {
+                        self.pages.push(Page::new(size));
+                        class = self.pages.len() - 1;
+                    }
                     let page = &mut self.pages[class];
                     page.layers.push(channel.id);
                     let layer = page.layers.len() - 1;
                     self.placed.insert(channel.id, (class, layer));
-                    layer
+                    (class, layer)
                 }
             };
             self.pages[class].mips |= channel.usage.mips;
@@ -2003,10 +2274,17 @@ impl Slab {
         class: usize,
         map: &SkateMap,
         images: &mut impl AssetSink<Image>,
-    ) -> Handle<Image> {
+    ) -> (Handle<Image>, u64) {
         let Some(page) = self.pages.get(class).filter(|p| !p.layers.is_empty()) else {
-            return placeholder_page(images);
+            return (placeholder_page(images), 4);
         };
+        if let Some(native) = self.layout.native.as_ref().filter(|_| page.format != RGBA_PAGE) {
+            // The store already is the baked form, so BC pages skip `.pages`.
+            let bytes = native.page_bytes(&page.layers);
+            let len = bytes.len() as u64;
+            let layers = page.layers.len() as u32;
+            return (images.add(array_image(page.width, page.height, layers, page.levels, page.format, bytes, TextureViewDimension::D2Array)), len);
+        }
         let pixels = |id: u32| -> std::borrow::Cow<'_, [u8]> {
             let texture = &map.textures[id as usize - 1];
             if texture.width == page.width && texture.height == page.height {
@@ -2023,7 +2301,8 @@ impl Slab {
             crate::map_pages::key(page.width, page.height, kind, &signatures)
         });
         if let Some((levels, bytes)) = built.zip(key).and_then(|(file, key)| file.read(key, page.width, page.height, layers)) {
-            return images.add(array_image(page.width, page.height, layers, levels, bytes, TextureViewDimension::D2Array));
+            let len = bytes.len() as u64;
+            return (images.add(array_image(page.width, page.height, layers, levels, RGBA_PAGE, bytes, TextureViewDimension::D2Array)), len);
         }
         let mut bytes = Vec::new();
         let mut levels = 1;
@@ -2041,7 +2320,8 @@ impl Slab {
         if let Some(key) = key.filter(|_| crate::map_pages::recording()) {
             crate::map_pages::push(crate::map_pages::Page { key, width: page.width, height: page.height, layers, levels, bytes: bytes.clone() });
         }
-        images.add(array_image(page.width, page.height, layers, levels, bytes, TextureViewDimension::D2Array))
+        let len = bytes.len() as u64;
+        (images.add(array_image(page.width, page.height, layers, levels, RGBA_PAGE, bytes, TextureViewDimension::D2Array)), len)
     }
 
     fn upload_cubes(&self, map: &SkateMap, images: &mut impl AssetSink<Image>) -> Handle<Image> {
@@ -2057,7 +2337,7 @@ impl Slab {
         if let Some((file, key)) = built.zip(key) {
             let faces = 6 * self.cubes.iter().filter(|&&id| map.textures[id as usize - 1].width == size).count() as u32;
             if let Some((levels, bytes)) = file.read(key, size, size, faces).filter(|_| faces > 0) {
-                return images.add(array_image(size, size, faces, levels, bytes, TextureViewDimension::CubeArray));
+                return images.add(array_image(size, size, faces, levels, RGBA_PAGE, bytes, TextureViewDimension::CubeArray));
             }
         }
         let mut bytes = Vec::new();
@@ -2086,15 +2366,21 @@ impl Slab {
         if let Some(key) = key.filter(|_| crate::map_pages::recording()) {
             crate::map_pages::push(crate::map_pages::Page { key, width: size, height: size, layers: faces, levels, bytes: bytes.clone() });
         }
-        images.add(array_image(size, size, faces, levels, bytes, TextureViewDimension::CubeArray))
+        images.add(array_image(size, size, faces, levels, RGBA_PAGE, bytes, TextureViewDimension::CubeArray))
     }
 }
 
+/// Retail world textures are read raw and squared in the shader, which is the approximate sRGB decode the native
+/// renderer used. Uploading them as sRGB would apply the decode twice; native BC pages use the Unorm formats too.
+const RGBA_PAGE: TextureFormat = TextureFormat::Rgba8Unorm;
+
+/// `bytes` are layer-major, every level at its physical size in whole blocks (wgpu `create_texture_with_data`).
 fn array_image(
     width: u32,
     height: u32,
     layers: u32,
     levels: u32,
+    format: TextureFormat,
     bytes: Vec<u8>,
     dimension: TextureViewDimension,
 ) -> Image {
@@ -2105,10 +2391,7 @@ fn array_image(
             depth_or_array_layers: layers,
         },
         TextureDimension::D2,
-        // Retail world textures are read raw and squared in the shader, which is
-        // the approximate sRGB decode the native renderer used. Uploading them
-        // as sRGB would apply the decode twice.
-        TextureFormat::Rgba8Unorm,
+        format,
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = levels;
@@ -2133,6 +2416,7 @@ fn placeholder_page(images: &mut impl AssetSink<Image>) -> Handle<Image> {
         1,
         1,
         1,
+        RGBA_PAGE,
         vec![0, 0, 0, 255],
         TextureViewDimension::D2Array,
     ))
@@ -2144,6 +2428,7 @@ fn placeholder_cube(images: &mut impl AssetSink<Image>) -> Handle<Image> {
         1,
         6,
         1,
+        RGBA_PAGE,
         vec![0, 0, 0, 255].repeat(6),
         TextureViewDimension::CubeArray,
     ))
@@ -2866,6 +3151,143 @@ mod tests {
         let mut requests = vec![request(30, 50., flowing)];
         bind_fountain_donor(&mut requests);
         assert_eq!(requests[0].as_ref().unwrap().params.fountain, [Vec4::ZERO; 4]);
+    }
+
+    #[test]
+    fn page_classes_take_slots_by_use_split_at_the_layer_limit_and_count_overflow() {
+        let class = PageClass::rgba8;
+        assert_eq!(class(64, 32), PageClass::of(64, 32, 7, TextureFormat::Rgba8Unorm));
+        assert_eq!(class(1, 1).levels, 1);
+        let demand = [(class(4, 4), 10, 9), (class(8, 8), 5, 2), (class(16, 16), 1, 1), (class(2, 2), 3, 0)];
+        let plan = plan_classes(&demand, 128, 4);
+        assert_eq!(plan.classes, vec![class(4, 4), class(8, 8), class(16, 16)]);
+        assert_eq!((plan.arrays, plan.overflow_classes, plan.resampled), (5, 0, 0), "9 textures at 4 layers take 3 arrays");
+        let plan = plan_classes(&demand, 4, 4);
+        assert_eq!(plan.classes, vec![class(4, 4), class(8, 8)]);
+        assert_eq!((plan.arrays, plan.overflow_classes, plan.resampled), (4, 1, 1));
+        let plan = plan_classes(&demand, 3, 4);
+        assert_eq!(plan.classes, vec![class(4, 4)], "a class that does not fit leaves the slots to smaller ones after it");
+        assert_eq!((plan.arrays, plan.overflow_classes, plan.resampled), (3, 2, 3));
+    }
+
+    #[test]
+    fn array_slabs_keep_every_planned_size_and_split_full_pages() {
+        let textures: Vec<skate_data::skate_map::Texture> = [(4, 4), (4, 4), (4, 4), (4, 4), (8, 8), (16, 16), (4, 4)]
+            .iter()
+            .enumerate()
+            .map(|(i, &(width, height))| skate_data::skate_map::Texture {
+                name: format!("0x{:x}", i + 1),
+                width,
+                height,
+                color_space: 0,
+                rgba: Vec::new(),
+            })
+            .collect();
+        let request = |ids: &[u32]| {
+            let mut channels = [None; 8];
+            for (slot, &id) in ids.iter().enumerate() {
+                channels[slot] = Some(Channel { id, usage: Usage::REPEAT, cube: false });
+            }
+            Request { params: WorldParams::default(), class: RenderClass::new(false, false, false), channels }
+        };
+        let rgba = PageClass::rgba8;
+        let layout = SlabLayout { classes: vec![rgba(4, 4), rgba(8, 8)], layers: 2, slots: 4, split: true, native: None };
+        let mut slab = Slab::new(&layout);
+        let first = request(&[1, 2, 3, 5]);
+        assert!(slab.fits(&first, &textures));
+        slab.insert(&first, &textures, 0);
+        // 16x16 has no class: resampled into the nearest size by area (8x8).
+        let second = request(&[4, 6]);
+        assert!(slab.fits(&second, &textures));
+        slab.insert(&second, &textures, 0);
+        let shapes: Vec<_> = slab.pages.iter().map(|p| (p.width, p.height, p.layers.clone())).collect();
+        assert_eq!(shapes, vec![(4, 4, vec![1, 2]), (8, 8, vec![5, 6]), (4, 4, vec![3, 4])]);
+        assert_eq!(slab.placed[&3], (2, 0));
+        assert_eq!(slab.slots[0].0[2], pack_slot(2, 0, false));
+        for (id, &(page, _)) in &slab.placed {
+            let t = &textures[*id as usize - 1];
+            assert!(*id == 6 || (t.width, t.height) == (slab.pages[page].width, slab.pages[page].height));
+        }
+        // One more 4x4 opens a fourth page; with three slots the slab seals instead.
+        assert!(slab.fits(&request(&[7]), &textures));
+        let full = Slab { layout: SlabLayout { slots: 3, ..layout.clone() }, ..slab };
+        assert!(!full.fits(&request(&[7]), &textures));
+
+        // The fixed layout never splits: a full page seals the slab, as before.
+        let fixed = SlabLayout { classes: vec![rgba(4, 4)], layers: 2, slots: PAGE_CLASSES, split: false, native: None };
+        let mut slab = Slab::new(&fixed);
+        slab.insert(&request(&[1, 2]), &textures, 0);
+        assert!(!slab.fits(&request(&[3]), &textures));
+        assert!(slab.fits(&request(&[1, 2]), &textures));
+    }
+
+    #[test]
+    fn store_textures_get_bc_classes_and_pages_built_from_their_blobs() {
+        use crate::native_store::{self, tests::{levels, write_store}};
+        let shapes = [(8, 8), (8, 8), (8, 8), (4, 4), (16, 16), (8, 8)];
+        let textures: Vec<skate_data::skate_map::Texture> = shapes
+            .iter()
+            .enumerate()
+            .map(|(i, &(width, height))| skate_data::skate_map::Texture {
+                name: format!("0x{:x}", i + 1),
+                width,
+                height,
+                color_space: 0,
+                rgba: Vec::new(),
+            })
+            .collect();
+        // 1, 2: BC1 8x8 with 4 levels; 3: BC1 8x8 with 1 level (a lightmap); 4: BC3 4x4; 5: in the store at another
+        // size (stale entry); 6: not in the store.
+        let dir = std::env::temp_dir().join(format!("skbc-classes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.bctex");
+        let stored = [("0x1", 1, 8, 8, 4, 10), ("0x2", 1, 8, 8, 4, 20), ("0x3", 1, 8, 8, 1, 30), ("0x4", 3, 4, 4, 3, 40), ("0x5", 1, 8, 8, 4, 50)];
+        let rows: Vec<_> = stored.iter().map(|&(n, c, w, h, l, seed)| (n, c, w, h, levels(c, w, h, l, seed))).collect();
+        write_store(&path, &rows, 5);
+        let store = native_store::NativeStore::open(&path, 5).unwrap();
+        let bytes = store.read_all().unwrap();
+        assert!(takes_bc(4, true) && takes_bc(1, false) && !takes_bc(1, true), "a 1-level tiled texture keeps RGBA8 box mips");
+        let mut native = NativeSet { textures: HashMap::new(), bytes, entries: store.len(), kept_rgba8: 0 };
+        for (i, t) in textures.iter().enumerate() {
+            if let Some(entry) = store.entry(&t.name).filter(|e| (e.width, e.height) == (t.width, t.height)) {
+                native.textures.insert(i as u32 + 1, entry);
+            }
+        }
+        assert_eq!(native.textures.len(), 4, "the 16x16 texture's 8x8 entry is not used");
+        let bc1 = |levels| PageClass::of(8, 8, levels, TextureFormat::Bc1RgbaUnorm);
+        assert_eq!(native.class(1), Some(bc1(4)));
+        assert_eq!(native.class(3), Some(bc1(1)));
+        assert_eq!(native.class(4), Some(PageClass::of(4, 4, 3, TextureFormat::Bc3RgbaUnorm)));
+        assert_eq!(native.class(6), None);
+
+        // Same size, other format or level count: separate classes, RGBA8 sorted before BC on a tie.
+        let demand = [(bc1(4), 3, 2), (PageClass::rgba8(8, 8), 3, 1), (bc1(1), 1, 1)];
+        let plan = plan_classes(&demand, 128, 2048);
+        assert_eq!(plan.classes, vec![PageClass::rgba8(8, 8), bc1(4), bc1(1)]);
+
+        let request = |ids: &[u32]| {
+            let mut channels = [None; 8];
+            for (slot, &id) in ids.iter().enumerate() {
+                channels[slot] = Some(Channel { id, usage: Usage::REPEAT, cube: false });
+            }
+            Request { params: WorldParams::default(), class: RenderClass::new(false, false, false), channels }
+        };
+        let native = std::sync::Arc::new(native);
+        // The BC3 class is not planned (no slot): texture 4 falls back to the RGBA8 class nearest by area, never a BC one.
+        let classes = vec![bc1(4), bc1(1), PageClass::rgba8(8, 8)];
+        let layout = SlabLayout { classes, layers: 8, slots: 8, split: true, native: Some(native.clone()) };
+        let mut slab = Slab::new(&layout);
+        slab.insert(&request(&[1, 2, 3, 4, 5, 6]), &textures, 0);
+        let pages: Vec<_> = slab.pages.iter().map(|p| (p.class(), p.layers.clone())).collect();
+        assert_eq!(pages, vec![(bc1(4), vec![1, 2]), (bc1(1), vec![3]), (PageClass::rgba8(8, 8), vec![4, 5, 6])]);
+
+        // A BC page is its members' blobs in layer order, untouched.
+        let page = native.page_bytes(&slab.pages[0].layers);
+        let blob = |n: usize| rows[n].4.concat();
+        assert_eq!(page, [blob(0), blob(1)].concat());
+        assert_eq!(page.len(), 2 * (32 + 8 + 8 + 8));
+        assert_eq!(native.page_bytes(&slab.pages[1].layers), blob(2));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

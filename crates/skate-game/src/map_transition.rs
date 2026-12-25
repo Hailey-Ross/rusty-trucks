@@ -185,7 +185,10 @@ fn start(world: &World, entry: Entry) -> Result<Phase, String> {
             crate::park_layout::attach(map, &root, selected.world.as_deref());
         }
         let map_fingerprint = crate::config::map_fingerprint(selected.path.as_deref())?;
-        if let Some(map) = &map { crate::map_pages::register(&map.name, selected.path.as_deref(), map_fingerprint); }
+        if let Some(map) = &map {
+            crate::map_pages::register(&map.name, selected.path.as_deref(), map_fingerprint);
+            crate::native_store::register(&map.name, selected.path.as_deref());
+        }
         let read_time = started.elapsed();
         let validation_started = Instant::now();
         if let Some(map) = &map { crate::skate_world::validate_runtime(map)?; }

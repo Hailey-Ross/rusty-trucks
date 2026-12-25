@@ -7,6 +7,8 @@ GetTiledOffset2D).
 
 import struct
 
+import numpy as np
+
 FORMATS = {0x52: ('bc1', 3), 0x54: ('bc3', 4)}
 FETCH_OFFSET = 28
 PAGE = 4096
@@ -119,15 +121,43 @@ def _swap16(blocks):
 
 def _read_level(payload, address, pitch, ox, oy, bw, bh, bpb_log2):
     size = 1 << bpb_log2
-    out = bytearray(bw * bh * size)
-    for by in range(bh):
-        for bx in range(bw):
-            src = address + tiled_offset_2d(ox + bx, oy + by, pitch, bpb_log2)
-            if src + size > len(payload):
-                raise NativeTextureError('level block at 0x%X runs past the texture data (%d bytes)' % (src, len(payload)))
-            dst = (by * bw + bx) * size
-            out[dst:dst + size] = payload[src:src + size]
-    return _swap16(bytes(out))
+    ys, xs = np.mgrid[oy:oy + bh, ox:ox + bw].astype(np.int64)
+    src = address + tiled_offset_2d(xs, ys, pitch, bpb_log2)
+    past = src + size > len(payload)
+    if past.any():
+        raise NativeTextureError('level block at 0x%X runs past the texture data (%d bytes)'
+                                 % (int(src[past].flat[0]), len(payload)))
+    data = np.frombuffer(payload, np.uint8)
+    blocks = data[src[..., None] + np.arange(size)]
+    return blocks.reshape(-1, 2)[:, ::-1].tobytes()
+
+
+def flip_rows(fmt, width, height, level):
+    """One BC1 / BC3 level flipped vertically without re-encoding (rows bottom first, the .skate row order)."""
+    size = 8 if fmt == 'bc1' else 16
+    bw, bh = (width + 3) // 4, (height + 3) // 4
+    if len(level) != bw * bh * size:
+        raise NativeTextureError('%s level %dx%d is %d bytes' % (fmt, width, height, len(level)))
+    if height > 4 and height % 4:
+        raise NativeTextureError('height %d is not a whole number of block rows' % height)
+    rows = min(height, 4)
+    order = list(range(rows))[::-1] + list(range(rows, 4))
+    a = np.frombuffer(level, np.uint8).reshape(bh, bw, size)[::-1].copy()
+    a[..., size - 4:] = a[..., size - 4:][..., order]
+    if size == 16:
+        bits = np.zeros(a.shape[:2], np.uint64)
+        for k in range(6):
+            bits |= a[..., 2 + k].astype(np.uint64) << np.uint64(8 * k)
+        out = np.zeros_like(bits)
+        for i, j in enumerate(order):
+            out |= ((bits >> np.uint64(12 * j)) & np.uint64(0xFFF)) << np.uint64(12 * i)
+        for k in range(6):
+            a[..., 2 + k] = (out >> np.uint64(8 * k)) & np.uint64(0xFF)
+    return a.tobytes()
+
+
+def flip_levels(fmt, width, height, levels):
+    return [flip_rows(fmt, max(width >> i, 1), max(height >> i, 1), level) for i, level in enumerate(levels)]
 
 
 def extract_from_fetch(fetch, payload):

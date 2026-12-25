@@ -17,6 +17,12 @@ working research notes (local, not tracked) are named per section.
 - [Modern techniques: what fits our stack](#modern-techniques-what-fits-our-stack)
 - [Decisions](#decisions)
 - [Plan](#plan)
+- [Native DXT export, step 1](#native-dxt-export-step-1-2026-12-25-b1141)
+- [Native pages, steps 1-2](#native-pages-steps-1-2)
+- [Page array safety](#page-array-safety)
+- [Native pages, step 3](#native-pages-step-3)
+- [Native store (setup)](#native-store-setup)
+- [Native pages, step 5 (engine)](#native-pages-step-5-engine)
 - [Open questions](#open-questions)
 
 ## Frame-time baseline
@@ -429,6 +435,188 @@ GeForce RTX 4080 SUPER (10de:2702), driver NVIDIA 621.40)` and 9.2 s later `worl
 Texture Path = Compatibility logged `world pages: eight fixed bindings (Texture Path is set to Compatibility)`. Both
 exit 0 with `GAME_VERIFY_OK` and a textured DownTown capture; installation settings hash-identical afterward.
 Not run in game: a real crash on the array path (the supervisor path is covered by the unit test above).
+
+## Native pages, step 3
+
+Step 3 of research note b1142: on the binding array path every page texture keeps its own size; the eight-binding path
+is unchanged.
+
+Change (`retail_render.rs`, `MaterialTable::build` and `Slab`):
+- A texture's class is `PageClass { width, height, levels, format }`, a pure function of the texture itself (today
+  RGBA8 with the levels `mip_chain` builds), so a texture a mod replaces later joins the class of its new size.
+- `plan_classes`: classes by channel uses, most used first; each takes `ceil(textures / layer limit)` arrays while the
+  128 slots (`PAGE_SLOTS`) last; a class that does not fit is resampled into the nearest class by area, as before, and
+  counted. Layer limit = the device's `max_texture_array_layers` (stored by `PagePathPlugin`), capped at 2,048.
+- A slab on the array path opens another page of the same size when one is full (a split) while slots are left, and
+  seals only past the slots. `WorldMaterial::pages` holds up to 128 pages there (8 on the fixed path).
+- The fixed path keeps the 8 most used sizes, the 2,048-layer seal and its warning. New log lines on both paths:
+  `WORLD_PAGE_CLASSES path=<array|fixed> classes=<with a page> of <sizes> ... resampled=<distinct textures>` and
+  `WORLD_PAGES slabs=<n> arrays=<non-empty pages> page_mib=<page bytes, all levels>`.
+- Page file: no format change. Keys hash the page size, kind, every layer's signature and `retail_render.rs` itself,
+  so older files miss. The bake (`--bake-map-pages`, no device) holds the fixed path's pages only; setup does not run
+  it.
+- Team brand: `texture_layers` records each placement's page, layer and page shape, so a brand swap still finds its
+  layer (now at the texture's own size). Mods: no Lua call reaches the page plan; a texture replacement API would feed
+  `PageClass::of` with the new texture's shape (b1142 step 7).
+
+Tests (`cargo test -p skate-game --release --bin skate3rust --locked`: 1299 passed, 0 failed, 261 ignored):
+- `retail_render::tests::page_classes_take_slots_by_use_split_at_the_layer_limit_and_count_overflow`: class key, no
+  resampling while slots suffice, a 9-texture class at 4 layers takes 3 arrays, classes past the slots counted as
+  resampled (and later smaller classes still take the slots left).
+- `retail_render::tests::array_slabs_keep_every_planned_size_and_split_full_pages`: every planned texture lands in a
+  page of its own size, a full page opens a second page of that size, an unplanned size goes to the nearest by area,
+  the slab seals when the slots run out; the fixed layout still seals on a full page.
+- The existing page, page path and shader tests pass unchanged (fallback shader text included).
+
+In game (DownTown, `--verify` at 30 s, the pinned camera mod `.local/poc-tests/mods-b1142`, RTX 4080 SUPER, driver
+NVIDIA 621.40; script `.local/research/b1144-page-classes-check.ps1`, runs the step 2 build with Texture Path =
+Compatibility, this build with Compatibility, this build Automatic):
+- Array path: `WORLD_PAGE_CLASSES path=array classes=29 of 29 arrays=29 slots=128 layer_limit=2048 resampled=0
+  overflow_classes=0` and `WORLD_PAGES slabs=1 arrays=29 page_mib=1209.7` for the world table (backdrop 7 classes,
+  3.3 MiB; props 11 classes, 32.8 MiB, none resampled); `world pages: binding array ok (300 frames)`.
+- Fixed path: `WORLD_PAGE_CLASSES path=fixed classes=8 of 29 resampled=674` (674 distinct textures; the existing warning
+  counts 3,551 channel uses) and `WORLD_PAGES slabs=1 arrays=8 page_mib=1201.7`. So exact sizes cost 8.0 MiB more on
+  DownTown: the shrunk and enlarged textures nearly balance. No `UPLOAD_WHOLE` line on either path.
+- Fixed path before vs after: 103 of 1,024,000 pixels differ, all inside the session timer digits (box 81,17 to 90,29;
+  the runs captured different timer values), none in the world view.
+- Array vs fixed (this build): 99,372 pixels differ (27,600 by 4 or more), on the tree trunks, the palm trees, a few
+  leaf cards and one patch of pavement: the textures the fixed path resampled. The trunks show their full bark detail
+  on the array path and a blurred bark on the fixed path; everything else is identical.
+
+## Native pages, step 4
+
+Step 4 of research note b1142: the page upload path takes a texture format. Nothing builds BC pages yet (step 5), so
+every page is still `Rgba8Unorm` and the picture does not change.
+
+- `layered_upload`: deferred uploads and `replace_layer` accept `Rgba8Unorm`, `Bc1RgbaUnorm` and `Bc3RgbaUnorm` (base
+  size a multiple of the block size). Each level is copied the way wgpu's `create_texture_with_data` does it
+  (`wgpu util/device.rs:118-157`): the level's physical size in whole blocks, `width_blocks * block_bytes` per row,
+  `height_blocks` rows, so a 4x4 BC1 layer with 3 levels is 8 + 8 + 8 bytes. BC arrays above the frame budget go up a
+  few layers per frame like RGBA8 ones.
+- A queued write whose format differs from the GPU texture's is dropped with one warning per entry
+  (`layered upload dropped: <w>x<h>x<layers> image is <format>, its <n> queued layers are <format>`), so a team brand
+  RGBA8 swap never lands in a BC layer and a layer left blank is never silent.
+- `retail_render::array_image` takes the format; every caller passes `Rgba8Unorm` today.
+- RGBA8 copies are unchanged: same bytes, sizes, rows and copy extents (a test compares them with the old math).
+
+Tests (`cargo test -p skate-game --release --bin skate3rust --locked`: 1302 passed, 0 failed,
+261 ignored; the device test ran, not skipped, on the desktop's default Vulkan adapter):
+- `layered_upload::tests::bc_layers_count_whole_blocks_down_to_one`: BC1 / BC3 layer sizes incl. levels under 4x4.
+- `layered_upload::tests::rgba8_copies_match_the_old_math`.
+- `layered_upload::tests::bc1_array_uploads_through_write_layer`: a 2-layer 8x8 BC1 array with 4 levels written
+  through `write_layer` on a Vulkan device, inside a validation error scope, read back byte for byte (skipped without
+  a Vulkan adapter with BC support).
+
+## Native store (setup)
+
+Step 5, setup half (research b1145 section 5). Setup now writes `maps/<label>.bctex` beside each `.skate`: the disc
+BC1 / BC3 levels of the map's DXT textures, ready for the GPU, so the engine can build BC page classes without decoding
+or compressing anything at load. The engine side: [Native pages, step 5 (engine)](#native-pages-step-5-engine).
+
+- Writer: `tools/asset_pipeline/map_bctex.py`, called by `convert_map` right after the `.skate` is written and hashed.
+  It loads the district streams again, takes the copy of each texture the `.skate` kept (the manifest's
+  `stream_file`, `stream_asset_id`, `texture_index`), reads every disc level with `native_textures.extract_native_dxt`
+  and flips it to rows bottom first with `native_textures.flip_rows`. The flip is lossless: block rows reversed, the
+  texel rows inside each block reversed (BC1 and BC3 color indices, BC3 alpha indices as four 12-bit rows), endpoints
+  untouched; levels 1, 2 or 3 rows high reverse only those rows.
+- Left out (no entry, the texture stays RGBA8): non-DXT formats, cubes, textures whose RX2 decode warned, a level
+  height above 4 that is not a multiple of 4, a shape that differs from the manifest.
+- Errors are handled like `.triggers` / `.teambrand`: on failure the `.bctex` is deleted and
+  `map-status/<label>-bctex-availability.json` explains why; a failed map also loses its `.bctex`. A map without the file
+  draws exactly as before. Only the `maps` setup fingerprint changes (`native_textures.py` joined the maps list;
+  `map_bctex.py` is covered by `map*.py`), so the next Refresh Game Files redoes the maps only.
+- `native_textures._read_level` is vectorized with numpy (it was a Python loop per block); a test checks it against
+  the old loop.
+
+Layout, little endian:
+
+| part | contents |
+|---|---|
+| header, 64 B | `SKBC`, version u32 = 1, entry count u32, flags u32 (bit 0 = rows bottom first, always set), `.skate` byte length u64, `.skate` sha256 (32 B), reserved u64 = 0 |
+| index, count x 40 B, sorted by name hash | FNV-1a 64 of the `.skate` texture name (UTF-8) u64, format u32 (1 = BC1, 3 = BC3), width u32, height u32, levels u32, offset u64, length u64 |
+| blobs | each at a 16-byte aligned offset, ordered by (format, width, height, levels, name); levels base first, level i = ceil(max(w >> i, 1) / 4) x ceil(max(h >> i, 1) / 4) blocks of 8 (BC1) or 16 (BC3) bytes, rows bottom first |
+
+A reader checks the magic and version, the `.skate` length, each entry's length against its shape, the offsets and
+the sorted unique hashes (`map_bctex.read`). Fixture for a second reader: `tools/asset_pipeline/testdata/map_bctex_v1.bctex`
+(three textures; `test_map_bctex.py` rebuilds it and fails when the writer's bytes change).
+
+Checked on real data (2026-12-25, research b1146; `prepare` run as `convert_map` runs it, the store written for the
+dev install's `.skate` without touching it, then every entry read back): DownTownSkatePark 132 entries, 13,071,360 B;
+DownTown 2,687 entries, 142,429,856 B, written in 9.6 s. On both, the `.skate` length and sha256 match, every entry's
+name is a `.skate` texture with the same size, every level length is right, and the decoded base level equals the
+`.skate` RGBA for 132 / 132 and 2,685 / 2,687. The 2 others are the 16x256 textures from assets `F45A3FA9AE00D0F3` and
+`66047D3E1A7E9F17` that today's RGBA export misreads (see the step 1 section); the store has the correct image. Left
+out as RGBA8: B5G6R5 (17 / 81), A8R8G8B8 (3 / 20), cubes (1 / 4).
+
+Mods: the layout is fixed and documented here, so a mod tool can write a `.bctex` for its own map with
+`map_bctex.write_store` (any BC1 / BC3 source; names are the map's `.skate` texture names). A mod map without one draws
+through RGBA8. A mod texture that replaces a world texture by name is meant to win over the store entry (see the step 5 engine section).
+
+## Native pages, step 5 (engine)
+
+Step 5 of research note b1142, engine half (research b1145 section 5): on the binding array path, textures the map's
+`.bctex` holds become BC1 / BC3 page classes built from the stored blobs; everything else stays RGBA8. The eight-binding
+path does not read the store.
+
+- `native_store.rs`: `register` runs beside `map_pages::register` (`config.rs` startup load, `map_transition.rs` map
+  change) and reads only the header and index of `maps/<map>.bctex`: magic, version 1, flags bit 0 (rows bottom first),
+  the `.skate` byte length (the staleness rule), each entry's format, shape, level count, blob length, 16-byte offset and
+  bounds, and the index sorted by name hash. Two entries with one hash are both dropped; a base size that is not a
+  multiple of 4 (wgpu's BC rule) is dropped. A missing, stale or damaged file is no store, with one log line
+  (`NATIVE_STORE <map>: none (...)` or `... not used: <reason>`). It also reads the `.teambrand` texture ids, which stay
+  RGBA8 because brand swaps write RGBA8 layers.
+- `MaterialTable::build`, array path only: a page texture takes its store entry when the `.skate` texture of that name
+  has the same width and height, its id is not a team brand id, and it is not a single-level entry that a non-lightmap
+  channel binds (those keep today's box mips so a tiled texture does not shimmer; lightmaps are read at level 0 only).
+  Its class is `PageClass { width, height, disc levels, Bc1RgbaUnorm | Bc3RgbaUnorm }`; RGBA8 textures keep
+  `PageClass::rgba8`. The store file is read once per table build and dropped after it.
+- A BC page is its members' blobs concatenated in layer order (no decode, no resample, no `mip_chain`), uploaded
+  through `array_image` with the class format and deferred by `layered_upload` like RGBA8 pages. BC pages skip
+  `.pages`: the store already is the baked form.
+- A texture whose BC class did not get a slot goes to the RGBA8 class of its size, else the nearest RGBA8 class by
+  area; a resample never targets a BC class.
+- Shader: unchanged. The page binding array element is `texture_2d_array<f32>`, which BC formats sample as float; the
+  explicit-level reads (`sample_lightmap` at level 0, `load_detail` at level 0) do not assume a full mip chain, and
+  `textureSampleGrad` clamps to the levels a class has.
+- Log lines: `WORLD_PAGE_CLASSES path=array ... bc_classes=<n>`, `WORLD_PAGES ... bc_arrays=<n> bc_mib=<x>` and
+  `WORLD_NATIVE_STORE map=<name> entries=<n> used=<n> kept_rgba8=<n> bc_classes=<n> bc_mib=<x> rgba8_mib=<y>`
+  (`used` counts BC placements over the slabs); on the fixed path `WORLD_NATIVE_STORE map=<name> unused: eight fixed bindings`.
+- Fixed path: same classes, pages and bytes as before (all classes RGBA8, one per size).
+- Reads: the index once per map at `register`; each table reads only its hits' blobs, as one whole-file read when they
+  are more than half the file (the world table) or blob by blob otherwise (the backdrop's few), so a DownTown load
+  reads about 142.4 MB + 0.5 MB. The backdrop and prop tables share the map's name and look the store up too.
+
+Tests (`cargo test -p skate-game --release --bin skate3rust --locked`: 1307 passed, 0 failed, 261 ignored):
+- `native_store::tests::reads_the_python_writers_fixture`: the checked-in `tools/asset_pipeline/testdata/map_bctex_v1.bctex`
+  (read by path) gives the three entries, shapes, offsets and every level byte `test_map_bctex.py` wrote; a `.skate`
+  of another length is refused.
+- `native_store::tests::damaged_files_are_refused_and_shared_hashes_or_odd_sizes_dropped`: magic, version, flags,
+  count, format, blob length / alignment / bounds, level count, sort order, a cut file; a shared hash drops both; a
+  file replaced after `open` is not read.
+- `native_store::tests::a_few_hits_read_only_their_blobs_and_most_hits_read_the_file_once`.
+- `native_store::tests::register_takes_only_a_store_for_this_skate_and_reads_the_team_brand_ids`.
+- `retail_render::tests::store_textures_get_bc_classes_and_pages_built_from_their_blobs`: BC classes by format and
+  level count, a stale-size entry unused, the 1-level tiled rule, an unplanned BC class falling back to RGBA8 by area
+  (never into a BC class), and a BC page equal to its members' blobs in layer order.
+
+In game (DownTown, `--verify` at 30 s, the pinned camera mod, RTX 4080 SUPER, driver NVIDIA 621.40; script
+`.local/research/b1145-native-store-check.ps1`; the store written by `map_bctex.write` into a scratch maps folder of
+hard links to the dev install's map files, the install untouched):
+- With the store: `WORLD_PAGE_CLASSES path=array classes=55 of 55 arrays=55 resampled=0 bc_classes=43`,
+  `WORLD_PAGES slabs=1 arrays=55 page_mib=141.0 bc_arrays=43 bc_mib=134.2`,
+  `WORLD_NATIVE_STORE map=DownTown entries=2687 used=2657 kept_rgba8=2 bc_classes=43 bc_mib=134.2 rgba8_mib=6.8`;
+  backdrop 3.3 -> 0.8 MiB; `world pages: binding array ok (300 frames)`; no `UPLOAD_WHOLE`, dropped layer or wgpu error.
+- Without it (file renamed): 29 classes, `page_mib=1209.7`, as in step 3. World pages: 1209.7 -> 141.0 MiB (88.3% less).
+- Fixed path before (step 4 build) vs after, Compatibility: same log numbers (1201.7 MiB, 674 resampled), 0 of
+  1,024,000 pixels differ.
+- Store vs no store: mean max-channel difference 3.39; 27.4% of pixels differ by 4 or more, 1.9% by 16 or more, 0.48%
+  by 32 or more, concentrated on one alpha-tested leaf card (its cutout edges move) and a slightly sharper, brighter
+  hedge and distant palms; the pavement differs by small noise. Expected from disc mips vs box mips and the BC decode
+  (endpoint rounding); not traced per texture.
+
+Mods: a mod map gets BC classes from its own `<map>.bctex` in this layout (`map_bctex.write_store`); without one it draws
+through RGBA8. No world texture override exists yet; when one does, the replaced id goes into the RGBA8 set the same way
+as the team brand ids, so the mod texture is an RGBA8 member of the class of its own size.
 
 ## Open questions
 
