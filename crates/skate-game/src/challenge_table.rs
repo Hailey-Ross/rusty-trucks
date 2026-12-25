@@ -215,6 +215,15 @@ impl ChallengeTable {
         self.challenges.contains_key(&k).then_some(k)
     }
 
+    /// The key of the state graph a challenge runs: its `StateGraph` tVaultedRefSpec (class, key), read through r0's
+    /// provider rule; doc 42 names the same field for challenges.json's `graph`.
+    pub(crate) fn state_graph(&self, challenge: u64) -> Option<u64> {
+        let (_, Lookup::Found(slot)) = self.provider_lookup(challenge, hash("StateGraph"))? else { return None };
+        let (_, f) = self.field(&slot)?;
+        let Data::One(b) = &f.data else { return None };
+        Some(be(b, 8, 8)).filter(|&k| k != 0)
+    }
+
     pub(crate) fn challenge_name(&self, handle: u64) -> Option<&str> {
         self.challenges.get(&handle)?.name.as_deref()
     }
@@ -350,14 +359,57 @@ enum Target {
 /// indexes into this reader (1-based, so a Light handle 0 is NULL); a DataProvider handle is the challenge key hash
 /// (`ChallengeTable::provider`), a UInt64 handle the value itself.
 pub(crate) struct TableReader<'a> {
-    table: &'a ChallengeTable,
+    table: TableRef<'a>,
     targets: Vec<Target>,
     ids: HashMap<Target, u64>,
 }
 
+enum TableRef<'a> {
+    Borrowed(&'a ChallengeTable),
+    Shared(Arc<ChallengeTable>),
+}
+
+impl std::ops::Deref for TableRef<'_> {
+    type Target = ChallengeTable;
+    fn deref(&self) -> &ChallengeTable {
+        match self {
+            TableRef::Borrowed(t) => t,
+            TableRef::Shared(t) => t,
+        }
+    }
+}
+
 impl<'a> TableReader<'a> {
     pub(crate) fn new(table: &'a ChallengeTable) -> TableReader<'a> {
-        TableReader { table, targets: Vec::new(), ids: HashMap::new() }
+        TableReader { table: TableRef::Borrowed(table), targets: Vec::new(), ids: HashMap::new() }
+    }
+
+    /// A reader that owns its share of the table (a runner kept across frames).
+    pub(crate) fn shared(table: Arc<ChallengeTable>) -> TableReader<'static> {
+        TableReader { table: TableRef::Shared(table), targets: Vec::new(), ids: HashMap::new() }
+    }
+
+    /// The array element a Light userdata came from (0-based), None for a plain field or an unknown handle.
+    pub(crate) fn light_index(&self, handle: u64) -> Option<usize> {
+        match self.target(handle) {
+            Ok(Target::Light { index, .. }) => index,
+            _ => None,
+        }
+    }
+
+    /// A `tWorldLocationID` behind a Light userdata: the world row key (u64 at +8) and the locator name (text
+    /// pointer at +0x18 into the row's vault), as setup's teleporters.py reads them.
+    pub(crate) fn world_location(&self, handle: u64) -> Option<(u64, Option<String>)> {
+        let Ok(Target::Light { slot, index }) = self.target(handle) else { return None };
+        let (row, f) = self.table.field(&slot)?;
+        let bytes = match (&f.data, index) {
+            (Data::One(b), None) => b.as_slice(),
+            (Data::Many(items), Some(i)) => items.get(i)?.as_slice(),
+            _ => return None,
+        };
+        let name = self.table.text(row.vault, be(bytes, 24, 4) as u32).ok().flatten()
+            .map(|s| String::from_utf8_lossy(s).into_owned());
+        Some((be(bytes, 8, 8), name))
     }
 
     fn handle(&mut self, t: Target) -> u64 {
@@ -403,7 +455,14 @@ impl<'a> TableReader<'a> {
     }
 
     fn element(&mut self, slot: Slot, index: Option<usize>, heap: &mut Heap) -> Result<Value, VmError> {
-        let t = self.table;
+        let shared;
+        let t: &ChallengeTable = match &self.table {
+            TableRef::Borrowed(t) => *t,
+            TableRef::Shared(a) => {
+                shared = a.clone();
+                &shared
+            }
+        };
         let Some((row, f)) = t.field(&slot) else { return Ok(Value::Nil) };
         let Some(kind) = push_kind(&f.ty) else { return Ok(Value::Nil) };
         let b: &[u8] = match (&f.data, index) {

@@ -436,10 +436,31 @@ folder order (a later folder, a mod's, adds or replaces single entries; text val
 strings). Natives that ask the engine for something queue a serializable command (name, arguments, handle) for the
 game side; query natives read a state struct the game fills. The bring-up graphs `dummy`, `testing_dmo_reset` and
 `teleport` run end to end in tests on the exported graphs (the teleport flow from b421: prompt in the right volume,
-yes / no popup, exit list, teleport, re-arm). Not wired into the running game yet; not checked: the DMO natives' -2
-argument, retail return types of the handle natives, who sets `vars.kActivityID`.
+yes / no popup, exit list, teleport, re-arm). In play only for the teleporters, behind an opt-in (next paragraph);
+not checked: the DMO natives' -2 argument, retail return types of the handle natives, who sets `vars.kActivityID`.
 The b421 teleport table paired the global and setup_teleporter handlers the other way; the export follows the vault's
 own handler offsets.
+
+In play (`crates/skate-game/src/challenge_graph_runtime.rs`, 2026-12-24): the opt-in Graph Teleporters (PC overlay
+"Opt-In Features", `SKATE_GRAPH_TELEPORT=1`; a test feature, off by default) runs the retail `teleport` graph for every
+retail teleporter on the map whose challenge row's `StateGraph` (read through r0's provider rule) is `teleport`: one
+runner each, r0 = the challenge's provider row, `vars.kActivityID` = the challenge id (the key teleporters.rs uses;
+what retail stores there: not checked). Messages: trigger enter / exit of the teleporter's volume (PlayerID = the one
+local skater, VolumeID = the volume id as UInt64), `teleportersignup` on D-pad Up while the graph's prompt shows,
+`challengeassetloadcomplete` once at arming (the teleporters load with the map), `hudyes` / `hudno` /
+`hudpopupoption` from the popup (read like teleporters.rs: cancel = no), and `timerexpired` per fixed step (the teleport
+graph sets no timer). Commands: `ShowTeleportHUD` drives the prompt teleporters.rs draws; the two popups show the
+confirm popup teleporters.rs builds for the row (same texts and options), or, with no menu stage, answer Yes / the
+first exit as teleporters.rs does; `ToWorldFileLocation` names the exit by its TeleportExitLocation index (its
+locator is checked against teleporters.json) and goes through teleporters.rs's placement (same near / far rule);
+`ResetTriggerVolumeState` posts a fresh enter while the skater is inside, so the prompt comes back after No or a
+teleport as before. `CreateGroup`, `AddLocationIndicator` and `SetupTeleportHUD` are logged no-ops (visual_indicators.rs
+and teleporters.rs already show the icon and prompt). A VM error is logged once with the graph, state and handler,
+that runner stops and its teleporter goes back to teleporters.rs. Mod teleporters, and retail ones a mod replaces,
+stay on teleporters.rs; mods have no graph folder yet, so only the install's `private/challenge_graphs` is read.
+Test: an ignored test runs every teleporter in the install's teleporters.json through enter, sign-up, no, yes and the
+no-stage path. Not covered: the graph's own popup texts (`Title`, `TeleportExitTitles`; the popup keeps teleporters.rs's
+texts), multiplayer (the runner is local-player only), snapshots of the runners.
 
 Mods (Rust side not built yet; b1114 section 5): a mod graph is named `mod:<mod id>/<graph>`; a mod handler for (graph,
 state, message) wins over a mod graph of that name, which wins over the retail graph; a challenge row can point its

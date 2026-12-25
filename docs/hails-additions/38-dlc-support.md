@@ -372,7 +372,16 @@ Verification (2026-10-20, verify switch `SKATE_VERIFY_TELEPORTER=<id>` with `--v
 teleporter's volume and presses once, no popup): University `tele_world_to_stadium` armed 4 teleporters, loaded
 MegaPark and landed at (67.2, 0.03, -134.3) on its exit locator (67.3, 0.2, -134.5), riding, with MegaPark's own
 "Leave Stadium skate.Park" prompt up; Hawaiian Dream `teleport_dwmc_01` landed at (-8.0, 39.4, 64.3) on the Fun Track
-(exit (-8.0, 40.3, 64.6)). The confirm popup and the D-pad Up press itself are not play-tested yet. Tests: setup 251,
+(exit (-8.0, 40.3, 64.6)). The confirm popup and the D-pad Up press itself are not play-tested yet.
+
+Teleporters named apart from their package (2026-12-24): five disc rows had no volume, so they never armed
+(`SKATE_TELEPORTERS <id> has no volume <id> on this map`): DownTown, DownTown skate.Park, Industrial and Team HQ.
+Their volumes sit in packages named by the mission (`teleport_dwtn_01` holds `tele_dwtn_to_dwtnskpk`'s volume;
+`teleport_dwtn_skpk_01`, `teleport_indu_01`, `teleport_indu_skpk_01`). Retail streams every teleport package of
+the district and finds the volume by its id (doc 24), so the export now searches all `tele_*` / `teleport_*`
+packages for the id when none carries the challenge's name (exactly one match required). On the disc: the four
+volumes found, the twelve volumes found before identical; `tele_stadium_to_world` keeps its MegaPark world-stream
+volume from the map's .triggers. Tests: setup 251,
 skate-game 862, skate-mods 106, skate-data pass.
 
 ## Importing DLC: the start-up check sees new packs (2026-10-21, laptop session)

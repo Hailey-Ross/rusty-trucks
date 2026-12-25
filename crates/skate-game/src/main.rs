@@ -129,6 +129,7 @@ mod challenge_objectives;
 mod tutorial_run;
 mod challenge_records;
 mod challenges;
+mod challenge_graph_runtime;
 #[cfg_attr(not(test), allow(dead_code))]
 mod challenge_graph_host;
 #[cfg_attr(not(test), allow(dead_code))]
