@@ -62,6 +62,27 @@ fn log_gpu_timing(device: Option<Res<bevy::render::renderer::RenderDevice>>) {
     );
 }
 
+/// What the adapter offers for compressed textures and texture binding arrays (doc 49, native DXT plan), logged once.
+fn log_gpu_caps(adapter: Option<Res<bevy::render::renderer::RenderAdapter>>) {
+    let Some(adapter) = adapter else { return };
+    let (features, limits) = (adapter.features(), adapter.limits());
+    let has = |f: WgpuFeatures| if features.contains(f) { "yes" } else { "no" };
+    eprintln!(
+        "GPU_CAPS bc={} astc={} etc2={} binding_array={} non_uniform={} partially_bound={} \
+         max_binding_array={} max_sampled_per_stage={} max_layers={} max_2d={}",
+        has(WgpuFeatures::TEXTURE_COMPRESSION_BC),
+        has(WgpuFeatures::TEXTURE_COMPRESSION_ASTC),
+        has(WgpuFeatures::TEXTURE_COMPRESSION_ETC2),
+        has(WgpuFeatures::TEXTURE_BINDING_ARRAY),
+        has(WgpuFeatures::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING),
+        has(WgpuFeatures::PARTIALLY_BOUND_BINDING_ARRAY),
+        limits.max_binding_array_elements_per_shader_stage,
+        limits.max_sampled_textures_per_shader_stage,
+        limits.max_texture_array_layers,
+        limits.max_texture_dimension_2d,
+    );
+}
+
 /// Hybrid laptops: Windows can hand the game the integrated GPU although a discrete one is present (a much slower
 /// game with no other sign). Only when the picked adapter is integrated, list the others and warn with the fix.
 fn warn_integrated_gpu(info: Option<Res<bevy::render::renderer::RenderAdapterInfo>>, instance: Option<Res<bevy::render::renderer::RenderInstance>>) {
@@ -201,6 +222,7 @@ pub(crate) fn build(
     .add_plugins(crate::cursor_autohide::CursorAutoHidePlugin)
     .add_plugins(crate::team_brand::TeamBrandPlugin)
     .add_plugins(crate::nis_dof::NisDofPlugin)
+    .add_plugins(crate::page_path::PagePathPlugin)
     .add_plugins((
         crate::retail_render::RetailRenderPlugin,
         input::InputPlugin,
@@ -258,7 +280,7 @@ pub(crate) fn build(
     app.add_plugins(crate::living_world::LivingWorldPlugin);
     app.add_plugins(crate::autopilot::AutopilotPlugin);
     app.add_systems(Last, crate::crash_context::sample);
-    app.add_systems(Startup, warn_integrated_gpu);
+    app.add_systems(Startup, (warn_integrated_gpu, log_gpu_caps));
     if crate::trace_all::on() || std::env::var_os("SKATE_GPU_TIMING").is_some_and(|v| v != "0") {
         app.add_systems(Startup, log_gpu_timing);
     }

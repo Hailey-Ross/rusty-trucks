@@ -160,6 +160,7 @@ mod challenge_map;
 mod render_capacity;
 mod retail_backdrop;
 mod retail_render;
+mod page_path;
 mod video_screens;
 mod movie_player;
 mod retail_character;

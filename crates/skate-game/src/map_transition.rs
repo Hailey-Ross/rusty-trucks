@@ -122,6 +122,9 @@ impl Plugin for MapTransitionPlugin {
                 app.insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(bytes));
             }
         }
+        if app.world().contains_resource::<Assets<Image>>() {
+            app.add_systems(PostUpdate, crate::layered_upload::log_whole_uploads);
+        }
         app.insert_resource(current)
             .init_resource::<MapTransition>()
             .init_resource::<LoadingCover>()

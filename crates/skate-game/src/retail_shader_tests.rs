@@ -179,6 +179,80 @@ fn tangent_normal_is_normalised_for_kd_only_where_retail_does() {
     ));
 }
 
+/// The page binding-array path (`WorldMaterial` on a device with `native_pages`): both world programs validate,
+/// and binding 3 is one array of `PAGE_SLOTS` page arrays with nothing left at 4..10.
+#[test]
+fn world_and_depth_shaders_validate_with_the_page_binding_array() {
+    let check = |module: &naga::Module| {
+        let at = |binding: u32| {
+            module.global_variables.iter().find(|(_, v)| {
+                v.binding.as_ref().is_some_and(|b| b.group == 3 && b.binding == binding)
+            })
+        };
+        if let Some((_, pages)) = at(3) {
+            match module.types[pages.ty].inner {
+                naga::TypeInner::BindingArray { base, size } => {
+                    assert_eq!(size, naga::ArraySize::Constant(std::num::NonZeroU32::new(128).unwrap()));
+                    assert!(matches!(
+                        module.types[base].inner,
+                        naga::TypeInner::Image { dim: naga::ImageDimension::D2, arrayed: true, .. }
+                    ));
+                }
+                ref other => panic!("binding 3 is {other:?}"),
+            }
+        }
+        assert!((4..=10).all(|b| at(b).is_none()), "no fixed page bindings on the array path");
+        if let Some((_, park)) = at(13) {
+            assert!(
+                matches!(park.space, naga::AddressSpace::Storage { .. }),
+                "no uniform buffer beside a binding array (wgpu-core validate_binding_arrays)"
+            );
+        }
+    };
+    check(&validate(include_str!("retail_world.wgsl"), &["WORLD_PAGE_ARRAY"]));
+    check(&validate(include_str!("retail_world.wgsl"), &["WORLD_PAGE_ARRAY", "WORLD_ALPHA_CUTOFF"]));
+    for extras in [
+        &["WORLD_PAGE_ARRAY"][..],
+        &["WORLD_PAGE_ARRAY", "WORLD_ALPHA_CUTOFF"],
+        &["WORLD_PAGE_ARRAY", "UNCLIPPED_DEPTH_ORTHO_EMULATION"],
+        &["WORLD_PAGE_ARRAY", "WORLD_ALPHA_CUTOFF", "UNCLIPPED_DEPTH_ORTHO_EMULATION"],
+    ] {
+        check(&validate(include_str!("retail_depth.wgsl"), extras));
+    }
+    let world = validate(include_str!("retail_world.wgsl"), &["WORLD_PAGE_ARRAY"]);
+    assert!(
+        world.global_variables.iter().any(|(_, v)| v.binding.as_ref().is_some_and(|b| b.group == 3 && b.binding == 3)),
+        "the world program reads the page array"
+    );
+}
+
+/// Without `WORLD_PAGE_ARRAY` the page declarations and the four page functions are byte-identical to the eight-binding
+/// version (stored copy: `retail_material_bindings_fallback.txt`).
+#[test]
+fn fallback_page_text_is_unchanged() {
+    let source = include_str!("retail_material_bindings.wgsl").replace("\r\n", "\n");
+    let mut kept = String::new();
+    let mut skipping = false;
+    for line in source.lines() {
+        match line {
+            "#ifdef WORLD_PAGE_ARRAY" => skipping = true,
+            "#else" if skipping => skipping = false,
+            "#endif" => {}
+            _ if skipping => {}
+            _ => {
+                kept.push_str(line);
+                kept.push('\n');
+            }
+        }
+    }
+    let fixture = include_str!("retail_material_bindings_fallback.txt").replace("\r\n", "\n");
+    let split = fixture.find("// Keep resource-array access").expect("fixture functions");
+    let (declarations, functions) = fixture.split_at(split);
+    assert!(kept.contains(declarations), "page declarations changed");
+    assert!(kept.contains(functions), "page functions changed");
+    assert_eq!(declarations.lines().count(), 8);
+}
+
 /// The dome is one draw with no material table, so what is worth checking is the
 /// binding numbers: they are written out by hand here and have to stay in step
 /// with `SkyMaterial`'s `AsBindGroup` derive.

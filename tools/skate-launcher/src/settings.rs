@@ -45,6 +45,8 @@ fn rows() -> Vec<Row> {
         row("fps", "Settings", "Framerate Cap", "graphics.json", "fps", [0, 30, 60, 90, 120, 144, 165, 240].map(Value::from).to_vec(),
             Some(vec!["Unlimited", "30", "60", "90", "120", "144", "165", "240"]), "The highest frame rate the game runs at."),
         row("fps_counter", "Settings", "FPS Counter", "graphics.json", "fps_counter", ["off", "simple", "verbose"].map(Value::from).to_vec(), Some(vec!["Off", "Simple", "Verbose"]), "The on-screen frame-time readout."),
+        row("texture_path", "Settings", "Texture Path", "graphics.json", "texture_path", ["automatic", "compatibility"].map(Value::from).to_vec(), Some(vec!["Automatic", "Compatibility"]),
+            "How the map textures reach the GPU; Compatibility always uses the older fixed path. Changing it also clears the crash guard."),
         row("master", "Settings", "Master Volume", "audio.json", "master", volumes(75), None, "Overall game volume."),
         row("ambience", "Settings", "Ambience Volume", "audio.json", "ambience", volumes(100), None, "The world's ambience beds."),
         row("effects", "Settings", "Effects Volume", "audio.json", "effects", volumes(100), None, "Skating and world sound effects."),
@@ -184,24 +186,35 @@ pub fn step(l: &Launcher, key: &str) -> Result<(), String> {
     }
     let mut o = read(l, r.file);
     let next = r.values[((index(r, &o) + 1).rem_euclid(r.values.len() as i64)) as usize].clone();
-    match r.field {
-        "resolution" => {
-            let text = next.as_str().unwrap_or_default().to_owned();
-            let (w, h) = text.split_once('x').unwrap_or(("0", "0"));
-            set(&mut o, "width", json!(w.parse::<i64>().unwrap_or(0)));
-            set(&mut o, "height", json!(h.parse::<i64>().unwrap_or(0)));
-        }
-        "fps_counter" => {
-            let v = next.as_str().unwrap_or("off");
-            set(&mut o, "frame_stats", json!(v != "off"));
-            set(&mut o, "frame_stats_simple", json!(v == "simple"));
-        }
-        field => set(&mut o, field, next),
-    }
+    apply(&mut o, r.field, next);
     let dir = settings_dir(l);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&o).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(r.file), text).map_err(|e| e.to_string())
+}
+
+/// One row's new value into the file's object.
+fn apply(o: &mut Value, field: &str, next: Value) {
+    match field {
+        "resolution" => {
+            let text = next.as_str().unwrap_or_default().to_owned();
+            let (w, h) = text.split_once('x').unwrap_or(("0", "0"));
+            set(o, "width", json!(w.parse::<i64>().unwrap_or(0)));
+            set(o, "height", json!(h.parse::<i64>().unwrap_or(0)));
+        }
+        "fps_counter" => {
+            let v = next.as_str().unwrap_or("off");
+            set(o, "frame_stats", json!(v != "off"));
+            set(o, "frame_stats_simple", json!(v == "simple"));
+        }
+        "texture_path" => {
+            set(o, "texture_path", next);
+            if let Some(map) = o.as_object_mut() {
+                map.remove("page_array_fallback");
+            }
+        }
+        field => set(o, field, next),
+    }
 }
 
 #[cfg(test)]
@@ -222,5 +235,16 @@ mod tests {
         let custom = json!({"npc_draw_distance": 0.75});
         assert_eq!(shown(draw, index(draw, &custom), &custom), "0.75 (custom)");
         assert_eq!(volumes(75).len(), 21);
+    }
+
+    #[test]
+    fn texture_path_steps_and_clears_the_crash_guard() {
+        let all = rows();
+        let r = all.iter().find(|r| r.key == "texture_path").unwrap();
+        let mut o = json!({"width": 1920, "page_array_fallback": {"adapter": "GPU", "driver": "1"}});
+        assert_eq!(shown(r, index(r, &o), &o), "Automatic");
+        apply(&mut o, r.field, r.values[1].clone());
+        assert_eq!(o, json!({"width": 1920, "texture_path": "compatibility"}));
+        assert_eq!(shown(r, index(r, &o), &o), "Compatibility");
     }
 }

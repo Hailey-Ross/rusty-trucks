@@ -1,0 +1,72 @@
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var page_0: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var page_1: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var page_2: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var page_3: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var page_4: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var page_5: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(9) var page_6: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(10) var page_7: texture_2d_array<f32>;
+// Keep resource-array access at the sampling sites. Passing a selected resource
+// into a shading function crashes the tested Vulkan pipeline compiler.
+fn sample_page(packed: u32, uv_in: vec2<f32>, g: Gradients) -> vec4<f32> {
+    let layer = page_layer(packed);
+    let uv = page_uv(packed, uv_in);
+    switch page_class(packed) {
+        case 0u: { return textureSampleGrad(page_0,repeat_sampler,uv,layer,g.ddx,g.ddy); }
+        case 1u: { return textureSampleGrad(page_1,repeat_sampler,uv,layer,g.ddx,g.ddy); }
+        case 2u: { return textureSampleGrad(page_2,repeat_sampler,uv,layer,g.ddx,g.ddy); }
+        case 3u: { return textureSampleGrad(page_3,repeat_sampler,uv,layer,g.ddx,g.ddy); }
+        case 4u: { return textureSampleGrad(page_4,repeat_sampler,uv,layer,g.ddx,g.ddy); }
+        case 5u: { return textureSampleGrad(page_5,repeat_sampler,uv,layer,g.ddx,g.ddy); }
+        case 6u: { return textureSampleGrad(page_6,repeat_sampler,uv,layer,g.ddx,g.ddy); }
+        case 7u: { return textureSampleGrad(page_7,repeat_sampler,uv,layer,g.ddx,g.ddy); }
+        default: { return vec4<f32>(0.0,0.0,0.0,1.0); }
+    }
+}
+
+/// Level-sampled and clamped: lightmaps are unique per surface, never tiled, and
+/// the reference always reads mip 0.
+fn sample_page_level(packed: u32, uv_in: vec2<f32>, level: f32) -> vec4<f32> {
+    let layer = page_layer(packed);
+    let uv = page_uv(packed, uv_in);
+    switch page_class(packed) {
+        case 0u: { return textureSampleLevel(page_0,repeat_sampler,uv,layer,level); }
+        case 1u: { return textureSampleLevel(page_1,repeat_sampler,uv,layer,level); }
+        case 2u: { return textureSampleLevel(page_2,repeat_sampler,uv,layer,level); }
+        case 3u: { return textureSampleLevel(page_3,repeat_sampler,uv,layer,level); }
+        case 4u: { return textureSampleLevel(page_4,repeat_sampler,uv,layer,level); }
+        case 5u: { return textureSampleLevel(page_5,repeat_sampler,uv,layer,level); }
+        case 6u: { return textureSampleLevel(page_6,repeat_sampler,uv,layer,level); }
+        case 7u: { return textureSampleLevel(page_7,repeat_sampler,uv,layer,level); }
+        default: { return vec4<f32>(1.0); }
+    }
+}
+
+fn load_page(packed: u32, uv: vec2<i32>, level: i32) -> vec4<f32> {
+    let layer = i32(page_layer(packed));
+    switch page_class(packed) {
+        case 0u: { return textureLoad(page_0,uv,layer,level); }
+        case 1u: { return textureLoad(page_1,uv,layer,level); }
+        case 2u: { return textureLoad(page_2,uv,layer,level); }
+        case 3u: { return textureLoad(page_3,uv,layer,level); }
+        case 4u: { return textureLoad(page_4,uv,layer,level); }
+        case 5u: { return textureLoad(page_5,uv,layer,level); }
+        case 6u: { return textureLoad(page_6,uv,layer,level); }
+        case 7u: { return textureLoad(page_7,uv,layer,level); }
+        default: { return vec4<f32>(0.5); }
+    }
+}
+
+fn page_dimensions(packed: u32) -> vec2<u32> {
+    switch page_class(packed) {
+        case 0u: { return textureDimensions(page_0); }
+        case 1u: { return textureDimensions(page_1); }
+        case 2u: { return textureDimensions(page_2); }
+        case 3u: { return textureDimensions(page_3); }
+        case 4u: { return textureDimensions(page_4); }
+        case 5u: { return textureDimensions(page_5); }
+        case 6u: { return textureDimensions(page_6); }
+        case 7u: { return textureDimensions(page_7); }
+        default: { return vec2<u32>(1u); }
+    }
+}

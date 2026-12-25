@@ -75,6 +75,11 @@ struct GraphicsSettings {
     /// true = Bevy's multi-threaded scheduler. Read at start-up (`physics_threads_multi`); the launcher's Tools page
     /// writes the same field.
     physics_threads_multi: bool,
+    /// Texture Path (doc 49 "Page array safety"): Compatibility = the eight fixed page bindings. Read at start-up.
+    texture_path: crate::page_path::TexturePath,
+    /// The crash guard's marker (written by the crash supervisor); any Texture Path change clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page_array_fallback: Option<crate::page_path::PageArrayFallback>,
     // Files from before USER-ASKS 720 may hold `defaults_version` and `opt_ins.npc_physics`; unknown keys are ignored.
 }
 impl Default for GraphicsSettings {
@@ -99,6 +104,8 @@ impl Default for GraphicsSettings {
             debug_menus: false,
             fly_cam: false,
             physics_threads_multi: false,
+            texture_path: Default::default(),
+            page_array_fallback: None,
         }
     }
 }
@@ -360,7 +367,7 @@ impl Menu {
             1 if self.difficulty == Difficulty::Custom => std::iter::once(3).chain(300..337).chain([CAMERA_ANGLE_ROW,8,10]).collect(),
             1 => vec![3, CAMERA_ANGLE_ROW, 8, 10],
             2 => [0, 1, 2, 13, 16, 17, 18].into_iter().chain(self.mod_music.then_some(SKIP_SONG_ROW))
-                .chain([FRAME_STATS_ROW, FRAME_STATS_CORNER_ROW, SESSION_TIMER_ROW]).collect(),
+                .chain([FRAME_STATS_ROW, FRAME_STATS_CORNER_ROW, SESSION_TIMER_ROW, TEXTURE_PATH_ROW]).collect(),
             // Quitting is the rail's Close Game; Refresh Game Files only while the game files are out of date.
             4 => [14, 19].into_iter().chain((!crate::setup::stale_groups().is_empty()).then_some(REFRESH_ROW)).collect(),
             // Every opt-in (off by default or not retail) in one place, in row order (user 2026-10-25, USER-ASKS 336).
@@ -380,6 +387,7 @@ impl Menu {
                 (true, 2, 13) => Some(901),
                 (true, 2, 16) => Some(902),
                 (true, 2, FRAME_STATS_ROW) => Some(903),
+                (true, 2, TEXTURE_PATH_ROW) => Some(918),
                 (true, 5, NPC_DRAW_DISTANCE_ROW) => Some(911),
                 (true, 5, BETTER_WATER_ROW) => Some(914),
                 (true, 5, MORE_AUDIBLE_ROW) => Some(902),
@@ -588,6 +596,12 @@ impl Menu {
             PHYSICS_THREADS_ROW => RowView::new(Kind::Enum { index: s.physics_threads_multi as usize, count: 2, wrap: false }, "Physics Step Threads",
                 if s.physics_threads_multi { "Multi" } else { "Single (default)" },
                 "Runs the physics step on one thread (faster and steadier on the test PCs) or on Bevy's multi-threaded scheduler. Applies at the next start; the launcher's Tools page sets it too.").reset(),
+            TEXTURE_PATH_ROW => {
+                let compatibility = s.texture_path == crate::page_path::TexturePath::Compatibility;
+                let value = if compatibility { "Compatibility" } else if s.page_array_fallback.is_some() { "Automatic (Compatibility after a crash)" } else { "Automatic" };
+                RowView::new(Kind::Enum { index: compatibility as usize, count: 2, wrap: false }, "Texture Path", value,
+                    format!("How the map textures reach the GPU. Automatic uses one texture array when the GPU handles it; Compatibility always uses the older fixed path. Applies at the next start. Now: {}.", texture_path_now())).reset()
+            }
             BETTER_MOVER_ROW => RowView::new(Kind::Enum { index: s.better_object_mover as usize, count: 2, wrap: false }, "Better Object Mover",
                 if s.better_object_mover { "On  (not retail)" } else { "Retail" },
                 "Lets you pick up and move every prop. Retail only lets you move the props that have grab handles.").reset(),
@@ -794,6 +808,20 @@ const FRAME_STATS_CORNER_ROW: usize = 49;
 const SESSION_TIMER_ROW: usize = 58;
 /// Audio: Skip Song, only while a mod plays its own music (ask 675; not retail).
 const SKIP_SONG_ROW: usize = 59;
+/// GRAPHICS-section row (header "Performance"): Texture Path (`texture_path`).
+const TEXTURE_PATH_ROW: usize = 60;
+fn texture_path_now() -> String {
+    match crate::page_path::decided() {
+        Some(crate::page_path::PagePath::Array) => "texture array".into(),
+        Some(crate::page_path::PagePath::Fixed(reason)) => format!("fixed path, {reason}"),
+        None => "not decided yet".into(),
+    }
+}
+/// Texture Path stepped or reset: the new choice, and the crash guard marker cleared either way.
+fn set_texture_path(s: &mut GraphicsSettings, path: crate::page_path::TexturePath) {
+    s.texture_path = path;
+    s.page_array_fallback = None;
+}
 /// The setup groups (`tools/asset_pipeline/versions.py`) by what the player knows them as.
 fn group_name(group: &str) -> &str {
     match group {
@@ -1220,7 +1248,7 @@ pub(crate) fn interact(
         info!("PC_OVERLAY now {:?} = {:?}", now.label, now.value);
     }
     if let Some(row) = saved_row {
-        if ((row < 3 || row == FRAME_STATS_ROW || row == FRAME_STATS_CORNER_ROW || row == SESSION_TIMER_ROW || row == NPC_DRAW_DISTANCE_ROW || row == EXTENDED_REPLAYS_ROW || row == REPLAY_LENGTH_ROW || row == BETTER_MOVER_ROW || row == DEBUG_MENUS_ROW || row == FLY_CAM_ROW || row == PHYSICS_THREADS_ROW || OPT_IN_ROWS.contains(&row)) && !menu.multiplayer && !menu.daylight && !day_action) || (day_action && row < 3) {
+        if ((row < 3 || row == FRAME_STATS_ROW || row == FRAME_STATS_CORNER_ROW || row == SESSION_TIMER_ROW || row == NPC_DRAW_DISTANCE_ROW || row == EXTENDED_REPLAYS_ROW || row == REPLAY_LENGTH_ROW || row == BETTER_MOVER_ROW || row == DEBUG_MENUS_ROW || row == FLY_CAM_ROW || row == PHYSICS_THREADS_ROW || row == TEXTURE_PATH_ROW || OPT_IN_ROWS.contains(&row)) && !menu.multiplayer && !menu.daylight && !day_action) || (day_action && row < 3) {
             let save = (|| -> Result<(), String> {
                 std::fs::create_dir_all(menu.path.parent().unwrap()).map_err(|e| e.to_string())?;
                 std::fs::write(
@@ -1398,6 +1426,12 @@ fn run_row(menu: &mut Menu, row: usize, direction: i32, r: RowResources) {
                 menu.settings.physics_threads_multi = !menu.settings.physics_threads_multi;
                 crate::living_world::opt_ins::log_opt_in_changed("physics_threads_multi", !menu.settings.physics_threads_multi, menu.settings.physics_threads_multi, "player");
             }
+            TEXTURE_PATH_ROW => {
+                use crate::page_path::TexturePath;
+                let next = if menu.settings.texture_path == TexturePath::Compatibility { TexturePath::Automatic } else { TexturePath::Compatibility };
+                set_texture_path(&mut menu.settings, next);
+                info!("PC_OVERLAY texture path {next:?} (applies at the next start; crash guard marker cleared)");
+            }
             DEBUG_MENUS_ROW => menu.settings.debug_menus = !menu.settings.debug_menus,
             FLY_CAM_ROW => menu.settings.fly_cam = !menu.settings.fly_cam,
             FRAME_STATS_CORNER_ROW => menu.settings.frame_stats_right = !menu.settings.frame_stats_right,
@@ -1472,6 +1506,7 @@ fn reset_row(menu: &mut Menu, row: usize, audio: &mut crate::game_audio::AudioSe
         EXTENDED_REPLAYS_ROW => s.extended_replays = defaults.extended_replays,
         BETTER_MOVER_ROW => s.better_object_mover = defaults.better_object_mover,
         PHYSICS_THREADS_ROW => s.physics_threads_multi = defaults.physics_threads_multi,
+        TEXTURE_PATH_ROW => set_texture_path(s, defaults.texture_path),
         DEBUG_MENUS_ROW => s.debug_menus = defaults.debug_menus,
         FLY_CAM_ROW => s.fly_cam = defaults.fly_cam,
         REPLAY_LENGTH_ROW => s.replay_seconds = defaults.replay_seconds,
@@ -1738,7 +1773,7 @@ mod tests {
     fn pages_put_headers_in_front_of_their_groups() {
         let mut m = menu();
         m.select_section(2);
-        assert_eq!(m.page(), vec![900, 0, 1, 2, 901, 13, 902, 16, 17, 18, 903, FRAME_STATS_ROW, FRAME_STATS_CORNER_ROW, SESSION_TIMER_ROW]);
+        assert_eq!(m.page(), vec![900, 0, 1, 2, 901, 13, 902, 16, 17, 18, 903, FRAME_STATS_ROW, FRAME_STATS_CORNER_ROW, SESSION_TIMER_ROW, 918, TEXTURE_PATH_ROW]);
         m.select_section(5);
         assert_eq!(m.page(), vec![911, NPC_DRAW_DISTANCE_ROW, 914, BETTER_WATER_ROW, 902, MORE_AUDIBLE_ROW, 915, EXTENDED_REPLAYS_ROW,
             REPLAY_LENGTH_ROW, 916, BETTER_MOVER_ROW, 917, DEBUG_MENUS_ROW, FLY_CAM_ROW, 918, PHYSICS_THREADS_ROW, 913].into_iter().chain(OPT_IN_ROWS).collect::<Vec<_>>());
@@ -1812,7 +1847,7 @@ mod tests {
             assert!(rows.contains(&menu.selected));
             assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
             // Audio, controller identity, and frame-time rows are spawned.
-            assert!(rows.iter().all(|id| *id < 20 || *id == FRAME_STATS_ROW || *id == FRAME_STATS_CORNER_ROW || *id == SESSION_TIMER_ROW || *id == NPC_DRAW_DISTANCE_ROW || *id == MORE_AUDIBLE_ROW || *id == BETTER_WATER_ROW || *id == EXTENDED_REPLAYS_ROW || *id == REPLAY_LENGTH_ROW || *id == BETTER_MOVER_ROW || *id == DEBUG_MENUS_ROW || *id == FLY_CAM_ROW || *id == PHYSICS_THREADS_ROW || OPT_IN_ROWS.contains(id) || *id >= 1000));
+            assert!(rows.iter().all(|id| *id < 20 || *id == FRAME_STATS_ROW || *id == FRAME_STATS_CORNER_ROW || *id == SESSION_TIMER_ROW || *id == NPC_DRAW_DISTANCE_ROW || *id == MORE_AUDIBLE_ROW || *id == BETTER_WATER_ROW || *id == EXTENDED_REPLAYS_ROW || *id == REPLAY_LENGTH_ROW || *id == BETTER_MOVER_ROW || *id == DEBUG_MENUS_ROW || *id == FLY_CAM_ROW || *id == PHYSICS_THREADS_ROW || *id == TEXTURE_PATH_ROW || OPT_IN_ROWS.contains(id) || *id >= 1000));
         }
         menu.select_section(1);
         assert_eq!(menu.rows(),vec![3,CAMERA_ANGLE_ROW,8,10]);
@@ -1860,7 +1895,7 @@ mod tests {
         assert!(!SECTIONS.iter().any(|(name,_,_)| matches!(*name,"SESSION"|"WORLD")));
         menu.select_section(2);
         assert!(!menu.multiplayer && !menu.browser);
-        assert_eq!(menu.rows(), vec![0,1,2,13,16,17,18,FRAME_STATS_ROW,FRAME_STATS_CORNER_ROW,SESSION_TIMER_ROW]);
+        assert_eq!(menu.rows(), vec![0,1,2,13,16,17,18,FRAME_STATS_ROW,FRAME_STATS_CORNER_ROW,SESSION_TIMER_ROW,TEXTURE_PATH_ROW]);
         menu.daylight = true;
         assert_eq!(menu.rows(), vec![0,1,2,3]);
     }
@@ -1886,6 +1921,28 @@ mod tests {
             assert!(physics_threads_multi(&assets));
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+    /// Texture Path: old files load as Automatic with no marker and write neither marker nor surprise; the new fields
+    /// round trip; an unknown value reads as Automatic; any change clears the crash guard marker.
+    #[test]
+    fn texture_path_and_marker_round_trip_and_clear() {
+        use crate::page_path::{PageArrayFallback, TexturePath};
+        let old: GraphicsSettings = serde_json::from_str(r#"{"width":1920,"height":1080}"#).unwrap();
+        assert_eq!((old.texture_path, old.page_array_fallback.clone()), (TexturePath::Automatic, None));
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(text.contains(r#""texture_path":"automatic""#) && !text.contains("page_array_fallback"));
+        let marker = PageArrayFallback { adapter: "GPU (10de:2684)".into(), driver: "NVIDIA 1.2".into() };
+        let new = GraphicsSettings { texture_path: TexturePath::Compatibility, page_array_fallback: Some(marker.clone()), ..default() };
+        let back: GraphicsSettings = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back, new);
+        let odd: GraphicsSettings = serde_json::from_str(r#"{"texture_path":"something-new"}"#).unwrap();
+        assert_eq!(odd.texture_path, TexturePath::Automatic);
+        let mut s = GraphicsSettings { page_array_fallback: Some(marker), ..default() };
+        set_texture_path(&mut s, TexturePath::Compatibility);
+        assert_eq!((s.texture_path, s.page_array_fallback.clone()), (TexturePath::Compatibility, None));
+        s.page_array_fallback = Some(PageArrayFallback::default());
+        set_texture_path(&mut s, TexturePath::Automatic);
+        assert!(s.page_array_fallback.is_none());
     }
     #[test]
     fn frame_counter_setting_defaults_off_and_round_trips() {

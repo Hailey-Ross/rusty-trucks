@@ -181,10 +181,10 @@ pub(crate) fn apply_prop_fade(
             let faded = std::mem::replace(&mut material.0, copy.original.clone());
             materials.remove(&faded);
             commands.entity(entity).remove::<FadeCopy>();
-        } else if materials.get(&material.0).is_some_and(|m| (m.park.tint.w - fade).abs() > 0.01)
+        } else if materials.get(&material.0).is_some_and(|m| (m.shared.park.tint.w - fade).abs() > 0.01)
             && let Some(m) = materials.get_mut(&material.0)
         {
-            m.park.tint.w = fade;
+            m.shared.park.tint.w = fade;
         }
     }
     if !dynamics.any_fading() {
@@ -199,7 +199,7 @@ pub(crate) fn apply_prop_fade(
             let Ok((_, mut material, None)) = meshes.get_mut(entity) else { continue };
             let Some(mut faded) = materials.get(&material.0).cloned() else { continue };
             faded.class = if faded.class.two_sided() { RenderClass::BlendedTwoSided } else { RenderClass::BlendedDepthWriteRgba };
-            faded.park.tint.w = fade;
+            faded.shared.park.tint.w = fade;
             let original = std::mem::replace(&mut material.0, materials.add(faded));
             commands.entity(entity).insert(FadeCopy { prop: prop.id, original });
         }

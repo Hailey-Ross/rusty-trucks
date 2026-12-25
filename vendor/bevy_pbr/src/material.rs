@@ -1866,6 +1866,10 @@ where
                     Ok(prepared_bind_group) => {
                         let bind_group_allocator =
                             bind_group_allocators.get_mut(&TypeId::of::<M>()).unwrap();
+                        // skate3rust patch (vendor/README.md "Direct bind group slot reuse").
+                        if let Some(previous) = render_material_bindings.remove(&material_id.untyped()) {
+                            bind_group_allocator.free(previous);
+                        }
                         // Store the resulting bind group directly in the slot.
                         let material_binding_id =
                             bind_group_allocator.allocate_prepared(prepared_bind_group);
