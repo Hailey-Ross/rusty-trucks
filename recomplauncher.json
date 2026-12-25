@@ -1,0 +1,45 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Rusty Trucks",
+  "repo": "Hailey-Ross/rusty-trucks",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your copy of Skate 3 for Xbox 360: its disc image (.iso), or the extracted game folder with default.xex in it.",
+      "help": "Setup converts it once into game files inside this game's folder. Your disc image is only read, never changed.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }, { "type": "folder" }],
+      "check": { "ids": ["454108E6"] }
+    }
+  ],
+  "prepare": {
+    "program": ["recomplauncher-setup.cmd", "recomplauncher-setup.sh"],
+    "args": ["--source={input:game}"],
+    "label": "Converting your disc into game files",
+    "done": ["{install}/data/installation.json"]
+  },
+  "start": {
+    "program": ["skate3rust.exe", "PLAY.sh"],
+    "opens": "game"
+  },
+  "folders": {
+    "logs": [{ "path": "{install}/logs" }],
+    "mods": [{ "path": "{install}/mods" }]
+  },
+  "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "open": "mods" }
+  ],
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": { "vulkan": "1.0" },
+      "minimum": { "cpu": "A 64-bit processor with FMA3" }
+    },
+    "linux": { "graphics": { "vulkan": "1.0" } },
+    "minimum": {
+      "os": "Windows 10 or 11 (64-bit), Linux (64-bit) or macOS (Apple Silicon)",
+      "storage": "15 GB"
+    },
+    "notes": "Play with a controller (Xbox, PlayStation, Switch or generic). On Linux and macOS, setup needs Python 3 with numpy and Pillow."
+  }
+}

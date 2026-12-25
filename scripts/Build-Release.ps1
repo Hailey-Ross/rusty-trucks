@@ -20,7 +20,7 @@ try {
     }
     & $packagePython -m pip install -r tools/requirements-setup.txt
     if ($LASTEXITCODE -ne 0) { throw 'Could not install packaging dependencies' }
-    & $packagePython -m unittest tools.test_setup_assets tools.asset_pipeline.test_marquee_assets tools.asset_pipeline.test_customiser_setup tools.asset_pipeline.test_setup_recovery tools.asset_pipeline.test_versions tools.asset_pipeline.test_optional_content
+    & $packagePython -m unittest tools.test_setup_assets tools.asset_pipeline.test_marquee_assets tools.asset_pipeline.test_customiser_setup tools.asset_pipeline.test_setup_recovery tools.asset_pipeline.test_versions tools.asset_pipeline.test_optional_content tools.test_recomplauncher_prepare
     if ($LASTEXITCODE -ne 0) { throw 'Setup extraction regression checks failed' }
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static,+fma'
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-ffff'
@@ -99,6 +99,8 @@ try {
         [pscustomobject]@{}
     }
     Copy-IfExists @('README.md', 'docs/THIRD_PARTY_NOTICES.md', 'PLAY-WITH-LOG.bat') $stage
+    # RecompLauncher reads recomplauncher.json at the top of the package, next to the game (doc 50).
+    Copy-Item -LiteralPath recomplauncher.json, recomplauncher-setup.cmd -Destination $stage
     New-Item -ItemType Directory -Path "$stage/docs/images" -Force | Out-Null
     Copy-IfExists @(
         'docs/installation.md', 'docs/retail-renderer.md', 'docs/crash-reports.md',

@@ -9,5 +9,6 @@ tools/**/*.sh text eol=lf
 # Every OS: shell scripts need LF (Linux, macOS, Git Bash), batch files CRLF (cmd).
 *.sh text eol=lf
 *.bat text eol=crlf
+*.cmd text eol=crlf
 # Applied by CI to a fresh sccache checkout: keep its bytes as they are.
 .github/sccache/*.patch -text

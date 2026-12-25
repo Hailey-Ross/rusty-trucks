@@ -41,6 +41,8 @@ The launcher ([`tools/steam-launcher`](tools/steam-launcher/README.md)) is style
 
 Rather skip the launcher? On Windows, download `skate3rust-windows-x64.zip` from the same release, extract it and start `PLAY-WITH-LOG.bat`; Linux and macOS have their own packages there. The full setup guide is in the [release notes](https://github.com/Hailey-Ross/rusty-trucks/releases/tag/hails-additions).
 
+Using RecompLauncher? Every package carries a `recomplauncher.json`, so it can install the game, convert your disc and start it for you ([details](docs/hails-additions/50-recomplauncher.md)).
+
 You'll need Windows 10 or 11 (64-bit), Linux (64-bit) or macOS (Apple Silicon), a controller (Xbox, PlayStation, Switch or generic) and about 15 GB free. Linux and macOS are new and nobody has played them yet, so I'd love to hear how they go.
 
 ## What's in so far

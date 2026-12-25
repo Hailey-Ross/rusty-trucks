@@ -47,7 +47,7 @@ jobs:
       - name: Check setup tools
         run: |
           python -m pip install -r tools/requirements-setup.txt
-          python -m unittest tools.asset_pipeline.test_dependency tools.asset_pipeline.test_versions -v
+          python -m unittest tools.asset_pipeline.test_dependency tools.asset_pipeline.test_versions tools.test_recomplauncher_prepare -v
       - name: Build the game
         run: cargo build --release --locked -p skate-game --bin skate3rust --no-default-features
       - name: Build the launcher
@@ -70,7 +70,7 @@ jobs:
           d=out/$name
           mkdir -p "$d/bin" "$d/licenses"
           git archive HEAD -- tools ':!tools/claude-skills' ':!tools/dev-bench' ':!tools/recomp-trace' ':!tools/skate-launcher' \
-            SETUP.sh PLAY.sh README.md \
+            SETUP.sh PLAY.sh README.md recomplauncher.json recomplauncher-setup.sh \
             docs/images/skating-crab.png mods/Skyline_Drive_Mod | tar -x -C "$d"
           cp target/release/skate3rust "$d/bin/"
           # fast_refpack.py loads librefpack.so on every Unix (ctypes opens a .dylib by any name).
@@ -81,7 +81,7 @@ jobs:
           cp vendor/bevy_pbr/LICENSE-APACHE "$d/licenses/Bevy-APACHE.txt"
           # The launcher (tools/skate-launcher) sits in its folder, where it finds its files and updates itself.
           cp target/release/skate-launcher "$d/tools/steam-launcher/skate-launcher"
-          chmod +x "$d/bin/skate3rust" "$d/SETUP.sh" "$d/PLAY.sh" "$d/tools/steam-launcher/setup.sh" "$d/tools/steam-launcher/skate-launcher"
+          chmod +x "$d/bin/skate3rust" "$d/SETUP.sh" "$d/PLAY.sh" "$d/recomplauncher-setup.sh" "$d/tools/steam-launcher/setup.sh" "$d/tools/steam-launcher/skate-launcher"
           printf 'build %s\ncommit %s\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > "$d/BUILD.txt"
           # release.json: what the launcher compares, checks and patches against (doc 44a "Patch updates")
           tag=${{ github.event_name == 'release' && github.event.release.tag_name || 'hails-additions' }}

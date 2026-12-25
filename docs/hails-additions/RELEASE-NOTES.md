@@ -17,6 +17,8 @@ The Skate launcher keeps you on the newest build: every start checks the fork, d
 
 **Without the launcher:** download `skate3rust-windows-x64.zip` instead, extract it to a folder of its own and start `PLAY-WITH-LOG.bat` inside it; on the first start, pick your ISO or `default.xex`. Updates: Esc > **EXTRAS** > **Updates**, Branch `hails-additions`. Developers clone the repository.
 
+**With RecompLauncher:** the packages now carry a `recomplauncher.json`, so RecompLauncher (and Quiver) can install the game, convert your disc on its setup screen and start the game with Play. Your saves are not backed up by RecompLauncher yet.
+
 ### Linux and macOS (new, early)
 
 The game now builds for Linux (64-bit) and macOS (Apple Silicon) too. Nobody has played these packages yet: please tell us how they go. The Skate launcher above works there too (new, not play-tested yet); without it, these steps use a terminal.
