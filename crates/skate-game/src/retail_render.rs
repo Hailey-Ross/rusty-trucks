@@ -686,20 +686,24 @@ const PARK_BINDING: u32 = 13;
 
 static NATIVE_PAGES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-/// Whether the world pages are bound as one binding array; decided once per process from the render device.
+/// Whether the world pages are bound as one binding array; decided once per process (`page_path::PagePathPlugin`,
+/// with the features and the environment alone when that never ran).
 pub(crate) fn native_pages(device: &RenderDevice) -> bool {
-    *NATIVE_PAGES.get_or_init(|| {
-        let on = native_pages_allowed(
-            device.features(),
-            device.limits().max_binding_array_elements_per_shader_stage,
-            std::env::var("SKATE_NATIVE_PAGES").ok().as_deref(),
-        );
-        info!("world pages: {}", if on { "binding array" } else { "eight fixed bindings" });
-        on
+    *NATIVE_PAGES.get_or_init(|| match crate::page_path::decided() {
+        Some(path) => *path == crate::page_path::PagePath::Array,
+        None => {
+            let on = native_pages_allowed(
+                device.features(),
+                device.limits().max_binding_array_elements_per_shader_stage,
+                std::env::var("SKATE_NATIVE_PAGES").ok().as_deref(),
+            );
+            info!("world pages: {} (no page path decision)", if on { "binding array" } else { "eight fixed bindings" });
+            on
+        }
     })
 }
 
-fn native_pages_allowed(features: WgpuFeatures, max_array_elements: u32, env: Option<&str>) -> bool {
+pub(crate) fn native_pages_allowed(features: WgpuFeatures, max_array_elements: u32, env: Option<&str>) -> bool {
     let needed = WgpuFeatures::TEXTURE_BINDING_ARRAY
         | WgpuFeatures::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
         | WgpuFeatures::TEXTURE_COMPRESSION_BC;
@@ -738,7 +742,7 @@ impl WorldMaterial {
 #[path = "retail_render_page_tests.rs"]
 mod page_tests;
 
-fn world_layout_entries(render_device: &RenderDevice, force_no_bindless: bool, page_array: bool) -> Vec<BindGroupLayoutEntry> {
+pub(crate) fn world_layout_entries(render_device: &RenderDevice, force_no_bindless: bool, page_array: bool) -> Vec<BindGroupLayoutEntry> {
     let mut entries = WorldShared::bind_group_layout_entries(render_device, force_no_bindless);
     let mut pages = EightPages::bind_group_layout_entries(render_device, force_no_bindless);
     if page_array {
@@ -833,6 +837,9 @@ impl AsBindGroup for WorldMaterial {
             entries.push(BindGroupEntry { binding: 3, resource: BindingResource::TextureViewArray(&views) });
         }
         let bind_group = render_device.create_bind_group(Self::label(), &layout, &entries);
+        if !views.is_empty() {
+            crate::page_path::array_bound();
+        }
         Ok(PreparedBindGroup { bindings, bind_group })
     }
 }

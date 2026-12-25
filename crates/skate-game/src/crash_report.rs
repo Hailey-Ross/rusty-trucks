@@ -31,6 +31,8 @@ struct Capture {
     first_panic: Vec<String>,
     /// `Some(true)` while the line right after the first panic message may still be its location.
     first_panic_open: Option<bool>,
+    /// The world page path's crash guard (`page_path::Guard`).
+    pages: crate::page_path::Guard,
 }
 impl Capture {
     #[cfg(test)]
@@ -40,7 +42,11 @@ impl Capture {
     /// `truncated` is set by the pipe reader when the line was longer than `LINE_LIMIT` bytes and
     /// its tail was discarded. The kept start is reported with a `TRUNCATED` marker.
     fn record(&mut self, stream: &str, line: &[u8], truncated: bool, elapsed: f64) {
-        let mut line = sanitize(&String::from_utf8_lossy(line));
+        let raw = String::from_utf8_lossy(line);
+        if self.pages.observe(&raw) {
+            return;
+        }
+        let mut line = sanitize(&raw);
         if truncated && !line.ends_with(TRUNCATED) && !line.ends_with(" omitted]") {
             line = mark_truncated(line.chars());
         }
@@ -273,13 +279,19 @@ pub(crate) fn entry() -> Option<i32> {
         Ok(s) => s.code().unwrap_or(1),
         Err(_) => 1,
     };
-    if !status.as_ref().is_ok_and(|s| s.success()) {
+    let success = status.as_ref().is_ok_and(|s| s.success());
+    let guard = page_guard(&capture.lock().unwrap_or_else(|e| e.into_inner()).pages, success);
+    if !success {
         let outcome = match status {
             Ok(s) => format!(
                 "Process status: {s}; exit code hex: 0x{:08X}. Native exception interpretation is platform-dependent.",
                 code as u32
             ),
             Err(e) => format!("Process wait failed: {}", sanitize(&e.to_string())),
+        };
+        let outcome = match guard {
+            Some(note) => format!("{outcome}\n{note}"),
+            None => outcome,
         };
         let text = report(
             &capture.lock().unwrap_or_else(|e| e.into_inner()),
@@ -289,6 +301,19 @@ pub(crate) fn entry() -> Option<i32> {
         present(&text);
     }
     Some(code)
+}
+
+/// After a failed exit during the binding array path: the marker that makes the next start on this GPU and driver use
+/// the eight fixed bindings, and the report line saying so.
+fn page_guard(pages: &crate::page_path::Guard, success: bool) -> Option<String> {
+    let (path, marker) = pages.marker(success)?;
+    Some(match crate::page_path::write_marker(path, marker) {
+        Ok(()) => format!(
+            "World pages: the game ended during the texture binding array path; the next start on this GPU ({}, driver {}) uses Compatibility. Texture Path in Graphics turns it back.",
+            marker.adapter, marker.driver
+        ),
+        Err(e) => format!("World pages: the crash guard could not save its marker: {}", sanitize(&e)),
+    })
 }
 
 fn install_panic_hook() {
@@ -462,6 +487,27 @@ fn popup(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The child's guard lines stay out of the report (they hold a path); a crash during the array path writes the
+    /// marker and says so in the report outcome; a clean exit writes nothing.
+    #[test]
+    fn page_guard_lines_mark_a_crash_during_the_array_path() {
+        let dir = std::env::temp_dir().join(format!("crash-page-guard-{}", std::process::id()));
+        let settings = dir.join("settings").join("graphics.json");
+        let line = format!("REPORT_PAGES array\t{}\tTest GPU (1234:5678)\tdriver 1.0", settings.display());
+        let mut capture = Capture::default();
+        capture.line("stderr", line.as_bytes(), 1.);
+        capture.line("stderr", b"INFO world pages: binding array (adapter Test GPU (1234:5678), driver driver 1.0)", 1.);
+        assert!(!report(&capture, "exit=1", 2.).contains("REPORT_PAGES"));
+        assert!(page_guard(&capture.pages, true).is_none());
+        assert!(!settings.exists());
+        let note = page_guard(&capture.pages, false).expect("marker note");
+        assert!(note.contains("uses Compatibility"), "{note}");
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+        assert_eq!(saved["page_array_fallback"]["adapter"], "Test GPU (1234:5678)");
+        capture.line("stderr", b"REPORT_PAGES ok", 3.);
+        assert!(page_guard(&capture.pages, false).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
     #[test]
     #[cfg(not(debug_assertions))]
     fn release_has_no_development_physics_section() {

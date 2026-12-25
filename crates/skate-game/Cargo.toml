@@ -42,6 +42,8 @@ symphonia = { version = "=0.5.4", default-features = false, features = ["mp3", "
 gltf = { version = "=1.4.1", default-features = true }
 # SDL3 gamepad input for every platform, built from source and statically linked.
 sdl3 = { version = "=0.20.0", features = ["build-from-source-static"] }
+# `ErrorFilter` for the page array trial's error scopes (`page_path.rs`); Bevy does not re-export it.
+wgpu = { version = "=27.0.1", default-features = false }
 
 # Replay export (Save to PC): Windows' own encoder (Media Foundation) and the save dialog. The Media Foundation
 # functions are loaded at run time (`replay/export.rs`), so the exe still starts on N editions without it; 0.58 is the

@@ -369,6 +369,67 @@ script `.local/research/b1142-page-path-compare.ps1`, runs fixed A, array, fixed
   both in 99 pixels, all inside the session timer digits at the top left (run A captured at another timer value);
   0 differing pixels anywhere in the world view.
 
+## Page array safety
+
+Options 1, 2 and 5 of research note b1143: a machine whose GPU claims the binding array features but rejects or
+crashes on them still gets a working game.
+
+Decision (`page_path.rs`, `PagePathPlugin::finish`): runs once, after Bevy's `RenderPlugin::finish` has put the render
+device and `RenderAdapterInfo` into the main world and before `RenderStartup` creates any material layout or pipeline
+(bevy_render 0.18.1 `lib.rs` `finish`, `initialize_render_app`). In order: `SKATE_NATIVE_PAGES=0`, the player's Texture
+Path = Compatibility, a crash guard marker naming this GPU and driver, the device features and limit (as before), then
+the trial. `native_pages` reads the result; without it (no plugin ran) it falls back to the features and the env var.
+Log lines: `world pages: binding array (adapter <name> (<vendor>:<device>), driver <driver> <driver_info>)` or
+`world pages: eight fixed bindings (<reason>)`.
+
+1. Trial creation: Validation, Internal and OutOfMemory error scopes pushed on the device, then the real array layout,
+   a small render pipeline whose fragment shader indexes `binding_array<texture_2d_array<f32>, 128>` with a per-pixel
+   index (`textureDimensions` + `textureSampleLevel`, storage buffer at 13 as on the array path), and one bind group
+   with 128 views of a 1x1 placeholder; scopes popped with `now_or_never` (wgpu 27.0.1 pops a ready future on native,
+   `backend/wgpu_core.rs` `pop_error_scope`; Bevy does the same for shader modules, `pipeline_cache.rs`). Any error =
+   fixed path, reason `trial failed: <first line of each error>`. It does not catch a driver that accepts everything and
+   then draws wrong or crashes inside the driver; that is what the crash guard and a future pixel test are for.
+2. Crash guard: the child prints `REPORT_PAGES array\t<graphics.json>\t<adapter>\t<driver>` (stderr, unbuffered) with
+   the decision, and `REPORT_PAGES ok` plus `world pages: binding array ok (300 frames)` 300 frames after the first
+   array bind group was created (`OK_FRAMES`: about 5 s at 60 fps, past the first world draws). The supervisor
+   (`crash_report.rs`) keeps these lines out of the report; when the child exits unsuccessfully after `array` and before
+   `ok`, it writes `page_array_fallback: {adapter, driver}` into that graphics.json (other fields kept; a file that is
+   not a JSON object is left alone) and adds a line to the report. The next start on the same adapter and driver takes
+   the fixed path; a driver update tries the array again. Exit code 0 (window close, Refresh Game Files restart) never
+   marks. Runs with `SKATE_REPORT_CHILD` set have no supervisor (`crash_report::entry` returns at once), so test runs
+   never write a marker; `--check-assets` / `--validate-maps` skip the supervisor too.
+5. Player toggle: Graphics > Performance > Texture Path, Automatic / Compatibility (`texture_path` in graphics.json,
+   default Automatic, unknown values read as Automatic). The row shows "Automatic (Compatibility after a crash)" while a
+   marker is set and the current path and reason in its help text; any change or reset clears the marker; applies at
+   the next start. The Skate launcher's settings list has the same row (`tools/skate-launcher/src/settings.rs`); stepping
+   it removes the marker too. `SKATE_NATIVE_PAGES=0` still forces the fixed path. `tools/steam-launcher/launcher.ps1`'s
+   own settings table was not changed.
+
+Mods: the Lua SDK exposes no graphics settings (`crates/skate-mods/src/api.lua` has scene graphics calls only), so the
+decision is not readable by mods yet; it is in the session log and the menu row.
+
+Old files load (both fields have serde defaults); old builds ignore `texture_path` and `page_array_fallback`, but an old
+build's Graphics menu save drops them (it writes only the fields it knows).
+
+Tests (`cargo test -p skate-game --release --bin skate3rust --locked`: 1297 passed, 0 failed, 261 ignored;
+`cargo test -p skate-launcher --release --locked`: 23 passed, 0 failed):
+- `page_path::tests`: the choice from env + toggle + marker + features (marker matches only the same adapter and
+  driver); the guard lines (marker only for a failed exit between `array` and `ok`); the marker write keeps other fields
+  and leaves a broken file alone; the trial passes with the real layout on a Vulkan device and returns the uniform-at-13
+  layout as `Validation Error: In Device::create_bind_group_layout, label = 'page array trial (world)': Bind groups may
+  not contain both a binding array and a uniform buffer` instead of panicking, and the device works after it.
+- `crash_report::tests::page_guard_lines_mark_a_crash_during_the_array_path`: guard lines stay out of the report, a
+  clean exit writes nothing, a failed exit writes the marker and the report line, `ok` disarms it.
+- `graphics_menu::tests::texture_path_and_marker_round_trip_and_clear` and the launcher's
+  `texture_path_steps_and_clears_the_crash_guard`.
+
+In game (DownTown, `--verify` at 30 s, RTX 4080 SUPER, driver NVIDIA 621.40; script
+`.local/research/b1143-page-safety-check.ps1`): default settings logged `world pages: binding array (adapter NVIDIA
+GeForce RTX 4080 SUPER (10de:2702), driver NVIDIA 621.40)` and 9.2 s later `world pages: binding array ok (300 frames)`;
+Texture Path = Compatibility logged `world pages: eight fixed bindings (Texture Path is set to Compatibility)`. Both
+exit 0 with `GAME_VERIFY_OK` and a textured DownTown capture; installation settings hash-identical afterward.
+Not run in game: a real crash on the array path (the supervisor path is covered by the unit test above).
+
 ## Open questions
 
 - What the 25-38 ms frames on 8 CPUs wait on: several threads stop for the same time; not priority (a WPR recording).
