@@ -10,7 +10,7 @@
 # Every run ends with a --verify capture (SKATE_VERIFY_AT) that must exist and not be black.
 # Usage: perf-suite.ps1 -Install <installation dir> [-Bin <dir with skate3rust.exe>] [-Maps DownTown,University]
 #   [-Shapes full,low] [-LowMask 0xFF] [-Repeats 2] [-Seconds 40] [-SkipSeconds 15] [-Window offscreen|minimized]
-#   [-Settings defaults|user] [-GpuPass] [-Work <dir>] [-Out <results.tsv>]   (-Repeats 0 -GpuPass = GPU pass only)
+#   [-Settings defaults|user] [-GpuPass] [-GpuShape full|low] [-TraceSeconds N] [-Work <dir>] [-Out <results.tsv>]   (-Repeats 0 -GpuPass = GPU pass only)
 param(
     [Parameter(Mandatory)][string]$Install,
     [string]$Bin = '',
@@ -23,6 +23,8 @@ param(
     [ValidateSet('offscreen', 'minimized')][string]$Window = 'offscreen',
     [ValidateSet('defaults', 'user')][string]$Settings = 'defaults',
     [switch]$GpuPass,
+    [ValidateSet('full', 'low')][string]$GpuShape = 'full',
+    [int]$TraceSeconds = 0,
     [string]$Work = (Join-Path $env:TEMP 'skate-perf-suite'),
     [string]$Out = ''
 )
@@ -105,7 +107,7 @@ function Test-Capture([string]$png) {
 
 function Invoke-Run([string]$map, [string]$shape, [int]$rep, [bool]$gpu) {
     Test-Free
-    $label = '{0}-{1}-{2}{3}' -f $map, $shape, $rep, $(if ($gpu) { '-gpu' } else { '' })
+    $label = '{0}-{1}-{2}{3}{4}' -f $map, $shape, $rep, $(if ($gpu) { '-gpu' } else { '' }), $(if ($script:TraceRun) { '-trace' } else { '' })
     $dir = Join-Path $Work "runs\$label"
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
     New-Item -ItemType Directory -Force $dir | Out-Null
@@ -126,13 +128,13 @@ function Invoke-Run([string]$map, [string]$shape, [int]$rep, [bool]$gpu) {
     $p = $null; $result = $null
     try {
         # "{}" = every GraphicsSettings field at its default (serde(default), graphics_menu.rs:40, 80-103).
-        # .NET write: Windows PowerShell 5.1's Set-Content -NoNewline '{}' left the file unchanged (tested 2026-12-24).
         if ($Settings -eq 'defaults') {
             $gjRun = Join-Path $settingsDir 'graphics.json'
             [IO.File]::WriteAllText($gjRun, '{}')
             if ([IO.File]::ReadAllText($gjRun) -ne '{}') { Stop-Suite "$label could not write the defaults graphics.json" }
         }
         $argList = @('--assets', "`"$(Join-Path $Work 'assets')`"", '--map', "`"$mapFile`"", '--mute', '--verify', "`"$png`"")
+        if ($script:TraceRun) { $argList += @('--trace', "`"$(Join-Path $dir 'trace.json')`"", '--trace-seconds', "$TraceSeconds") }
         $p = Start-Process $exe -ArgumentList $argList -WorkingDirectory $Bin -WindowStyle Minimized -PassThru `
             -RedirectStandardError (Join-Path $dir 'stderr.log') -RedirectStandardOutput (Join-Path $dir 'stdout.log')
         $mask = if ($shape -eq 'low') { [Convert]::ToInt64($LowMask, 16) } else { [long]$p.ProcessorAffinity }
@@ -229,7 +231,8 @@ try {
         $order = if ($rep % 2) { @($Shapes) } else { @($Shapes)[($Shapes.Count - 1)..0] }
         foreach ($map in $Maps) { foreach ($shape in $order) { $results += Invoke-Run $map $shape $rep $false } }
     }
-    if ($GpuPass) { foreach ($map in $Maps) { $results += Invoke-Run $map 'full' 1 $true } }
+    if ($GpuPass) { foreach ($map in $Maps) { $results += Invoke-Run $map $GpuShape 1 $true } }
+    if ($TraceSeconds -gt 0) { $script:TraceRun = $true; foreach ($map in $Maps) { $results += Invoke-Run $map $GpuShape 1 $false } }
 } finally {
     foreach ($n in 'SKATE_TRACE_ALL', 'SKATE_FRAME_LOG', 'SKATE_PERF_REPORT', 'SKATE_AUDIO_STATE_LOG', 'SKATE_PERF_GPU_EVERY', 'SKATE_VERIFY_AT', 'SKATE3_MODS', 'SKATE3_INPUT') {
         Remove-Item "env:$n" -ErrorAction SilentlyContinue

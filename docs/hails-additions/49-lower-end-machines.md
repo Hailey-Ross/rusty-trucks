@@ -94,7 +94,57 @@ Findings:
   so the earlier low-shape table overstated what such a PC sees; the fix helps when Windows limits the process to fewer
   CPUs than the PC has (an affinity mask set by the player, a tool or a job object), and it makes the low shape a fair
   stand-in for an 8-thread machine. The low shape is now close to the full desktop (p99 7.0-9.3 ms, 1% low 91-131 fps).
-  Remaining: worst frames of about 40 ms and 32-65 hitches per run, not split yet.
+  Remaining: worst frames of about 40 ms and 32-65 hitches per run.
+- Split of those frames (2026-12-25, trace-all on 8 CPUs, DownTown and University, game defaults, BelowNormal priority
+  as all suite runs; `perf-suite.ps1 -Repeats 0 -GpuPass -GpuShape low`):
+
+  | Map | median ms | p99 | 1% low fps | worst ms | hitches |
+  |---|---|---|---|---|---|
+  | DownTown | 3.85 | 8.56 | 85 | 51.3 | 11 |
+  | University | 4.65 | 8.96 | 102 | 16.5 (steady) | 4 |
+
+  - The steady 25-51 ms frames are on the main thread (`main_ms` 28-51, render wait under 1.1 ms). The time does not
+    belong to one system: in each such window a different, normally sub-millisecond Bevy system has the 25-33 ms worst
+    time (`check_visibility`, `sync_simple_transforms`, `reset_view_visibility`, `propagate_parent_transforms`,
+    `prepare_uinodes`), and one frame put 48.7 ms in the animation stage. That pattern fits the thread being off the CPU
+    (preempted) rather than doing work.
+  - Normal-priority rerun (same suite settings, the run printed `priority: Normal`): DownTown median 4.02 ms, p99 8.27,
+    1% low 106 fps, worst 27.6 ms, 6 hitches; University 3.65 / 7.22 / 100 fps / 37.9 ms / 8 hitches. The 25-38 ms
+    main-thread frames stay, so the process priority is not their cause. The low mask `0xFF` is the first 8 logical
+    CPUs, which on this i7-14700KF are performance-core threads, so efficiency cores were not in play either.
+  - In the 2 s timing windows the slow systems on different threads report the same length: University window 11 has
+    `command_buffer_generation_tasks` 31.93 ms and `check_visibility` 31.94 ms; window 29 has
+    `command_buffer_generation_tasks` 32.66 ms, `check_entities_needing_specialization<ColorMaterial>` 32.58 ms and
+    `calculate_bounds` 32.24 ms. Several threads stopping for the same time fits a pause of the whole process (or a lock
+    they all wait on) more than slow work in any one system; not checked.
+  - WPR recording (2026-12-25, `wpr -start CPU`, one DownTown 8-CPU suite run: median 4.97 ms, worst 25.4 ms, 5 hitches;
+    the 41.7 ms frame 1692 and 39 ms frame 647 examined with `xperf -a cswitch` and `-a dumper`):
+    - Windows' audio engine (`audiodg.exe`) had four threads running nonstop (about 178 ms each in a 180 ms window),
+      but 180 of their 181 switch-ins were on CPUs 11 and 16-27, outside the game's mask `0xFF`; not the cause.
+    - No game thread was off the CPU for more than 8 ms against its will around the slow frame: every longer gap was
+      a voluntary wait (`UserRequest`, `WrAlertByThreadId`, `Executive`), none over 18 ms.
+    - The game ran on CPUs 1, 3, 5 and 6 (about 70% busy each); 2, 4 and 7 stayed over 90% idle (Windows keeps one
+      thread per core when it can).
+    - Sampled CPU time by module in a 55 ms window around frame 1692 matches a calm window of the same run (Bevy
+      52.6 / 47.0 ms, kernel 33.5 / 31.9, ntdll 27.5 / 37.3, game 26.1 / 25.7). The window was placed from the first
+      stderr timestamp, which is not an exact match to the trace clock (process start to first log line is not
+      known), so it may miss the frame. An exact anchor needs the frame log to carry the same clock as the trace
+      (QueryPerformanceCounter), then a second recording.
+  - University, frames 71 and 171 (the first second after the game is shown): 454 ms in the fixed step, put on
+    `trigger_volumes::update` (418 ms), and 198 ms in `npc_sim::simulate` (190 ms). University has 0 trigger volumes,
+    so the 418 ms is not that system's own work; it overlaps the first DMO fill (19 spawned, 460 culled) and the
+    background asset check (123 ms). The full-shape runs of the same map have no frame over 13.1 ms. Not checked further.
+  - Start-up frame 2 (DownTown, 534 ms): the main thread took 44.8 ms and waited 489 ms on the render thread, whose
+    prepare step took 454 ms while 776 meshes (219 MB) and 438 MB of images were handed over and 41 pipelines were
+    queued (24 finished). The 32 MB upload budget is set (`map_render.rs:369-375`).
+  - Chrome trace of the same start-up (`perf-suite.ps1 -TraceSeconds 8`, 8 CPUs; tracing slows every span, so the
+    shares count, not the totals): the render frame took 235.6 ms, of which `allocate_and_free_meshes` took 155.9 ms;
+    extraction on the main thread before it took 86.1 ms for images and 69.6 ms for meshes; the image uploads ran in the
+    next frame (`prepare_assets<GpuImage>` 59.5 ms), so the budget does spread them. Bevy's mesh allocator puts every
+    extracted mesh into its buffers in one frame with no budget (`bevy_render-0.18.1/src/mesh/allocator.rs`: no
+    `RenderAssetBytesPerFrameLimiter` use), so the 776 map meshes (219 MB) are copied at once. The frame falls inside
+    the start-up loading screen (`STARTUP_STEP game shown` comes about 1.4 s later), so it shows as a held loading
+    animation, not a hitch in play. A fix would hand the map meshes to the render world in batches; not started.
 - Next, from b1138: pin or prioritize the main and render threads on hybrid CPUs. Every pool thread can be set up in
   `TaskPoolOptions::on_thread_spawn` (`task_pool_plugin.rs:52-57`); the render thread is a plain `std::thread::spawn`
   (bevy_render `pipelined_rendering.rs:149`) and needs its own one-shot setup. The `windows` 0.58 dependency already
@@ -106,9 +156,14 @@ Findings:
 - `RenderAssetBytesPerFrame` is set (32 MB by default, `map_transition.rs:121-122`), but Bevy always prepares at least
   one whole asset per frame whatever its size (bevy_render `render_asset.rs:370-379`).
 - Our layer-by-layer writer only takes RGBA8 2D arrays with two or more layers (`layered_upload.rs:44-48`).
-- So one large image can still go to the GPU in a single frame. Which image the 438 MB start-up frame held is not
-  checked (the frame log's `image_kb` counts bytes moved to the render world, not GPU writes). Next: log every
-  over-budget image the writer passes over.
+- So one large image could still go to the GPU in a single frame. Checked 2026-12-25 with a start-up log
+  (`UPLOAD_WHOLE`, `layered_upload.rs`: every image added with more data than the budget): on DownTown and
+  University (full desktop, game defaults) no such image was added, so no single texture goes up whole.
+- The 438 MB is not a GPU upload: `image_kb` sums the images Bevy extracted to the render world that frame
+  (`render_split.rs:71`, `ExtractedAssets<GpuImage>`), before the budget is applied at prepare time. Extraction
+  moves an image's data when it is only used by the render world and clones it otherwise
+  (bevy_render `render_asset.rs:302-318`). Whether that copy is what made frame 2 take 580 ms is not checked; a
+  trace of that frame would show it.
 
 ## Launcher
 
@@ -141,8 +196,15 @@ Research notes b1134, b1137.
   bind 8 texture arrays (`retail_material_bindings.wgsl:41-58`). On University 397 page textures are shrunk into a
   smaller page (for example 64x64 into 16x16) and 79 are enlarged; DownTown 599 / 75, Industrial 413 / 55.
 - 669 / 965 / 575 of the B5G6R5 / A8R8G8B8 page textures on University / DownTown / Industrial are stored in the
-  `.skate` at 4x to 8x their size on the disc (for example 64x64 stored as 256x256). The export code that enlarges
-  them is not found yet.
+  `.skate` at 4x to 8x their size, but nothing enlarges them (research b1139, measured on DownTown): each of these
+  ids is on the disc twice, a small B5G6R5 / A8R8G8B8 copy in the district's `Pres` stream (1/8 the width and height)
+  and a full-size copy, mostly DXT1 / DXT5, in its `Tex` stream. The export keeps the larger copy
+  (vendored `prepare_hawaiian_dream.py:542-557`; the smaller goes to `variants`, which `map_writer.py` never writes)
+  and stores it as RGBA8 with one level (`map_writer.py:33`). The census matched these ids to the `Pres` copy. On
+  DownTown 985 of 2,792 ids have two sizes (860 B5G6R5 / DXT1, 93 A8R8G8B8 / DXT5 pairs); their `Tex` copies take
+  66.4 MB with full mip chains, against 11.0 MB for the `Pres` copies; the first census used the
+  `Pres` copies (corrected below, b1140). How retail uses the small `Pres` copies (far detail or
+  streaming fallback) is not checked; they could serve as a low-memory tier.
 
 ## Texture decode and the Xbox 360
 
@@ -164,23 +226,31 @@ Research note b1135.
 
 ## Native DXT texture classes
 
-Research note b1137. Grouping each map's page textures by their real (width, height, format, disc mip count):
+Research notes b1137 and b1140 (corrected). Grouping each map's page textures by the disc copy the export keeps
+(several ids are on the disc twice, a small copy in `Pres` and a full-size one, mostly DXT, in `Tex`; the export
+keeps the larger, b1139) by (width, height, format, disc mip count); the first census used the small copy:
 
-| Map | Page textures | Classes | DXT classes | B5G6R5 / A8R8G8B8 classes | Today (MiB) | Native (MiB, arithmetic) |
-|---|---|---|---|---|---|---|
-| University | 2,014 | 59 | 21 | 34 | 948.7 | 79.6 |
-| DownTown | 2,758 | 55 | 14 | 37 | 1207.7 | 108.6 |
-| Industrial | 1,600 | 53 | 20 | 29 | 635.8 | 62.7 |
-| DownTownSkatePark | 150 | 21 | 11 | 7 | 117.7 | 15.4 |
+| Map | Page textures | Classes (DXT / uncompressed) | Today (MiB) | Native, disc mips (MiB) | Native, full chains (MiB) |
+|---|---|---|---|---|---|
+| University | 2,014 | 52 (43 / 9) | 948.7 | 119.3 | 134.9 |
+| DownTown | 2,758 | 60 (45 / 15) | 1207.7 | 137.8 | 160.4 |
+| Industrial | 1,600 | 47 (39 / 8) | 635.8 | 80.1 | 92.4 |
+| DownTownSkatePark | 150 | 21 (14 / 7) | 117.7 | 13.4 | 15.4 |
 
+- About 85-87% less than today. Grouping by (width, height, format) only: 56 / 48 / 43 / 18 classes. Check: with the
+  small copy instead, the same script gives every b1137 number on all four maps; every page texture matched a disc id
+  and the kept copy's size equals the size stored in the `.skate` [measured]. Full chains need generated levels for
+  single-level disc textures (DownTown has 1,638 single-level DXT1), so a BC encoder at setup.
 - Native = the DXT blocks as on the disc, the uncompressed formats at 4 bytes per texel, full mip chains, cubes not
   counted. All DXT classes are multiples of 4 (a wgpu requirement for BC textures).
 - 21 to 59 arrays do not fit today's 8 bindings or the 16-sampled-texture floor. Recommended: one binding array of
   per-class arrays where the device has `TEXTURE_BINDING_ARRAY`, the non-uniform indexing feature and
   `TEXTURE_COMPRESSION_BC`; today's 8-class path stays as the fallback (and is what `WGPU_SETTINGS_PRIO=compatibility`
   gets). On Vulkan wgpu enables binding arrays only with full descriptor indexing (wgpu-hal 27.0.4
-  `vulkan/adapter.rs:695-711`). The Steam Deck's and MoltenVK's limits are not checked: one start-up log line of the
-  adapter's features and limits settles it.
+  `vulkan/adapter.rs:695-711`). Every start now logs the adapter's `GPU_CAPS` (`app.rs`, `log_gpu_caps`). The
+  development desktop (2026-12-25): bc=yes astc=no etc2=no binding_array=yes non_uniform=yes partially_bound=yes,
+  1,048,576 binding array elements and sampled textures per stage, 2,048 array layers, 32,768 max 2D size. The Steam
+  Deck's and MoltenVK's lines are not checked yet (one start of the game on each).
 
 ## World pages built at setup
 
@@ -193,7 +263,7 @@ large as the pages, so setup does not write them; the format is the container fo
 Research note b1138. Ranked by gain on the low shape for the build cost:
 1. Pools sized to the usable CPUs, main and render threads favored (above).
 2. Close the upload hole (above).
-3. Compressed world textures (native DXT classes, or BC7 pages as decided in b1134): about 90% less texture memory.
+3. Compressed world textures (native DXT classes, or BC7 pages as decided in b1134): about 85-87% less texture memory (b1140).
 4. More per-actor fixed-step work in parallel with a fixed merge order, as `npc_sim` already does. Rapier's `parallel`
    feature is off (no rayon in `Cargo.lock`).
 5. Memory-mapped packed files instead of `read_exact` into a Vec (`map_pages.rs`), saving one full copy at load.
@@ -228,11 +298,81 @@ The user, 2026-12-24:
    fallback; bit-replicated endpoints for the RGBA8 fallback decode.
 5. Packed archives for speech and UI; character models on demand; cell streaming.
 
+## Native DXT export, step 1 (2026-12-25, b1141)
+
+`tools/asset_pipeline/native_textures.py` turns a disc RX2 DXT1 / DXT5 texture into BC1 / BC3 levels the GPU reads
+directly: untiled, little-endian, every mip level on the disc, packed mip tails included (addressing after Xenia and the
+ReXGlue SDK texture layout code). Not wired into setup or the engine yet. Unit tests: `test_native_textures.py` (6,
+synthetic). Checked on all four maps (scripts and results in `.local/research/b1141-native-dxt/`):
+
+| Map | 2D DXT textures | Base pixels identical to today | Mip PSNR vs box downsample, min / median |
+|---|---|---|---|
+| DownTownSkatePark | 132 | 132 | 17.1 / 41.4 dB |
+| University | 1,994 | 1,994 | 12.0 / 39.0 dB |
+| Industrial | 1,553 | 1,551 | 12.4 / 38.8 dB |
+| DownTown | 2,687 | 2,685 | 7.6 / 39.8 dB |
+
+- The computed end of every chain equals the disc buffer size (6,366 of 6,366); 2,531 textures have a packed tail, none
+  has data outside the computed level spots.
+- The 2 differing ids (`F45A3FA9AE00D0F3` DXT1, `66047D3E1A7E9F17` DXT5, 16x256, on Industrial and DownTown) keep their
+  base inside a packed tail; today's export reads it at the wrong spot and shows the packed small mips with black
+  around them, the new module reads one whole image. A parity bug in today's export, fixed once setup uses the module.
+- Low PSNR levels: 24 of the lowest were viewed; all show the right picture. The low scores come from DXT5 alpha-tested
+  textures (0 / 255 alpha at every level against a gray box filter), authored alpha mips, fine stripes and 1x1 / 2x2
+  levels.
+- Not done yet: the 14 cube DXT1 textures (skipped), linear / 3D / stacked layouts (none on these maps), DLC parks and
+  the DXT3 / ATI2 formats, a GPU upload of the levels, and the order of same-size one-block levels inside a tail (from
+  Xenia's GetPackedMipOffset; the disc shows where the levels sit, not which is which).
+
+## Native pages, steps 1-2
+
+Steps 1 and 2 of the binding-array plan (research note b1142): the world material can bind its pages as one binding
+array, still with the same 8 RGBA8 pages, so nothing drawn should change yet.
+
+Change:
+- `WorldMaterial` (`retail_render.rs`) is `{ shared: WorldShared, pages: [Handle<Image>; 8], class }` with a manual
+  `AsBindGroup`. `WorldShared` (derived) holds storage 0..2, cubes 12, park 13, video feed 14 / 15. The fixed path
+  takes bindings 3..10 and sampler 11 from a derived `EightPages` struct, so its layout entries and bindings are the
+  ones the old derive made (entries sorted by binding).
+- `native_pages(&RenderDevice)`, decided once per process: `TEXTURE_BINDING_ARRAY`,
+  `SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING` and `TEXTURE_COMPRESSION_BC` on the device,
+  `max_binding_array_elements_per_shader_stage >= 128`, and `SKATE_NATIVE_PAGES` not `0`. The log says
+  `world pages: binding array` or `world pages: eight fixed bindings`.
+- Array path: binding 3 is `binding_array<texture_2d_array<f32>, 128>` (slots past the 8 pages hold Bevy's 1-layer
+  fallback array), built in `as_bind_group` through `CreateBindGroupDirectly`. `specialize` adds `WORLD_PAGE_ARRAY` to
+  the vertex and fragment stages; the depth prepass goes through the same `specialize` (vendored
+  `prepass/mod.rs:357`).
+- wgpu rejects a bind group layout with both a binding array and a uniform buffer (wgpu-core 27.0.3
+  `binding_model.rs` `validate_binding_arrays`; the first in-game run crashed on it). On the array path the park
+  inputs (binding 13) are therefore a read-only storage buffer with the same bytes; the fixed path keeps the uniform.
+- Shader (`retail_material_bindings.wgsl`): `#ifdef WORLD_PAGE_ARRAY` bodies in `sample_page`, `sample_page_level`,
+  `load_page`, `page_dimensions` index the array at the sampling call and return today's default for a class at or
+  past 128 (`ABSENT` included). The `#else` text is the old text.
+- Vendored Bevy: the `CreateBindGroupDirectly` branch now frees the material's previous bind group slot
+  (`vendor/README.md` "Direct bind group slot reuse").
+
+Tests (`cargo test -p skate-game --release --bin skate3rust --locked`: 1291 passed, 0 failed, 261 ignored):
+- `retail_render::page_tests`: the gate decision; the fixed layout equals the old derive's entries and the array
+  layout differs only at 3..10 and 13 (on a Vulkan device); both layouts created on a device with the features.
+- `retail_shader_tests`: world and depth shaders validate with `WORLD_PAGE_ARRAY` (binding 3 is a 128-element array of
+  2D arrays, nothing at 4..10, binding 13 storage); the fallback declarations and page functions equal the stored copy
+  `retail_material_bindings_fallback.txt`.
+
+In game (DownTown, `--verify` at 12 s, living world off, fixed exposure, default settings, RTX 4080 SUPER Vulkan;
+script `.local/research/b1142-page-path-compare.ps1`, runs fixed A, array, fixed B):
+- Free camera: both paths start, draw and pass `GAME_VERIFY_OK` with the log line of their path. Fixed A vs B
+  (noise): 372,450 of 1,024,000 pixels differ, 23,861 by 4 or more. Array vs A: 870,751 differ, 388,139 by 4 or more,
+  along every geometry edge and on the skater (a sub-pixel camera / pose shift), flat textured areas and sky unchanged.
+  Not a usable identity check.
+- Fixed camera (dev mod `.local/poc-tests/mods-b1142/b1142-page-cam`: skater teleported behind a pinned camera, the
+  mod's `sdk.log` line checked in every run): array vs fixed B identical, 0 of 1,024,000 pixels. Fixed A differs from
+  both in 99 pixels, all inside the session timer digits at the top left (run A captured at another timer value);
+  0 differing pixels anywhere in the world view.
+
 ## Open questions
 
-- What the remaining 40 ms worst frames on 8 CPUs are (a trace-all split).
-- Which image is the 438 MB start-up upload.
-- Where the export enlarges B5G6R5 / A8R8G8B8 textures.
+- What the 25-38 ms frames on 8 CPUs wait on: several threads stop for the same time; not priority (a WPR recording).
+- How retail uses the `Pres` low-detail copies.
 - The Steam Deck's and MoltenVK's binding-array support and limits.
 - The DXT packed mip tails (untiling per level): 129 of 150 DownTownSkatePark textures have `packed_mips` set.
 - Whether Skate 3 fetches some textures with the 360's gamma conversion (piecewise-linear degamma), which could move

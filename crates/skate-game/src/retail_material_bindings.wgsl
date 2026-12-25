@@ -48,6 +48,11 @@ const PAGE_CLASSES: u32 = 8u;
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<storage, read> params: array<WorldParams>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var<storage, read> slots: array<MaterialSlots>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var<storage, read> frame_state_buffer: FrameState;
+#ifdef WORLD_PAGE_ARRAY
+// retail_render.rs PAGE_SLOTS; slots past the slab's pages hold a 1-layer placeholder.
+const PAGE_SLOTS: u32 = 128u;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var page_array: binding_array<texture_2d_array<f32>, 128>;
+#else
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var page_0: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var page_1: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var page_2: texture_2d_array<f32>;
@@ -56,6 +61,7 @@ const PAGE_CLASSES: u32 = 8u;
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var page_5: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(9) var page_6: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(10) var page_7: texture_2d_array<f32>;
+#endif
 @group(#{MATERIAL_BIND_GROUP}) @binding(11) var repeat_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(12) var cubes: texture_cube_array<f32>;
 // The environmentpark per-draw inputs (retail_render.rs ParkDraw: tint, the world's two shadow colors).
@@ -65,7 +71,12 @@ struct ParkDraw {
     exponential_shadow: vec4<f32>,
     lightmap_bounds: vec4<f32>,
 }
+#ifdef WORLD_PAGE_ARRAY
+// wgpu rejects a uniform buffer beside a binding array in one bind group.
+@group(#{MATERIAL_BIND_GROUP}) @binding(13) var<storage, read> material_park: ParkDraw;
+#else
 @group(#{MATERIAL_BIND_GROUP}) @binding(13) var<uniform> material_park: ParkDraw;
+#endif
 // The park videoscreens' live feed (video_screens.rs), sampled by mode.y bit 1024 materials while frame_state.video_feed.x is 1.
 @group(#{MATERIAL_BIND_GROUP}) @binding(14) var video_feed: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(15) var video_feed_sampler: sampler;
@@ -114,6 +125,11 @@ fn gradients_scaled(g: Gradients, scale: f32) -> Gradients {
 fn sample_page(packed: u32, uv_in: vec2<f32>, g: Gradients) -> vec4<f32> {
     let layer = page_layer(packed);
     let uv = page_uv(packed, uv_in);
+#ifdef WORLD_PAGE_ARRAY
+    let c = page_class(packed);
+    if c >= PAGE_SLOTS { return vec4<f32>(0.0,0.0,0.0,1.0); }
+    return textureSampleGrad(page_array[c],repeat_sampler,uv,layer,g.ddx,g.ddy);
+#else
     switch page_class(packed) {
         case 0u: { return textureSampleGrad(page_0,repeat_sampler,uv,layer,g.ddx,g.ddy); }
         case 1u: { return textureSampleGrad(page_1,repeat_sampler,uv,layer,g.ddx,g.ddy); }
@@ -125,6 +141,7 @@ fn sample_page(packed: u32, uv_in: vec2<f32>, g: Gradients) -> vec4<f32> {
         case 7u: { return textureSampleGrad(page_7,repeat_sampler,uv,layer,g.ddx,g.ddy); }
         default: { return vec4<f32>(0.0,0.0,0.0,1.0); }
     }
+#endif
 }
 
 /// Level-sampled and clamped: lightmaps are unique per surface, never tiled, and
@@ -132,6 +149,11 @@ fn sample_page(packed: u32, uv_in: vec2<f32>, g: Gradients) -> vec4<f32> {
 fn sample_page_level(packed: u32, uv_in: vec2<f32>, level: f32) -> vec4<f32> {
     let layer = page_layer(packed);
     let uv = page_uv(packed, uv_in);
+#ifdef WORLD_PAGE_ARRAY
+    let c = page_class(packed);
+    if c >= PAGE_SLOTS { return vec4<f32>(1.0); }
+    return textureSampleLevel(page_array[c],repeat_sampler,uv,layer,level);
+#else
     switch page_class(packed) {
         case 0u: { return textureSampleLevel(page_0,repeat_sampler,uv,layer,level); }
         case 1u: { return textureSampleLevel(page_1,repeat_sampler,uv,layer,level); }
@@ -143,10 +165,16 @@ fn sample_page_level(packed: u32, uv_in: vec2<f32>, level: f32) -> vec4<f32> {
         case 7u: { return textureSampleLevel(page_7,repeat_sampler,uv,layer,level); }
         default: { return vec4<f32>(1.0); }
     }
+#endif
 }
 
 fn load_page(packed: u32, uv: vec2<i32>, level: i32) -> vec4<f32> {
     let layer = i32(page_layer(packed));
+#ifdef WORLD_PAGE_ARRAY
+    let c = page_class(packed);
+    if c >= PAGE_SLOTS { return vec4<f32>(0.5); }
+    return textureLoad(page_array[c],uv,layer,level);
+#else
     switch page_class(packed) {
         case 0u: { return textureLoad(page_0,uv,layer,level); }
         case 1u: { return textureLoad(page_1,uv,layer,level); }
@@ -158,9 +186,15 @@ fn load_page(packed: u32, uv: vec2<i32>, level: i32) -> vec4<f32> {
         case 7u: { return textureLoad(page_7,uv,layer,level); }
         default: { return vec4<f32>(0.5); }
     }
+#endif
 }
 
 fn page_dimensions(packed: u32) -> vec2<u32> {
+#ifdef WORLD_PAGE_ARRAY
+    let c = page_class(packed);
+    if c >= PAGE_SLOTS { return vec2<u32>(1u); }
+    return textureDimensions(page_array[c]);
+#else
     switch page_class(packed) {
         case 0u: { return textureDimensions(page_0); }
         case 1u: { return textureDimensions(page_1); }
@@ -172,6 +206,7 @@ fn page_dimensions(packed: u32) -> vec2<u32> {
         case 7u: { return textureDimensions(page_7); }
         default: { return vec2<u32>(1u); }
     }
+#endif
 }
 
 // --- Channel accessors, matching the reference surface -----------------------

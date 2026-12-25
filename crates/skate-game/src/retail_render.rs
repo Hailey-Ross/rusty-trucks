@@ -12,19 +12,24 @@
 use bevy::{
     asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path, uuid_handle},
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
+    ecs::system::{SystemParamItem, lifetimeless::SRes},
     prelude::*,
     render::extract_component::ExtractComponent,
     render::{
         Render, RenderApp, RenderSystems,
         extract_resource::{ExtractResource, ExtractResourcePlugin},
         render_asset::RenderAssets,
-        renderer::RenderQueue,
+        renderer::{RenderDevice, RenderQueue},
+        settings::WgpuFeatures,
         storage::GpuShaderStorageBuffer,
         render_resource::{
-            AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, BufferUsages, ColorWrites, Extent3d, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
-            TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+            AsBindGroup, AsBindGroupError, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent,
+            BlendFactor, BlendOperation, BlendState, BufferBindingType, BufferInitDescriptor, BufferUsages, ColorWrites, Extent3d, Face, OwnedBindingResource,
+            PipelineCache, PreparedBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
+            TextureViewDimension, UnpreparedBindGroup, encase,
         },
         storage::ShaderStorageBuffer,
+        texture::{FallbackImage, GpuImage},
     },
     shader::ShaderRef,
 };
@@ -622,32 +627,24 @@ impl RenderClass {
 ///
 /// Every field except `class` is shared between the classes of a slab, so the
 /// four class variants cost four bind groups, not four copies of the data.
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(WorldMaterialKey)]
+/// The page bindings are either eight fixed bindings or one binding array
+/// ([native_pages]): docs/hails-additions/49-lower-end-machines.md#native-pages-steps-1-2
+#[derive(Asset, TypePath, Clone, Debug)]
 pub(crate) struct WorldMaterial {
+    pub shared: WorldShared,
+    pub pages: [Handle<Image>; PAGE_CLASSES],
+    pub class: RenderClass,
+}
+
+/// The bindings of [WorldMaterial] that do not depend on the page path.
+#[derive(AsBindGroup, Clone, Debug)]
+pub(crate) struct WorldShared {
     #[storage(0, read_only)]
     pub params: Handle<ShaderStorageBuffer>,
     #[storage(1, read_only)]
     pub slots: Handle<ShaderStorageBuffer>,
     #[storage(2, read_only)]
     pub frame_state: Handle<ShaderStorageBuffer>,
-    #[texture(3, dimension = "2d_array")]
-    #[sampler(11)]
-    pub page_0: Handle<Image>,
-    #[texture(4, dimension = "2d_array")]
-    pub page_1: Handle<Image>,
-    #[texture(5, dimension = "2d_array")]
-    pub page_2: Handle<Image>,
-    #[texture(6, dimension = "2d_array")]
-    pub page_3: Handle<Image>,
-    #[texture(7, dimension = "2d_array")]
-    pub page_4: Handle<Image>,
-    #[texture(8, dimension = "2d_array")]
-    pub page_5: Handle<Image>,
-    #[texture(9, dimension = "2d_array")]
-    pub page_6: Handle<Image>,
-    #[texture(10, dimension = "2d_array")]
-    pub page_7: Handle<Image>,
     #[texture(12, dimension = "cube_array")]
     pub cubes: Handle<Image>,
     /// The per-draw inputs of the environmentpark programs (skate.Park pieces; [ParkDraw]).
@@ -657,7 +654,56 @@ pub(crate) struct WorldMaterial {
     #[texture(14)]
     #[sampler(15)]
     pub video_feed: Handle<Image>,
-    pub class: RenderClass,
+}
+
+/// The fixed page bindings 3..10 and the repeat sampler 11 (page 0's sampler).
+#[derive(AsBindGroup)]
+struct EightPages {
+    #[texture(3, dimension = "2d_array")]
+    #[sampler(11)]
+    page_0: Handle<Image>,
+    #[texture(4, dimension = "2d_array")]
+    page_1: Handle<Image>,
+    #[texture(5, dimension = "2d_array")]
+    page_2: Handle<Image>,
+    #[texture(6, dimension = "2d_array")]
+    page_3: Handle<Image>,
+    #[texture(7, dimension = "2d_array")]
+    page_4: Handle<Image>,
+    #[texture(8, dimension = "2d_array")]
+    page_5: Handle<Image>,
+    #[texture(9, dimension = "2d_array")]
+    page_6: Handle<Image>,
+    #[texture(10, dimension = "2d_array")]
+    page_7: Handle<Image>,
+}
+
+/// Elements of the page binding array (`retail_material_bindings.wgsl` PAGE_SLOTS).
+pub(crate) const PAGE_SLOTS: u32 = 128;
+
+/// [WorldShared::park]: a uniform on the fixed path, a read-only storage buffer beside the page binding array.
+const PARK_BINDING: u32 = 13;
+
+static NATIVE_PAGES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Whether the world pages are bound as one binding array; decided once per process from the render device.
+pub(crate) fn native_pages(device: &RenderDevice) -> bool {
+    *NATIVE_PAGES.get_or_init(|| {
+        let on = native_pages_allowed(
+            device.features(),
+            device.limits().max_binding_array_elements_per_shader_stage,
+            std::env::var("SKATE_NATIVE_PAGES").ok().as_deref(),
+        );
+        info!("world pages: {}", if on { "binding array" } else { "eight fixed bindings" });
+        on
+    })
+}
+
+fn native_pages_allowed(features: WgpuFeatures, max_array_elements: u32, env: Option<&str>) -> bool {
+    let needed = WgpuFeatures::TEXTURE_BINDING_ARRAY
+        | WgpuFeatures::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
+        | WgpuFeatures::TEXTURE_COMPRESSION_BC;
+    features.contains(needed) && max_array_elements >= PAGE_SLOTS && env.map(str::trim) != Some("0")
 }
 
 impl WorldMaterial {
@@ -669,22 +715,125 @@ impl WorldMaterial {
         class: RenderClass,
     ) -> Self {
         Self {
-            params,
-            slots,
-            frame_state: FRAME_STATE,
-            page_0: pages[0].clone(),
-            page_1: pages[1].clone(),
-            page_2: pages[2].clone(),
-            page_3: pages[3].clone(),
-            page_4: pages[4].clone(),
-            page_5: pages[5].clone(),
-            page_6: pages[6].clone(),
-            page_7: pages[7].clone(),
-            cubes,
-            park: ParkDraw::default(),
-            video_feed: crate::video_screens::VIDEO_FEED,
+            shared: WorldShared {
+                params,
+                slots,
+                frame_state: FRAME_STATE,
+                cubes,
+                park: ParkDraw::default(),
+                video_feed: crate::video_screens::VIDEO_FEED,
+            },
+            pages: pages.clone(),
             class,
         }
+    }
+
+    fn eight_pages(&self) -> EightPages {
+        let [page_0, page_1, page_2, page_3, page_4, page_5, page_6, page_7] = self.pages.clone();
+        EightPages { page_0, page_1, page_2, page_3, page_4, page_5, page_6, page_7 }
+    }
+}
+
+#[cfg(test)]
+#[path = "retail_render_page_tests.rs"]
+mod page_tests;
+
+fn world_layout_entries(render_device: &RenderDevice, force_no_bindless: bool, page_array: bool) -> Vec<BindGroupLayoutEntry> {
+    let mut entries = WorldShared::bind_group_layout_entries(render_device, force_no_bindless);
+    let mut pages = EightPages::bind_group_layout_entries(render_device, force_no_bindless);
+    if page_array {
+        for entry in entries.iter_mut().filter(|entry| entry.binding == PARK_BINDING) {
+            if let BindingType::Buffer { ty, .. } = &mut entry.ty {
+                *ty = BufferBindingType::Storage { read_only: true };
+            }
+        }
+        pages.retain(|entry| !(4..=10).contains(&entry.binding));
+        for entry in pages.iter_mut().filter(|entry| entry.binding == 3) {
+            entry.count = std::num::NonZeroU32::new(PAGE_SLOTS);
+        }
+    }
+    entries.extend(pages);
+    entries.sort_by_key(|entry| entry.binding);
+    entries
+}
+
+impl AsBindGroup for WorldMaterial {
+    type Data = WorldMaterialKey;
+    type Param = (SRes<RenderAssets<GpuImage>>, SRes<FallbackImage>, SRes<RenderAssets<GpuShaderStorageBuffer>>);
+
+    fn label() -> &'static str {
+        "WorldMaterial"
+    }
+
+    fn bind_group_data(&self) -> Self::Data {
+        self.into()
+    }
+
+    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+        world_layout_entries(render_device, force_no_bindless, native_pages(render_device))
+    }
+
+    fn unprepared_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        render_device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+    ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
+        if native_pages(render_device) {
+            return Err(AsBindGroupError::CreateBindGroupDirectly);
+        }
+        let mut bindings = self.shared.unprepared_bind_group(layout, render_device, param, force_no_bindless)?.bindings;
+        bindings.extend(self.eight_pages().unprepared_bind_group(layout, render_device, param, force_no_bindless)?.bindings.0);
+        Ok(UnpreparedBindGroup { bindings })
+    }
+
+    fn as_bind_group(
+        &self,
+        layout_descriptor: &BindGroupLayoutDescriptor,
+        render_device: &RenderDevice,
+        pipeline_cache: &PipelineCache,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+    ) -> Result<PreparedBindGroup, AsBindGroupError> {
+        let layout = pipeline_cache.get_bind_group_layout(layout_descriptor);
+        let mut bindings = if native_pages(render_device) {
+            let mut bindings = self.shared.unprepared_bind_group(&layout, render_device, param, false)?.bindings;
+            let eight = self.eight_pages().unprepared_bind_group(&layout, render_device, param, false)?.bindings;
+            bindings.extend(eight.0.into_iter().filter(|(binding, _)| *binding == 11));
+            let mut park = encase::StorageBuffer::new(Vec::new());
+            park.write(&self.shared.park).expect("ParkDraw encodes");
+            let park = render_device.create_buffer_with_data(&BufferInitDescriptor {
+                label: Some("world park draw"),
+                contents: &park.into_inner(),
+                usage: BufferUsages::STORAGE,
+            });
+            for (binding, resource) in bindings.iter_mut() {
+                if *binding == PARK_BINDING {
+                    *resource = OwnedBindingResource::Buffer(park.clone());
+                }
+            }
+            bindings
+        } else {
+            self.unprepared_bind_group(&layout, render_device, param, false)?.bindings
+        };
+        bindings.sort_by_key(|(binding, _)| *binding);
+        let (images, fallback, _) = param;
+        let mut views = Vec::with_capacity(PAGE_SLOTS as usize);
+        if native_pages(render_device) {
+            for page in &self.pages {
+                views.push(&*images.get(page).ok_or(AsBindGroupError::RetryNextUpdate)?.texture_view);
+            }
+            views.resize(PAGE_SLOTS as usize, &*fallback.d2_array.texture_view);
+        }
+        let mut entries: Vec<BindGroupEntry> = bindings
+            .iter()
+            .map(|(binding, resource)| BindGroupEntry { binding: *binding, resource: resource.get_binding() })
+            .collect();
+        if !views.is_empty() {
+            entries.push(BindGroupEntry { binding: 3, resource: BindingResource::TextureViewArray(&views) });
+        }
+        let bind_group = render_device.create_bind_group(Self::label(), &layout, &entries);
+        Ok(PreparedBindGroup { bindings, bind_group })
     }
 }
 
@@ -797,6 +946,12 @@ impl Material for WorldMaterial {
             && let Some(fragment) = &mut descriptor.fragment
         {
             fragment.shader_defs.push("WORLD_ALPHA_CUTOFF".into());
+        }
+        if NATIVE_PAGES.get() == Some(&true) {
+            descriptor.vertex.shader_defs.push("WORLD_PAGE_ARRAY".into());
+            if let Some(fragment) = &mut descriptor.fragment {
+                fragment.shader_defs.push("WORLD_PAGE_ARRAY".into());
+            }
         }
         // Bevy's blended pipeline leaves depth write off; the retail fence and
         // lit-sign states write depth, and the fence state only color.
@@ -1267,7 +1422,7 @@ impl MaterialTable {
             return handle.clone();
         }
         let Some(mut material) = self.values.get(&(slab, class)).cloned() else { return self.material(slab, class) };
-        material.park = draw;
+        material.shared.park = draw;
         let handle = sink.add(material);
         self.tinted.insert(key, handle.clone());
         handle

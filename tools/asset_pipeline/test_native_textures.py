@@ -1,0 +1,145 @@
+import random
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'vendor' / 'utt'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rx2_parser
+import native_textures as nt
+
+INFO = 0x90
+DATA_BASE = 0x100
+
+
+def _template():
+    data = bytearray(DATA_BASE)
+    data[0:7] = rx2_parser.MAGIC_X360
+    struct.pack_into('>I', data, 0x20, 2)
+    struct.pack_into('>I', data, 0x30, 0x60)
+    struct.pack_into('>I', data, 0x44, DATA_BASE)
+    struct.pack_into('>5iI', data, 0x60, 0, 0, 0, 0, 0, 0)
+    struct.pack_into('>5iI', data, 0x78, INFO, 0, 0, 0, 0, rx2_parser.TOC_TEXTURE_SKATE)
+    return bytes(data)
+
+
+def _fetch(fmt, width, height, mip_count, mip_address, packed):
+    d0 = (1 << 31) | ((_pow2_pitch(width) >> 5) << 22)
+    d1 = fmt | (1 << 6)
+    d2 = (width - 1) | ((height - 1) << 13)
+    d4 = (mip_count - 1) << 6
+    d5 = (mip_address >> 12 << 12) | (packed << 11) | (1 << 9)
+    return struct.pack('>6I', d0, d1, d2, 0, d4, d5)
+
+
+def _pow2_pitch(width):
+    return max(32, (width + 31) // 32 * 32)
+
+
+def _rgba(width, height, seed):
+    rng = random.Random(seed)
+    return bytes(rng.randrange(256) for _ in range(width * height * 4))
+
+
+class TiledChainRoundTrip(unittest.TestCase):
+    def test_encoded_dxt5_chain(self):
+        width = 512
+        rgba = _rgba(width, width, 1)
+        rx2 = bytearray(rx2_parser.encode_rx2_texture(_template(), width, width, rgba, min_mip=128))
+        levels = 3
+        base_bytes = (width // 4) ** 2 * 16
+        rx2[INFO + 28:INFO + 52] = _fetch(20, width, width, levels, base_bytes, 0)
+        fmt, w, h, native = nt.extract_native_dxt(bytes(rx2))
+        self.assertEqual((fmt, w, h, len(native)), ('bc3', width, width, levels))
+        chain = bytes(rx2[DATA_BASE:])
+        offset = 0
+        for level, blocks in enumerate(native):
+            lw = width >> level
+            size = (lw // 4) ** 2 * 16
+            self.assertEqual(len(blocks), size)
+            expected = rx2_parser.decode_dxt5(chain[offset:offset + size], lw, lw, tiled=True)
+            got = rx2_parser.decode_dxt5(nt._swap16(blocks), lw, lw, tiled=False)
+            self.assertEqual(got, expected, 'level %d' % level)
+            offset += size
+
+    def test_base_matches_vendored_untile_small_and_wide(self):
+        for width, height in ((64, 64), (128, 32), (32, 128), (256, 64)):
+            bw, bh = width // 4, height // 4
+            pitch = max(32, bw)
+            rows = max(32, bh)
+            linear = bytearray(pitch * rows * 8)
+            rng = random.Random(width * 7 + height)
+            for by in range(bh):
+                for bx in range(bw):
+                    o = (by * pitch + bx) * 8
+                    linear[o:o + 8] = bytes(rng.randrange(256) for _ in range(8))
+            tiled = rx2_parser._tile360(bytes(linear), pitch, 8)
+            fetch = _fetch(18, width, height, 1, 0, 0)
+            _, _, _, native = nt.extract_from_fetch(fetch, tiled)
+            want = b''.join(bytes(linear[(by * pitch) * 8:(by * pitch + bw) * 8]) for by in range(bh))
+            self.assertEqual(native[0], nt._swap16(want), '%dx%d' % (width, height))
+
+
+class PackedTail(unittest.TestCase):
+    def test_square_64_dxt1_tail_from_documented_positions(self):
+        # 64x64 DXT1, packed tail at level 2. Positions in texels from the Xenia GetPackedMipOffset diagram
+        # (square: 16x16 at x 16, 8x8 at x 8, 4x4 at x 4, 2x2 at y 8, 1x1 at y 4), tiled with the vendored tiler.
+        width = 64
+        base = bytearray(32 * 32 * 8)
+        rng = random.Random(5)
+        expected = []
+        for by in range(16):
+            for bx in range(16):
+                o = (by * 32 + bx) * 8
+                base[o:o + 8] = bytes(rng.randrange(256) for _ in range(8))
+        expected.append(b''.join(bytes(base[by * 256:by * 256 + 128]) for by in range(16)))
+        level1 = bytearray(32 * 32 * 8)
+        for by in range(8):
+            for bx in range(8):
+                o = (by * 32 + bx) * 8
+                level1[o:o + 8] = bytes(rng.randrange(256) for _ in range(8))
+        expected.append(b''.join(bytes(level1[by * 256:by * 256 + 64]) for by in range(8)))
+        tail = bytearray(32 * 32 * 8)
+        positions = {2: (16, 0, 16), 3: (8, 0, 8), 4: (4, 0, 4), 5: (0, 8, 2), 6: (0, 4, 1)}
+        for level in range(2, 7):
+            x, y, size = positions[level]
+            n = max(size // 4, 1)
+            rows = []
+            for by in range(n):
+                row = b''
+                for bx in range(n):
+                    blk = bytes(rng.randrange(256) for _ in range(8))
+                    o = ((y // 4 + by) * 32 + x // 4 + bx) * 8
+                    tail[o:o + 8] = blk
+                    row += blk
+                rows.append(row)
+            expected.append(b''.join(rows))
+        payload = (rx2_parser._tile360(bytes(base), 32, 8) + rx2_parser._tile360(bytes(level1), 32, 8)
+                   + rx2_parser._tile360(bytes(tail), 32, 8))
+        fetch = _fetch(18, width, width, 7, len(base), 1)
+        fmt, w, h, native = nt.extract_from_fetch(fetch, payload)
+        self.assertEqual((fmt, w, h, len(native)), ('bc1', 64, 64, 7))
+        for level, (got, want) in enumerate(zip(native, expected)):
+            self.assertEqual(got, nt._swap16(want), 'level %d' % level)
+
+    def test_packed_offsets_match_reference_table(self):
+        self.assertEqual(nt.packed_mip_offset(64, 64, 1), None)
+        self.assertEqual([nt.packed_mip_offset(64, 64, l) for l in range(2, 7)],
+                         [(4, 0), (2, 0), (1, 0), (0, 2), (0, 1)])
+        self.assertEqual(nt.packed_mip_level(128, 256), 3)
+        self.assertEqual(nt.packed_mip_level(16, 16), 0)
+
+
+class Conversion(unittest.TestCase):
+    def test_swap16_gives_little_endian_bc1(self):
+        disc = bytes([0xF8, 0x00, 0x00, 0x1F, 0x11, 0x00, 0x33, 0x22])
+        self.assertEqual(nt._swap16(disc), bytes([0x00, 0xF8, 0x1F, 0x00, 0x00, 0x11, 0x22, 0x33]))
+
+    def test_rejects_non_dxt(self):
+        with self.assertRaises(nt.NativeTextureError):
+            nt.extract_from_fetch(_fetch(4, 64, 64, 1, 0, 0), b'\0' * 8192)
+
+
+if __name__ == '__main__':
+    unittest.main()

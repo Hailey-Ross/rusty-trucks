@@ -143,6 +143,21 @@ pub(crate) fn write_layers(images: Res<RenderAssets<GpuImage>>, queue: Res<Rende
     BUSY.store(!pending.is_empty(), Relaxed);
 }
 
+/// Logs every image added with more bytes than the frame budget that still carries its data, so it goes to the GPU
+/// whole in one frame (doc 49, "Upload burst at start-up").
+pub(crate) fn log_whole_uploads(mut events: MessageReader<AssetEvent<Image>>, images: Res<Assets<Image>>) {
+    let Some(budget) = crate::map_render::render_upload_budget() else { return };
+    for event in events.read() {
+        let AssetEvent::Added { id } = event else { continue };
+        let Some(image) = images.get(*id) else { continue };
+        let Some(len) = image.data.as_ref().map(Vec::len).filter(|len| *len > budget) else { continue };
+        let d = &image.texture_descriptor;
+        let dim = image.texture_view_descriptor.as_ref().and_then(|v| v.dimension);
+        eprintln!("UPLOAD_WHOLE id={id:?} bytes={len} size={}x{}x{} levels={} format={:?} view={dim:?}",
+            d.size.width, d.size.height, d.size.depth_or_array_layers, d.mip_level_count, d.format);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
