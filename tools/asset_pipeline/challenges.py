@@ -314,6 +314,42 @@ def location_field(fields):
     return fields.get('Location') or fields.get(_field('Location'))
 
 
+SPEECH_INFO = 'Sk8::Challenge::tSpeechInfo'
+# Field names whose hash64 matches a tSpeechInfo field of the challenge parameter rows (b1131 section 3); any other
+# tSpeechInfo field is exported under its `Hash_<16 hex>` key.
+SPEECH_NAMES = (
+    'AudioAICommentsChallengeOver', 'AudioAICommentsOnPlayerFailsToCopy', 'AudioAICommentsOnPlayerLandsTrick',
+    'AudioAICommentsOnPlayerRepeatingTrick', 'AudioAICommentsOnPlayerSlam', 'AudioAICommentsOnPlayerToSetTrick',
+    'AudioAIFailsToCopy', 'AudioAILandsTrick', 'AudioAINeedsToSetTrick', 'AudioAIScoreIncrease', 'AudioAISlams',
+    'AudioBeginReplay', 'AudioLineTimerExpired', 'AudioLoseTimerExpired', 'AudioLostProChallenge', 'AudioNewLeader',
+    'AudioPhotoPickAShot', 'AudioPhotographerSetupPlayerSpeech', 'AudioPlayerBailed', 'AudioPlayerCompleteAnObjective',
+    'AudioPlayerFailedAttemptOneObj', 'AudioPlayerFailedChallenge', 'AudioPlayerLeftChallenge',
+    'AudioPlayerNotEnoughPoint', 'AudioPlayerQuitChallenge', 'AudioPlayerRestartChallenge',
+    'AudioPlayerScoreIncrease', 'AudioPlayerSucceedChallenge', 'AudioPlayerWonChallenge',
+    'AudioPlayerWonChallengeLimitedTime', 'AudioReinforcePlayerOnObjectiveOnFail', 'AudioServiceCompletedService',
+    'AudioServiceSecurityStart', 'AudioTimeLimitLowSpeech', 'AudioWipeout', 'AudioWonProChallenge',
+    'FilmReplayStartingSpeech')
+
+
+def speech_lines(*sources):
+    """Every tSpeechInfo field of a row (b1096: u32 character, u16 script id, u16 0), the first source that sets it
+    winning: {name: {character, id}}. A field set to id 0 (no line) is left out, also over a parent's line."""
+    names = {_field(n): n for n in SPEECH_NAMES}
+    out, seen = {}, set()
+    for source in sources:
+        for key, value in (source or {}).items():
+            if key in seen or (value or {}).get('type') != SPEECH_INFO:
+                continue
+            seen.add(key)
+            raw = bytes.fromhex(value.get('data') or '')
+            if len(raw) < 6:
+                continue
+            character, line = struct.unpack_from('>IH', raw)
+            if line:
+                out[names.get(key, key)] = dict(character=character, id=line)
+    return dict(sorted(out.items()))
+
+
 DEATH_RACE_TIME = 'Hash_59D3D4996319A190'  # name unknown; float seconds (b947)
 OWN_THE_SPOT_TYPE, DEATH_RACE_TYPE = 9, 0x13
 
@@ -1501,6 +1537,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             photo_slot=_u32(fields.get(PHOTO_SLOT)) or 0,
             description_arg=int(((fields.get(DESCRIPTION_ARG) or {}).get('data') or '00')[:2], 16),
             central_messages={k: v for k, v in ((k, ((p.get(f) or fields.get(f)) or {}).get('data')) for k, f in CENTRAL_MESSAGES.items()) if v},
+            speech=speech_lines(p, fields),
             objective_flow=challenge_flow(rows_by_hash, key),
             owned_points=points['owned'], killed_points=points['killed'],
             objectives=objectives,
@@ -1765,7 +1802,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         field = (row or {}).get('fields', {}).get(ANNOUNCER_FIELD)
         return int(field['data'], 16) if field else NO_ANNOUNCER
 
-    for section in (result, tutorials, races, contests, follows, films, homs, photos, one_ups):
+    for section in (result, tutorials, races, contests, follows, films, homs, photos, one_ups, activities):
         for row in section:
             row['announcer'] = announcer_of(row['id'].casefold())
     for section in (result, tutorials, races, contests, follows, films, homs, photos, one_ups, activities):

@@ -2461,3 +2461,51 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
   online list 0xD6345DFCB23DB55E is not exported (offline only). The sign-up poster still builds its own list.
 - Verification: exporter test test_objective_titles_follow_the_front_end_rules; game test
   objective_titles::tests::titles_format_like_8264d130.
+
+## Challenge speech fields through Speech_Play (2026-12-25)
+
+- Problem: the film / photo / follow / activity graphs' speech hooks (`film_run::Command::Speech`, the activity's
+  `Command::QuitSpeech`) were only logged: the export had none of the rows' speech fields and these runs did not name
+  the challenge character the filmer gate reads (doc 11 "The filmer channel and Speech_Play router").
+- Retail [code, prior b1096 / b1131 section 3]: the graph calls ChallengeSpeech.PlayNPCSpeechUsingAttribute(C.<field>)
+  (82843860) -> Speech_Play `824A4EE8` with the field's `Sk8::Challenge::tSpeechInfo` (u32 character, u16 script id,
+  u16 0). Which field each hook passes: b875 section 2 (countdown, challenge_running, highlight_reel, end_options,
+  hudcontinue, abandonchallenge).
+- Export [data]: `challenges.py` `speech_lines` writes `speech` on every films / photos / follow_the_leaders / Hall of
+  Meat / freeskate_activities row: every field of type tSpeechInfo, the local row and its local / framework parents
+  first, then the bank row chain (the same order as the other row values), as `{name: {character, id}}`; id 0 (no line)
+  is left out, also when it overrides a parent's line. 37 field names are known by hash64 match against the parameter
+  class's tSpeechInfo fields (`SPEECH_NAMES`); the rest stay `Hash_<16 hex>` (among them b1131's four unresolved film
+  fields 681DDE8CCEAC357C, 623959719AFF582D, 701931776A0643A6, D8D76B15F453BE2C, and the bank fields 7FDD51505C384C8E,
+  C1DAC73C643641E5). Activities now also export `announcer` (the local row's field 4F16BE5B61BCC625, 104 without one).
+- Game [code]: `film_run::Speech::field()` names each hook's field; `ftl_host.rs` (films, photos, follow the leader)
+  and `activity_host.rs` (QuitSpeech -> AudioPlayerQuitChallenge) call `play_row_speech`, which sends the row's
+  (character, id) through `game_audio::speech_play` with param 0; a field the row lacks plays nothing (logged
+  `SKATE_SPEECH`). `ftl_host::sync_announcer` names the running row's `announcer` as the challenge character (audio
+  system +1036; the exported film rows carry 40); it and `contest_host::sync_announcer` now write only when their own
+  choice changes, so neither clears the other's.
+- Mods: the fields are row data in challenges.json like the other row values; the script id -> event table has its
+  own mod rows (doc 11).
+- Hooks wired (the runner already had them): start (Setup -> AudioPhotographerSetupPlayerSpeech), retry
+  (AudioPlayerRestartChallenge), win (end options AudioPlayerWonChallenge, AudioPlayerSucceedChallenge on owned /
+  killed), lose (AudioPlayerFailedChallenge, AudioPlayerFailedAttemptOneObj, AudioPlayerBailed, AudioLoseTimerExpired,
+  AudioPlayerNotEnoughPoint, AudioWipeout, AudioLineTimerExpired, AudioReinforcePlayerOnObjectiveOnFail), replay
+  (AudioBeginReplay), time warning (AudioTimeLimitLowSpeech), left (AudioPlayerLeftChallenge), objective
+  (AudioPlayerCompleteAnObjective), quit (AudioPlayerQuitChallenge).
+- Open: FilmReplayStartingSpeech, AudioPlayerWonChallengeLimitedTime (b875 computes PlayerWonChallengeUnderWarning;
+  its use was not read), AudioPhotoPickAShot and the four hashed film fields have no hook in our runners (their graph
+  call sites in objectives_friend / photo_skate2 were not disassembled, b1131 section 3). The 705 extra word (the
+  graph passes (-1, 2.0) / (-1, 1.0) to AudioPlayerSucceedChallenge) is sent as 0. Several lines of the shared
+  `films` parameter row name character 39 (for example AudioPlayerQuitChallenge (39, 801)) [data: the install's
+  challenge_graphs export, row 47EEA5E668BBA761]: Speech_Play's path for characters other than 40 below 5000 was not
+  read, so the router posts nothing for them. The photo rows' challenge characters (`announcer`) are 104, 37, 38, 30
+  and 26 [data: the install's challenges.json]: the gate opens
+  only for 40, 30, 31 or mode 55, and `sys+892` mode 55 is not modeled. The order of `sync_announcer` (before the hosts'
+  update) and the world speech frame is not fixed, so whether a quit line on abandon still sees the challenge
+  character is not checked.
+- Fingerprint: the change to `challenges.py` changes the `maps` asset group (versions.fingerprints against the
+  committed tree); the customizer fingerprint and cache versions are unchanged. The next start offers Refresh Game
+  Files; older installs have no `speech` (silent) and no activity `announcer`.
+- Verification: exporter test test_speech_lines_name_known_fields_keep_hashes_and_let_the_row_win; core test
+  film_run tests::every_speech_hook_names_its_own_row_field; game test
+  ftl_host::tests::a_rows_speech_fields_go_through_speech_play_and_name_the_challenge_character.

@@ -182,6 +182,46 @@ pub(crate) struct FtlData {
     /// challenge_failed, line_timer_expired, out_of_bounds, scored_low, time_up.
     #[serde(default)]
     pub central_messages: std::collections::BTreeMap<String, String>,
+    /// The row's tSpeechInfo fields by name (`Hash_<16 hex>` where the name is not resolved): the speech hooks of the
+    /// graph play them through Speech_Play. Exports before 2026-12-25 lack them (silent).
+    #[serde(default)]
+    pub speech: std::collections::BTreeMap<String, RowSpeech>,
+    /// The challenge character (audio system `+1036`, field 4F16BE5B61BCC625 of the local row, b1095); 104 = nobody.
+    #[serde(default)]
+    pub announcer: Option<u32>,
+}
+
+/// A tSpeechInfo value (b1096): the speaking character and the script line id.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub(crate) struct RowSpeech {
+    pub character: u32,
+    pub id: u32,
+}
+
+/// ChallengeSpeech.PlayNPCSpeechUsingAttribute(C.<field>) -> Speech_Play (b1096, b1131 §3): the row's line, if it
+/// sets one, goes through the router; a field the row lacks plays nothing.
+pub(crate) fn play_row_speech(speech: Option<&mut crate::game_audio::WorldSpeech>, row: &FtlData, field: &str)
+    -> Option<skate_audio::world::cameraman::Route> {
+    let Some(line) = row.speech.get(field) else {
+        info!("SKATE_SPEECH {} {field}: not set on the row", row.id);
+        return None;
+    };
+    info!("SKATE_SPEECH {} {field} ({}, {})", row.id, line.character, line.id);
+    speech.map(|s| crate::game_audio::speech_play(s, line.character, line.id, 0))
+}
+
+/// The running film, photo, follow or activity names the challenge character the filmer gate reads (sub_82488330
+/// binds +1036 from the row when the running challenge changes, as `contest_host::sync_announcer`). Written only when
+/// this host's choice changes, so the contest host's choice stands while no row of ours runs.
+fn sync_announcer(ftl: Res<FollowTheLeader>, audio: Option<ResMut<crate::world_audio::LivingWorldAudio>>, mut last: Local<Option<u32>>) {
+    let Some(mut audio) = audio else { return };
+    let wanted = ftl.run.as_ref().map(|r| &r.data).or(ftl.activity.as_ref().map(|a| &a.data))
+        .and_then(|d| d.announcer).filter(|&m| m != skate_audio::world::cameraman::NO_CHARACTER);
+    if *last != wanted {
+        info!("SKATE_FTL challenge character {wanted:?}");
+        *last = wanted;
+        audio.announcer = wanted;
+    }
 }
 
 #[derive(Deserialize)]
@@ -725,7 +765,8 @@ fn update(
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
     mut autopilot: Option<ResMut<crate::autopilot::Autopilot>>,
     (time, menus, mut follow, mut presenter, mut replay): (Res<Time>, Option<Res<crate::retail_menus::RetailMenus>>, ResMut<crate::visual_indicators::FollowIndicators>, Option<ResMut<crate::presentation_run::Presenter>>, Option<ResMut<crate::replay::Replay>>),
-    (mut photographer, mut challenge_indicators): (ResMut<AnywherePhotographer>, ResMut<crate::visual_indicators::ChallengeIndicators>),
+    (mut photographer, mut challenge_indicators, mut world_speech): (ResMut<AnywherePhotographer>, ResMut<crate::visual_indicators::ChallengeIndicators>,
+        Option<ResMut<crate::game_audio::WorldSpeech>>),
     (challenges, pad, physics, config, mut pause, tuning): (Option<Res<crate::challenges::Challenges>>, Option<Res<crate::input::ControllerInput>>, Option<Res<crate::physics::GamePhysics>>, Option<Res<crate::config::Config>>, Option<ResMut<crate::pause_man::ThePauseMan>>, Option<Res<ChallengeTuning>>),
     (mut population, index, npc_transforms, mut clocks, mut commands_ecs, replays, mut brains): (
         Option<ResMut<crate::living_world::PopulationState>>,
@@ -1234,6 +1275,9 @@ fn update(
                     }
                     info!("SKATE_FTL {id} simulation {}", if on { "paused" } else { "resumed" });
                 }
+                Command::Speech(s) => {
+                    play_row_speech(world_speech.as_deref_mut(), &state.data, s.field());
+                }
                 other => info!("SKATE_FTL {id} {other:?}"),
             }
         }
@@ -1360,6 +1404,7 @@ pub(crate) fn register(app: &mut App) {
         .init_resource::<ChallengeTuning>()
         .add_systems(PreUpdate, arm.after(crate::map_transition::MapTransitionSet).run_if(crate::challenges::opted_in))
         .add_systems(Update, update.after(crate::challenges::CareerResultSet).run_if(crate::challenges::opted_in))
+        .add_systems(Update, sync_announcer.before(update).before(crate::activity_host::update))
         .init_resource::<crate::photo_picker::PhotoScreen>()
         .init_resource::<crate::photo_picker::MagazineScreen>()
         .add_systems(Update, crate::photo_picker::photo_picker.after(update).run_if(crate::challenges::opted_in));
@@ -1369,6 +1414,33 @@ pub(crate) fn register(app: &mut App) {
 mod tests {
     use super::*;
     use skate_core::challenges::objectives::Message as GroupMessage;
+
+    #[test]
+    fn a_rows_speech_fields_go_through_speech_play_and_name_the_challenge_character() {
+        use skate_audio::world::cameraman::{Route, ScriptTable};
+        use skate_core::challenges::film_run::Speech;
+        let row: FtlData = serde_json::from_value(serde_json::json!({
+            "id": "film_test", "start": {"locator": "s", "matrix": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}, "announcer": 40,
+            "speech": {"AudioPlayerQuitChallenge": {"character": 40, "id": 801}, "AudioBeginReplay": {"character": 40, "id": 712},
+                "Hash_681DDE8CCEAC357C": {"character": 40, "id": 706}}
+        })).unwrap();
+        let mut speech = crate::game_audio::WorldSpeech::default();
+        speech.filmer_table = ScriptTable::from_rows(&[[801, 33034]]);
+        assert_eq!(play_row_speech(Some(&mut speech), &row, Speech::Quit.field()), Some(Route::Cameraman(33034)));
+        assert_eq!(play_row_speech(Some(&mut speech), &row, Speech::BeginReplay.field()), Some(Route::None), "712 is not in this table");
+        assert_eq!(play_row_speech(Some(&mut speech), &row, Speech::Won.field()), None, "a field the row lacks plays nothing");
+        assert_eq!(play_row_speech(None, &row, Speech::Quit.field()), None);
+        assert_eq!(speech.script_lines, [(40, 801, 0)]);
+
+        let mut app = App::new();
+        app.insert_resource(FollowTheLeader::default()).init_resource::<crate::world_audio::LivingWorldAudio>()
+            .add_systems(Update, sync_announcer);
+        app.update();
+        assert_eq!(app.world().resource::<crate::world_audio::LivingWorldAudio>().announcer, None);
+        app.world_mut().resource_mut::<crate::world_audio::LivingWorldAudio>().announcer = Some(36);
+        app.update();
+        assert_eq!(app.world().resource::<crate::world_audio::LivingWorldAudio>().announcer, Some(36), "another host's character stands");
+    }
 
     #[test]
     fn a_placed_photographer_plays_the_clip_as_photo_anywhere_located_from_its_spot() {

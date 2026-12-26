@@ -11,6 +11,17 @@ fn film() -> FilmRun {
     FilmRun::new(Params { boundary: Some(BOUNDARY), ..Params::retail(Kind::Film) })
 }
 
+#[test]
+fn every_speech_hook_names_its_own_row_field() {
+    use Speech::*;
+    let all = [Setup, Restart, LoseTimerExpired, TimeLimitLow, NotEnoughPoints, Wipeout, LineTimerExpired, LeftChallenge,
+        CompleteAnObjective, Succeed, ReinforceOnFail, BeginReplay, Won, FailedAttemptOneObjective, Failed, Bailed, Quit];
+    let fields: std::collections::BTreeSet<_> = all.iter().map(|s| s.field()).collect();
+    assert_eq!(fields.len(), all.len());
+    assert!(fields.iter().all(|f| f.starts_with("Audio")));
+    assert_eq!((Quit.field(), Setup.field()), ("AudioPlayerQuitChallenge", "AudioPhotographerSetupPlayerSpeech"));
+}
+
 /// Ticks until the state changes (at most `limit`), all commands on the way.
 fn tick_until(run: &mut FilmRun, state: State, limit: u32) -> Vec<Command> {
     let mut out = Vec::new();
