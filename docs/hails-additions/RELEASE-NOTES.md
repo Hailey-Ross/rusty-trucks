@@ -92,6 +92,7 @@ Already in upstream `main` (from this fork): the retail audio engine and audio m
 - **Cars** pop in and out instead of fading with distance.
 - **Carrying props:** stepping up curbs while dragging is not Skate 3's yet.
 - **Linux and macOS:** not play-tested yet, the Skate launcher on them included; the setup window is Windows-only for now.
+- **macOS updates can lag behind:** GitHub is short on Apple Silicon build machines, so some macOS builds get canceled before they start. The macOS package then stays on an older build (now the RecompLauncher update, without the settings folder change) until a later build gets a machine. Windows and Linux are not affected.
 - **Career:** a lesson's demo scene films from a different spot than Skate 3's.
 - **Own the lot:** the progress bar and finishing a whole lot are not in yet.
 - **Controller rumble:** only the deck brake and off-board landings rumble from riding so far.
