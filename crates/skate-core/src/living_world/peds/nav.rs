@@ -80,6 +80,8 @@ pub struct NavMesh {
     pub rules: NavRules,
     cell: f32,
     grid: BTreeMap<(i32, i32), Vec<u32>>,
+    /// The grid's occupied cell range (min i, max i, min j, max j); None when the grid is empty.
+    grid_bounds: Option<[i32; 4]>,
     component: Vec<u32>,
     /// Walkable links per polygon in both directions (sorted; a tile-stitched link may be
     /// recorded on one side only).
@@ -129,6 +131,49 @@ fn closest_on_segment_3d(p: Vec3, a: Vec3, b: Vec3) -> (Vec3, f32) {
     let t = if len > 0.0 { (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / len).clamp(0.0, 1.0) } else { 0.0 };
     let q = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
     (q, dist2_3d(p, q))
+}
+
+/// One search's per-polygon state, reused between searches on this thread: a slot counts only when its stamp is
+/// the current search's, so a search costs the polygons it touches instead of three mesh-sized arrays.
+#[derive(Default)]
+struct Scratch {
+    search: u32,
+    stamp: Vec<u32>,
+    g: Vec<f32>,
+    came: Vec<Option<(u32, u8)>>,
+    entry: Vec<Vec3>,
+}
+
+impl Scratch {
+    fn begin(&mut self, n: usize) {
+        if self.stamp.len() != n || self.search == u32::MAX {
+            *self = Self { search: 0, stamp: vec![0; n], g: vec![0.0; n], came: vec![None; n], entry: vec![[0.0; 3]; n] };
+        }
+        self.search += 1;
+    }
+
+    fn g(&self, k: usize) -> f32 {
+        if self.stamp[k] == self.search { self.g[k] } else { f32::INFINITY }
+    }
+
+    fn came(&self, k: usize) -> Option<(u32, u8)> {
+        if self.stamp[k] == self.search { self.came[k] } else { None }
+    }
+
+    fn entry(&self, k: usize, start: Vec3) -> Vec3 {
+        if self.stamp[k] == self.search { self.entry[k] } else { start }
+    }
+
+    fn set(&mut self, k: usize, g: f32, came: Option<(u32, u8)>, entry: Vec3) {
+        self.stamp[k] = self.search;
+        self.g[k] = g;
+        self.came[k] = came;
+        self.entry[k] = entry;
+    }
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -248,7 +293,10 @@ impl NavMesh {
             l.sort_unstable();
             l.dedup();
         }
-        Self { agent: input.agent, polys, rules, cell, grid, component, links, edge_links }
+        let grid_bounds = grid.keys().fold(None, |b: Option<[i32; 4]>, &(i, j)| {
+            Some(b.map_or([i, i, j, j], |[a, c, d, e]| [a.min(i), c.max(i), d.min(j), e.max(j)]))
+        });
+        Self { agent: input.agent, polys, rules, cell, grid, grid_bounds, component, links, edge_links }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -392,6 +440,44 @@ impl NavMesh {
         if from as usize >= self.polys.len() {
             return None;
         }
+        // Rings of grid cells outward from `p` (a polygon sits in every cell its outline box touches), stopping once
+        // a ring is farther than the best so far: the same polygon and point as a scan of every polygon (nearest,
+        // ties to the lowest index; test `the_ring_search_finds_the_same_nearest_point_as_the_full_scan`).
+        let (ci, cj) = ((p[0] / self.cell).floor() as i32, (p[2] / self.cell).floor() as i32);
+        let far = self.far_ring(ci, cj)?;
+        let mut best: Option<(f32, u32, Vec3)> = None;
+        for ring in 0..=far {
+            let near = (ring - 1).max(0) as f32 * self.cell;
+            if near > max_dist || best.is_some_and(|(d2, _, _)| near * near > d2) {
+                break;
+            }
+            for i in ci - ring..=ci + ring {
+                for j in cj - ring..=cj + ring {
+                    if (i - ci).abs() != ring && (j - cj).abs() != ring {
+                        continue;
+                    }
+                    for &k in self.grid.get(&(i, j)).map_or(&[][..], |v| v.as_slice()) {
+                        if !self.reachable(from, k) {
+                            continue;
+                        }
+                        let Some(q) = self.closest_point(k, p) else { continue };
+                        let d2 = dist2_3d(p, q);
+                        if d2.sqrt() <= max_dist && best.is_none_or(|(b, bk, _)| d2 < b || (d2 == b && k < bk)) {
+                            best = Some((d2, k, q));
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|(_, poly, position)| NavPoint { poly, position })
+    }
+
+    /// [`Self::locate_nearest`] as a scan of every polygon, kept as the reference.
+    #[cfg(test)]
+    pub(crate) fn locate_nearest_reference(&self, p: Vec3, from: u32, max_dist: f32) -> Option<NavPoint> {
+        if from as usize >= self.polys.len() {
+            return None;
+        }
         let mut best: Option<(f32, NavPoint)> = None;
         for k in 0..self.polys.len() as u32 {
             if !self.reachable(from, k) {
@@ -427,10 +513,16 @@ impl NavMesh {
     }
 
     /// Nearest walkable point to `p` in any component (path start search 82933848, b324): docs/hails-additions/26f-living-world-peds.md#navmesh-start-search
+    /// The largest ring (Chebyshev distance in cells) from cell (ci, cj) that holds an occupied cell.
+    fn far_ring(&self, ci: i32, cj: i32) -> Option<i32> {
+        let [i0, i1, j0, j1] = self.grid_bounds?;
+        Some((ci - i0).abs().max((i1 - ci).abs()).max((cj - j0).abs()).max((j1 - cj).abs()))
+    }
+
     pub fn locate_start_nearest(&self, p: Vec3, max_dist: f32) -> Option<NavPoint> {
         let (ci, cj) = ((p[0] / self.cell).floor() as i32, (p[2] / self.cell).floor() as i32);
         // Rings beyond every grid cell hold nothing.
-        let far = self.grid.keys().map(|&(i, j)| (i - ci).abs().max((j - cj).abs())).max()?;
+        let far = self.far_ring(ci, cj)?;
         let mut best: Option<(f32, u32, Vec3)> = None;
         for ring in 0..=far {
             // Every point in ring `ring` is at least (ring - 1) cells away horizontally.
@@ -652,8 +744,52 @@ impl NavMesh {
         Some(points.windows(2).map(|w| (w[0], w[1])).collect())
     }
 
-    /// The (left, right) portals along the A* polygon chain; empty within one polygon.
-    fn path_portals(&self, from: NavPoint, to: NavPoint) -> Option<Vec<(Vec3, Vec3)>> {
+    /// The A* polygon chain from `from` to `to` as (polygon, edge, next polygon), or None when the search fails.
+    fn search_chain(&self, s: &mut Scratch, from: NavPoint, to: NavPoint) -> Option<Vec<(u32, usize, u32)>> {
+        s.begin(self.polys.len());
+        let mut heap = BinaryHeap::new();
+        s.set(from.poly as usize, 0.0, None, from.position);
+        heap.push(Open { f: dist_xz(from.position, to.position), poly: from.poly });
+        let mut expansions = 0;
+        let mut found = false;
+        while let Some(Open { poly, .. }) = heap.pop() {
+            if poly == to.poly {
+                found = true;
+                break;
+            }
+            expansions += 1;
+            if expansions > self.rules.max_expansions {
+                return None;
+            }
+            let p = &self.polys[poly as usize];
+            for &(e, q) in &self.edge_links[poly as usize] {
+                let e = e as usize;
+                let (a, b) = self.portal(poly, e, q);
+                let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
+                let step = dist_xz(s.entry(poly as usize, from.position), mid) * self.rules.cost(p.area);
+                let tentative = s.g(poly as usize) + step;
+                if tentative < s.g(q as usize) {
+                    s.set(q as usize, tentative, Some((poly, e as u8)), mid);
+                    heap.push(Open { f: tentative + dist_xz(mid, to.position), poly: q });
+                }
+            }
+        }
+        if !found {
+            return None;
+        }
+        let mut chain = Vec::new();
+        let mut at = to.poly;
+        while let Some((prev, e)) = s.came(at as usize) {
+            chain.push((prev, e as usize, at));
+            at = prev;
+        }
+        chain.reverse();
+        Some(chain)
+    }
+
+    /// The search as it was before the reused scratch (three mesh-sized arrays per call), kept as the reference.
+    #[cfg(test)]
+    pub(crate) fn search_chain_reference(&self, from: NavPoint, to: NavPoint) -> Option<Vec<(u32, usize, u32)>> {
         if !self.reachable(from.poly, to.poly) {
             return None;
         }
@@ -703,6 +839,30 @@ impl NavMesh {
             at = prev;
         }
         chain.reverse();
+        Some(chain)
+    }
+
+    /// The scratch search's chain, for the comparison test.
+    #[cfg(test)]
+    pub(crate) fn search_chain_scratch(&self, from: NavPoint, to: NavPoint) -> Option<Vec<(u32, usize, u32)>> {
+        if !self.reachable(from.poly, to.poly) {
+            return None;
+        }
+        if from.poly == to.poly {
+            return Some(Vec::new());
+        }
+        SCRATCH.with(|s| self.search_chain(&mut s.borrow_mut(), from, to))
+    }
+
+    /// The (left, right) portals along the A* polygon chain; empty within one polygon.
+    fn path_portals(&self, from: NavPoint, to: NavPoint) -> Option<Vec<(Vec3, Vec3)>> {
+        if !self.reachable(from.poly, to.poly) {
+            return None;
+        }
+        if from.poly == to.poly {
+            return Some(Vec::new());
+        }
+        let chain = SCRATCH.with(|s| self.search_chain(&mut s.borrow_mut(), from, to))?;
         Some(
             chain
                 .iter()

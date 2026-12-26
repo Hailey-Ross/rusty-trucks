@@ -10,6 +10,7 @@ holds the menu movies plus every library movie they import.
 Output (assets/private/menu-movies/, never committed):
   manifest.json            format, roots, movie key -> file, shared language/fonts, file hashes
   shared.json              language table, font definitions and native font layout (shared by all movies)
+  languages/<name>.json    the disc's other languages, label -> text (french, german, italian, spanish, dutch)
   movies/<key>.json        one movie in the HUD player format (characters, actions, shapes)
                            plus imports / exports / character ids for apt_imports.rs
   <cache paths>            the RGBA payloads the shapes and fonts reference
@@ -31,7 +32,7 @@ from vendor.skate3_ui.scene_graph import AssetCache, SceneFlattener
 from vendor.skate3_ui.actions import Actions
 
 FORMAT = 'skate3-menu-movies'
-VERSION = 15  # 2: placement clip actions (Milestone 3d); 3: unit bitmap ids (Milestone 4); 4: screens/main root (Milestone 6); 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images (challenge map pictures); 8: the Skate Profile (FE 61); 9: Extras (FE 18); 10: the text viewer (FE 3); 11: the replay editor and help (FE 12 / 13); 12: every DLC pack's text tables (Challenge Map DLC location names); 13: the credits (FE 25) and their lines file; 14: SpawnSkater (FE 62); 15: every movie on the disc (research b1156)
+VERSION = 16  # 2: placement clip actions (Milestone 3d); 3: unit bitmap ids (Milestone 4); 4: screens/main root (Milestone 6); 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images (challenge map pictures); 8: the Skate Profile (FE 61); 9: Extras (FE 18); 10: the text viewer (FE 3); 11: the replay editor and help (FE 12 / 13); 12: every DLC pack's text tables (Challenge Map DLC location names); 13: the credits (FE 25) and their lines file; 14: SpawnSkater (FE 62); 15: every movie on the disc (research b1156); 16: the disc's other languages (languages/<name>.json, research b1165)
 # Menu screens the engine's retail menus start from (pause menu, Game Settings,
 # Freeskate options, the screen manager and its helpers). Library movies are
 # found through imports, not listed.
@@ -530,6 +531,15 @@ def prepare(game, output, collections, roots=MENU_ROOTS, dlc=None):
     shared = {'language': language, 'fonts': fonts, 'font_mappings': mappings, 'font_pairs': FONT_PAIRS,
               'fallback_font': fallback}
     (runtime / 'shared.json').write_text(json.dumps(shared, separators=(',', ':')) + '\n', encoding='utf-8')
+    # The disc's other languages, label -> text (the engine lays one over the English table at start; doc 52).
+    for path in sorted((cache_root / 'metadata/languages').glob('*_global.json')):
+        name = path.name[:-len('_global.json')]
+        if name == 'english':
+            continue
+        strings = json.loads(path.read_text(encoding='utf-8'))['strings']
+        (runtime / 'languages').mkdir(exist_ok=True)
+        (runtime / 'languages' / f'{name}.json').write_text(
+            json.dumps(strings, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
     # RGBA payloads referenced by shapes and fonts, copied from the cache.
     payloads = {}
     for key, file in movies.items():

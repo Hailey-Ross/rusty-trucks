@@ -137,7 +137,7 @@ impl Host for Bindings {
                 }
                 Ok(Value::Bool(false))
             }
-            ("FELanguage", "GetLanguage") => Ok(Value::Text("english".into())),
+            ("FELanguage", "GetLanguage") => Ok(Value::Text(crate::language::name().into())),
             ("HUDComponents", "Central_GetMessageData") => {
                 array(vm, [Value::Text(self.text.clone()), Value::Number(self.style as f64)])
             }

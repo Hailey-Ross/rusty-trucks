@@ -75,6 +75,40 @@ def parse_language_table(path: Path, table: tuple[int, ...] | None = None) -> La
     return LanguageTable(str(path), declared_count, pool_offset, strings)
 
 
+def language_records(data: bytes, table: tuple[int, ...] | None = None) -> dict[int, str]:
+    """String hash -> text through the `{hash, offset}` records after the 28-byte header (count at +8, pool at +16;
+    offsets count from the pool's strings, 8 bytes past the pool start). Unlike the pool split this holds for every
+    language table: some carry extra separators inside their pool."""
+    if len(data) < 28:
+        raise FormatError("language table is shorter than its header")
+    count = struct.unpack_from("<I", data, 8)[0]
+    pool = struct.unpack_from("<I", data, 16)[0] + 8
+    if 28 + count * 8 > len(data) or pool > len(data):
+        raise FormatError("language records lie outside the table")
+    out = {}
+    for i in range(count):
+        key, offset = struct.unpack_from("<II", data, 28 + i * 8)
+        start = pool + offset
+        end = data.find(b"\0", start)
+        if start > len(data) or end < 0:
+            raise FormatError(f"language record {i} points outside the pool")
+        out[key] = decode_text(data[start:end], table)
+    return out
+
+
+def language_by_label(labels: bytes, values: bytes, histogram: bytes | None = None) -> dict[str, str]:
+    """Label -> text of one language, paired by string hash; a later duplicate label wins, as the English map does."""
+    table = character_table(histogram) if histogram else None
+    names = language_records(labels)
+    texts = language_records(values, table)
+    out = {}
+    for key, name in names.items():
+        label = name.strip()
+        if label and key in texts:
+            out[label] = texts[key]
+    return out
+
+
 def pair_language_tables(labels_path: Path, values_path: Path, histogram_path: Path | None = None) -> dict:
     table = character_table(Path(histogram_path).read_bytes()) if histogram_path else None
     labels = parse_language_table(labels_path)

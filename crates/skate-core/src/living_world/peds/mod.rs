@@ -20,6 +20,7 @@ pub mod object_flee;
 pub mod honk;
 pub mod mood;
 pub mod nav;
+pub mod nav_timing;
 pub mod plugin_motion;
 pub mod plugins;
 pub mod scatter;
