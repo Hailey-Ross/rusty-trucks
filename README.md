@@ -72,7 +72,7 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
 
 - **Use everything on the disc.** I'm listing every file on the Skate 3 disc, checking which ones setup already converts, and closing the gaps. The biggest ones left:
   - [ ] Particle effects: landing dust, sliding dust, rolling pebbles and the deep water splash play now; steam, smoke and the rest of the world effects are next.
-  - [ ] Contest and challenge courses: setup exports them from your disc; loading them in game at the start of a challenge or round is next.
+  - [x] Contest and challenge courses: setup exports them from your disc and they appear (with collision and rails) when their challenge or contest round starts.
   - [ ] Faces that move (facial animation)
   - [ ] French and German speech and menu text
   - [ ] The filmer's lines and the music stingers: setup exports them now; the game plays them next
