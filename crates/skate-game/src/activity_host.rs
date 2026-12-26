@@ -547,7 +547,7 @@ pub(crate) fn update(
             Command::Complete(c) => finished = Some(c),
             Command::QuitSpeech => {
                 crate::ftl_host::play_row_speech(world_speech.as_deref_mut(), &state.data,
-                    skate_core::challenges::film_run::Speech::Quit.field());
+                    skate_core::challenges::film_run::Speech::Quit);
             }
             // NOT RETAIL YET (logged): the lot's sign-up presentation, the DPO close status, the trick type filter, the session
             // marker, the presentation lock, the AI challenge mode.

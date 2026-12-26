@@ -350,6 +350,19 @@ def speech_lines(*sources):
     return dict(sorted(out.items()))
 
 
+AUDIO_CHARACTER_OVERRIDE = _field('AudioCharacterOverride')
+
+
+def character_override(*sources):
+    """AudioCharacterOverride (Sk8::Audio::eSk8Characters; b1151 section 3) from the first source that sets it, 104
+    kept: {'audio_character_override': n}, or {} when no source sets it."""
+    for source in sources:
+        value = _u32((source or {}).get(AUDIO_CHARACTER_OVERRIDE))
+        if value is not None:
+            return dict(audio_character_override=value)
+    return {}
+
+
 DEATH_RACE_TIME = 'Hash_59D3D4996319A190'  # name unknown; float seconds (b947)
 OWN_THE_SPOT_TYPE, DEATH_RACE_TYPE = 9, 0x13
 
@@ -1537,7 +1550,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             photo_slot=_u32(fields.get(PHOTO_SLOT)) or 0,
             description_arg=int(((fields.get(DESCRIPTION_ARG) or {}).get('data') or '00')[:2], 16),
             central_messages={k: v for k, v in ((k, ((p.get(f) or fields.get(f)) or {}).get('data')) for k, f in CENTRAL_MESSAGES.items()) if v},
-            speech=speech_lines(p, fields),
+            speech=speech_lines(p, fields), **character_override(p, fields),
             objective_flow=challenge_flow(rows_by_hash, key),
             owned_points=points['owned'], killed_points=points['killed'],
             objectives=objectives,

@@ -2492,20 +2492,51 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
   AudioPlayerNotEnoughPoint, AudioWipeout, AudioLineTimerExpired, AudioReinforcePlayerOnObjectiveOnFail), replay
   (AudioBeginReplay), time warning (AudioTimeLimitLowSpeech), left (AudioPlayerLeftChallenge), objective
   (AudioPlayerCompleteAnObjective), quit (AudioPlayerQuitChallenge).
+- Character override [code, b1151 section 3]: PlayNPCSpeechUsingOverrideAttribute (828438C8, also 82843A80) runs
+  828437D0 first: when the row's `AudioCharacterOverride` is set, is not 104 and the line's character is 39
+  ("Unknown"), the override replaces 39. PlayNPCSpeechUsingAttribute (82843860) does not. A 39 that reaches Speech_Play
+  for 701 / 705 / 801 posts nothing (neither of its 39 tables holds them, b1151 section 6).
+- Which hook uses which call [data: objectives_shared and photo_skate2 handler bytecode, the ChallengeSpeech method
+  and the `C.<field>` it passes, read with `.local/research/tools/sg_summary.py`]: end_options.stateenter calls the
+  plain PlayNPCSpeechUsingAttribute for AudioPlayerWonChallenge, AudioPlayerBailed, AudioLoseTimerExpired,
+  AudioPlayerFailedAttemptOneObj and AudioPlayerFailedChallenge. Every other hook of our runners is the Override call:
+  abandonchallenge and hudcontinue (AudioPlayerQuitChallenge), teleporttransitionfinished (Setup, Restart),
+  highlight_reel.stateenter (AudioBeginReplay), photo_skate2 display_photo.stateenter and the timerexpired /
+  allobjectivecomplete handlers (AudioPlayerSucceedChallenge), timerexpired (AudioLoseTimerExpired,
+  AudioTimeLimitLowSpeech, AudioPlayerNotEnoughPoint), linetimerexpired, objectivecomplete, objectivefailed,
+  triggerexitcollision, wipeout. The activities' abandonchallenge (freeskate_ol and its four leaves) is Override too. No
+  hook is unknown. AudioLoseTimerExpired is Override in timerexpired and plain in end_options, so the runner has two
+  hooks for it (`Speech::LoseTimerExpired`, `Speech::EndLoseTimerExpired`).
+- Export [data]: `challenges.py` `character_override` writes `audio_character_override` (field 74DE76CC1D5056B0,
+  `Sk8::Audio::eSk8Characters`, u32) with the same source order as `speech`; 104 is kept (it overrides a parent's
+  value), a row without it has no key. On the disc's local / framework vaults (base db.big, DLC not counted): 22 rows
+  set 40, 13 set 31, 12 set 38, 10 set 37, 3 set 104, 15 name other characters; the shared films row 47EEA5E668BBA761
+  sets 40.
+- Game [code]: `Speech::call()` gives Override / Plain per hook (graph structure, so code, not data); `play_row_speech`
+  takes the hook and swaps 39 for `audio_character_override` on Override calls when it is set and not 104. Mods reach
+  it through the row data: a mod row sets `audio_character_override` (or 104 to cancel a parent's value) and the
+  characters of its speech fields.
 - Open: FilmReplayStartingSpeech, AudioPlayerWonChallengeLimitedTime (b875 computes PlayerWonChallengeUnderWarning;
-  its use was not read), AudioPhotoPickAShot and the four hashed film fields have no hook in our runners (their graph
-  call sites in objectives_friend / photo_skate2 were not disassembled, b1131 section 3). The 705 extra word (the
-  graph passes (-1, 2.0) / (-1, 1.0) to AudioPlayerSucceedChallenge) is sent as 0. Several lines of the shared
-  `films` parameter row name character 39 (for example AudioPlayerQuitChallenge (39, 801)) [data: the install's
-  challenge_graphs export, row 47EEA5E668BBA761]: Speech_Play's path for characters other than 40 below 5000 was not
-  read, so the router posts nothing for them. The photo rows' challenge characters (`announcer`) are 104, 37, 38, 30
+  its use was not read), AudioPhotoPickAShot and the four hashed film fields have no hook in our runners
+  (objectives_friend's call sites, b1131 section 3, are not ported; photo_skate2 nischallengenotify calls
+  AudioPhotoPickAShot through the Override call). The 705 extra word (the graph passes (-1, 2.0) / (-1, 1.0) to
+  AudioPlayerSucceedChallenge) is sent as 0. Several lines of the shared `films` parameter row name character 39 (for
+  example AudioPlayerQuitChallenge (39, 801)) [data: the install's challenge_graphs export, row 47EEA5E668BBA761]:
+  on the Override hooks they now play as 40 after a refresh; on the end_options hooks they stay 39 and post nothing,
+  as in retail. A 39 with an id that is in Speech_Play's living-world / main-cast tables (a random nearby skater's
+  line, b1151 section 3) has no route yet. The photo rows' challenge characters (`announcer`) are 104, 37, 38, 30
   and 26 [data: the install's challenges.json]: the gate opens
   only for 40, 30, 31 or mode 55, and `sys+892` mode 55 is not modeled. The order of `sync_announcer` (before the hosts'
   update) and the world speech frame is not fixed, so whether a quit line on abandon still sees the challenge
   character is not checked.
 - Fingerprint: the change to `challenges.py` changes the `maps` asset group (versions.fingerprints against the
   committed tree); the customizer fingerprint and cache versions are unchanged. The next start offers Refresh Game
-  Files; older installs have no `speech` (silent) and no activity `announcer`.
-- Verification: exporter test test_speech_lines_name_known_fields_keep_hashes_and_let_the_row_win; core test
-  film_run tests::every_speech_hook_names_its_own_row_field; game test
-  ftl_host::tests::a_rows_speech_fields_go_through_speech_play_and_name_the_challenge_character.
+  Files; older installs have no `speech` (silent) and no activity `announcer`. The `audio_character_override` export
+  changes `maps` again (checked against 34207547's tools; customizer fingerprint and cache versions unchanged); an
+  install without it keeps 39 on every hook.
+- Verification: exporter tests test_speech_lines_name_known_fields_keep_hashes_and_let_the_row_win and
+  test_character_override_takes_the_first_source_and_keeps_104; core test film_run
+  tests::every_speech_hook_names_its_own_row_field (also the Override / Plain split); game tests
+  ftl_host::tests::a_rows_speech_fields_go_through_speech_play_and_name_the_challenge_character and
+  ftl_host::tests::the_override_calls_swap_character_39_for_the_rows_audio_character_override (39 + 40 on Quit plays
+  as the cameraman, the plain Failed call keeps 39, 104 and no override keep 39).
