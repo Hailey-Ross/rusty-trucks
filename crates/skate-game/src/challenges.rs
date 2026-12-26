@@ -390,6 +390,9 @@ pub(crate) struct Run {
     in_discovery: Option<bool>,
     /// The highlight group and its reel (b838: the completed line, played after the treatment).
     reel: crate::ftl_host::ReelState,
+    /// The skater's physical state last frame (300 = bail) and the closed bails seen, for Wipeout / WipeoutOver.
+    last_state: u32,
+    bails_seen: u32,
 }
 
 /// What mods change (`sdk.challenges`, modding/challenges.rs): hidden challenges, value overrides by (mod, challenge),
@@ -601,7 +604,9 @@ fn start_run(challenges: &mut Challenges, volumes: &mut crate::trigger_volumes::
             let data = c.objectives.as_ref()
                 .and_then(|o| crate::challenge_objectives::DataObjectives::new(&c.id, &o.owned, volumes, Default::default()));
             let objectives = Objectives { data, ..Default::default() };
-            challenges.run = Some(Run { ots, challenge: c, objectives, tick_carry: 0., in_discovery: None, reel: Default::default() });
+            let bails_seen = challenges.bails_closed;
+            challenges.run = Some(Run { ots, challenge: c, objectives, tick_carry: 0., in_discovery: None, reel: Default::default(),
+                last_state: 0, bails_seen });
         }
         Err(e) => warn!("SKATE_CHALLENGE {e}"),
     }
@@ -990,6 +995,7 @@ fn update(
     let mut commands = std::mem::take(&mut challenges.pending);
     let abort = std::mem::take(&mut challenges.mods.abort);
     let mut mod_events = Vec::new();
+    let bails_closed = challenges.bails_closed;
     let Some(run) = challenges.run.as_mut() else { return };
     if abort {
         info!("SKATE_CHALLENGE {} abandoned by a mod", run.challenge.id);
@@ -1022,6 +1028,16 @@ fn update(
         if let Some(e) = volume_event(id, true) {
             commands.extend(run.ots.handle(e));
         }
+    }
+    // ownthespot_shared_mlui challenge_running: a bail stops the evaluation, its end resets the objectives (b1169).
+    let state_id = skater.physical_state_id();
+    if state_id == 300 && run.last_state != 300 {
+        commands.extend(run.ots.handle(Event::Wipeout));
+    }
+    run.last_state = state_id;
+    if bails_closed != run.bails_seen {
+        run.bails_seen = bails_closed;
+        commands.extend(run.ots.handle(Event::WipeoutOver));
     }
     let feet = crate::trigger_volumes::player_points(&skater)[0];
     let distance = distance(feet, run.challenge.location.matrix[3]);

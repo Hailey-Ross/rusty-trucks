@@ -23,7 +23,9 @@ def material_data(model, collections, parser, specular=None):
     rows = fields[key_hash('m_params')]['array']['items']
     if len(rows) != 9:
         raise ValueError('Character shader must have nine parameter rows')
-    return dict(shader=shader, params=[struct.unpack('>4f', bytes.fromhex(r)) for r in rows], specular=specular)
+    effect = fields.get(key_hash('effect'), {}).get('data')
+    return dict(shader=shader, effect=effect, params=[struct.unpack('>4f', bytes.fromhex(r)) for r in rows],
+                specular=specular)
 
 
 def prepare(game, assets, directory, library):

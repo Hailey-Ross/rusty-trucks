@@ -381,7 +381,7 @@ pub(crate) struct TeamsRow {
 /// The out-of-bounds static's time (contest_shared run_round.timerexpired @238, LOADK 5.0).
 const OOB_EFFECT_SECONDS: f32 = 5.0;
 /// How long a round start waits for its courses before it goes on without them (ours: retail waits on the load).
-const COURSE_WAIT_SECONDS: f32 = 10.0;
+pub(crate) const COURSE_WAIT_SECONDS: f32 = 10.0;
 
 /// 825A5B20's defaults when a team has no logo: element (v mod 8) of online_unranked_red / _blue, element 0 =
 /// logo_team_red_7 / logo_team_blue_3. NOT RETAIL YET: v (82742E78) is not read; element 0 stands in.

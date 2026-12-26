@@ -32,10 +32,17 @@ impl Plugin for CharacterLightingPlugin {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct MaterialData {
     pub shader: String,
+    /// The vault row's program (`material_character.<key>.effect`, research b1168); None on an older export.
+    #[serde(default)]
+    pub effect: Option<String>,
     pub params: Vec<[f32; 4]>,
     pub specular: Option<String>,
 }
 impl MaterialData {
+    /// cacstamp_cloth / cacstamp_shift lerp toward the stamp; cacstamp_skin multiplies it (research b1167).
+    pub(crate) fn stamp_lerps(&self) -> bool {
+        self.effect.as_deref().is_some_and(|e| e.starts_with("cacstamp_cloth") || e == "cacstamp_shift")
+    }
     pub(crate) fn is_hair(&self) -> bool {
         matches!(self.shader.as_str(), "character.hair" | "character.hair_ropa"
             | "character.default_hair" | "character.default_hair_ropa")
@@ -526,8 +533,8 @@ mod tests {
         world.insert_resource(Lighting {
             data: LightingData {
                 materials: HashMap::from([
-                    ("Retail_Rostral".into(), MaterialData { shader: "character.face".into(), params: vec![[9.; 4]; 9], specular: Some("Rostral_specular.png".into()) }),
-                    ("Retail_Organ".into(), MaterialData { shader: "character.default_cloth".into(), params: vec![[2.; 4]; 9], specular: Some("stock_cloth_specular.png".into()) }),
+                    ("Retail_Rostral".into(), MaterialData { shader: "character.face".into(), effect: None, params: vec![[9.; 4]; 9], specular: Some("Rostral_specular.png".into()) }),
+                    ("Retail_Organ".into(), MaterialData { shader: "character.default_cloth".into(), effect: None, params: vec![[2.; 4]; 9], specular: Some("stock_cloth_specular.png".into()) }),
                 ]), default_sh: [[0.; 3]; 9], native: HashMap::new(),
             }, probes: default(), light: Vec4::ONE, display_sh: None,
         });
@@ -597,10 +604,10 @@ mod tests {
     #[test]
     fn customiser_hair_families_include_pro_skater_defaults() {
         for shader in ["character.hair", "character.hair_ropa", "character.default_hair", "character.default_hair_ropa"] {
-            assert!(MaterialData {shader:shader.into(),params:vec![],specular:None}.is_hair(), "{shader}");
+            assert!(MaterialData {shader:shader.into(),effect: None, params:vec![],specular:None}.is_hair(), "{shader}");
         }
         for shader in ["character.default_skin", "character.default_cloth", "character.default_cloth_ropa"] {
-            assert!(!MaterialData {shader:shader.into(),params:vec![],specular:None}.is_hair(), "{shader}");
+            assert!(!MaterialData {shader:shader.into(),effect: None, params:vec![],specular:None}.is_hair(), "{shader}");
         }
     }
     #[test]
@@ -611,7 +618,7 @@ mod tests {
         app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<CharacterMaterial>>();
         let world = app.world_mut();
         let material = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
-        let authored = MaterialData { shader: "character.cloth".into(), params: vec![[2., 3., 4., 5.]; 9], specular: None };
+        let authored = MaterialData { shader: "character.cloth".into(), effect: None, params: vec![[2., 3., 4., 5.]; 9], specular: None };
         world.insert_resource(Lighting {
             data: LightingData { materials: HashMap::new(), default_sh: [[0.; 3]; 9],
                 native: HashMap::from([("pro".into(), HashMap::from([("Retail_Torso".into(), authored)]))]) },
@@ -622,7 +629,7 @@ mod tests {
         let torso = world.spawn((ChildOf(pro), GltfMaterialName("Retail_Torso".into()), MeshMaterial3d(material.clone()))).id();
         let part = world.spawn((crate::customiser_parts::PartRoot("shirt".into()), ChildOf(player))).id();
         let cloth = world.spawn((ChildOf(part), GltfMaterialName("Retail_Torso".into()), MeshMaterial3d(material))).id();
-        let hair_data=MaterialData {shader:"character.default_hair".into(),params:vec![[1.;4];9],specular:None};
+        let hair_data=MaterialData {shader:"character.default_hair".into(),effect: None, params:vec![[1.;4];9],specular:None};
         world.resource_mut::<Lighting>().data.native.get_mut("pro").unwrap().insert("Retail_Hair".into(),hair_data);
         let hair_material=world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
         let hair=world.spawn((ChildOf(pro),GltfMaterialName("Retail_Hair".into()),MeshMaterial3d(hair_material))).id();
@@ -712,5 +719,16 @@ mod tests {
             }
         }
         assert_eq!((receivers, character_sources, world_shadow), (1, 1, 1));
+    }
+
+    #[test]
+    fn cloth_and_shift_stamps_lerp_and_skin_stamps_multiply() {
+        let data = |effect: Option<&str>| MaterialData { shader: String::new(), effect: effect.map(Into::into), params: vec![], specular: None };
+        for e in ["cacstamp_cloth", "cacstamp_cloth_ropa", "cacstamp_shift"] {
+            assert!(data(Some(e)).stamp_lerps(), "{e}");
+        }
+        for e in [Some("cacstamp_skin"), Some("cac_face"), Some("cac_cloth"), None] {
+            assert!(!data(e).stamp_lerps(), "{e:?}");
+        }
     }
 }

@@ -543,6 +543,9 @@ impl Parts {
                 extension.enabled.x=1.; extension.enabled.z=1.;
             }
         }
+        if source.lighting.as_ref().is_some_and(|l| l.stamp_lerps()) {
+            extension.enabled.w = 1.;
+        }
         material.extension=extension; Some(material)
     }
     pub(crate) fn material_ready(&self, mid: &str, server: &AssetServer) -> bool {

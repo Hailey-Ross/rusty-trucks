@@ -112,9 +112,9 @@ fn fragment(
     let inside = select(all(in.uv_b >= stamp.rectangle.xy) && all(in.uv_b <= stamp.rectangle.zw),
         all(matrix_uv >= vec2<f32>(0.0)) && all(matrix_uv <= vec2<f32>(1.0)), retail_placed);
     let opacity = decal.a * stamp.enabled.x * select(0.0, 1.0, inside);
-    pbr_input.material.base_color = vec4<f32>(
-        pbr_input.material.base_color.rgb * mix(vec3<f32>(1.0), decal.rgb, opacity),
-        pbr_input.material.base_color.a);
+    let base = pbr_input.material.base_color.rgb;
+    let stamped = select(base * mix(vec3<f32>(1.0), decal.rgb, opacity), mix(base, decal.rgb, opacity), stamp.enabled.w > 0.0);
+    pbr_input.material.base_color = vec4<f32>(stamped, pbr_input.material.base_color.a);
 #endif
 
     // alpha discard

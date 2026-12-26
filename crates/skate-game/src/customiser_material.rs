@@ -30,7 +30,8 @@ pub(crate) struct SkinStamp {
     /// min.xy, max.zw of the selected arm/leg's stampable rectangle.
     #[uniform(102)]
     pub rectangle: Vec4,
-    /// x: stamp on, y: hair opacity, z: retail placement (`row_x` / `row_y`) instead of `transform` / `rectangle`.
+    /// x: stamp on, y: hair opacity, z: retail placement (`row_x` / `row_y`) instead of `transform` / `rectangle`,
+    /// w: lerp toward the stamp (cacstamp_cloth / shift) instead of multiplying it (cacstamp_skin).
     #[uniform(102)]
     pub enabled: Vec4,
     /// The retail placement matrix's two rows (i_customGraphic c190 / c191): graphic_uv = (dot(row_x.xyz, (uv, 1)),

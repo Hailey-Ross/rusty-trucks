@@ -380,6 +380,8 @@ pub(crate) struct FtlState {
     meter: Option<skate_core::challenges::distance_meter::DistanceMeter>,
     /// Commands for the next update (the start's, made in arm).
     queued: Vec<Command>,
+    /// Seconds the start has waited for the run's course (None = not waiting).
+    course_wait: Option<f32>,
     /// What the player does, for the objective groups (shared with the tutorials).
     feed: crate::challenge_objectives::ObjectiveFeed,
     /// The autopilot's area lines were looked up for this run (films).
@@ -531,7 +533,7 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
     let commands = run.start();
     info!("SKATE_FTL {wanted}: {} objective groups (killed it: {})", groups.len(), groups.iter().any(|g| g.killed));
     let mut state = FtlState { data, run, groups, evaluating: false, leader, awaiting_teleport: false, band: Some(FollowerBand::default()),
-        carry: 0.0, eval_carry: 0.0, leader_last: None, leader_speed: 0.0, leader_path: Vec::new(), last_state: 0, failure_text: None, dialog_open: false, dialog_seconds: 0.0, leaders_in_end: Vec::new(), follow_indicators: Vec::new(), meter: None, queued: Vec::new(), feed: Default::default(), area_checked: false, reel: Default::default(), intro_group: None, photo: None };
+        carry: 0.0, eval_carry: 0.0, leader_last: None, leader_speed: 0.0, leader_path: Vec::new(), last_state: 0, failure_text: None, dialog_open: false, dialog_seconds: 0.0, leaders_in_end: Vec::new(), follow_indicators: Vec::new(), meter: None, queued: Vec::new(), course_wait: Some(0.0), feed: Default::default(), area_checked: false, reel: Default::default(), intro_group: None, photo: None };
     // The first commands run on the next update with the frame's resources.
     state.pending(commands);
     ftl.run = Some(state);
@@ -778,7 +780,8 @@ fn update(
     mut hud: ResMut<ChallengeHudState>,
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
     mut autopilot: Option<ResMut<crate::autopilot::Autopilot>>,
-    (time, menus, mut follow, mut presenter, mut replay): (Res<Time>, Option<Res<crate::retail_menus::RetailMenus>>, ResMut<crate::visual_indicators::FollowIndicators>, Option<ResMut<crate::presentation_run::Presenter>>, Option<ResMut<crate::replay::Replay>>),
+    (time, menus, mut follow, mut presenter, mut replay, courses): (Res<Time>, Option<Res<crate::retail_menus::RetailMenus>>, ResMut<crate::visual_indicators::FollowIndicators>, Option<ResMut<crate::presentation_run::Presenter>>, Option<ResMut<crate::replay::Replay>>,
+        Option<Res<crate::course_hulls::CourseHulls>>),
     (mut photographer, mut challenge_indicators, mut world_speech): (ResMut<AnywherePhotographer>, ResMut<crate::visual_indicators::ChallengeIndicators>,
         Option<ResMut<crate::game_audio::WorldSpeech>>),
     (challenges, pad, physics, config, mut pause, tuning): (Option<Res<crate::challenges::Challenges>>, Option<Res<crate::input::ControllerInput>>, Option<Res<crate::physics::GamePhysics>>, Option<Res<crate::config::Config>>, Option<ResMut<crate::pause_man::ThePauseMan>>, Option<Res<ChallengeTuning>>),
@@ -817,6 +820,21 @@ fn update(
         return;
     };
     let id = state.data.id.clone();
+    // The run's course (its own hulls) must be in before the first commands place anyone, as for the contests (doc 42).
+    if let Some(waited) = state.course_wait {
+        let ready = courses.as_deref().is_none_or(|c| c.ready_for(&id, &[]));
+        if !ready && waited < crate::contest_host::COURSE_WAIT_SECONDS {
+            if waited == 0.0 {
+                info!("SKATE_COURSE {id}: waiting for the course before the start");
+            }
+            state.course_wait = Some(waited + time.delta_secs());
+            return;
+        }
+        if !ready {
+            warn!("SKATE_COURSE {id}: course not ready after {} s, starting without it", crate::contest_host::COURSE_WAIT_SECONDS);
+        }
+        state.course_wait = None;
+    }
     let asset_root = config.as_ref().map(|c| c.asset_root.clone()).unwrap_or_default();
     let mut commands = std::mem::take(&mut state.queued);
     // 825680D8: an anywhere photo arms the photographer (unplaced); the phone or a mod places it at the player's root.
