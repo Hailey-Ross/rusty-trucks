@@ -74,7 +74,8 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [ ] Particle effects: landing dust, sliding dust, rolling pebbles and the deep water splash play now; steam, smoke and the rest of the world effects are next.
   - [x] Contest and challenge courses: setup exports them from your disc and they appear (with collision and rails) when their challenge or contest round starts.
   - [ ] Faces that move (facial animation)
-  - [ ] French and German speech and menu text
+  - [x] Menu and HUD text in French, German, Italian, Spanish and Dutch from your disc (pick one in `data/settings/language.json`, for example `{"language": "french"}`, then restart; [doc 52](docs/hails-additions/52-languages.md))
+  - [ ] French and German speech, and a language menu in the game
   - [ ] The filmer's lines and the music stingers: setup exports them now; the game plays them next
   - [ ] The color grading tables
 - **Check what's already there.** I'm going back over everything built so far, mine and other people's, to find the parts that only look right: values somebody picked by eye, or logic that doesn't follow the game's own code. The living world (people, other skaters, cars), the skater's physics, and scoring and challenges come first; camera, audio, graphics, menus, replay, controls and props come after.
