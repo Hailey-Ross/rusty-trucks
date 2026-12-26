@@ -131,6 +131,17 @@ pub trait ExternalQueries: Send + Sync {
     fn nearby(&self, center: Vector3, radius: f32) -> Vec<[Vector3; 3]>;
 }
 
+/// The end of a [`BoardWorld`] at one moment, from [`BoardWorld::mark`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldMark {
+    triangles: usize,
+    meshes: usize,
+    static_edges: usize,
+    water: usize,
+    maximum_fatness: f32,
+    maximum_triangle_margin: f32,
+}
+
 /// World geometry remains in supplied order. Each query reuses output storage;
 /// the returned contacts are valid until the next mutable call.
 pub struct BoardWorld {
@@ -662,6 +673,65 @@ impl BoardWorld {
 
     pub fn dropped_contacts(&self) -> u32 {
         self.scratch.as_ref().expect("BoardWorld query scratch").buffer.dropped
+    }
+
+    /// Where the world ends now; [`Self::truncate`] to it removes everything appended after.
+    pub fn mark(&self) -> WorldMark {
+        let metadata = self.query_metadata.as_ref();
+        WorldMark {
+            triangles: self.triangles.len(),
+            meshes: metadata.map_or(0, |m| m.meshes.len()),
+            static_edges: metadata.map_or(0, |m| m.static_edges.len()),
+            water: self.water.len(),
+            maximum_fatness: self.maximum_fatness,
+            maximum_triangle_margin: self.maximum_triangle_margin,
+        }
+    }
+
+    /// Appends another world (a challenge course) after this one: its triangles, surfaces, query meshes, static
+    /// edges and water, one index rebuild. Returns the mark to truncate back to.
+    pub fn append_world(&mut self, other: &BoardWorld) -> Result<WorldMark, &'static str> {
+        let mark = self.mark();
+        let (Some(metadata), Some(theirs)) = (self.query_metadata.as_mut(), other.query_metadata.as_ref()) else {
+            return Err("Both worlds need query metadata to be joined");
+        };
+        let offset = mark.triangles;
+        self.triangles.extend_from_slice(&other.triangles);
+        self.triangle_bounds.extend_from_slice(&other.triangle_bounds);
+        metadata.packed_surfaces.extend_from_slice(&theirs.packed_surfaces);
+        metadata.meshes.extend(theirs.meshes.iter().map(|mesh| {
+            let mut mesh = mesh.clone();
+            mesh.triangle_range = mesh.triangle_range.start + offset..mesh.triangle_range.end + offset;
+            mesh
+        }));
+        metadata.static_edges.extend_from_slice(&theirs.static_edges);
+        self.water.extend(other.water.iter().map(|i| i + offset));
+        self.maximum_fatness = self.maximum_fatness.max(other.maximum_fatness);
+        self.maximum_triangle_margin = self.maximum_triangle_margin.max(other.maximum_triangle_margin);
+        self.query_index = query_index::QueryIndex::new(&metadata.meshes);
+        Ok(mark)
+    }
+
+    /// Removes everything appended after `mark` (segments come off in reverse order of their appends).
+    pub fn truncate(&mut self, mark: WorldMark) -> Result<(), &'static str> {
+        let metadata = self.query_metadata.as_mut().ok_or("Canonical world has no authored query metadata")?;
+        if mark.triangles > self.triangles.len()
+            || mark.meshes > metadata.meshes.len()
+            || mark.static_edges > metadata.static_edges.len()
+            || mark.water > self.water.len()
+        {
+            return Err("The mark is past the end of the world");
+        }
+        self.triangles.truncate(mark.triangles);
+        self.triangle_bounds.truncate(mark.triangles);
+        metadata.packed_surfaces.truncate(mark.triangles);
+        metadata.meshes.truncate(mark.meshes);
+        metadata.static_edges.truncate(mark.static_edges);
+        self.water.truncate(mark.water);
+        self.maximum_fatness = mark.maximum_fatness;
+        self.maximum_triangle_margin = mark.maximum_triangle_margin;
+        self.query_index = query_index::QueryIndex::new(&metadata.meshes);
+        Ok(())
     }
 }
 

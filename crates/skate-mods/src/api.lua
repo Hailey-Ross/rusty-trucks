@@ -676,6 +676,10 @@ function sdk.presentation.stop(key) submit{kind="presentation_stop",key=key} end
 function sdk.presentation.state(key) sdk.engine.inspect(key, "presentation") end
 function sdk.challenges.abort() submit{kind="challenge_abort"} end
 function sdk.challenges.place_photographer() submit{kind="challenge_place_photographer"} end
+-- A challenge course (a missions.big hull, e.g. "street_univ_01") over the district: render, collision and rails.
+-- It stays until unload_course or the mod stops; on_event {name="course", hull, state="ready"|"failed"|"unloaded"}.
+function sdk.challenges.load_course(hull) submit{kind="challenge_course",hull=hull,loaded=true} end
+function sdk.challenges.unload_course(hull) submit{kind="challenge_course",hull=hull,loaded=false} end
 function sdk.challenges.set_enabled(id, enabled) submit{kind="challenge_enable",id=id,enabled=enabled ~= false} end
 function sdk.challenges.configure(id, options) submit{kind="challenge_configure",id=id,options=non_empty(options)} end
 -- A whole new own the spot challenge (sdk.capabilities.challenge_add >= 1; ours): definition = {title, map? (the

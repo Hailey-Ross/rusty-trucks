@@ -28,6 +28,11 @@ impl WorldHandle {
         self.shared = Arc::clone(&other.shared);
     }
 
+    /// The world to change, or None while a worker still shares it.
+    pub(crate) fn try_mut(&mut self) -> Option<&mut BoardWorld> {
+        Arc::get_mut(&mut self.shared)
+    }
+
     /// Drop the share (an empty world), so the owner can change the shared one.
     pub(crate) fn unshare(&mut self) {
         static EMPTY: std::sync::OnceLock<Arc<BoardWorld>> = std::sync::OnceLock::new();

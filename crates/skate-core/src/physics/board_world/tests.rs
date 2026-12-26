@@ -652,3 +652,52 @@ fn a_failed_batch_changes_nothing_and_an_empty_batch_is_a_no_op() {
     world.replace_triangles_batch(&[]).unwrap();
     assert_eq!(fingerprint(&world), before);
 }
+
+fn edged(world: &mut BoardWorld, x: f32) {
+    let edge = query_metadata::EdgeSegment {
+        start: Vector3::new(x, 1., 0.),
+        end: Vector3::new(x + 1., 1., 0.),
+        local_bounds: Bounds::from_points([Vector3::new(x, 1., 0.), Vector3::new(x + 1., 1., 0.)]).unwrap(),
+    };
+    world.set_static_edges(vec![edge]).unwrap();
+}
+
+#[test]
+fn an_appended_course_is_queried_until_truncated_and_the_world_comes_back_unchanged() {
+    let mut world = chunked(tiled()[..9].to_vec());
+    edged(&mut world, 0.);
+    let before = fingerprint(&world);
+    let edges = world.query_metadata().unwrap().static_edges.len();
+    let mark = world.mark();
+    let line = |x: f32| (Vector3::new(x - 1., 1., 0.), Vector3::new(x - 1., -1., 0.));
+    let (start, end) = line(20_000.);
+    assert!(world.query_thin_line(start, end).unwrap().is_none());
+
+    let mut course = chunked(vec![face(20_000., 77, 0.25), water_face(-50.), face(20_100., 78, 0.)]);
+    edged(&mut course, 20_000.);
+    let course_mark = world.append_world(&course).unwrap();
+    assert_eq!(course_mark, mark);
+    assert_eq!(world.query_thin_line(start, end).unwrap().expect("course is queried").tag, 77);
+    let metadata = world.query_metadata().unwrap();
+    metadata.validate(world.triangles()).unwrap();
+    assert_eq!(metadata.meshes.last().unwrap().triangle_range, 9..12);
+    assert_eq!(metadata.static_edges.len(), edges + 1);
+    assert_eq!(world.water, [10]);
+    assert_eq!(world.maximum_fatness, 0.25);
+
+    let second = chunked(vec![face(30_000., 88, 0.)]);
+    let second_mark = world.append_world(&second).unwrap();
+    world.truncate(second_mark).unwrap();
+    assert_eq!(world.query_thin_line(start, end).unwrap().unwrap().tag, 77);
+    world.truncate(course_mark).unwrap();
+    assert!(world.query_thin_line(start, end).unwrap().is_none());
+    assert_eq!(fingerprint(&world), before);
+    assert_eq!(world.mark(), mark);
+    assert_eq!(world.query_metadata().unwrap().static_edges.len(), edges);
+    let (start, end) = line(0.);
+    assert!(world.query_thin_line(start, end).unwrap().is_some(), "the map stays");
+    assert!(world.truncate(course_mark).is_ok());
+    let past = second_mark;
+    let mut small = chunked(tiled()[..2].to_vec());
+    assert!(small.truncate(past).is_err());
+}

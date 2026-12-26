@@ -2571,6 +2571,43 @@ Verification: on the disc 44 of 401 hulls have a mesh; all 44 convert in 33 s, 9
 (before the bit 63 fix street_univ_01 lacked 32 of 35). 26 challenges list a hull; contest rounds list their prop sets
 (street_indu_01: `street_indu_01_props_r1` .. `_r3`). Test: `test_challenge_hulls`.
 
-Open: the engine does not load the courses yet (additive load with collision and rails at challenge / round start,
-unload at the end, a Lua entry point). NOT RETAIL YET until it does. Dynamic hulls (cChallengeDynamicHullManager) are
-not exported as such.
+Open: the engine loads them since the next section. Dynamic hulls (cChallengeDynamicHullManager) are not exported
+as such.
+
+## Challenge courses: runtime load (2026-12-26)
+
+Problem: the exported courses (previous section) sat on disk; nothing put them in the world.
+
+Retail (research b1160, b1163): the challenge's hulls load with it (82DD52F0); contest_shared loads each round's
+`RequiredChallengeHulls` with LoadAdditionalChallengeHull (82DD30A0) and unloads them with 82DD3158 at the round's end
+[code, data: compiled Lua strings]. The round waits for its hulls before it places anyone [inferred from the Lua order;
+the wait itself was not traced].
+
+Change (`crates/skate-game/src/course_hulls.rs`):
+- `HullCatalog` reads `hulls` from challenges.json (`files`, `by_challenge`); an older export without it loads nothing.
+- Each frame the wanted list is: the running challenge's own hulls (spot challenge, contest, race, follow the leader,
+  photo, film, Hall of Meat, 1-up, own the lot activity), the contest round's hulls from SetupRound through Results (`contest_host::round_hulls`), then mod requests. Only exported
+  hulls count; order is stable.
+- A wanted hull loads on its own thread (parse, collision, rails); the main thread renders it through the map path
+  (entities tagged `MapEntity` + `CourseEntity`, so a map change retires them) and lays the physics: the static world
+  is cut back to its mark and every loaded course appended in order (`BoardWorld::append_world` / `truncate`,
+  `GamePhysics::append_course` / `truncate_courses`, applied once the NPC workers have handed the world back), the
+  rails merged after the map's (`StaticProvider::merged`; a course rail's owner is offset by the map's rail count, so it
+  resolves its own GUIDs). A hull no longer wanted is despawned and the physics re-laid without it.
+- Contests hold their start teleport (and the commands after it) until the round's courses are in, at most 10 s
+  (ours), then start without them with a warning.
+- Log: `SKATE_COURSE load|ready|unload <hull>` (ready carries triangles, rails, draws and the main-thread spawn time).
+- Mods: `sdk.challenges.load_course(hull)` / `unload_course(hull)` (command `challenge_course`); requests belong to
+  the mod and go when it stops. `on_event {name="course", hull, state="ready"|"failed"|"unloaded"}`.
+
+NOT RETAIL YET: the mods' physics ground (rapier) does not get the course yet. Races and follow the leader do not hold
+their start for a course yet. Dynamic hulls are not loaded.
+
+Verification: tests `an_appended_course_is_queried_until_truncated_and_the_world_comes_back_unchanged` (skate-core),
+`course_rails_merge_after_the_map_and_resolve_their_own_guids`, `the_catalog_reads_the_export_and_tolerates_an_old_one`,
+`wanted_keeps_only_exported_hulls_once_in_order`, `mod_requests_belong_to_their_mod_and_go_with_it`; skate-mods 111 and
+the skate-game modules (128) pass. The ignored `a_course_builds_its_collision` on street_univ_01: 26,761 triangles,
+135 query meshes, 103 rails, 106 rail edges. In game (University, street_univ_01, autopilot, 2026-12-26): SKATE_COURSE
+ready 0.35 s after load (26,761 triangles, 103 rails, 4 draws, 27 ms main-thread spawn); round 1 started after it, the
+riders scored, the frame time stayed 3.7 ms. Which pieces in the capture are the course was not checked against a
+capture without it.

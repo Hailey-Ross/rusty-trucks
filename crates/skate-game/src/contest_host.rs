@@ -45,6 +45,9 @@ pub(crate) struct ContestRound {
     /// The round's lead lines and timings (doc 42, Contest announcer).
     #[serde(default)]
     pub speech: RoundSpeech,
+    /// The round's own course pieces (`RequiredChallengeHulls`), loaded for this round only (doc 42 "Challenge courses").
+    #[serde(default)]
+    pub hulls: Vec<String>,
     /// The round's `Paths` (AI.FilterPaths): which lines its riders may take.
     #[serde(default)]
     pub ai_paths: RoundPathsJson,
@@ -377,6 +380,8 @@ pub(crate) struct TeamsRow {
 
 /// The out-of-bounds static's time (contest_shared run_round.timerexpired @238, LOADK 5.0).
 const OOB_EFFECT_SECONDS: f32 = 5.0;
+/// How long a round start waits for its courses before it goes on without them (ours: retail waits on the load).
+const COURSE_WAIT_SECONDS: f32 = 10.0;
 
 /// 825A5B20's defaults when a team has no logo: element (v mod 8) of online_unranked_red / _blue, element 0 =
 /// logo_team_red_7 / logo_team_blue_3. NOT RETAIL YET: v (82742E78) is not read; element 0 stands in.
@@ -546,6 +551,26 @@ pub(crate) struct ContestState {
     intro: Option<Vec<Command>>,
     /// The player inside the round's PathEndVolume, last tick.
     in_path_end: bool,
+    /// The start teleport and what followed it, held until the round's courses are in (course_hulls.rs), with the
+    /// seconds waited.
+    held: Vec<Command>,
+    held_for: f32,
+    released: bool,
+}
+
+/// The current round's own course pieces while the round is set up, run and scored; none once it cleans up (retail
+/// contest_shared adds a round's hulls for the round and removes them at its end; the exact states are inferred,
+/// research b1160).
+pub(crate) fn round_hulls(state: &ContestState) -> Vec<String> {
+    match state.run.state() {
+        State::SetupRound | State::Countdown | State::RunRound | State::EndRound | State::Results => state
+            .contest
+            .rounds
+            .get(state.run.round().saturating_sub(1))
+            .map(|r| r.hulls.clone())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
 }
 
 #[derive(Resource, Default)]
@@ -644,7 +669,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     contests.run = Some(ContestState { contest, run, team_names, team_logos, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false,
         gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false,
         points_this_round: false, new_leader_timer: None, voices, leader: 0, round_winners: Vec::new(), end_warning_timer: None,
-        out_of_bounds_timer: None, oob_static: None, in_path_end: false, intro: None });
+        out_of_bounds_timer: None, oob_static: None, in_path_end: false, intro: None, held: Vec::new(), held_for: 0.0, released: false });
     let regular = skater.as_deref().is_some_and(|s| s.animation.regular_stance());
     match (contests.run.as_mut(), presenter.as_deref()) {
         (Some(state), Some(p)) if play_intro(state, p, regular) => {
@@ -680,7 +705,7 @@ fn update(
     mut hud: ResMut<ChallengeHudState>,
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
     mut autopilot: Option<ResMut<crate::autopilot::Autopilot>>,
-    (time, mut oob): (Res<Time>, Option<ResMut<crate::oob_static::OobStatic>>),
+    (time, mut oob, courses): (Res<Time>, Option<ResMut<crate::oob_static::OobStatic>>, Option<Res<crate::course_hulls::CourseHulls>>),
     (mut population, index, mut clocks, mut commands_ecs): (
         Option<ResMut<crate::living_world::PopulationState>>,
         Option<Res<crate::living_world::npc_skaters::NpcSkaterIndex>>,
@@ -990,12 +1015,25 @@ fn update(
             }
         }
     }
-    state.carry += time.delta_secs() * TICKS_PER_SECOND;
-    while state.carry >= 1.0 {
-        state.carry -= 1.0;
-        commands.extend(state.run.tick());
-    }
     let id = state.contest.id.clone();
+    let courses_ready = |state: &ContestState| courses.as_deref().is_none_or(|c| c.ready_for(&state.contest.id, &round_hulls(state)));
+    if state.held.is_empty() {
+        state.carry += time.delta_secs() * TICKS_PER_SECOND;
+        while state.carry >= 1.0 {
+            state.carry -= 1.0;
+            commands.extend(state.run.tick());
+        }
+    } else if courses_ready(state) || state.held_for >= COURSE_WAIT_SECONDS {
+        if state.held_for >= COURSE_WAIT_SECONDS {
+            warn!("SKATE_COURSE {id}: round {} courses not ready after {COURSE_WAIT_SECONDS} s, starting without them", state.run.round());
+        }
+        state.held_for = 0.0;
+        let held = std::mem::take(&mut state.held);
+        commands.splice(0..0, held);
+        state.released = true;
+    } else {
+        state.held_for += time.delta_secs();
+    }
     let playlist = state.contest.music_playlist.clone();
     let mut music = Vec::new();
     let mut finished = None;
@@ -1011,8 +1049,14 @@ fn update(
                 }
                 music.push((code, playlist.clone()));
             }
+            Command::TeleportToStart { round } if !state.released && !courses_ready(state) => {
+                // contest_shared waits for the round's hulls (RoundHullsLoaded, research b1160) before placing anyone.
+                state.held.push(Command::TeleportToStart { round });
+                state.held.extend(queue.drain(..));
+            }
             Command::TeleportToStart { round } => {
                 // setup_round @173-224: every competitor starts the round in bounds, in no spot volume.
+                state.released = false;
                 state.gates.iter_mut().for_each(|g| *g = Default::default());
                 state.inside.iter_mut().for_each(|i| *i = (true, 0));
                 state.in_path_end = false;
@@ -1660,7 +1704,7 @@ mod tests {
     #[test]
     fn rows_become_params_with_solo_runs_and_timed_runs() {
         let row = |run_type, solo_runs| ContestRound { run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
-            solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None };
+            solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None };
         let c = Contest { id: "street_univ_01".into(), map: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
             music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None, intro_nis: None,
             teams: Default::default(), announcer: Some(36), lead_messages: Default::default(), return_to_area: None, team_indication: None };

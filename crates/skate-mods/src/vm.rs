@@ -971,6 +971,12 @@ pub enum Command {
     ChallengeAbort {},
     /// Place the anywhere photo's photographer at the player (the phone's option, b1057).
     ChallengePlacePhotographer {},
+    /// Load (or release) a challenge course (`hull`: a missions.big hull the export wrote, `private/hulls`) over the
+    /// district; it stays while any mod or running challenge wants it and goes when the mod stops.
+    ChallengeCourse {
+        hull: String,
+        loaded: bool,
+    },
     ChallengeEnable {
         id: String,
         enabled: bool,
@@ -1439,6 +1445,7 @@ impl Command {
                     && e[1..].iter().all(|a| a.len() <= 256)),
             Self::PresentationStop { key } => crate::schema::valid_id(key),
             Self::ChallengeAbort {} | Self::ChallengePlacePhotographer {} => true,
+            Self::ChallengeCourse { hull, .. } => crate::schema::valid_id(hull),
             Self::MusicPlaylist { path, .. } => valid_package_path(path),
             Self::MusicSoundtrack { track } => track.is_none_or(|t| (1..=4096).contains(&t)),
             Self::MusicStop {} | Self::MusicSkip {} | Self::MusicExternal { .. } => true,
@@ -1631,6 +1638,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::PresentationStop { .. } => "presentation_stop",
         Command::ChallengeAbort { .. } => "challenge_abort",
         Command::ChallengePlacePhotographer { .. } => "challenge_place_photographer",
+        Command::ChallengeCourse { .. } => "challenge_course",
         Command::ChallengeEnable { .. } => "challenge_enable",
         Command::ChallengeConfigure { .. } => "challenge_configure",
         Command::CareerAddSales { .. } => "career_add_sales",
