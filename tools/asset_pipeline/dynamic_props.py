@@ -113,7 +113,8 @@ def template_meshes(raw):
                           grind_splines=template_rails(raw, table, at, index, following, rails),
                           attach=template_attach(raw, table, at, index, following),
                           model_matrix=matrix(raw, base+struct.unpack_from('>I', raw, base+32)[0]),
-                          characteristics=characteristics_key(raw, at), collision=template_collision(raw, table, at))
+                          characteristics=characteristics_key(raw, at), collision=template_collision(raw, table, at),
+                          primitives=template_primitives(raw, table, at))
     return result
 
 
@@ -123,7 +124,7 @@ def template_collision(raw, table, at):
     Chain (research dmo-physics-collision.md section 2): tInstance +132 -> EB000A link, +8 -> 0x00040006 (assembly
     definition), +112 -> root volume 0x00080001 (type 6 aggregate) -> 0x00080002 array of 96 B volumes; a type 6
     entry whose child is a 0x00080006 ClusteredMesh carries the triangles with their RW edge codes and surfaces (the
-    decoder the map collision uses). Primitive volumes (boxes etc.) are not exported yet. The other link form,
+    decoder the map collision uses). The primitive volumes beside it come from `template_primitives`. The other link form,
     20 bytes (0, count, 12, volume index..., 0), names root volumes directly with no assembly (research b437: the
     skate.Park rails and fences; likely the DMO templates that used to resolve to nothing). None = no ClusteredMesh
     found; the caller keeps the render mesh."""
@@ -192,6 +193,116 @@ def collision_from_volume(raw, table, root):
             units.append([unit_type, sub])
             keys.append([[m, cluster, i] for i in corners])
     return dict(triangles=triangles, edges=edges, surfaces=surfaces, units=units, vertex_keys=keys)
+
+
+PRIMITIVE_TYPES = {1: 'sphere', 2: 'capsule', 4: 'box', 5: 'cylinder'}
+IDENTITY_FRAME = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+# Assembly collision records per DMO, the mesh record included; later members get no record (doc 27, record cap).
+RECORD_CAP = 26
+
+
+def volume_primitive(raw, entry, parent=IDENTITY_FRAME):
+    """One 96 B rw::collision::Volume of type 1/2/4/5 (docs/hails-additions/27-dynamic-props.md#primitive-volumes), its
+    frame composed with `parent` (row vectors: p @ rotation + position), or None for other types / disabled volumes."""
+    kind = struct.unpack_from('>I', raw, entry+64)[0]
+    if kind not in PRIMITIVE_TYPES or not struct.unpack_from('>I', raw, entry+92)[0] & 1:
+        return None
+    frame = compose_frame(volume_frame(raw, entry), parent)
+    a, b, c, radius = struct.unpack_from('>4f', raw, entry+68)
+    shape = dict(type=PRIMITIVE_TYPES[kind], rotation=[list(r) for r in frame[:3]], center=list(frame[3]),
+                 radius=radius, group=struct.unpack_from('>I', raw, entry+84)[0],
+                 surface=struct.unpack_from('>I', raw, entry+88)[0])
+    if kind == 4:
+        shape['half_extents'] = [a, b, c]
+    elif kind == 2:
+        shape['half_height'] = a
+    elif kind == 5:
+        # Cylinder: +68 half height, +72 radius, +80 fatness, axis = frame row 2 (doc 27, cylinder layout).
+        shape.update(half_height=a, radius=b, fatness=radius)
+    return shape
+
+
+def volume_frame(raw, entry):
+    rows = struct.unpack_from('>16f', raw, entry)
+    return tuple(tuple(rows[4*i:4*i+3]) for i in range(4))
+
+
+def compose_frame(child, parent):
+    rotation, position = np.array(parent[:3]), np.array(parent[3])
+    rows = np.array(child[:3]) @ rotation
+    return tuple(tuple(float(v) for v in r) for r in rows) + (tuple(float(v) for v in np.array(child[3]) @ rotation + position),)
+
+
+def primitive_aabb(shape):
+    """Model-space bounds of one exported primitive (the rw GetBBox rule: axis rows scaled by the half sizes, plus
+    radius; cylinder: |a_i| (hh + fat) + sqrt(1 - a_i^2) (r + fat) with a = axis row 2)."""
+    rotation, center, r = np.array(shape['rotation']), np.array(shape['center']), shape['radius']
+    if shape['type'] == 'box':
+        half = np.abs(rotation.T) @ np.array(shape['half_extents']) + r
+    elif shape['type'] == 'capsule':
+        half = np.abs(rotation[2]) * shape['half_height'] + r
+    elif shape['type'] == 'sphere':
+        half = np.full(3, r)
+    elif shape['type'] == 'cylinder':
+        axis, fat = rotation[2], shape['fatness']
+        half = np.abs(axis) * (shape['half_height'] + fat) + np.sqrt(np.clip(1 - axis**2, 0, 1)) * (r + fat)
+    else:
+        return None
+    return (center - half).tolist(), (center + half).tolist()
+
+
+def primitives_from_volume(raw, table, root):
+    """Every enabled primitive volume (sphere / capsule / box / cylinder) under one RW collision volume section, in the
+    root's space; aggregate frames are composed. Empty when the tree holds only ClusteredMeshes."""
+    def u32(offset):
+        return struct.unpack_from('>I', raw, offset)[0]
+    found, records = [], [0]
+    def visit(entry, depth, parent):
+        if u32(entry+64) == 6:
+            walk(u32(entry+68), depth+1, compose_frame(volume_frame(raw, entry), parent))
+        elif records[0] < RECORD_CAP:
+            records[0] += 1
+            shape = volume_primitive(raw, entry, parent)
+            if shape:
+                found.append(shape)
+    def walk(index, depth, parent):
+        if depth > 4 or index >= len(table):
+            return
+        base, _, size, _, _, type_id = table[index]
+        if type_id == 0x00080006:
+            records[0] += 1
+        elif type_id == 0x00080001 and size >= 96:
+            visit(base, depth, parent)
+        elif type_id == 0x00080002:
+            # Count word +40, not +36 (doc 27, primitive volumes: with +40 the entries' union bounds equal the array's).
+            count, offset = u32(base+40), u32(base+48)
+            for i in range(count):
+                entry = base+offset+i*96
+                if entry+96 > base+size:
+                    break
+                visit(entry, depth, parent)
+    walk(root, 0, IDENTITY_FRAME)
+    return found
+
+
+def template_primitives(raw, table, at):
+    """The retail primitive volumes of one EB000D part (both link forms of `template_collision`), model space."""
+    def u32(offset):
+        return struct.unpack_from('>I', raw, offset)[0]
+    def kind(index):
+        return table[index][5] if index < len(table) else None
+    link = u32(at+132)
+    if kind(link) != 0xEB000A:
+        return []
+    base, _, size, _, _, _ = table[link]
+    if size >= 16 and 1 <= u32(base+4) < 0xFFFFFFFF and u32(base+8) == 12:
+        return [s for i in range(u32(base+4)) if 12+4*i+4 <= size and kind(u32(base+12+4*i)) == 0x00080001
+                for s in primitives_from_volume(raw, table, u32(base+12+4*i))]
+    assembly = u32(base+8)
+    if kind(assembly) != 0x00040006:
+        return []
+    root = u32(table[assembly][0]+112)
+    return primitives_from_volume(raw, table, root) if kind(root) == 0x00080001 else []
 
 
 def decode_with_units(data):
@@ -434,7 +545,8 @@ def write_placements(map_name, district_name, placements, templates, textures, o
     The district movable props and the skate.Park pieces (park_layout.py) share it; `extra` joins the sidecar."""
     hotpoint_table = hotpoint_table or {}
     report = dict(map=map_name, instances=[], unresolved=[], simulation='initial placement only',
-                  types={}, grab_splines={}, grind_splines={}, collision={}, hotpoints={}, hotpoint_classes={}, plugin_props=[])
+                  types={}, grab_splines={}, grind_splines={}, collision={}, primitives={}, hotpoints={}, hotpoint_classes={},
+                  plugin_props=[])
     report.update(extra)
     with tempfile.TemporaryDirectory(prefix='skate-dmo-') as work:
         root = Path(work); models = []; records = []; used = set(); positions = {}
@@ -470,6 +582,8 @@ def write_placements(map_name, district_name, placements, templates, textures, o
                 report['grind_splines'][key] = template['grind_splines']
             if template.get('collision'):
                 report['collision'][key] = template['collision']
+            if template.get('primitives'):
+                report['primitives'][key] = template['primitives']
             if key in hotpoint_table.get('hotpoints', {}):
                 report['hotpoints'][key] = hotpoint_table['hotpoints'][key]
                 report['hotpoint_classes'] = hotpoint_table['classes']
@@ -518,7 +632,7 @@ def patch_collision(game_root, native_props, work):
     setup: every DMO stream of worlddmo.big is prepared, and each map's sidecar gets `collision` for the templates its
     instances use. Returns {map: templates written}."""
     roots = prepare_catalog(Path(game_root), Path(work))
-    shapes = {}
+    shapes, primitives, seen = {}, {}, set()
     for root in roots:
         for path in Path(root).rglob('*.rx2'):
             raw = path.read_bytes()
@@ -528,15 +642,20 @@ def patch_collision(game_root, native_props, work):
                 continue
             for _, at, _ in records(raw, 0xEB000D, 160):
                 key = f'{struct.unpack_from(">Q", raw, at+104)[0]:016X}'
-                if key not in shapes:
+                if key not in seen:
+                    seen.add(key)
                     shape = template_collision(raw, table, at)
                     if shape:
                         shapes[key] = shape
+                    found = template_primitives(raw, table, at)
+                    if found:
+                        primitives[key] = found
     written = {}
     for sidecar in sorted(Path(native_props).glob('*.json')):
         report = json.loads(sidecar.read_text())
         used = {i.get('template_id') for i in report.get('instances', [])}
         report['collision'] = {k: shapes[k] for k in sorted(used) if k in shapes}
+        report['primitives'] = {k: primitives[k] for k in sorted(used) if k in primitives}
         sidecar.write_text(json.dumps(report, indent=2))
         written[sidecar.stem] = len(report['collision'])
     return written

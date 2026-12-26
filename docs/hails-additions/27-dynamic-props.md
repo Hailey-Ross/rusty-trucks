@@ -1490,6 +1490,35 @@ Detail moved out of the fork-added code comments of `crates/skate-core/src/playe
   dynamic or keyframed while riding (body volume mass); the retail slide distance of a ridden 250 kg ramp (no trace);
   why the first ride at the spawn pose went airborne at 0.9 m (needs the new log).
 
+### Skater push mass: each body's own mass (2026-12-26, research b617)
+
+- **Problem:** skater body (skeleton) volumes pushed props with one 75 kg stand-in (`PropTuning::skater_push_mass`),
+  in the rows and in the impulse push; board volumes used 75 kg in the impulse push too.
+- **Retail [code]:** 82AE1AE8 (recomp `skate3_recomp.64.cpp`) fills each side of a row from that body only: state word
+  +0x8C (`lwz r11,140(r29)` / `lwz r9,140(r28)`) `& 4`, then the body's inverse inertia rows from +0x70
+  (`addi r11,r29,112`) and its inverse mass from +0x7C (`li r10,124`, `lvlx128 v40,r29,r10`, splat `vspltw128 v38`,
+  added by `vaddfp128 v56,v44,v38` into the effective mass term; body B: `lvlx128 v36,r28,r10`). There is no
+  skater-wide mass: a touching skeleton part pushes with its own mass. Our `inertia.inverse_mass` is that word
+  (`rigid_body.rs`, `words[31]`).
+- **Data [data]:** the skeleton part masses come from the export: `physics_skeleton_bones` (mass / ragdoll mass factors
+  per part), `physics_skeleton` `MassOfSkeleton` and `physics_wipeout` `RagdollInvMassFactor`
+  (`physics/skeleton_body.rs`, `SkeletonBodyDefinition::new`); the body carries the animated or ragdoll value by
+  collision mode. No exporter change.
+- **Change [code]:** `PropDynamics::pusher_mass` picks the pair mass for the rows and the impulse push: board volumes
+  `board_row_mass` (8 kg); body volumes a ped's body A mass, else a mod's `skater_push_mass`, else the touching
+  skeleton part's own mass, fed each tick from `skater.skeleton.bodies()` (`set_skater_body_masses`, `solve.rs`), else
+  `FALLBACK_BODY_PUSH_MASS` (ours, 75 kg: the earlier stand-in, so a body with no known mass behaves as before; retail
+  has no such case, every body has a mass). The fallback is not reached in game: the local skater's parts always have
+  masses, peds pass their body A mass, NPC replay proxies are board volumes. `skater_push_mass` is now unset by default
+  (`None`, reads back as null); a mod value overrides body volumes only and is reset on mod disable.
+- **Behavior:** a skater's body bumps push with the touching part's mass instead of 75 kg. Board volumes on meshless
+  props (box fallback impulse) and NPC replay proxies' impulse pushes now use 8 kg instead of 75 kg, so they push
+  those props less. Rows for board volumes and peds are unchanged.
+- **Tests:** `skater_volumes_push_with_their_own_body_mass`, `a_heavier_skeleton_part_pushes_a_prop_further`,
+  `skater_push_mass_is_the_body_mass_unless_a_mod_sets_it`.
+- **Open:** whether the skeleton parts are dynamic (state bit 4) while riding (b617 open item); if they are keyframed
+  in retail, their side of the row has zero inverse mass (an immovable pusher), which this change does not model.
+
 ## Prop watch line
 
 (2026-10-22, for the recomp comparison in research b509)
@@ -1686,3 +1715,75 @@ World tuning domain `prop_sounds` ([doc 26a](26a-living-world-overview.md#world-
   mediumcostarea 3, highcostarea 4, roadnetwork 5, extremecostarea 0xFFFFFFFF (reads as -1: evicted first),
   forbiddenarea 0. Ours keeps `n = 1` (the default area) until layer 14 is exported. Open: what sets `DMO+0x74`;
   camera vs player as the distance reference.
+
+## Primitive volumes
+2026-12-26, parity tracker item "prop primitive collision volumes in the exporter". Exporter only; the engine does not
+read them yet.
+
+- Retail tree [data, census of all 136 DMO templates in the `Pres` streams of `worlddmo.big`, read from the disc]: 130
+  templates have a root aggregate (0x00080001 type 6) whose array (0x00080002) holds two members, a type 6 volume ->
+  the ClusteredMesh (0x00080006) and a type 6 volume -> a second array of primitive volumes. 5 templates have only the
+  ClusteredMesh, 1 (`0001F52403E38707`) links to an 0xEB0005 section and has no collision. No template has primitives
+  without a mesh.
+- Volume layout [data + known repo]: the 96 B `rw::collision::Volume` of b5-decomp
+  `src/vendor/renderware/collision/CollisionVolume.hpp` (DWARF `volumedata.h`): +0 four 16 B frame rows (rotation rows,
+  then position), +64 type, +68 type data (box: half extents +68/+72/+76; capsule: half height +68), +80 radius
+  (sphere and capsule radius, box rounding), +84 group, +88 surface, +92 flags (bit 0 enabled). Capsule axis = frame
+  row 2.
+- Array count [data]: the count is the word at +40, not +36 (+36 differs in 103 of 260 arrays and points past
+  the section end in 21; b437 found the same on the park pieces). Check: with +40, the union of the decoded entries'
+  bounds equals the array's own stored bounds (+0 min, +16 max) within 1 mm in 90 of the 130 all-primitive arrays,
+  covering boxes, spheres and capsules; with +36 only 41 match.
+- Cylinders: decoded 2026-12-26, see "Prop body compound" below (the 40 arrays that missed here all contain a
+  cylinder; the array bounds use a different rule for them).
+- Change [code]: `dynamic_props.py` `template_primitives` / `primitives_from_volume` / `volume_primitive` (both link
+  forms of `template_collision`; aggregate frames composed, row vectors), written per template id to the placement
+  sidecar's new `primitives` map (`private/native-props/<map>.json`, park layouts too), and by `patch-collision`.
+  Each entry: `type`, `rotation` (3 rows), `center`, `radius`, `group`, `surface`, plus `half_extents` (box),
+  `half_height` (capsule) or `words` + `decoded: false` (cylinder). Model space, same frame as `collision`.
+  Plain data keyed by template id like `collision`; the engine-side reader and its mod override come with the engine
+  change.
+- Counts [data, unit-level scan of the disc data, not an exporter run on the install]: 130 of 136 templates gain
+  primitives, 1011 in all (818 boxes, 112 cylinders, 63 capsules, 18 spheres); 21 templates have one primitive, 11 of
+  them a single box; 600 primitives have a rotation other than identity up to axis signs.
+- Engine today [code]: the static prop layer uses the ClusteredMesh (`skate_world.rs` `posed_collision`); the moving
+  body is one box from the AABB of the same triangles (`prop_dynamics.rs` `build_body`, `box_primitive`) for every
+  prop. Which aggregate member retail's body, board and pair tests visit (mesh, primitives or both) is not decoded
+  (research dmo-physics-collision.md open item 1), so the engine was left unchanged.
+- Open: that child-selection read; the cylinder dimension words; `collision_from_volume` still reads the count at +36
+  (it finds the same 135 meshes; switching it changes the walk on 21 arrays and was left for a checked change).
+- Tests: `PrimitiveVolumeTests` in `tools/asset_pipeline/test_dynamic_props.py` (count word +40 with +36 ignored,
+  disabled volume skipped, aggregate frame composition, box / capsule bounds by axis rows, cylinder left undecoded).
+  Fingerprint: only the `maps` asset group changes (outputs change: new sidecar key); customizer unchanged.
+
+## Prop body compound
+2026-12-26, research b1152 (`.local/research/b1152-dmo-collision-members.md`).
+
+- Which member retail tests [code, b1152]: DMO vs map, DMO vs DMO, DMO vs ped and DMO vs vehicle use only the
+  primitive records; skater (board, skeleton) vs DMO and the skater's queries use only the ClusteredMesh record.
+- Cylinder layout [code, b1152 section 3]: +68 half height, +72 radius, +80 fatness, axis = frame row 2.
+  [data] Check against the disc: an array's stored bounds put a cylinder in the cube of its circumscribing sphere,
+  half size sqrt((hh + fat)^2 + (r + fat)^2), not the tight GetBBox extent. With that rule all 130 all-primitive
+  arrays match within 1e-6 m (40 of 40 with cylinders; the tight rule alone: 0 of 40). The exporter writes cylinder
+  `half_height`, `radius`, `fatness`; `primitive_aabb` gives the tight GetBBox bounds.
+- Record cap [code, recomp 92.cpp:30407-30410, 30545]: `82DC3A68` skips every member once 26 records exist (no
+  record, the walk goes on), the mesh record counted. [data] Every primitive template's root array is
+  [mesh, primitive array], mesh first; no disabled entries, no nested aggregates. So `2C701707001102D3` (29 boxes)
+  keeps its first 25 boxes in array order. The exporter counts the mesh and every primitive (disabled too) against
+  the cap (`RECORD_CAP`). After: 1007 primitives (814 boxes, 112 cylinders, 63 capsules, 18 spheres), max 25.
+- Engine [code]: `prop_dynamics.rs` `parse_template_primitives`, `PropDynamics::set_primitives`,
+  `PropBody::set_shapes` / `contact_primitives`; `skate_world.rs` `load_primitives` reads the sidecar `primitives`.
+  The moving body meets the world (both solver paths) and other props as the compound (frames composed as exported,
+  placement basis, uniform scale folded in); bounds cover the primitives. The skater push path keeps the posed mesh.
+  No `primitives` key (older installs) = the box from the mesh bounds, as before.
+- Kept on the box [code + data]: templates with a cylinder (40 of 130: the core narrow phase has sphere, capsule,
+  triangle and rounded box only, none exact for a cylinder), bodies with non-uniform placement scale, mid-game
+  bodies (`spawn`), and any body with a mod `collision_box` (that override wins; removing it restores the compound).
+- Mass and inertia: unchanged (density x mesh box); retail's source is still open (b1152 section 5).
+- Tests: `body_compound_is_built_from_the_exported_primitives`, `cylinder_templates_stay_on_the_box`,
+  `prop_rests_on_its_primitives_and_a_mod_box_overrides_them` (prop_dynamics); Python
+  `test_cylinder_is_half_height_radius_fatness_on_axis_row_2`, `test_record_cap_counts_the_mesh_and_drops_later_primitives`.
+- Open: a cylinder contact primitive; peds and cars are not changed (ped obstacles read `obstacle_boxes`, the box;
+  actor volumes in the step's push loop still meet the mesh or the box; the car contact path was not read); a mod-facing primitive list override (only `collision_box`
+  today); mid-game bodies; disabled primitives in the ground job (b1152 section 5); the part count of multi-part
+  assemblies (the exporter reads one part).

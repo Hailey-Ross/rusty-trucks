@@ -2113,6 +2113,23 @@ pub(crate) fn load_grab_splines(path: &std::path::Path) -> Option<std::collectio
     (!splines.is_empty()).then_some(splines)
 }
 
+/// The retail primitive volumes per template id (sidecar `primitives`, template space) and the template ids left on
+/// the box (a cylinder or a malformed list); `None` when the sidecar has no `primitives` (older installs).
+pub(crate) fn load_primitives(path: &std::path::Path) -> Option<(std::collections::BTreeMap<String, Vec<crate::physics::prop_dynamics::TemplatePrimitive>>, Vec<String>)> {
+    let sidecar: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let map = sidecar.get("primitives")?.as_object()?;
+    let (mut ok, mut boxed) = (std::collections::BTreeMap::new(), Vec::new());
+    for (k, v) in map {
+        match crate::physics::prop_dynamics::parse_template_primitives(v) {
+            Ok(list) if !list.is_empty() => {
+                ok.insert(k.clone(), list);
+            }
+            _ => boxed.push(k.clone()),
+        }
+    }
+    Some((ok, boxed))
+}
+
 /// The grind rails per DMO template id (`native-props/<map>.json` `grind_splines`, template space; retail setup
 /// 82C535C0, doc 26 "Grinding on props"); `None` when the export has none. A malformed list is an error.
 pub(crate) fn load_dmo_grind_rails(asset_root: &std::path::Path, map_name: &str) -> Result<Option<std::collections::BTreeMap<String, Vec<crate::grind_world::props::PropRail>>>, String> {
@@ -2261,6 +2278,10 @@ fn load_prop_layer_at(
             if let Some(types) = load_types(asset_root, sidecar, map_name) {
                 let typed = dynamics.set_type_data(&types);
                 info!("SKATE_PROP_TYPES: {map_name} types={} props_with_type_data={typed}/{}", types.len(), objects.len());
+            }
+            if let Some((primitives, boxed)) = load_primitives(sidecar) {
+                let with = dynamics.set_primitives(&primitives);
+                info!("SKATE_PROP_PRIMITIVES: {map_name} templates={} box_only={} props_with_primitives={with}/{}", primitives.len(), boxed.len(), objects.len());
             }
             if let Some(splines) = load_grab_splines(sidecar) {
                 let with = dynamics.set_grab_splines(&splines);

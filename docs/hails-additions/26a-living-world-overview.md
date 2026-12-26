@@ -319,7 +319,7 @@ fails or reloads). Domains:
   "vehicle_contact" (contact = car, ped, speeds, position, normal, depth, reaction), "ped_hit" (id, kind =
   "Knockdown" | "Standing", direction = "FromFront" | "FromBack" | "FromLeft" | "FromRight", closing m/s)}.
 'props': default and by_template[<MOBJ template name>] = {contact_padding, penetration_slop,
-  penetration_correction, max_depenetration_per_tick, restitution_threshold, skater_push_mass,
+  penetration_correction, max_depenetration_per_tick, restitution_threshold, skater_push_mass (unset = each body part's own mass),
   push_transfer, body_push_speed, board_push_speed, penetration_push_speed, stuck_release_ticks,
   collision_box = {center = {x,y,z}, half_extents = {x,y,z}}}; a template entry starts from the default.
 'carry': grab_bit (28, RB), placement_bit (20, B), grab_range (2.0 m), and moving a held prop:
