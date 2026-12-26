@@ -1201,6 +1201,28 @@ impl Vm {
                     }
                 }
                 0x3e => return Ok(stack.pop().unwrap_or_default()),
+                // ToInteger (82E6D0A0), ImplementsOp (82E74F40), Delete2 (82E6E190), GotoFrame (82E72460):
+                // research b1158, doc 31 "Four more APT opcodes".
+                0x18 => {
+                    let v = pop(&mut stack)?;
+                    stack.push(if v == Value::Undefined { Value::Undefined } else { Value::Number(to_integer(&v) as f64) });
+                }
+                0x2c => {
+                    let n = stack.len().checked_sub(2).and_then(|k| stack.get(k)).map_or(0, |v| to_integer(v).max(0) as usize);
+                    if stack.len() >= n + 2 {
+                        stack.truncate(stack.len() - (n + 2));
+                    }
+                }
+                0x3b => {
+                    let k = pop(&mut stack)?.text();
+                    if scope.locals.remove(&k).is_none() {
+                        self.objects[scope.this].fields.remove(&k);
+                    }
+                    stack.push(Value::Number(1.0));
+                }
+                0x81 => {
+                    host.call(self, scope.this, "gotoAndStop", vec![Value::Number(operand as f64 + 1.0)])?;
+                }
                 _ => return Err(format!("Unsupported APT opcode {op:02x} at {:x}", i.offset)),
             }
             if stack.len() > 1024 {
@@ -1320,6 +1342,46 @@ mod tests {
         // `index = 5; index = 0 (0x72); return index`.
         let (_, _, r) = run(vec![text("index"), int(5), op(0x1d), text("index"), op(0x72), text("index"), op(0x1c)]);
         assert_eq!(r, Ok(Value::Number(0.0)));
+    }
+    #[test]
+    fn to_integer_truncates_and_keeps_undefined() {
+        let (_, _, r) = run(vec![ins(0xb4, serde_json::json!(3.75f32.to_bits())), op(0x18)]);
+        assert_eq!(r, Ok(Value::Number(3.0)));
+        let (_, _, r) = run(vec![text("42"), op(0x18)]);
+        assert_eq!(r, Ok(Value::Number(42.0)));
+        let (_, _, r) = run(vec![op(0x75), op(0x18)]);
+        assert_eq!(r, Ok(Value::Undefined));
+    }
+    #[test]
+    fn implements_drops_the_interface_group() {
+        // `X implements I`: [marker, I, 1, X]; the op drops count + 2 values, the marker stays.
+        let (_, _, r) = run(vec![int(9), text("iface"), int(1), text("ctor"), op(0x2c)]);
+        assert_eq!(r, Ok(Value::Number(9.0)));
+        // Too few values (count 5 needs 7): nothing is dropped, the top stays.
+        let (_, _, r) = run(vec![int(5), int(1), op(0x2c)]);
+        assert_eq!(r, Ok(Value::Number(1.0)));
+    }
+    #[test]
+    fn delete2_removes_the_variable_and_pushes_one() {
+        let (_, _, r) = run(vec![text("temp"), int(5), op(0x1d), text("temp"), op(0x3b), op(0x17), text("temp"), op(0x1c)]);
+        assert_eq!(r, Ok(Value::Undefined));
+        let (_, _, r) = run(vec![text("missing"), op(0x3b)]);
+        assert_eq!(r, Ok(Value::Number(1.0)));
+    }
+    #[test]
+    fn goto_frame_stops_on_the_one_based_frame() {
+        struct Calls(Vec<(String, Vec<Value>)>);
+        impl Host for Calls {
+            fn trace(&mut self, _: &str) {}
+            fn call(&mut self, _: &mut Vm, _: usize, method: &str, args: Vec<Value>) -> Result<Value, String> {
+                self.0.push((method.into(), args));
+                Ok(Value::Undefined)
+            }
+        }
+        let mut vm = Vm::new();
+        let mut host = Calls(vec![]);
+        vm.run(&[ins(0x81, serde_json::json!(0)), op(0x3e)], &mut host).unwrap();
+        assert_eq!(host.0, vec![("gotoAndStop".to_string(), vec![Value::Number(1.0)])]);
     }
     #[test]
     fn trace_pops_and_reports() {

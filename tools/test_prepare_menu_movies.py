@@ -135,7 +135,10 @@ class RetailMenuExport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             manifest = menus.prepare(disc, Path(temp), collections)
             runtime = Path(temp) / 'runtime'
-            self.assertEqual(manifest['missing_movies'], [])
+            # Every movie on the disc is in the set; three imports name movies no disc carries (b1156).
+            self.assertEqual(sorted(manifest['missing_movies']), ['source/controls/game_icons', 'source/controls/rank_badges',
+                                                                  'source/controls/results_lb'])
+            self.assertGreaterEqual(len(manifest['movies']), 176)
             self.assertEqual(manifest['unresolved_fonts'], [])
             for root in menus.MENU_ROOTS:
                 self.assertIn(root, manifest['movies'])
@@ -148,6 +151,8 @@ class RetailMenuExport(unittest.TestCase):
             # Every import source is part of the set, and the named export exists there.
             for key, movie in exported.items():
                 for record in movie['imports']:
+                    if menus.library_key(record['file']) in manifest['missing_movies']:
+                        continue
                     source = exported[menus.library_key(record['file'])]
                     self.assertIn(record['name'], [e['name'] for e in source['exports']], key)
             # Milestone 4: every textured unit names a bitmap character of its own movie whose

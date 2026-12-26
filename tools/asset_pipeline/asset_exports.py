@@ -97,10 +97,10 @@ def environment(game_root, stage, work, report, log, converted=None, game_exe=No
     attempt('skies',lambda assets:write_skies(game_root,assets,converted,dlc_vaults))
     from .render_parameters import convert as write_render_parameters
     attempt('parameters',lambda assets:write_render_parameters(assets,converted))
-    # Particle sprites (water splash; dust/leaf/... for later effects).
+    # Particle sprites and emitter data (doc 51).
     report('Extracting particle sprites')
     from .particles import convert as write_particles
-    attempt('particles',lambda assets:write_particles(game_root,assets))
+    attempt('particles',lambda assets:write_particles(game_root,assets,converted))
     # Screen effect textures (the NIS fisheye's vignette gradient).
     from .screen_textures import convert as write_screen_textures
     attempt('screen textures',lambda assets:write_screen_textures(game_root,assets))

@@ -53,3 +53,4 @@ pub mod free_skate_options;
 pub mod indicator_trail;
 pub mod minimap;
 pub mod music_player;
+pub mod particles;

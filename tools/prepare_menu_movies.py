@@ -31,7 +31,7 @@ from vendor.skate3_ui.scene_graph import AssetCache, SceneFlattener
 from vendor.skate3_ui.actions import Actions
 
 FORMAT = 'skate3-menu-movies'
-VERSION = 14  # 2: placement clip actions (Milestone 3d); 3: unit bitmap ids (Milestone 4); 4: screens/main root (Milestone 6); 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images (challenge map pictures); 8: the Skate Profile (FE 61); 9: Extras (FE 18); 10: the text viewer (FE 3); 11: the replay editor and help (FE 12 / 13); 12: every DLC pack's text tables (Challenge Map DLC location names); 13: the credits (FE 25) and their lines file; 14: SpawnSkater (FE 62)
+VERSION = 15  # 2: placement clip actions (Milestone 3d); 3: unit bitmap ids (Milestone 4); 4: screens/main root (Milestone 6); 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images (challenge map pictures); 8: the Skate Profile (FE 61); 9: Extras (FE 18); 10: the text viewer (FE 3); 11: the replay editor and help (FE 12 / 13); 12: every DLC pack's text tables (Challenge Map DLC location names); 13: the credits (FE 25) and their lines file; 14: SpawnSkater (FE 62); 15: every movie on the disc (research b1156)
 # Menu screens the engine's retail menus start from (pause menu, Game Settings,
 # Freeskate options, the screen manager and its helpers). Library movies are
 # found through imports, not listed.
@@ -124,7 +124,9 @@ DYNAMIC_ROOTS = ('source/screens/extras/credits', 'source/screens/bootflow/welco
                  'source/screens/tutorials/skate101', 'source/screens/tutorial_videos/map_tutorial')
 DYNAMIC_PREFIXES = ('data/fe/source/screens/extras/', 'data/fe/source/screens/bootflow/',
                     'data/fe/source/screens/cas/createskater.', 'data/fe/source/screens/cas/receipt.',
-                    'data/fe/source/screens/tutorials/', 'data/fe/source/screens/tutorial_videos/')
+                    'data/fe/source/screens/tutorials/', 'data/fe/source/screens/tutorial_videos/',
+                    # The cutscene overlays and demo screens, only in fedynamic.big (b1156).
+                    'data/fe/source/screens/nis/', 'data/fe/source/screens/demo/')
 # The credit lines the credits screen reads (cCreditsManager, `data\credits\credits.txt` in miscload.big), copied
 # into the set as `credits.txt` (retail_menu_stage.rs CREDITS_FILE).
 CREDITS_ARCHIVE = 'miscload.big'
@@ -466,7 +468,16 @@ def prepare(game, output, collections, roots=MENU_ROOTS, dlc=None):
     queue, movies, families, missing = list(roots), {}, set(), []
     # The cache each exported movie came from (its payloads are copied from there).
     sources = {}
-    while queue:
+    # After the listed roots and their imports: every other movie on the disc (and in the player's DLC), so the set
+    # holds them all; keys already exported under another case are skipped (b1156).
+    seeded = sorted({library_key(p.relative_to(r / 'raw').as_posix()) for r in (cache_root, dynamic_root)
+                     if (r / 'raw' / 'data/fe/source').is_dir() for p in (r / 'raw' / 'data/fe/source').rglob('*.apt')})
+    while queue or seeded:
+        if not queue:
+            known = {k.lower() for k in movies} | {k.lower() for k in missing}
+            queue.extend(k for k in seeded if k.lower() not in known)
+            seeded = []
+            continue
         key = library_key(queue.pop(0))
         if key in movies or key in missing:
             continue

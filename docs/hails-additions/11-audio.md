@@ -22,7 +22,7 @@ archives readable with `tools/owned_game/big.py`.
 | `grains.big` | 14 rolling "grains", 7 surfaces × soft/hard wheels (`asphalt_smooth`, `asphalt_rough`, `concrete_smooth`, `concrete_rough`, `concrete_aggregate`, `wood_ramp`, `metal_smooth` hard only) + `x_jet_rolling` |
 | `wheels.big` | `Whls_spins_Jump_1`, `Whls_spins_Man_1` (+ `.sek` seek tables) |
 | `english/…`, `music/…` | speech and licensed music: used (world speech and the announcer, doc 15; the soundtrack, doc 46; `nis.big` presentation speech since 2026-11-10, doc 42 "Presentation speech") |
-| `post.big`, `cameramanspeech.big` | 38 stingers (character 99 SFXPost) and the filmer's lines: exported since 2026-12-24, not played yet ("Filmer speech and stingers" below) |
+| `post.big`, `cameramanspeech.big` | 38 stingers (character 99 SFXPost) and the filmer's lines: exported since 2026-12-24; the filmer's lines play through the Speech_Play router, the stingers are not played yet (retail trigger unknown, b1131; "Filmer speech and stingers" below) |
 | French / German speech | other languages: not exported yet (audit b1117) |
 
 ### Formats (worked out from the archives; `tools/asset_pipeline/audio_formats.py`)
