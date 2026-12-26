@@ -7,7 +7,7 @@ mod query_index;
 pub mod query_metadata;
 use crate::math::Vector3;
 use broadphase::{conservative_bounds, primitive_bounds};
-pub use broadphase::{VOLUME_QUERY_SCALE, VOLUME_QUERY_STEP, VolumeMotion, volume_query_bounds};
+pub use broadphase::{VOLUME_QUERY_SCALE, VOLUME_QUERY_STEP, VolumeMotion, cylinder_extent, volume_query_bounds};
 use query_metadata::{Bounds, QueryMetadata};
 
 use super::{

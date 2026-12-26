@@ -214,6 +214,22 @@ fn transform(shape: ContactPrimitive, m: Mat4) -> ContactPrimitive {
             half_extents,
             radius,
         },
+        ContactPrimitive::Cylinder {
+            center,
+            basis,
+            half_height,
+            radius,
+            fatness,
+        } => ContactPrimitive::Cylinder {
+            center: point(center),
+            basis: skate_core::math::Basis3 {
+                columns: (Mat3::from_mat4(m) * Mat3::from_cols_array_2d(&basis.columns))
+                    .to_cols_array_2d(),
+            },
+            half_height,
+            radius,
+            fatness,
+        },
         ContactPrimitive::Triangle(t) => ContactPrimitive::Triangle(triangle_from_volume(
             t.vertices.map(point),
             t.fatness,
@@ -240,6 +256,16 @@ pub(crate) fn bounds(p: ContactPrimitive) -> (Vec3, f32) {
         } => (
             Vec3::from_array(xyz(center)),
             Vec3::from_array(xyz(half_extents)).length() + radius,
+        ),
+        ContactPrimitive::Cylinder {
+            center,
+            half_height,
+            radius,
+            fatness,
+            ..
+        } => (
+            Vec3::from_array(xyz(center)),
+            half_height.hypot(radius) + fatness,
         ),
         ContactPrimitive::Triangle(t) => {
             let vertices = t.vertices.map(|v| Vec3::from_array(xyz(v)));

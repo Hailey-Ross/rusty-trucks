@@ -1776,14 +1776,55 @@ read them yet.
   The moving body meets the world (both solver paths) and other props as the compound (frames composed as exported,
   placement basis, uniform scale folded in); bounds cover the primitives. The skater push path keeps the posed mesh.
   No `primitives` key (older installs) = the box from the mesh bounds, as before.
-- Kept on the box [code + data]: templates with a cylinder (40 of 130: the core narrow phase has sphere, capsule,
-  triangle and rounded box only, none exact for a cylinder), bodies with non-uniform placement scale, mid-game
+- Kept on the box [code + data]: bodies with non-uniform placement scale, mid-game
   bodies (`spawn`), and any body with a mod `collision_box` (that override wins; removing it restores the compound).
 - Mass and inertia: unchanged (density x mesh box); retail's source is still open (b1152 section 5).
-- Tests: `body_compound_is_built_from_the_exported_primitives`, `cylinder_templates_stay_on_the_box`,
+- Tests: `body_compound_is_built_from_the_exported_primitives`, `cylinder_templates_use_the_compound`,
   `prop_rests_on_its_primitives_and_a_mod_box_overrides_them` (prop_dynamics); Python
   `test_cylinder_is_half_height_radius_fatness_on_axis_row_2`, `test_record_cap_counts_the_mesh_and_drops_later_primitives`.
-- Open: a cylinder contact primitive; peds and cars are not changed (ped obstacles read `obstacle_boxes`, the box;
+- Open: peds and cars are not changed (ped obstacles read `obstacle_boxes`, the box;
   actor volumes in the step's push loop still meet the mesh or the box; the car contact path was not read); a mod-facing primitive list override (only `collision_box`
   today); mid-game bodies; disabled primitives in the ground job (b1152 section 5); the part count of multi-part
   assemblies (the exporter reads one part).
+
+## Cylinder contact primitive
+2026-12-26. The 40 templates with a cylinder now use their compound like the other 90.
+
+- GP image [code, recomp 64.cpp `sub_82ADB780`, the cylinder's query-shape slot]: frame row 2 (the axis) at +0x10
+  and +0x40, row 1 at +0x20, row 0 at +0x30, position +0x00, half height (+68) and radius (+72) at +0x70, fatness
+  (+80) at +0x80, one face normal and one edge direction (+0x8C / +0x8D = 1), type 5. Ours: `ContactPrimitive::Cylinder`
+  (basis columns = the frame rows, axis = column 2) packed the same way in `primitive_geometry.rs`.
+- Methods [decomp, b5-decomp `GPCylinder.cpp`; TU3 table 82FD58BC holds feature 82ADA958 and intervals
+  82ADB4B0 / 82ADB608, names tsv]: interval = center +- (hh |a.d| + r sqrt|1 - (a.d)^2|); maximum feature = the cap
+  octagon (8 edges) when |a.d| > 0.9998, the side line (1 edge) when |a.d| <= 0.02, else the rim point. Fatness is
+  applied by the pair code like every other GP radius.
+- Separating direction [decomp, b5-decomp `SeparatingDirection.cpp` FindBestSepDirWithCylinder, its candidate builder
+  and evaluator, RimToEdge, RimToRim, AddRimToRimCandidates, AddAxisToEdgeCandidate; dispatch table in
+  `GPRegistration.cpp`]: the cylinder row of the 6 x 6 table uses the search as is, the cylinder column swaps the
+  operands and negates the direction; cylinder vs cylinder takes the row. Candidates: the axis, the other volume's face
+  normals, then per other type: sphere one radial direction; cylinder its two rims vs our axis segment plus up to four
+  rim-to-rim directions; capsule-like (one edge, cylinders too) both rims vs its segment plus axis vs segment; box both
+  rims vs the three edges at the supporting corner plus six axis vs edge; triangle both rims vs the three edges plus
+  three axis vs edge. Retail quirks kept: the rim radial direction scales by 1/len^2, the clamped axis-to-edge end
+  point is used without subtracting the axis point, and the triangle arm walks edge i from vertex i with the GP edge
+  directions (v2 - v0, v1 - v2, v0 - v1).
+- Wired [code]: `world_contact/cylinder.rs`; `primitive_pair.rs` (prop vs prop, prop vs any volume), the world query
+  `primitive_triangle_world_contacts` (prop vs ground and map triangles), `broadphase.rs` bounds (GetBBox extent,
+  `cylinder_extent`), `network.rs` transform / bounds, `solid_contacts.rs` (Parry round cylinder for the Rapier
+  boundary; skater volumes are never cylinders today), `prop_dynamics.rs` (`ShapeKind::Cylinder` from the sidecar
+  `half_height`, `radius`, `fatness`; reach and bounds by the GetBBox extent).
+- Pairs: cylinder vs triangle, rounded box, sphere, capsule and cylinder all go through the ported search and the shared
+  feature clip; none were left on the box.
+- Not checked: the TU3 bodies (82ADA958, 82ADB4B0, the TU3 FindBestSepDirWithCylinder) were not compared instruction by
+  instruction with the b5 build; constants (0.9998, 0.02, cos 45, 1e-7, FLT_MIN) are the b5 values. Bit-level parity of
+  the estimate / refine pipelines is approximate (our usual rsqrt estimate plus refines).
+- Tests [code]: `primitive_cylinder.rs` in skate-core (cap on the ground with and without fatness: 8 octagon contacts;
+  side on the ground: 2; tilted: rim point; sphere both orders; capsule clipped to the cap; box under the cap both
+  orders; rotated box edge; stacked and crossed cylinders, separated case); prop_dynamics
+  `cylinder_templates_use_the_compound`, `cylinder_prop_rests_on_its_cap_and_on_its_side`.
+- Face-face cap [code]: two nearly coincident cylinder caps (stacked equal cylinders) gave more than 16 prism
+  candidates in the general convex-face branch (`face_face.rs`, TU3 82ACE3D8: touching vertices count as inside points
+  and as crossings); the port asserted. No count compare was found in recomp 63.cpp:20910-21500 after
+  `loc_82ACE3D8` (not the whole branch, not checked further); ours now keeps the first 16 and drops the rest.
+- Open: the TU3 instruction comparison above; what retail does past 16 face-face candidates; mass and inertia still
+  come from the mesh box.

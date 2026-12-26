@@ -63,6 +63,9 @@ pub mod ground_hang_geometry;
 #[cfg(test)]
 #[path = "tests/primitive_query.rs"]
 mod primitive_query_tests;
+#[cfg(test)]
+#[path = "tests/primitive_cylinder.rs"]
+mod primitive_cylinder_tests;
 pub mod skeleton_animation_record;
 pub mod skeleton_air_frames;
 pub mod skeleton_board_frames;

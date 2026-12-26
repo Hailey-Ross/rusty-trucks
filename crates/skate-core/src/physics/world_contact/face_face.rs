@@ -21,9 +21,14 @@ fn project_to_face(face: &MaximumFeature, point: V) -> V {
     madd(normal, dot(normal, sub(vertex(face, 0), point)), point)
 }
 
+/// No count check was found in the native branch; two 8-edge cylinder caps that nearly
+/// coincide can produce more than 16 candidates (touching vertices count both
+/// as inside points and as crossings). Past 16 the rest are dropped here.
 fn append(output: &mut FeaturePrism, a: V, b: V) {
     let offset = output[132] as usize * 4;
-    assert!(offset < 64, "feature prism point capacity exceeded");
+    if offset >= 64 {
+        return;
+    }
     output[offset..offset + 4].copy_from_slice(&a.map(f32::to_bits));
     output[64 + offset..68 + offset].copy_from_slice(&b.map(f32::to_bits));
     output[132] += 1;

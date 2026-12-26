@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use skate_core::{
     math::{Basis3, Vector3},
     physics::{
-        board_world::{BoardWorld, BoardWorldVolume},
+        board_world::{BoardWorld, BoardWorldVolume, cylinder_extent},
         contact::{
             RetailContactBodyState, RetailContactInput, RetailContactMaterial,
             combine_contact_materials, generate_contact,
@@ -415,9 +415,11 @@ pub(crate) enum ShapeKind {
     Box { half_extents: Vector3, radius: f32 },
     Sphere { radius: f32 },
     Capsule { half_height: f32, radius: f32 },
+    Cylinder { half_height: f32, radius: f32, fatness: f32 },
 }
 
-/// One exported primitive volume (sidecar `primitives`), template space: rotation rows (row 2 = capsule axis), center.
+/// One exported primitive volume (sidecar `primitives`), template space: rotation rows (row 2 = capsule and
+/// cylinder axis), center.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TemplatePrimitive {
     pub axes: [Vector3; 3],
@@ -433,8 +435,7 @@ struct BodyShape {
     kind: ShapeKind,
 }
 
-/// One template's `primitives` list. Cylinders have no exact contact primitive in the core narrow phase, so a
-/// template holding one is an error (the caller keeps that template on the box).
+/// One template's `primitives` list. An unknown type is an error (the caller keeps that template on the box).
 pub(crate) fn parse_template_primitives(list: &serde_json::Value) -> Result<Vec<TemplatePrimitive>, String> {
     let list = list.as_array().ok_or("primitives must be a list")?;
     list.iter()
@@ -457,6 +458,11 @@ pub(crate) fn parse_template_primitives(list: &serde_json::Value) -> Result<Vec<
                 }
                 Some("sphere") => ShapeKind::Sphere { radius },
                 Some("capsule") => ShapeKind::Capsule { half_height: number(&p["half_height"])?.abs(), radius },
+                Some("cylinder") => ShapeKind::Cylinder {
+                    half_height: number(&p["half_height"])?.abs(),
+                    radius,
+                    fatness: number(&p["fatness"])?.max(0.0),
+                },
                 Some(other) => return Err(format!("no contact primitive for {other}")),
                 None => return Err("primitive missing type".into()),
             };
@@ -1324,6 +1330,9 @@ impl PropBody {
                 ShapeKind::Box { half_extents, radius } => ShapeKind::Box { half_extents: scale(half_extents, s), radius: radius * s },
                 ShapeKind::Sphere { radius } => ShapeKind::Sphere { radius: radius * s },
                 ShapeKind::Capsule { half_height, radius } => ShapeKind::Capsule { half_height: half_height * s, radius: radius * s },
+                ShapeKind::Cylinder { half_height, radius, fatness } => {
+                    ShapeKind::Cylinder { half_height: half_height * s, radius: radius * s, fatness: fatness * s }
+                }
             };
             let offset = sub(scale(p.center, s), self.local_center);
             let half = match kind {
@@ -1336,6 +1345,10 @@ impl PropBody {
                 ShapeKind::Capsule { half_height, radius } => {
                     let a = p.axes[2];
                     [a.x.abs() * half_height + radius, a.y.abs() * half_height + radius, a.z.abs() * half_height + radius]
+                }
+                ShapeKind::Cylinder { half_height, radius, fatness } => {
+                    let e = cylinder_extent([p.axes[2].x, p.axes[2].y, p.axes[2].z], half_height, radius, fatness);
+                    [e.x, e.y, e.z]
                 }
             };
             for (i, o) in [offset.x, offset.y, offset.z].into_iter().enumerate() {
@@ -1377,6 +1390,13 @@ impl PropBody {
                         axis: axes[2],
                         half_length: half_height,
                         radius,
+                    },
+                    ShapeKind::Cylinder { half_height, radius, fatness } => ContactPrimitive::Cylinder {
+                        center,
+                        basis: Basis3 { columns: axes.map(|a| [a.x, a.y, a.z]) },
+                        half_height,
+                        radius,
+                        fatness,
                     },
                 }
             })
@@ -3681,6 +3701,10 @@ fn volume_bounds(
                 Vector3::new(hi.x + r, hi.y + r, hi.z + r),
             ])
         }
+        ContactPrimitive::Cylinder { center, basis, half_height, radius, fatness } => {
+            let e = cylinder_extent(basis.columns[2], half_height, radius, fatness);
+            skate_core::physics::board_world::query_metadata::Bounds::from_points([sub(center, e), add(center, e)])
+        }
         _ => None,
     }
 }
@@ -3948,14 +3972,42 @@ mod tests {
         assert!((center.y - (p.y + 0.1)).abs() < 1e-6 && (axis.y + 1.0).abs() < 1e-6 && half_length == 0.2 && radius == 0.1);
     }
 
+    fn cylinder_json(axis_row: [f32; 3], fatness: f32) -> serde_json::Value {
+        let rows = if axis_row[1] != 0.0 { [[1., 0., 0.], [0., 0., -1.], axis_row] } else { [[0., 1., 0.], [0., 0., 1.], axis_row] };
+        serde_json::json!({"template": [{"type": "cylinder", "rotation": rows, "center": [0, 0, 0], "radius": 0.3,
+            "half_height": 0.4, "fatness": fatness, "group": 0, "surface": 0}]})
+    }
+
     #[test]
-    fn cylinder_templates_stay_on_the_box() {
-        let list = serde_json::json!([{"type": "cylinder", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "center": [0, 0, 0],
-            "radius": 0.2, "half_height": 0.4, "fatness": 0.0, "group": 0, "surface": 0}]);
-        assert!(parse_template_primitives(&list).is_err());
+    fn cylinder_templates_use_the_compound() {
         let (_, _, mut dynamics) = fixture([0., REST_Y + 1., 0.]);
-        assert_eq!(dynamics.set_primitives(&parsed(&serde_json::json!({"template": list}))), 0);
-        assert_eq!(dynamics.bodies[0].contact_primitives().len(), 1);
+        assert_eq!(dynamics.set_primitives(&parsed(&cylinder_json([0., 1., 0.], 0.05))), 1);
+        let shapes = dynamics.bodies[0].contact_primitives();
+        assert_eq!(shapes.len(), 1);
+        let ContactPrimitive::Cylinder { center, basis, half_height, radius, fatness } = shapes[0] else { panic!("cylinder") };
+        assert!(center == dynamics.bodies[0].rates.position && (basis.columns[2][1] - 1.0).abs() < 1e-6);
+        assert!(half_height == 0.4 && radius == 0.3 && fatness == 0.05);
+        let unknown = serde_json::json!([{"type": "cone", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "center": [0, 0, 0], "radius": 0.2}]);
+        assert!(parse_template_primitives(&unknown).is_err());
+    }
+
+    /// A cylinder prop settles on its cap (half height 0.4 + fatness) or on its side (radius 0.3 + fatness).
+    #[test]
+    fn cylinder_prop_rests_on_its_cap_and_on_its_side() {
+        let rest = |axis_row: [f32; 3], fatness: f32| {
+            let (world, mut layer, mut dynamics) = fixture([0., REST_Y + 1., 0.]);
+            dynamics.set_primitives(&parsed(&cylinder_json(axis_row, fatness)));
+            dynamics.bodies[0].wake();
+            for _ in 0..240 {
+                dynamics.step(&world, &mut layer, &[]);
+            }
+            dynamics.bodies[0].rates.position.y
+        };
+        let floor = super::super::ground::HEIGHT;
+        for (axis, fatness, expected) in [([0., 1., 0.], 0.0, 0.4), ([0., 1., 0.], 0.05, 0.45), ([1., 0., 0.], 0.0, 0.3)] {
+            let y = rest(axis, fatness);
+            assert!((y - (floor + expected)).abs() < 0.05, "axis {axis:?} fatness {fatness}: {y}");
+        }
     }
 
     /// The body lands on its primitive box (half height 0.3), not on the mesh bounds (0.5); a mod collision_box

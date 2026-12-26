@@ -1,14 +1,15 @@
 use super::arithmetic::{dot, scale, vector};
 use super::separating_axis_candidates;
 
-/// Verified GP dispatch IDs from mapped TU3 table 82FD5870. Cylinder (5) and
-/// invalid (0) are outside the board primitive set and have no fallback here.
+/// Verified GP dispatch IDs from mapped TU3 table 82FD5870; invalid (0) has
+/// no fallback here.
 #[derive(Clone, Copy, Debug)]
 pub enum PrimitiveKind {
     Sphere,
     Capsule,
     Triangle,
     Box,
+    Cylinder,
 }
 
 /// Full single-direction GP interval callbacks: sphere82ADD800,
@@ -77,6 +78,10 @@ fn project(
             let radius = (extent[0] + extent[1]) + extent[2];
             (center - radius, center + radius)
         }
+        PrimitiveKind::Cylinder => super::cylinder::cylinder_interval(
+            gp,
+            [direction[0], direction[1], direction[2], 0.0],
+        ),
     };
     output[..4].fill(min.to_bits());
     output[4..8].fill(max.to_bits());

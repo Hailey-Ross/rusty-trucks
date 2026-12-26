@@ -10,8 +10,8 @@ pub(super) mod triangle_box_sat;
 
 use super::{
     MaximumFeature, PrimitiveKind, best_separating_direction, box_maximum_feature,
-    capsule_maximum_feature, find_feature_intersection_prism, prism_math::*, project_direction,
-    triangle_maximum_feature,
+    capsule_maximum_feature, cylinder::cylinder_separating_direction, cylinder_maximum_feature,
+    find_feature_intersection_prism, prism_math::*, project_direction, triangle_maximum_feature,
 };
 use crate::{
     math::Vector3,
@@ -32,8 +32,8 @@ pub struct PrimitiveContactManifold {
     pub count: usize,
 }
 
-/// Full moving sphere/capsule/triangle/rounded-box query against a world
-/// triangle. The caller retains native world-triangle then moving-volume order.
+/// Full moving sphere/capsule/triangle/rounded-box/cylinder query against a
+/// world triangle. The caller retains native world-triangle then moving-volume order.
 pub fn primitive_triangle_world_contacts(
     primitive: ContactPrimitive,
     triangle: Triangle,
@@ -53,6 +53,8 @@ pub fn primitive_triangle_world_contacts(
         // every sign bit. Native pair direction always points A toward B.
         let (separation, normal) = triangle_box_sat::triangle_box(&b, &a);
         (separation, normal.map(|v| v ^ 0x8000_0000))
+    } else if matches!(a_kind, PrimitiveKind::Cylinder) {
+        cylinder_separating_direction(&a, &b, b_kind)
     } else {
         best_separating_direction(&a, a_kind, &b, b_kind)
     };
@@ -177,6 +179,7 @@ pub(super) fn maximum(gp: &[u32; 48], kind: PrimitiveKind, mode: u32, direction:
         }
         PrimitiveKind::Triangle => triangle_maximum_feature(gp, mode, direction, &mut feature),
         PrimitiveKind::Box => box_maximum_feature(gp, mode, direction, &mut feature, [0; 4]),
+        PrimitiveKind::Cylinder => cylinder_maximum_feature(gp, mode, direction, &mut feature),
     }
     feature
 }

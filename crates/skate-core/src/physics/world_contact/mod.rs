@@ -4,6 +4,7 @@ mod arithmetic;
 mod axes;
 mod box_feature;
 mod buffer;
+mod cylinder;
 mod dispatch;
 mod face_clip;
 mod face_edge;
@@ -22,6 +23,7 @@ mod triangle_feature;
 pub use axes::separating_axis_candidates;
 pub use box_feature::box_maximum_feature;
 pub use buffer::ContactBuffer;
+pub use cylinder::cylinder_maximum_feature;
 pub use dispatch::find_feature_intersection_prism;
 pub use primitive_query::{
     ContactPrimitive, PrimitiveContactManifold, primitive_triangle_world_contacts,

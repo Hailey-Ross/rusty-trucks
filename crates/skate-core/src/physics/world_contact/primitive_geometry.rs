@@ -25,6 +25,15 @@ pub enum ContactPrimitive {
         half_extents: Vector3,
         radius: f32,
     },
+    /// RW CylinderVolume: basis columns are the transformed frame rows, the
+    /// axis is column 2; fatness pads every surface (volume +80).
+    Cylinder {
+        center: Vector3,
+        basis: Basis3,
+        half_height: f32,
+        radius: f32,
+        fatness: f32,
+    },
 }
 
 /// Authored triangle Volume initialization and CreateGPInstance geometry
@@ -145,6 +154,25 @@ pub(in super::super) fn pack(shape: ContactPrimitive) -> ([u32; 48], PrimitiveKi
                 gp[28 + i] = half[i].to_bits();
             }
             (PrimitiveKind::Box, radius, 0x0303_0000, 4)
+        }
+        ContactPrimitive::Cylinder {
+            center,
+            basis,
+            half_height,
+            radius,
+            fatness,
+        } => {
+            // 82ADB780: row 2 at +0x10 and +0x40, row 1 at +0x20, row 0 at
+            // +0x30, (half height, radius) at +0x70, one normal, one edge.
+            let [c0, c1, c2] = basis.columns.map(|c| [c[0], c[1], c[2], 0.0]);
+            put(&mut gp, 0, lanes(center, 1.0));
+            put(&mut gp, 4, c2);
+            put(&mut gp, 8, c1);
+            put(&mut gp, 12, c0);
+            put(&mut gp, 16, c2);
+            gp[28] = half_height.to_bits();
+            gp[29] = radius.to_bits();
+            (PrimitiveKind::Cylinder, fatness, 0x0101_0000, 5)
         }
     };
     gp[32] = radius.to_bits();
