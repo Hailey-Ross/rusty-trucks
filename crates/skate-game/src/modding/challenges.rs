@@ -66,6 +66,13 @@ pub(super) fn abort(world: &mut World) -> Result<(), String> {
     Ok(())
 }
 
+/// sdk.challenges.load_course / unload_course: this mod's request for a challenge course (course_hulls.rs).
+pub(super) fn course(world: &mut World, owner: &str, hull: &str, loaded: bool) -> Result<(), String> {
+    let mut courses = world.get_resource_mut::<crate::course_hulls::CourseHulls>().ok_or("challenge courses are not ready")?;
+    courses.request(owner, hull, loaded);
+    Ok(())
+}
+
 /// sdk.challenges.place_photographer(): the anywhere photo's photographer at the player, as the phone's option does.
 pub(super) fn place_photographer(world: &mut World) -> Result<(), String> {
     let mut p = world.get_resource_mut::<crate::ftl_host::AnywherePhotographer>().ok_or("challenges are not ready")?;
@@ -199,11 +206,17 @@ pub(super) fn clear_owner(world: &mut World, owner: &str) {
     if let Some(mut challenges) = world.get_resource_mut::<Challenges>() {
         challenges.mods.clear_owner(owner);
     }
+    if let Some(mut courses) = world.get_resource_mut::<crate::course_hulls::CourseHulls>() {
+        courses.clear_owner(owner);
+    }
 }
 
 pub(super) fn clear(world: &mut World) {
     if let Some(mut challenges) = world.get_resource_mut::<Challenges>() {
         challenges.mods = crate::challenges::ModControl::default();
+    }
+    if let Some(mut courses) = world.get_resource_mut::<crate::course_hulls::CourseHulls>() {
+        courses.clear_requests();
     }
 }
 

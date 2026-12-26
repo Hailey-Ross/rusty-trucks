@@ -13,6 +13,7 @@ pub(crate) struct SourceIdentity {
     pub section_index: u64,
     pub section_offset: u64,
 }
+#[derive(Clone)]
 struct Asset {
     #[cfg(test)]
     source: SourceIdentity,
@@ -20,6 +21,7 @@ struct Asset {
     indices: Vec<usize>,
     tree: Octree,
 }
+#[derive(Clone)]
 pub(crate) struct StaticProvider {
     primitives: Vec<Primitive>,
     metadata: Vec<spline::PrimitiveMetadata>,
@@ -165,6 +167,31 @@ impl StaticProvider {
             });
         }
         Ok(self)
+    }
+
+    /// This provider plus challenge courses' rails after it (doc 42 "Challenge courses"); each course's rail owners
+    /// move past the rails before them so `spline_guids` keeps resolving.
+    pub fn merged<'a>(&self, courses: impl IntoIterator<Item = &'a StaticProvider>) -> Self {
+        let mut out = self.clone();
+        for course in courses {
+            let first = out.primitives.len();
+            let rails = out.rail_guids.len() as u64;
+            out.primitives.extend(course.primitives.iter().map(|p| Primitive { owner: p.owner + rails, ..*p }));
+            out.metadata.extend_from_slice(&course.metadata);
+            out.rail_guids.extend_from_slice(&course.rail_guids);
+            out.assets.extend(course.assets.iter().map(|asset| {
+                let mut asset = asset.clone();
+                asset.indices.iter_mut().for_each(|i| *i += first);
+                asset
+            }));
+            #[cfg(test)]
+            {
+                let assets = out.assets.len() - course.assets.len();
+                out.source_for_primitive.extend(course.source_for_primitive.iter().map(|a| a + assets));
+                out.source_rail_indices.extend_from_slice(&course.source_rail_indices);
+            }
+        }
+        out
     }
 
     pub fn primitives(&self) -> &[Primitive] { &self.primitives }

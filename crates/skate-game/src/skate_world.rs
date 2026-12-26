@@ -841,6 +841,15 @@ pub(crate) fn collision_world_with(
     Ok(world)
 }
 
+/// A challenge course's collision and rail edges, to append to the loaded district's world (doc 42 "Challenge
+/// courses"). Pure, so it can be built off the main thread.
+pub(crate) fn course_collision(course: &SkateMap, material: RetailContactMaterial) -> Result<BoardWorld, String> {
+    let archive = retail_archive(course)?.ok_or("a course package needs its RWCM collision")?;
+    let mut world = retail_collision_world(archive, material, None)?;
+    world.set_static_edges(map_rail_edges(course)?).map_err(str::to_owned)?;
+    Ok(world)
+}
+
 /// One query edge per map rail segment: its contact chord, as the grind sees it (`grind_world::map_rail_chords`).
 fn map_rail_edges(map: &SkateMap) -> Result<Vec<skate_core::physics::board_world::query_metadata::EdgeSegment>, String> {
     use skate_core::{math::Vector3, physics::board_world::query_metadata::{Bounds, EdgeSegment}};
@@ -2699,6 +2708,21 @@ mod tests {
         let props = props_only_world(&flagged, material()).unwrap().unwrap();
         assert_eq!(props.triangles().len(), 2);
         assert!(props_only_world(&none, material()).unwrap().is_none());
+    }
+
+    /// A converted course (`SKATE3_COURSE` = a `hulls/<hull>.skate`, e.g. street_univ_01: 26,977 triangles) builds
+    /// its collision and rail edges on its own.
+    #[test]
+    #[ignore = "requires a converted challenge course"]
+    fn a_course_builds_its_collision() {
+        let path = std::path::PathBuf::from(std::env::var_os("SKATE3_COURSE").expect("set SKATE3_COURSE"));
+        let course = SkateMap::parse(&std::fs::read(&path).unwrap()).unwrap();
+        let world = course_collision(&course, material()).unwrap();
+        let metadata = world.query_metadata().unwrap();
+        eprintln!("course {}: {} triangles, {} query meshes, {} rail edges, {} rails", course.name,
+            world.triangles().len(), metadata.meshes.len(), metadata.static_edges.len(), course.rails.len());
+        assert!(!world.triangles().is_empty());
+        assert_eq!(metadata.static_edges.is_empty(), course.rails.is_empty());
     }
 
     /// Every disc and DLC layout: the pieces whose sidecar `caps.IgnoreFuser` is set (hedges, bushes, shrubs; b482

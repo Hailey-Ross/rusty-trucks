@@ -182,3 +182,28 @@ fn rail_view_puts_static_rails_first_then_props_then_cars_under_one_cap() {
     assert_eq!(no_cars.len(), 7);
     assert!(view.query([0.0; 3], [0.0; 3]).unwrap().is_empty(), "the degenerate-box gate covers the providers too");
 }
+
+#[test]
+fn course_rails_merge_after_the_map_and_resolve_their_own_guids() {
+    let rails = |x: f32, n: usize| -> Vec<Rail> {
+        (0..n).map(|i| Rail {
+            name: format!("rail {i}"), points: vec![[x + i as f32, 0.0, 0.0], [x + i as f32, 0.0, 1.0]], closed: false, native: None,
+        }).collect()
+    };
+    let map = StaticProvider::authored(&rails(0.0, 3)).unwrap();
+    let course = StaticProvider::authored(&rails(100.0, 2)).unwrap();
+    let merged = map.merged([&course]);
+    assert_eq!(merged.primitives().len(), map.primitives().len() + course.primitives().len());
+    let hits = merged.query([99.5, -1.0, -1.0], [101.5, 1.0, 2.0]).unwrap();
+    assert_eq!(hits.len(), 2);
+    let mut owners: Vec<u64> = hits.iter().map(|&hit| merged.primitives()[hit].owner).collect();
+    owners.sort_unstable();
+    assert_eq!(owners, [4, 5], "course owners follow the map's rails");
+    for owner in owners {
+        assert_eq!(merged.spline_guids(owner), course.spline_guids(owner - 3));
+    }
+    assert_eq!(merged.query([-0.5, -1.0, -1.0], [0.5, 1.0, 2.0]).unwrap(), map.query([-0.5, -1.0, -1.0], [0.5, 1.0, 2.0]).unwrap());
+    let back = map.merged([]);
+    assert_eq!(back.primitives().len(), map.primitives().len());
+    assert!(back.query([99.5, -1.0, -1.0], [101.5, 1.0, 2.0]).unwrap().is_empty());
+}

@@ -404,6 +404,28 @@ impl GamePhysics {
         &self.world
     }
 
+    /// Appends a challenge course's collision after the map (course_hulls.rs). None while a worker shares the world:
+    /// try again next frame.
+    pub(crate) fn append_course(&mut self, course: &BoardWorld)
+        -> Option<Result<skate_core::physics::board_world::WorldMark, &'static str>> {
+        self.world.try_mut().map(|world| world.append_world(course))
+    }
+
+    /// Cuts the world back to `mark`; None while a worker shares the world.
+    pub(crate) fn truncate_courses(&mut self, mark: skate_core::physics::board_world::WorldMark)
+        -> Option<Result<(), &'static str>> {
+        self.world.try_mut().map(|world| world.truncate(mark))
+    }
+
+    pub(crate) fn grind_world(&self) -> &std::sync::Arc<crate::grind_world::StaticProvider> {
+        &self.grind_world
+    }
+
+    /// The rails every skater queries (the map's, merged with the loaded courses' by course_hulls.rs).
+    pub(crate) fn set_grind_world(&mut self, rails: std::sync::Arc<crate::grind_world::StaticProvider>) {
+        self.grind_world = rails;
+    }
+
     /// What the on-foot queries see: the map and the prop world (`offboard::BipedWorld`).
     pub(crate) fn biped_world(&self) -> offboard::BipedWorld<'_> {
         offboard::BipedWorld { map: &self.world, props: self.prop_layer.as_ref().map(crate::skate_world::PropCollisionLayer::world), vehicles: self.on_foot_vehicles.as_deref() }

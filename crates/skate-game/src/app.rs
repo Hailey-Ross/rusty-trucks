@@ -256,6 +256,7 @@ pub(crate) fn build(
     crate::race_host::install(&mut app);
     crate::contest_host::register(&mut app);
     crate::ftl_host::register(&mut app);
+    app.add_plugins(crate::course_hulls::CourseHullsPlugin);
     crate::one_up_host::register(&mut app);
     crate::hom_host::register(&mut app);
     crate::activity_host::register(&mut app);

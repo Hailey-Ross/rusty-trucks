@@ -144,6 +144,7 @@ mod race_ai_host;
 mod race_host;
 mod contest_ai_host;
 mod contest_host;
+mod course_hulls;
 mod ftl_host;
 mod lesson_card;
 mod map_tutorial;
