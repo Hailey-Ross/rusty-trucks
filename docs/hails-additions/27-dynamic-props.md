@@ -1734,9 +1734,8 @@ read them yet.
   the section end in 21; b437 found the same on the park pieces). Check: with +40, the union of the decoded entries'
   bounds equals the array's own stored bounds (+0 min, +16 max) within 1 mm in 90 of the 130 all-primitive arrays,
   covering boxes, spheres and capsules; with +36 only 41 match.
-- Cylinders are NOT decoded: all 40 arrays that still miss contain a cylinder, and no axis row (0, 1, 2) with
-  half height +68 and radius +80 reproduces their bounds (misses up to 6.5 m). The exporter writes a cylinder's
-  type, frame, radius and raw words +68..+76 with `decoded: false`.
+- Cylinders: decoded 2026-12-26, see "Prop body compound" below (the 40 arrays that missed here all contain a
+  cylinder; the array bounds use a different rule for them).
 - Change [code]: `dynamic_props.py` `template_primitives` / `primitives_from_volume` / `volume_primitive` (both link
   forms of `template_collision`; aggregate frames composed, row vectors), written per template id to the placement
   sidecar's new `primitives` map (`private/native-props/<map>.json`, park layouts too), and by `patch-collision`.
@@ -1756,3 +1755,35 @@ read them yet.
 - Tests: `PrimitiveVolumeTests` in `tools/asset_pipeline/test_dynamic_props.py` (count word +40 with +36 ignored,
   disabled volume skipped, aggregate frame composition, box / capsule bounds by axis rows, cylinder left undecoded).
   Fingerprint: only the `maps` asset group changes (outputs change: new sidecar key); customizer unchanged.
+
+## Prop body compound
+2026-12-26, research b1152 (`.local/research/b1152-dmo-collision-members.md`).
+
+- Which member retail tests [code, b1152]: DMO vs map, DMO vs DMO, DMO vs ped and DMO vs vehicle use only the
+  primitive records; skater (board, skeleton) vs DMO and the skater's queries use only the ClusteredMesh record.
+- Cylinder layout [code, b1152 section 3]: +68 half height, +72 radius, +80 fatness, axis = frame row 2.
+  [data] Check against the disc: an array's stored bounds put a cylinder in the cube of its circumscribing sphere,
+  half size sqrt((hh + fat)^2 + (r + fat)^2), not the tight GetBBox extent. With that rule all 130 all-primitive
+  arrays match within 1e-6 m (40 of 40 with cylinders; the tight rule alone: 0 of 40). The exporter writes cylinder
+  `half_height`, `radius`, `fatness`; `primitive_aabb` gives the tight GetBBox bounds.
+- Record cap [code, recomp 92.cpp:30407-30410, 30545]: `82DC3A68` skips every member once 26 records exist (no
+  record, the walk goes on), the mesh record counted. [data] Every primitive template's root array is
+  [mesh, primitive array], mesh first; no disabled entries, no nested aggregates. So `2C701707001102D3` (29 boxes)
+  keeps its first 25 boxes in array order. The exporter counts the mesh and every primitive (disabled too) against
+  the cap (`RECORD_CAP`). After: 1007 primitives (814 boxes, 112 cylinders, 63 capsules, 18 spheres), max 25.
+- Engine [code]: `prop_dynamics.rs` `parse_template_primitives`, `PropDynamics::set_primitives`,
+  `PropBody::set_shapes` / `contact_primitives`; `skate_world.rs` `load_primitives` reads the sidecar `primitives`.
+  The moving body meets the world (both solver paths) and other props as the compound (frames composed as exported,
+  placement basis, uniform scale folded in); bounds cover the primitives. The skater push path keeps the posed mesh.
+  No `primitives` key (older installs) = the box from the mesh bounds, as before.
+- Kept on the box [code + data]: templates with a cylinder (40 of 130: the core narrow phase has sphere, capsule,
+  triangle and rounded box only, none exact for a cylinder), bodies with non-uniform placement scale, mid-game
+  bodies (`spawn`), and any body with a mod `collision_box` (that override wins; removing it restores the compound).
+- Mass and inertia: unchanged (density x mesh box); retail's source is still open (b1152 section 5).
+- Tests: `body_compound_is_built_from_the_exported_primitives`, `cylinder_templates_stay_on_the_box`,
+  `prop_rests_on_its_primitives_and_a_mod_box_overrides_them` (prop_dynamics); Python
+  `test_cylinder_is_half_height_radius_fatness_on_axis_row_2`, `test_record_cap_counts_the_mesh_and_drops_later_primitives`.
+- Open: a cylinder contact primitive; peds and cars are not changed (ped obstacles read `obstacle_boxes`, the box;
+  actor volumes in the step's push loop still meet the mesh or the box; the car contact path was not read); a mod-facing primitive list override (only `collision_box`
+  today); mid-game bodies; disabled primitives in the ground job (b1152 section 5); the part count of multi-part
+  assemblies (the exporter reads one part).

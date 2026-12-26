@@ -197,6 +197,8 @@ def collision_from_volume(raw, table, root):
 
 PRIMITIVE_TYPES = {1: 'sphere', 2: 'capsule', 4: 'box', 5: 'cylinder'}
 IDENTITY_FRAME = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+# Assembly collision records per DMO, the mesh record included; later members get no record (doc 27, record cap).
+RECORD_CAP = 26
 
 
 def volume_primitive(raw, entry, parent=IDENTITY_FRAME):
@@ -215,8 +217,8 @@ def volume_primitive(raw, entry, parent=IDENTITY_FRAME):
     elif kind == 2:
         shape['half_height'] = a
     elif kind == 5:
-        # Dimension words not decoded: no reading of +68..+80 reproduces the arrays' stored bounds (doc 27).
-        shape.update(words=[a, b, c], decoded=False)
+        # Cylinder: +68 half height, +72 radius, +80 fatness, axis = frame row 2 (doc 27, cylinder layout).
+        shape.update(half_height=a, radius=b, fatness=radius)
     return shape
 
 
@@ -233,7 +235,7 @@ def compose_frame(child, parent):
 
 def primitive_aabb(shape):
     """Model-space bounds of one exported primitive (the rw GetBBox rule: axis rows scaled by the half sizes, plus
-    radius); None for a cylinder (not decoded)."""
+    radius; cylinder: |a_i| (hh + fat) + sqrt(1 - a_i^2) (r + fat) with a = axis row 2)."""
     rotation, center, r = np.array(shape['rotation']), np.array(shape['center']), shape['radius']
     if shape['type'] == 'box':
         half = np.abs(rotation.T) @ np.array(shape['half_extents']) + r
@@ -241,6 +243,9 @@ def primitive_aabb(shape):
         half = np.abs(rotation[2]) * shape['half_height'] + r
     elif shape['type'] == 'sphere':
         half = np.full(3, r)
+    elif shape['type'] == 'cylinder':
+        axis, fat = rotation[2], shape['fatness']
+        half = np.abs(axis) * (shape['half_height'] + fat) + np.sqrt(np.clip(1 - axis**2, 0, 1)) * (r + fat)
     else:
         return None
     return (center - half).tolist(), (center + half).tolist()
@@ -251,11 +256,12 @@ def primitives_from_volume(raw, table, root):
     root's space; aggregate frames are composed. Empty when the tree holds only ClusteredMeshes."""
     def u32(offset):
         return struct.unpack_from('>I', raw, offset)[0]
-    found = []
+    found, records = [], [0]
     def visit(entry, depth, parent):
         if u32(entry+64) == 6:
             walk(u32(entry+68), depth+1, compose_frame(volume_frame(raw, entry), parent))
-        else:
+        elif records[0] < RECORD_CAP:
+            records[0] += 1
             shape = volume_primitive(raw, entry, parent)
             if shape:
                 found.append(shape)
@@ -263,7 +269,9 @@ def primitives_from_volume(raw, table, root):
         if depth > 4 or index >= len(table):
             return
         base, _, size, _, _, type_id = table[index]
-        if type_id == 0x00080001 and size >= 96:
+        if type_id == 0x00080006:
+            records[0] += 1
+        elif type_id == 0x00080001 and size >= 96:
             visit(base, depth, parent)
         elif type_id == 0x00080002:
             # Count word +40, not +36 (doc 27, primitive volumes: with +40 the entries' union bounds equal the array's).

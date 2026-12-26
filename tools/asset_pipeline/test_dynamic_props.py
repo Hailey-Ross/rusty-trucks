@@ -230,16 +230,32 @@ class PrimitiveVolumeTests(unittest.TestCase):
         np.testing.assert_allclose(capsule['center'], [12, 0, 0], atol=1e-6)
         np.testing.assert_allclose(capsule['rotation'], TURN_Y, atol=1e-6)
 
-    def test_bounds_follow_the_axis_rows_and_cylinders_stay_undecoded(self):
+    def test_record_cap_counts_the_mesh_and_drops_later_primitives(self):
+        from .dynamic_props import primitives_from_volume
+        boxes = [volume(IDENTITY, (i, 0, 0), 4, (0.1, 0.1, 0.1)) for i in range(29)]
+        raw, table = self.tree(
+            (0x00080001, volume(IDENTITY, (0, 0, 0), 6, 1)),
+            (0x00080002, mapped_array([volume(IDENTITY, (0, 0, 0), 6, 2), volume(IDENTITY, (0, 0, 0), 6, 3)], 2)),
+            (0x00080006, bytes(64)),
+            (0x00080002, mapped_array(boxes, 29)),
+        )
+        found = primitives_from_volume(raw, table, 0)
+        self.assertEqual([p['center'][0] for p in found], list(range(25)))
+
+    def test_bounds_follow_the_axis_rows(self):
         from .dynamic_props import volume_primitive, primitive_aabb
         box = volume_primitive(volume(TURN_Y, (0, 1, 0), 4, (2, 1, 0.5), radius=0.1), 0)
         np.testing.assert_allclose(primitive_aabb(box), [[-0.6, -0.1, -2.1], [0.6, 2.1, 2.1]], atol=1e-6)
         capsule = volume_primitive(volume(TURN_Y, (0, 0, 0), 2, (1, 0, 0), radius=0.5), 0)
         np.testing.assert_allclose(primitive_aabb(capsule), [[-1.5, -0.5, -0.5], [1.5, 0.5, 0.5]], atol=1e-6)
-        cylinder = volume_primitive(volume(IDENTITY, (0, 0, 0), 5, (1, 2, 3), radius=0.5), 0)
-        self.assertEqual((cylinder['decoded'], cylinder['words']), (False, [1, 2, 3]))
-        self.assertNotIn('half_height', cylinder)
-        self.assertIsNone(primitive_aabb(cylinder))
+
+    def test_cylinder_is_half_height_radius_fatness_on_axis_row_2(self):
+        from .dynamic_props import volume_primitive, primitive_aabb
+        cylinder = volume_primitive(volume(TURN_Y, (0, 0, 0), 5, (1, 2, 3), radius=0.5), 0)
+        self.assertEqual((cylinder['half_height'], cylinder['radius'], cylinder['fatness']), (1, 2, 0.5))
+        self.assertNotIn('decoded', cylinder)
+        self.assertNotIn('words', cylinder)
+        np.testing.assert_allclose(primitive_aabb(cylinder), [[-1.5, -2.5, -2.5], [1.5, 2.5, 2.5]], atol=1e-6)
 
 
 class DmoTypeDataTests(unittest.TestCase):

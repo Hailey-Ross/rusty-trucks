@@ -410,6 +410,61 @@ pub(crate) fn apply_better_object_mover(menu: Option<Res<crate::graphics_menu::M
 /// Grab-scene id tag of props (cars use `living_world::vehicles::CAR_GRAB_TAG`, the high bit).
 pub(crate) const PROP_GRAB_TAG: u32 = 0x4000_0000;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ShapeKind {
+    Box { half_extents: Vector3, radius: f32 },
+    Sphere { radius: f32 },
+    Capsule { half_height: f32, radius: f32 },
+}
+
+/// One exported primitive volume (sidecar `primitives`), template space: rotation rows (row 2 = capsule axis), center.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TemplatePrimitive {
+    pub axes: [Vector3; 3],
+    pub center: Vector3,
+    pub kind: ShapeKind,
+}
+
+/// A primitive in the body frame: offset from the body position and axes in the placement basis, scale folded in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BodyShape {
+    offset: Vector3,
+    axes: [Vector3; 3],
+    kind: ShapeKind,
+}
+
+/// One template's `primitives` list. Cylinders have no exact contact primitive in the core narrow phase, so a
+/// template holding one is an error (the caller keeps that template on the box).
+pub(crate) fn parse_template_primitives(list: &serde_json::Value) -> Result<Vec<TemplatePrimitive>, String> {
+    let list = list.as_array().ok_or("primitives must be a list")?;
+    list.iter()
+        .map(|p| {
+            let number = |v: &serde_json::Value| -> Result<f32, String> {
+                let x = v.as_f64().ok_or("primitive field must be a number")? as f32;
+                x.is_finite().then_some(x).ok_or_else(|| "non-finite primitive field".to_string())
+            };
+            let vector = |v: &serde_json::Value| -> Result<Vector3, String> {
+                let a = v.as_array().filter(|a| a.len() == 3).ok_or("primitive vector must have 3 numbers")?;
+                Ok(Vector3::new(number(&a[0])?, number(&a[1])?, number(&a[2])?))
+            };
+            let rows = p["rotation"].as_array().filter(|r| r.len() == 3).ok_or("primitive rotation must have 3 rows")?;
+            let axes = [vector(&rows[0])?, vector(&rows[1])?, vector(&rows[2])?];
+            let radius = number(&p["radius"])?.max(0.0);
+            let kind = match p["type"].as_str() {
+                Some("box") => {
+                    let h = vector(&p["half_extents"])?;
+                    ShapeKind::Box { half_extents: Vector3::new(h.x.abs(), h.y.abs(), h.z.abs()), radius }
+                }
+                Some("sphere") => ShapeKind::Sphere { radius },
+                Some("capsule") => ShapeKind::Capsule { half_height: number(&p["half_height"])?.abs(), radius },
+                Some(other) => return Err(format!("no contact primitive for {other}")),
+                None => return Err("primitive missing type".into()),
+            };
+            Ok(TemplatePrimitive { axes, center: vector(&p["center"])?, kind })
+        })
+        .collect()
+}
+
 pub(crate) struct PropBody {
     /// Index into the collision layer's instance list (and its rebake target).
     instance: usize,
@@ -421,6 +476,10 @@ pub(crate) struct PropBody {
     /// Box centre and half extents in template space, scale folded in.
     local_center: Vector3,
     half_extents: Vector3,
+    /// Retail primitive volumes for world / prop contacts; empty = the box.
+    shapes: Vec<BodyShape>,
+    /// Body-frame half size covering `shapes` (bounds for the candidate queries).
+    shape_reach: Vector3,
     rates: RetailBodyRates,
     /// Effective Inertia ([`PropDynamics::body_inertia`], refreshed when the
     /// type data or mod rules change).
@@ -1250,8 +1309,90 @@ impl PropBody {
         }
     }
 
+    fn set_shapes(&mut self, list: &[TemplatePrimitive]) {
+        let s = self.axis_scale;
+        let uniform = (s.x - s.y).abs() <= 1e-3 * s.x.abs() && (s.x - s.z).abs() <= 1e-3 * s.x.abs();
+        self.shapes.clear();
+        self.shape_reach = Vector3::ZERO;
+        if !uniform {
+            return;
+        }
+        let s = s.x;
+        let mut reach = [0.0_f32; 3];
+        for p in list {
+            let kind = match p.kind {
+                ShapeKind::Box { half_extents, radius } => ShapeKind::Box { half_extents: scale(half_extents, s), radius: radius * s },
+                ShapeKind::Sphere { radius } => ShapeKind::Sphere { radius: radius * s },
+                ShapeKind::Capsule { half_height, radius } => ShapeKind::Capsule { half_height: half_height * s, radius: radius * s },
+            };
+            let offset = sub(scale(p.center, s), self.local_center);
+            let half = match kind {
+                ShapeKind::Box { half_extents, radius } => {
+                    let h = [half_extents.x, half_extents.y, half_extents.z];
+                    let axis = |i: usize| p.axes.iter().zip(h).map(|(a, h)| h * [a.x, a.y, a.z][i].abs()).sum::<f32>() + radius;
+                    [axis(0), axis(1), axis(2)]
+                }
+                ShapeKind::Sphere { radius } => [radius; 3],
+                ShapeKind::Capsule { half_height, radius } => {
+                    let a = p.axes[2];
+                    [a.x.abs() * half_height + radius, a.y.abs() * half_height + radius, a.z.abs() * half_height + radius]
+                }
+            };
+            for (i, o) in [offset.x, offset.y, offset.z].into_iter().enumerate() {
+                reach[i] = reach[i].max(o.abs() + half[i]);
+            }
+            self.shapes.push(BodyShape { offset, axes: p.axes, kind });
+        }
+        self.shape_reach = Vector3::new(reach[0], reach[1], reach[2]);
+    }
+
+    fn uses_shapes(&self) -> bool {
+        !self.shapes.is_empty() && self.tuning.collision_box.is_none()
+    }
+
+    /// The moving body against the world, other props, peds and cars: the template's retail primitives
+    /// (docs/hails-additions/27-dynamic-props.md#prop-body-compound), else the box.
+    fn contact_primitives(&self) -> Vec<ContactPrimitive> {
+        if !self.uses_shapes() {
+            return vec![self.box_primitive()];
+        }
+        let basis = self.rates.basis;
+        self.shapes
+            .iter()
+            .map(|shape| {
+                let center = add(self.rates.position, mul_basis(basis, shape.offset));
+                let axes = shape.axes.map(|a| mul_basis(basis, a));
+                match shape.kind {
+                    ShapeKind::Box { half_extents, radius } => ContactPrimitive::RoundedBox {
+                        center,
+                        basis: Basis3 { columns: axes.map(|a| [a.x, a.y, a.z]) },
+                        half_extents,
+                        radius,
+                    },
+                    ShapeKind::Sphere { radius } => {
+                        ContactPrimitive::Sphere(skate_core::physics::collision::Sphere { center, radius })
+                    }
+                    ShapeKind::Capsule { half_height, radius } => ContactPrimitive::Capsule {
+                        center,
+                        axis: axes[2],
+                        half_length: half_height,
+                        radius,
+                    },
+                }
+            })
+            .collect()
+    }
+
     fn bounds(&self) -> skate_core::physics::board_world::query_metadata::Bounds {
-        let half = [self.half_extents.x, self.half_extents.y, self.half_extents.z];
+        let half = if self.uses_shapes() {
+            [
+                self.half_extents.x.max(self.shape_reach.x),
+                self.half_extents.y.max(self.shape_reach.y),
+                self.half_extents.z.max(self.shape_reach.z),
+            ]
+        } else {
+            [self.half_extents.x, self.half_extents.y, self.half_extents.z]
+        };
         let extent = |axis: usize| {
             self.rates
                 .basis
@@ -1685,6 +1826,8 @@ impl PropDynamics {
             grab_splines: Vec::new(),
             grab_geometry: Vec::new(),
             authored_grab: false,
+            shapes: Vec::new(),
+            shape_reach: Vector3::ZERO,
             tuning: PropTuning::default(),
             authored_center: local_center,
             authored_half_extents: half_extents,
@@ -1822,6 +1965,18 @@ impl PropDynamics {
             count += usize::from(body.type_data.is_some());
         }
         self.refresh_inertia();
+        count
+    }
+
+    /// Give each body its template's retail primitives (template id -> list). A body keeps the box when its template
+    /// has none or its placement scale is not uniform. Returns how many bodies use primitives.
+    pub(crate) fn set_primitives(&mut self, primitives: &std::collections::BTreeMap<String, Vec<TemplatePrimitive>>) -> usize {
+        let mut count = 0;
+        for body in &mut self.bodies {
+            let id = body.template.split('/').next().unwrap_or_default();
+            body.set_shapes(primitives.get(id).map(Vec::as_slice).unwrap_or_default());
+            count += usize::from(!body.shapes.is_empty());
+        }
         count
     }
 
@@ -3116,7 +3271,7 @@ impl PropDynamics {
         let reduction = self.tuning.solver.ground_reduction;
         for &index in awake {
             let tuning = self.bodies[index].tuning;
-            let box_primitive = self.bodies[index].box_primitive();
+            let shapes = self.bodies[index].contact_primitives();
             let world_query = self.world_query_for(index);
             let pair_settings = self.pair_for(index);
             let bounds = self.bodies[index].bounds().expanded(tuning.contact_padding + 0.05);
@@ -3134,23 +3289,25 @@ impl PropDynamics {
                         if skate_core::physics::board_world::is_water_tag(triangle.tag) {
                             continue;
                         }
-                        let Some(manifold) = primitive_triangle_world_contacts(
-                            box_primitive,
-                            triangle.triangle,
-                            Vector3::ZERO,
-                            world_query,
-                        ) else {
-                            continue;
-                        };
-                        self.bodies[index].contacts += 1;
-                        self.note_audio_contact(index, &manifold, Vector3::ZERO, triangle.tag);
-                        let material = self.contact_material(index, triangle.material);
-                        if set == 0 {
-                            ground.extend(manifold.points[..manifold.count].iter().map(|pair| {
-                                (skate_core::physics::contact_reduction::ContactRecord { p0: pair.a, p1: pair.b, normal: manifold.normal }, material)
-                            }));
-                        } else {
-                            push_rows(&mut terrain, &manifold, material, a, support);
+                        for &shape in &shapes {
+                            let Some(manifold) = primitive_triangle_world_contacts(
+                                shape,
+                                triangle.triangle,
+                                Vector3::ZERO,
+                                world_query,
+                            ) else {
+                                continue;
+                            };
+                            self.bodies[index].contacts += 1;
+                            self.note_audio_contact(index, &manifold, Vector3::ZERO, triangle.tag);
+                            let material = self.contact_material(index, triangle.material);
+                            if set == 0 {
+                                ground.extend(manifold.points[..manifold.count].iter().map(|pair| {
+                                    (skate_core::physics::contact_reduction::ContactRecord { p0: pair.a, p1: pair.b, normal: manifold.normal }, material)
+                                }));
+                            } else {
+                                push_rows(&mut terrain, &manifold, material, a, support);
+                            }
                         }
                     }
                 }
@@ -3170,35 +3327,35 @@ impl PropDynamics {
                 if !self.bodies[index].bounds().overlaps(self.bodies[other].bounds().expanded(tuning.contact_padding)) {
                     continue;
                 }
-                let Some(manifold) = primitive_pair_contacts(
-                    box_primitive,
-                    self.bodies[other].box_primitive(),
-                    pair_settings,
-                ) else {
-                    continue;
-                };
-                self.bodies[index].contacts += 1;
-                let other_velocity = self.bodies[other].rates.linear_velocity;
-                self.note_audio_contact(index, &manifold, other_velocity, 0);
-                if other_awake {
-                    self.note_audio_contact(other, &manifold, self.bodies[index].rates.linear_velocity, 0);
-                }
-                let material = self.contact_material(index, self.body_material(other));
-                let b = if other_awake {
-                    self.bodies[other].contacts += 1;
-                    self.row_body(other)
-                } else {
-                    // Asleep prop = immovable support; a hit closing over 1 m/s wakes it (NOT RETAIL YET: retail merges islands).
-                    let closing = manifold.points[..manifold.count]
-                        .iter()
-                        .map(|pair| dot(self.bodies[index].velocity_at(pair.a), manifold.normal))
-                        .fold(0.0_f32, f32::min);
-                    if closing < -1.0 {
-                        wake.push(other);
+                let other_shapes = self.bodies[other].contact_primitives();
+                let manifolds: Vec<_> = shapes
+                    .iter()
+                    .flat_map(|&s| other_shapes.iter().filter_map(move |&o| primitive_pair_contacts(s, o, pair_settings)))
+                    .collect();
+                for manifold in manifolds {
+                    self.bodies[index].contacts += 1;
+                    let other_velocity = self.bodies[other].rates.linear_velocity;
+                    self.note_audio_contact(index, &manifold, other_velocity, 0);
+                    if other_awake {
+                        self.note_audio_contact(other, &manifold, self.bodies[index].rates.linear_velocity, 0);
                     }
-                    self.row_support(world_reaction, self.bodies[other].rates.position)
-                };
-                push_rows(&mut rows, &manifold, material, a, b);
+                    let material = self.contact_material(index, self.body_material(other));
+                    let b = if other_awake {
+                        self.bodies[other].contacts += 1;
+                        self.row_body(other)
+                    } else {
+                        // Asleep prop = immovable support; a hit closing over 1 m/s wakes it (NOT RETAIL YET: retail merges islands).
+                        let closing = manifold.points[..manifold.count]
+                            .iter()
+                            .map(|pair| dot(self.bodies[index].velocity_at(pair.a), manifold.normal))
+                            .fold(0.0_f32, f32::min);
+                        if closing < -1.0 && !wake.contains(&other) {
+                            wake.push(other);
+                        }
+                        self.row_support(world_reaction, self.bodies[other].rates.position)
+                    };
+                    push_rows(&mut rows, &manifold, material, a, b);
+                }
             }
         }
         // Skater mesh contacts (b617): the volume is body A with its own mass and velocity and a reaction slot of its
@@ -3262,7 +3419,7 @@ impl PropDynamics {
     /// The engine's older pass (NOT RETAIL), used when `row_solver` is off.
     fn contact_corrections(&mut self, index: usize, worlds: &[&BoardWorld]) -> RetailReactionCorrections {
         let mut corrections = RetailReactionCorrections::default();
-        let box_primitive = self.bodies[index].box_primitive();
+        let shapes = self.bodies[index].contact_primitives();
         let tuning = self.bodies[index].tuning;
         let pair_settings = self.pair_for(index);
         let world_query = self.world_query_for(index);
@@ -3275,17 +3432,19 @@ impl PropDynamics {
                 if skate_core::physics::board_world::is_water_tag(triangle.tag) {
                     continue;
                 }
-                let Some(manifold) = primitive_triangle_world_contacts(
-                    box_primitive,
-                    triangle.triangle,
-                    Vector3::ZERO,
-                    world_query,
-                ) else {
-                    continue;
-                };
-                contacts += 1;
-                self.note_audio_contact(index, &manifold, Vector3::ZERO, triangle.tag);
-                manifolds.push((manifold, triangle.material));
+                for &shape in &shapes {
+                    let Some(manifold) = primitive_triangle_world_contacts(
+                        shape,
+                        triangle.triangle,
+                        Vector3::ZERO,
+                        world_query,
+                    ) else {
+                        continue;
+                    };
+                    contacts += 1;
+                    self.note_audio_contact(index, &manifold, Vector3::ZERO, triangle.tag);
+                    manifolds.push((manifold, triangle.material));
+                }
             }
         }
         let points: usize = manifolds.iter().map(|(m, _)| m.count.max(1)).sum();
@@ -3293,7 +3452,6 @@ impl PropDynamics {
             let material = self.contact_material(index, *triangle_material);
             self.resolve_static(index, manifold, material, points as f32, &mut corrections);
         }
-        let box_primitive = self.bodies[index].box_primitive();
         for other in 0..self.bodies.len() {
             if other == index || self.bodies[other].dormant {
                 continue;
@@ -3301,13 +3459,12 @@ impl PropDynamics {
             if !self.bodies[index].bounds().overlaps(self.bodies[other].bounds().expanded(tuning.contact_padding)) {
                 continue;
             }
-            let Some(manifold) = primitive_pair_contacts(
-                box_primitive,
-                self.bodies[other].box_primitive(),
-                pair_settings,
-            ) else {
-                continue;
-            };
+            let other_shapes = self.bodies[other].contact_primitives();
+            let pair: Vec<_> = shapes
+                .iter()
+                .flat_map(|&s| other_shapes.iter().filter_map(move |&o| primitive_pair_contacts(s, o, pair_settings)))
+                .collect();
+            for manifold in pair {
             contacts += 1;
             let other_velocity = self.bodies[other].rates.linear_velocity;
             self.note_audio_contact(index, &manifold, other_velocity, 0);
@@ -3332,6 +3489,7 @@ impl PropDynamics {
                 }
             } else {
                 self.resolve_dynamic(index, other, &manifold, material, &mut corrections);
+            }
             }
         }
         self.bodies[index].contacts = contacts;
@@ -3762,6 +3920,70 @@ mod tests {
         };
         assert!((rest(true) - (y + 0.5)).abs() < 0.1, "on the piece: {}", rest(true));
         assert!((rest(false) - REST_Y).abs() < 0.1, "through it to the floor: {}", rest(false));
+    }
+
+    fn primitives_json() -> serde_json::Value {
+        serde_json::json!({"template": [
+            {"type": "box", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "center": [0, 0, 0], "radius": 0.0,
+             "group": 0, "surface": 0, "half_extents": [0.5, 0.3, 0.5]},
+            {"type": "capsule", "rotation": [[1, 0, 0], [0, 0, 1], [0, -1, 0]], "center": [0, 0.1, 0], "radius": 0.1,
+             "group": 0, "surface": 0, "half_height": 0.2},
+        ]})
+    }
+
+    fn parsed(v: &serde_json::Value) -> std::collections::BTreeMap<String, Vec<TemplatePrimitive>> {
+        v.as_object().unwrap().iter().filter_map(|(k, l)| Some((k.clone(), parse_template_primitives(l).ok()?))).collect()
+    }
+
+    #[test]
+    fn body_compound_is_built_from_the_exported_primitives() {
+        let (_, _, mut dynamics) = fixture([0., REST_Y + 1., 0.]);
+        assert_eq!(dynamics.bodies[0].contact_primitives().len(), 1, "no data: the box");
+        assert!(matches!(dynamics.bodies[0].contact_primitives()[0], ContactPrimitive::RoundedBox { half_extents, .. } if half_extents == Vector3::new(0.5, 0.5, 0.5)));
+        assert_eq!(dynamics.set_primitives(&parsed(&primitives_json())), 1);
+        let shapes = dynamics.bodies[0].contact_primitives();
+        let p = dynamics.bodies[0].rates.position;
+        assert!(matches!(shapes[0], ContactPrimitive::RoundedBox { center, half_extents, .. } if center == p && half_extents == Vector3::new(0.5, 0.3, 0.5)));
+        let ContactPrimitive::Capsule { center, axis, half_length, radius } = shapes[1] else { panic!("capsule") };
+        assert!((center.y - (p.y + 0.1)).abs() < 1e-6 && (axis.y + 1.0).abs() < 1e-6 && half_length == 0.2 && radius == 0.1);
+    }
+
+    #[test]
+    fn cylinder_templates_stay_on_the_box() {
+        let list = serde_json::json!([{"type": "cylinder", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "center": [0, 0, 0],
+            "radius": 0.2, "half_height": 0.4, "fatness": 0.0, "group": 0, "surface": 0}]);
+        assert!(parse_template_primitives(&list).is_err());
+        let (_, _, mut dynamics) = fixture([0., REST_Y + 1., 0.]);
+        assert_eq!(dynamics.set_primitives(&parsed(&serde_json::json!({"template": list}))), 0);
+        assert_eq!(dynamics.bodies[0].contact_primitives().len(), 1);
+    }
+
+    /// The body lands on its primitive box (half height 0.3), not on the mesh bounds (0.5); a mod collision_box
+    /// override takes the box back, and removing it restores the primitives.
+    #[test]
+    fn prop_rests_on_its_primitives_and_a_mod_box_overrides_them() {
+        let rest = |primitives: bool| {
+            let (world, mut layer, mut dynamics) = fixture([0., REST_Y + 1., 0.]);
+            if primitives {
+                dynamics.set_primitives(&parsed(&primitives_json()));
+            }
+            dynamics.bodies[0].wake();
+            for _ in 0..240 {
+                dynamics.step(&world, &mut layer, &[]);
+            }
+            dynamics.bodies[0].rates.position.y
+        };
+        let floor = super::super::ground::HEIGHT;
+        assert!((rest(false) - REST_Y).abs() < 0.05, "box: {}", rest(false));
+        assert!((rest(true) - (floor + 0.3)).abs() < 0.05, "primitives: {}", rest(true));
+        let (_, _, mut dynamics) = fixture([0., REST_Y + 1., 0.]);
+        dynamics.set_primitives(&parsed(&primitives_json()));
+        let mut table = PropTuningTable::default();
+        table.by_template.insert("template/crate".into(), PropTuning { collision_box: Some(PropBox { center: Vector3::ZERO, half_extents: Vector3::new(0.5, 0.5, 0.5) }), ..Default::default() });
+        dynamics.set_tuning(table);
+        assert_eq!(dynamics.bodies[0].contact_primitives().len(), 1, "mod box wins");
+        dynamics.reset_tuning();
+        assert_eq!(dynamics.bodies[0].contact_primitives().len(), 2, "mod disabled: primitives back");
     }
 
     /// The flat fixture floor plus a water quad (surface type 12) `depth` above it.
