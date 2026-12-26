@@ -176,7 +176,7 @@ jobs:
           for f in "$d"/*; do case "$f" in *.sh|*.command) sed -i 's/\r$//' "$f";; *) sed -i 's/\r$//; s/$/\r/' "$f";; esac; done
           chmod +x "$d/install.sh" "$d/INSTALL.command" "$d/setup.sh"
           (cd launcher-out && zip -qr skate-launcher.zip skate-launcher && sha256sum skate-launcher.zip > skate-launcher.zip.sha256)
-      - name: Publish rolling hails-additions prerelease
+      - name: Publish rolling hails-additions release
         if: github.event_name != 'release' && inputs.release_tag == ''
         env:
           GH_TOKEN: ${{ github.token }}

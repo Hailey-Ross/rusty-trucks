@@ -1,4 +1,5 @@
-"""Publish one rolling prerelease for a feature branch."""
+"""Publish one rolling release for a branch: a prerelease, except hails-additions, the early alpha's full release
+(doc 50: RecompLauncher installs only full releases)."""
 import argparse
 import hashlib
 import json
@@ -11,6 +12,12 @@ import zipfile
 from release_meta import REPO, PACKAGE, PREFIX, identity, program_metadata
 
 BRANCH_RE = re.compile(r'[A-Za-z0-9._/-]{1,120}')
+FULL_RELEASES = {'hails-additions'}
+
+
+def flags(branch):
+    full = branch in FULL_RELEASES
+    return dict(prerelease=not full, make_latest='true' if full else 'false')
 
 
 def gh(*args, payload=None):
@@ -54,7 +61,7 @@ def publish(directory, branch, notes_file=None):
     meta, digest = validate(directory)
     releases = json.loads(gh('api', f'repos/{REPO}/releases?per_page=100', '--paginate', '--slurp'))
     release = next((r for page in releases for r in page if r['tag_name'] == branch), None)
-    if release and (release.get('immutable') or not release.get('prerelease')):
+    if release and (release.get('immutable') or (not release.get('prerelease') and branch not in FULL_RELEASES)):
         raise ValueError(f'Release tag {branch} must be a mutable prerelease')
     if release is None:
         release = api('releases', 'POST', dict(
@@ -90,8 +97,7 @@ def publish(directory, branch, notes_file=None):
         body=notes,
         target_commitish=meta['revision'],
         draft=False,
-        prerelease=True,
-        make_latest='false',
+        **flags(branch),
     ))
     api('git/refs/tags/' + branch, 'PATCH', dict(sha=meta['revision'], force=True))
     print(f'Published branch release {branch} build {meta["build"]}')
