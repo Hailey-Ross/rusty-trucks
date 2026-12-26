@@ -240,6 +240,8 @@ fn main() -> bevy::app::AppExit {
         }
     };
     profiling::map_metadata(&config);
+    // Before the menu set's early load: its movies' text takes the language's strings (doc 52).
+    language::init(&config.asset_root);
     if !config.validate_maps && !config.check_assets {
         game_audio::native::begin_early(&config);
         retail_menu_movies::begin_early(&config);

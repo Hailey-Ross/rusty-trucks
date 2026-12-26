@@ -15,6 +15,7 @@ pub(crate) struct Active {
 }
 
 static ACTIVE: OnceLock<Active> = OnceLock::new();
+static ENGLISH: OnceLock<Active> = OnceLock::new();
 
 #[derive(serde::Deserialize)]
 struct Setting {
@@ -58,11 +59,14 @@ pub(crate) fn init(asset_root: &Path) {
     let name = choose(std::env::var("SKATE_LANGUAGE").ok().as_deref(), setting.as_deref());
     let active = load(asset_root, name);
     bevy::log::info!("language {} ({} strings)", active.name, active.strings.len());
-    let _ = ACTIVE.set(active);
+    if ACTIVE.set(active).is_err() {
+        bevy::log::warn!("language already chosen; keeping the first choice");
+    }
 }
 
+/// Before `init` (or without it) the text stays English; reading it early does not fix the language.
 fn active() -> &'static Active {
-    ACTIVE.get_or_init(Active::default)
+    ACTIVE.get().unwrap_or_else(|| ENGLISH.get_or_init(Active::default))
 }
 
 /// The language's name as FELanguage.GetLanguage gives it (825AA7F0: the table entry's name, capitalized).

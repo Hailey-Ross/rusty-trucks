@@ -55,6 +55,12 @@ label -> text JSON.
   `ID_COMMON_YES` "Oui", "Ja", "Sì", "Sí", "Ja".
 - `language::tests`: the choice order and fallback; the overlay keeps English where a language is empty and falls
   back to English without its file.
+- In game (DownTown, ots_dwtn_01, SKATE_LANGUAGE=french, install 3c90f7f0, 2026-12-26): the challenge HUD reads
+  "Score cible", "Record personnel", "Prends le spot" with the retail menus on (178 movies, stage ready). Two bugs
+  found on the way and fixed: the menu set's reader stayed at version 15 while setup writes 16 (menus off after a
+  refresh; `test_the_game_reads_the_manifest_version_setup_writes` now ties them), and the menu set's early load read
+  its text before the language was chosen, which fixed English (`language::init` now runs before
+  `retail_menu_movies::begin_early`, and an early read no longer fixes the choice).
 
 ## NOT RETAIL YET / open
 
