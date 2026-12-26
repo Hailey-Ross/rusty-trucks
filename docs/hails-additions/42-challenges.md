@@ -106,6 +106,11 @@ out-of-bounds time are challenge parameters, not bank fields (see the export sec
 - Loads `private/challenges.json` once; on each map, a run started from the sign-up (below) or with
   `SKATE_CHALLENGE=<id>` (dev start) arms the challenge's three volumes, starts `ots::Ots` with the session's best score,
   and each frame feeds it the player's trigger enter / exit events, the banked sequences and 60 Hz timer ticks.
+- Bails (2026-12-26, research b1169: the graph's challenge_running handles WipeOut / WipeoutOver): the host feeds
+  `Wipeout` when the skater's physical state turns 300 (evaluation off) and `WipeoutOver` when the career host closes
+  the bail (`Challenges::bails_closed`; the objectives reset, evaluation on), as Hall of Meat does. Before, own the
+  spot runs never got either. Verification: the ots tests cover the state machine side; the feed itself not run in game
+  yet.
 - Points (retail rule, research b841): retail posts `cMsgSequenceComplete` (SequenceScore, Wipedout,
   UsedSessionMarker) when a sequence ends. Our scoring runtime now queues every banked sequence
   (`scoring_runtime::BankedSequence`, at the bank point beside `SCORING_BANK`); a sequence counts only when scoring
@@ -2595,12 +2600,15 @@ Change (`crates/skate-game/src/course_hulls.rs`):
   rails merged after the map's (`StaticProvider::merged`; a course rail's owner is offset by the map's rail count, so it
   resolves its own GUIDs). A hull no longer wanted is despawned and the physics re-laid without it.
 - Contests hold their start teleport (and the commands after it) until the round's courses are in, at most 10 s
-  (ours), then start without them with a warning.
+  (ours), then start without them with a warning. Races (`race_host.rs`, after any team intro) and follow the
+  leader / photo / film runs (`ftl_host.rs`, before their first commands) hold their start the same way for their
+  own hulls (`SKATE_COURSE <id>: waiting for the course before the start`). Of the exported courses only race_univ_04
+  is a race; Hall of Meat, 1-up and own the lot activities do not hold yet.
 - Log: `SKATE_COURSE load|ready|unload <hull>` (ready carries triangles, rails, draws and the main-thread spawn time).
 - Mods: `sdk.challenges.load_course(hull)` / `unload_course(hull)` (command `challenge_course`); requests belong to
   the mod and go when it stops. `on_event {name="course", hull, state="ready"|"failed"|"unloaded"}`.
 
-NOT RETAIL YET: the mods' physics ground (rapier) does not get the course yet. Races and follow the leader do not hold
+NOT RETAIL YET: the mods' physics ground (rapier) does not get the course yet. Hall of Meat, 1-up and own the lot activities do not hold
 their start for a course yet. Dynamic hulls are not loaded.
 
 Verification: tests `an_appended_course_is_queried_until_truncated_and_the_world_comes_back_unchanged` (skate-core),
@@ -2610,4 +2618,5 @@ the skate-game modules (128) pass. The ignored `a_course_builds_its_collision` o
 135 query meshes, 103 rails, 106 rail edges. In game (University, street_univ_01, autopilot, 2026-12-26): SKATE_COURSE
 ready 0.35 s after load (26,761 triangles, 103 rails, 4 draws, 27 ms main-thread spawn); round 1 started after it, the
 riders scored, the frame time stayed 3.7 ms. Which pieces in the capture are the course was not checked against a
-capture without it.
+capture without it. The race and follow the leader holds (2026-12-26) compile and the race / FTL / course / contest
+modules pass (37); not run in game yet.

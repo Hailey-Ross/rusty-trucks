@@ -202,6 +202,8 @@ pub(crate) struct RaceState {
     killed: bool,
     /// The team intro plays: the start commands wait for its end (dynamic_character_nis.nischallengenotify).
     intro: Option<Vec<Command>>,
+    /// Seconds the start has waited for the race's course (None = not waiting).
+    course_wait: Option<f32>,
 }
 
 #[derive(Resource, Default)]
@@ -286,7 +288,7 @@ fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes
     let profiles = std::fs::read(assets.join("private/living_world/skater_profiles.json"))
         .map(|b| crate::living_world::npc_voices(&b)).unwrap_or_default();
     let voices = std::iter::once(None).chain(names.iter().map(|r| looks.get(r).and_then(|l| profiles.get(&l.look).copied()))).collect();
-    races.run = Some(RaceState { race, team_names, pass: Default::default(), pass_delay: None, speech: Vec::new(), voices, team_logos: Default::default(), run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false, intro: None });
+    races.run = Some(RaceState { race, team_names, pass: Default::default(), pass_delay: None, speech: Vec::new(), voices, team_logos: Default::default(), run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false, intro: None, course_wait: None });
     commands
 }
 
@@ -316,6 +318,7 @@ fn arm(
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>,
     career: Option<Res<crate::career::CareerState>>,
     presenter: Option<Res<crate::presentation_run::Presenter>>,
+    courses: Option<Res<crate::course_hulls::CourseHulls>>,
 ) {
     let mut wanted = None;
     if races.generation != Some(map.generation) {
@@ -371,8 +374,16 @@ fn arm(
         if play_intro(state, p) {
             info!("SKATE_RACE {} intro {}", state.race.id, state.race.intro_nis.as_ref().map_or("", |s| s.scene.as_str()));
             state.intro = Some(commands);
+            state.course_wait = Some(0.0);
             return;
         }
+    }
+    // The race's course (its own hulls) must be in before anyone is placed, as for the contests (doc 42).
+    if let Some(state) = races.run.as_mut().filter(|s| courses.as_deref().is_some_and(|c| !c.ready_for(&s.race.id, &[]))) {
+        info!("SKATE_COURSE {}: waiting for the course before the start", state.race.id);
+        state.intro = Some(commands);
+        state.course_wait = Some(0.0);
+        return;
     }
     apply(&mut races, &mut challenges, &mut skater, &mut hud, None, population.as_deref_mut(), commands);
 }
@@ -397,7 +408,8 @@ fn update(
     mut minimap: Option<ResMut<crate::hud_minimap::MinimapIcons>>,
     mut ribbons: Option<ResMut<crate::visual_indicators::RaceIndicators>>,
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
-    (autopilot, presenter): (Option<Res<crate::autopilot::Autopilot>>, Option<Res<crate::presentation_run::Presenter>>),
+    (autopilot, presenter, courses): (Option<Res<crate::autopilot::Autopilot>>, Option<Res<crate::presentation_run::Presenter>>,
+        Option<Res<crate::course_hulls::CourseHulls>>),
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
@@ -406,6 +418,17 @@ fn update(
         hud.team_logos.clone_from(&state.team_logos);
     }
     let mut held = Vec::new();
+    if let Some(waited) = state.course_wait {
+        let ready = courses.as_deref().is_none_or(|c| c.ready_for(&state.race.id, &[]));
+        if !ready && waited < crate::contest_host::COURSE_WAIT_SECONDS {
+            state.course_wait = Some(waited + time.delta_secs());
+            return;
+        }
+        if !ready {
+            warn!("SKATE_COURSE {}: course not ready after {} s, starting without it", state.race.id, crate::contest_host::COURSE_WAIT_SECONDS);
+        }
+        state.course_wait = None;
+    }
     if state.intro.is_some() {
         if presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| h.finished)) == Some(false) {
             return;

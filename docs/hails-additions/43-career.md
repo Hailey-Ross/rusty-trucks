@@ -1068,6 +1068,17 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     checked; ours lists only tagged designs); the shirt / board / hat graphics (34..36) that share the editor. Keys 4 / 5 are
     AptOption (Y) / AptMisc (X) in the menu tables, so Y resets and X toggles the clothing, as the retail legend
     reads (b1042's conflict came from a swapped key map).
+- **Stamp blend per program** (2026-12-26; research b1167 shader reads, b1168 vault rows; main checked the rows in the
+  converted collections and the 7-entry dirt loop at recomp loc_8278D9AC): each part material's program is its vault
+  row's `effect` (`material_character.<key>`, the model's AttribulatorMaterialName), exported by
+  `customiser_lighting.py` as `lighting.effect`. cacstamp_cloth / cacstamp_shift lerp toward the stamp
+  (`base + (decal - base) x decal.a`), cacstamp_skin multiplies it (`MaterialData::stamp_lerps`, stamp shader
+  `enabled.w`). So a custom graphic on a shirt (11 cloth stamp materials) or a shift material (22) shows its own
+  colors instead of darkening the cloth; tattoos on skin (10) keep the multiply. An older export (no `effect`) keeps
+  the multiply. The decal2 (dirt) layer is retail's run-time dirt amount, 0 by default (code 8278D5A0), so it stays off.
+  NOT RETAIL YET: the face decal weight lane, what raises the dirt amount, the blurmask (_nis programs only).
+  Verification: test `cloth_and_shift_stamps_lerp_and_skin_stamps_multiply`; needs a Refresh Game Files (customizer
+  lighting stage); not looked at in game yet.
 - **Face and body sliders (morph rows)** (2026-11-19; research b1041 (agent), main verified the step field hash
   0x2D4497B70742FD97 and the 8253CD18 call in the recomp's 825FBAE8, the constants 122.0 (822F95E4), 0.5
   (8209975C) and 2.0 (82060C50) in Ghidra, and the option hashes through the menu table data test):
