@@ -615,7 +615,7 @@ fn prop_tuning(base: &PropTuning, p: &PropTuningPatch) -> PropTuning {
         penetration_correction: f(p.penetration_correction, base.penetration_correction),
         max_depenetration_per_tick: f(p.max_depenetration_per_tick, base.max_depenetration_per_tick),
         restitution_threshold: f(p.restitution_threshold, base.restitution_threshold),
-        skater_push_mass: f(p.skater_push_mass, base.skater_push_mass),
+        skater_push_mass: p.skater_push_mass.map(|v| v.max(0.0)).or(base.skater_push_mass),
         push_transfer: f(p.push_transfer, base.push_transfer),
         body_push_speed: f(p.body_push_speed, base.body_push_speed),
         board_push_speed: f(p.board_push_speed, base.board_push_speed),
@@ -1545,6 +1545,22 @@ mod tests {
         assert_eq!(read(&w, "props")["by_template"]["bench01"]["collision_box"]["half_extents"], json!([1.0f32, 0.4f32, 0.3f32]));
         clear_owner(&mut w, "dev.a");
         assert_eq!(*w.resource::<PropTuningSettings>(), PropTuningSettings::default());
+    }
+
+    #[test]
+    fn skater_push_mass_is_the_body_mass_unless_a_mod_sets_it() {
+        let mut w = world();
+        set(&mut w, "dev.a", "props", Some(json!({"default": {"push_transfer": 0.3}}))).unwrap();
+        assert_eq!(w.resource::<PropTuningSettings>().0.default.skater_push_mass, None, "unset: each volume's own body mass");
+        assert_eq!(read(&w, "props")["default"]["skater_push_mass"], Value::Null);
+        set(&mut w, "dev.b", "props", Some(json!({"by_template": {"bench01": {"skater_push_mass": 40.0}}}))).unwrap();
+        {
+            let t = &w.resource::<PropTuningSettings>().0;
+            assert_eq!((t.for_template("bench01").skater_push_mass, t.for_template("other").skater_push_mass), (Some(40.0), None));
+        }
+        assert_eq!(read(&w, "props")["by_template"]["bench01"]["skater_push_mass"], json!(40.0));
+        clear_all(&mut w);
+        assert_eq!(*w.resource::<PropTuningSettings>(), PropTuningSettings::default(), "mod disable restores the body masses");
     }
 
     #[test]

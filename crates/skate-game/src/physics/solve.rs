@@ -142,7 +142,9 @@ fn advance_inner(
     // `step_props`, and an NPC's `step_props` returns at once), and NPC workers only read the shared props.
     if physics.owns_props {
         if let Some(d) = physics.prop_dynamics.as_mut() {
-            std::sync::Arc::get_mut(d).expect("prop dynamics are not shared during the player's step").set_grinded(grinded);
+            let d = std::sync::Arc::get_mut(d).expect("prop dynamics are not shared during the player's step");
+            d.set_grinded(grinded);
+            d.set_skater_body_masses(skater.skeleton.bodies().iter().map(|b| b.inertia.inverse_mass));
         }
     }
     physics.step_props(&push_volumes);

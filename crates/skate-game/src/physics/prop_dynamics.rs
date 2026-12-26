@@ -50,8 +50,8 @@ pub(crate) struct PropTuning {
     /// speed (m/s); below it
     /// contacts are inelastic so resting stacks settle.
     pub restitution_threshold: f32,
-    /// Effective skater mass (kg) for prop pushes.
-    pub skater_push_mass: f32,
+    /// Fixed pusher mass (kg) for every skater volume (mods); `None` = each volume's own body mass (doc 27).
+    pub skater_push_mass: Option<f32>,
     /// Fraction of the closing speed transferred to a prop by a skater hit.
     pub push_transfer: f32,
     /// Top speed a body bump can impart along the push direction (m/s).
@@ -70,6 +70,10 @@ pub(crate) struct PropTuning {
     pub water_density: Option<f32>,
 }
 
+/// Ours: the push mass of a body volume with no known body mass (the earlier stand-in, so such a pusher behaves as
+/// before). Not reached by the local skater (every part has a mass) or peds (body A mass); doc 27.
+pub(crate) const FALLBACK_BODY_PUSH_MASS: f32 = 75.0;
+
 impl Default for PropTuning {
     fn default() -> Self {
         Self {
@@ -78,7 +82,7 @@ impl Default for PropTuning {
             penetration_correction: 0.4,
             max_depenetration_per_tick: 0.05,
             restitution_threshold: 1.0,
-            skater_push_mass: 75.0,
+            skater_push_mass: None,
             push_transfer: 0.5,
             body_push_speed: 1.2,
             board_push_speed: 6.0,
@@ -1070,8 +1074,10 @@ pub(crate) struct PropDynamics {
     /// Pushers (actor ids, [`LOCAL_PUSHER`] for the local skater) bailing this tick (`set_bailing`): their contacts
     /// apply the bail clamp.
     bailing: Vec<u64>,
-    /// Pushers that are not a 75 kg skater (`set_actor_push_mass`): actor id, kg. Peds' body A (10 kg, b342).
+    /// Pushers that are not a skater (`set_actor_push_mass`): actor id, kg. Peds' body A (10 kg, b342).
     actor_push_mass: Vec<(u64, f32)>,
+    /// The local skater's skeleton bodies' inverse masses by part (`set_skater_body_masses`).
+    skater_body_inverse_mass: Vec<f32>,
     /// Static triangles only props collide with, read after the step's world (`set_props_only_world`).
     props_only: Option<BoardWorld>,
     /// `SKATE_PROP_WATCH="x y z r"`: the prop nearest that point logs `PROP_WATCH` every tick (the recomp's DMOROWS
@@ -1359,6 +1365,7 @@ impl PropDynamics {
             actor_shoves: Vec::new(),
             bailing: Vec::new(),
             actor_push_mass: Vec::new(),
+            skater_body_inverse_mass: Vec::new(),
             props_only: None,
             watch: std::env::var("SKATE_PROP_WATCH").ok().and_then(|s| parse_watch(&s)).map(|spec| (spec, None)),
             water: None,
@@ -1871,11 +1878,41 @@ impl PropDynamics {
         self.bailing.extend_from_slice(actors);
     }
 
-    /// The push mass of actors that are not a skater (actor id, kg), for this tick's step; any other actor pushes with
-    /// the prop's `skater_push_mass`.
+    /// The push mass of actors that are not a skater (actor id, kg), for this tick's step; skaters push with their
+    /// volumes' body masses ([`Self::pusher_mass`]).
     pub(crate) fn set_actor_push_mass(&mut self, actors: &[(u64, f32)]) {
         self.actor_push_mass.clear();
         self.actor_push_mass.extend_from_slice(actors);
+    }
+
+    /// The local skater's skeleton body inverse masses by part index, for this tick's step.
+    pub(crate) fn set_skater_body_masses(&mut self, inverse_masses: impl IntoIterator<Item = f32>) {
+        self.skater_body_inverse_mass.clear();
+        self.skater_body_inverse_mass.extend(inverse_masses);
+    }
+
+    /// A skater volume's mass in the pair (kg), like retail's rows (82AE1AE8 reads each body's own inverse mass, body
+    /// +0x7C): board volumes the board's row mass; body volumes a ped's body A mass, else the prop's mod override, else
+    /// the touching skeleton part's own mass, else [`FALLBACK_BODY_PUSH_MASS`].
+    fn pusher_mass(&self, index: usize, actor: u64, volume: &BoardWorldVolume) -> f32 {
+        use skate_core::physics::board_step::CollisionBody;
+        if matches!(volume.body, CollisionBody::Board(_)) {
+            return self.tuning.solver.board_row_mass;
+        }
+        if let Some(mass) = self.actor_push_mass.iter().find(|a| a.0 == actor).map(|a| a.1) {
+            return mass;
+        }
+        if let Some(mass) = self.bodies[index].tuning.skater_push_mass {
+            return mass;
+        }
+        match volume.body {
+            CollisionBody::Attached(part) if actor == LOCAL_PUSHER => self
+                .skater_body_inverse_mass
+                .get(part)
+                .filter(|inverse| inverse.is_finite() && **inverse > 0.0)
+                .map_or(FALLBACK_BODY_PUSH_MASS, |inverse| 1.0 / inverse),
+            _ => FALLBACK_BODY_PUSH_MASS,
+        }
     }
 
     /// Static triangles props collide with and the skater does not (skate.Park IgnoreFuser pieces).
@@ -2727,10 +2764,10 @@ impl PropDynamics {
                         self.bodies[index].touched_by.push(actor);
                     }
                     let pushes = self.stats.skater_pushes;
-                    let push_mass = self.actor_push_mass.iter().find(|a| a.0 == actor).map(|a| a.1);
+                    let mass = self.pusher_mass(index, actor, volume);
                     // The held prop's mesh is parked while carried, so its box contact gives the rows (and the ped its shove).
                     let rows = (on_mesh || held) && self.tuning.solver.skater_rows && self.tuning.solver.row_solver;
-                    let contact = self.push_from_skater(index, volume, &manifold, push_mass, on_mesh, rows);
+                    let contact = self.push_from_skater(index, volume, &manifold, mass, on_mesh, rows);
                     if self.stats.skater_pushes > pushes {
                         self.bodies[index].pushed_by = Some(actor);
                         self.bodies[index].audio_pushed |= actor == LOCAL_PUSHER;
@@ -2738,7 +2775,6 @@ impl PropDynamics {
                     // A bailing actor's contacts only clamp the prop (bail clamp below), so they add no rows.
                     if rows && contact != SkaterContact::Separate && !self.bailing.contains(&actor) {
                         let board = matches!(volume.body, skate_core::physics::board_step::CollisionBody::Board(_));
-                        let mass = if board { self.tuning.solver.board_row_mass } else { push_mass.unwrap_or(self.bodies[index].tuning.skater_push_mass) };
                         // A closing touch wakes a resting prop (ours until retail's wake source is found, b617); the rows then
                         // push it only as far as the contact and its floor friction allow.
                         if contact == SkaterContact::Closing {
@@ -2888,7 +2924,7 @@ impl PropDynamics {
         index: usize,
         volume: &BoardWorldVolume,
         manifold: &PrimitiveContactManifold,
-        push_mass: Option<f32>,
+        pusher: f32,
         on_mesh: bool,
         rows: bool,
     ) -> SkaterContact {
@@ -2929,7 +2965,7 @@ impl PropDynamics {
         }
         // dv = strongest x transfer x M/(M+m); board and body pushes are both capped along the push direction.
         let mass = 1.0 / self.bodies[index].inertia.inverse_mass;
-        let pusher = push_mass.unwrap_or(tuning.skater_push_mass).max(0.0);
+        let pusher = pusher.max(0.0);
         let reduced = mass * pusher / (pusher + mass).max(1e-6);
         let mut amount = strongest * reduced * tuning.push_transfer;
         let cap = if matches!(
@@ -4211,6 +4247,58 @@ mod tests {
         };
         let (old, new) = (ride(false), ride(true));
         assert!(new < 0.02, "the ramp slid {new} m as skater rows (impulse push: {old} m)");
+    }
+
+    /// Retail's rows use each touching body's own mass (82AE1AE8, body +0x7C), not a 75 kg skater: a skeleton volume
+    /// pushes with its part's mass, a board volume with `board_row_mass`, a body with no known mass with the fallback.
+    #[test]
+    fn skater_volumes_push_with_their_own_body_mass() {
+        let (_, _, mut dynamics) = fixture([0., REST_Y, 0.]);
+        let volume = |body| BoardWorldVolume {
+            collision_group: 4,
+            body,
+            primitive: ContactPrimitive::Sphere(Sphere { center: Vector3::ZERO, radius: 0.2 }),
+            motion: Default::default(),
+            material: material(),
+        };
+        let part = volume(CollisionBody::Attached(1));
+        let board = volume(CollisionBody::Board(BodyId::Deck));
+        let missing = volume(CollisionBody::Attached(9));
+        let board_mass = dynamics.tuning.solver.board_row_mass;
+        assert_eq!(dynamics.pusher_mass(0, LOCAL_PUSHER, &part), FALLBACK_BODY_PUSH_MASS, "no body masses yet");
+        dynamics.set_skater_body_masses([0.5, 0.125]);
+        assert_eq!(dynamics.pusher_mass(0, LOCAL_PUSHER, &part), 8.0);
+        assert_eq!(dynamics.pusher_mass(0, LOCAL_PUSHER, &missing), FALLBACK_BODY_PUSH_MASS);
+        assert_eq!(dynamics.pusher_mass(0, LOCAL_PUSHER, &board), board_mass);
+        dynamics.set_actor_push_mass(&[(7, 10.0)]);
+        assert_eq!(dynamics.pusher_mass(0, 7, &part), 10.0, "a ped's body A");
+        assert_eq!(dynamics.pusher_mass(0, 8, &part), FALLBACK_BODY_PUSH_MASS, "another actor's body has no local part mass");
+        dynamics.bodies[0].tuning.skater_push_mass = Some(40.0);
+        assert_eq!(dynamics.pusher_mass(0, LOCAL_PUSHER, &part), 40.0, "mod override");
+        assert_eq!(dynamics.pusher_mass(0, LOCAL_PUSHER, &board), board_mass, "boards keep board_row_mass");
+    }
+
+    /// The rows push with the touching part's mass: a heavier skeleton part moves the same prop further.
+    #[test]
+    fn a_heavier_skeleton_part_pushes_a_prop_further() {
+        let push = |inverse_mass: f32| {
+            let (world, mut layer, mut dynamics) = fixture([0., REST_Y, 0.]);
+            let start = dynamics.bodies[0].rates.position.x;
+            dynamics.set_skater_body_masses([inverse_mass; 2]);
+            let volumes = [BoardWorldVolume {
+                collision_group: 4,
+                body: CollisionBody::Attached(1),
+                primitive: ContactPrimitive::Sphere(Sphere { center: Vector3::new(-0.55, REST_Y, 0.), radius: 0.2 }),
+                motion: skate_core::physics::board_world::VolumeMotion { linear_velocity: Vector3::new(2., 0., 0.), ..Default::default() },
+                material: material(),
+            }];
+            for _ in 0..30 {
+                dynamics.step(&world, &mut layer, &volumes);
+            }
+            dynamics.bodies[0].rates.position.x - start
+        };
+        let (light, heavy) = (push(1.0 / 2.0), push(1.0 / 60.0));
+        assert!(heavy > 0.02 && heavy > light.max(0.0) * 1.5, "2 kg part: {light} m, 60 kg part: {heavy} m");
     }
 
     #[test]
