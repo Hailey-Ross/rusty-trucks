@@ -2,7 +2,9 @@
 //! modes. Read from the TU3 recompilation (reference only; addresses are facts; research b1131):
 //!
 //! - **Speech_Play** (`824A4EE8`): character 40 and a script id below 5000 go to `824ACBC0`; ids from 5000
-//!   are the NIS lines ([`route`]).
+//!   are the NIS lines ([`route`]). 39 first takes a live NPC skater ([`pick_unknown`]); any other character
+//!   but the announcers goes to the living-world table (0x8224EF30) or the main-cast table (0x8224F1B8) by its
+//!   `aud_characteristics` word 0 (research b1151).
 //! - **`824ACBC0`**: the script id is looked up in the table at 0x8224F400 (setup exports it as
 //!   `menu-tables.json` `filmer_lines`; a mod may add rows): a hit posts the row's event with a request block
 //!   (kind word 3, 702 word 0 = 4, 705 word 1 = the caller's param, [`script_block`]); a miss posts nothing.
@@ -58,26 +60,71 @@ impl ScriptTable {
     }
 }
 
+/// The speaker placeholder `Unknown` (eSk8Characters 39): Speech_Play picks a live NPC skater for it ([`pick_unknown`]).
+pub const UNKNOWN: u32 = 39;
+/// The announcer characters (Speech_Play sends them to `824AA148`, not this router).
+pub const ANNOUNCERS: [u32; 2] = [35, 36];
+/// [`pick_unknown`]'s buckets: characters below this (the named pros) ...
+pub const PICK_LOW_BELOW: u32 = 30;
+/// ... and from this one (SkateTeen and on), at most [`PICK_BUCKET`] each.
+pub const PICK_HIGH_FROM: u32 = 89;
+pub const PICK_BUCKET: usize = 10;
+/// The chance in 100 of the low bucket when both have entries.
+pub const PICK_LOW_CHANCE: u32 = 75;
+
+/// Speech_Play's three script line tables (0x8224F400, 0x8224EF30, 0x8224F1B8; setup's menu tables plus mod rows).
+#[derive(Clone, Copy, Debug)]
+pub struct Tables<'a> {
+    pub filmer: &'a ScriptTable,
+    pub living: &'a ScriptTable,
+    pub cast: &'a ScriptTable,
+}
+
 /// Where a Speech_Play request goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     /// The cameraman bank with this event.
     Cameraman(u16),
+    /// A living-world event, said by a live speaker of the character (`824AB590` / the 39 path, then `824ABA18`).
+    Living(u16),
+    /// A main-cast event of the character (`824AC050` / the 39 path, then `824AC560`).
+    MainCast(u16),
     /// The NIS sample list (ids from 5000).
     Nis,
-    /// Nothing is posted (a table miss, or another character's script line: not this router).
+    /// Nothing is posted (a table miss, an unresolved 39, or the announcers: not this router).
     None,
 }
 
-/// `824A4EE8` / `824ACBC0`: the route of (character, script id).
-pub fn route(table: &ScriptTable, character: u32, id: u32) -> Route {
+/// `824A4EE8`: the route of (character, script id) after the 39 pick. `living` is the character's
+/// `aud_characteristics` word 0 (`AF7F088CDBEAA429`, `824837D0` / `824839D8`) != 0.
+pub fn route(tables: &Tables, character: u32, id: u32, living: bool) -> Route {
     if id >= NIS_FIRST {
         return Route::Nis;
     }
-    if character != CHARACTER {
-        return Route::None;
+    match character {
+        CHARACTER => tables.filmer.event(id).map_or(Route::None, Route::Cameraman),
+        c if ANNOUNCERS.contains(&c) => Route::None,
+        _ if living => tables.living.event(id).map_or(Route::None, Route::Living),
+        _ => tables.cast.event(id).map_or(Route::None, Route::MainCast),
     }
-    table.event(id).map_or(Route::None, Route::Cameraman)
+}
+
+/// `824F8248` (flag 0): the live NPC skater that speaks for 39, as an index into `characters` (the live list's
+/// characters in order); None = nobody qualifies (the line stays 39). The first [`PICK_BUCKET`] below
+/// [`PICK_LOW_BELOW`] and from [`PICK_HIGH_FROM`] each form a bucket; with both filled the low one is taken when
+/// `rand % 100 < 75`, then `rand % count` picks in the bucket.
+pub fn pick_unknown(characters: &[u32], rng: &mut dyn Draw) -> Option<usize> {
+    let bucket = |f: &dyn Fn(u32) -> bool| -> Vec<usize> {
+        characters.iter().enumerate().filter(|(_, c)| f(**c)).map(|(k, _)| k).take(PICK_BUCKET).collect()
+    };
+    let low = bucket(&|c| c < PICK_LOW_BELOW);
+    let high = bucket(&|c| c >= PICK_HIGH_FROM);
+    let take_low = !low.is_empty() && (high.is_empty() || rng.draw() % 100 < PICK_LOW_CHANCE);
+    let from = if take_low { &low } else { &high };
+    if from.is_empty() {
+        return None;
+    }
+    Some(from[(rng.draw() % from.len() as u32) as usize]).filter(|&k| characters[k] != UNKNOWN)
 }
 
 /// The game state `824ACD00` reads.
@@ -174,14 +221,76 @@ mod tests {
         ScriptTable::from_rows(&[[701, 32769], [702, 32771], [705, 32775], [801, 33034]])
     }
 
+    fn living() -> ScriptTable {
+        ScriptTable::from_rows(&[[603, 8194], [101, 8202]])
+    }
+
+    fn cast() -> ScriptTable {
+        ScriptTable::from_rows(&[[101, 7], [1703, 135]])
+    }
+
     #[test]
     fn script_lines_route_by_character_and_id() {
-        let t = table();
-        assert_eq!(route(&t, 40, 801), Route::Cameraman(33034));
-        assert_eq!(route(&t, 40, 720), Route::None, "a table miss posts nothing");
-        assert_eq!(route(&t, 36, 801), Route::None, "another character is not the filmer");
-        assert_eq!(route(&t, 40, 8810), Route::Nis);
-        assert_eq!(route(&t, 99, 9105), Route::Nis);
+        let (f, l, c) = (table(), living(), cast());
+        let t = Tables { filmer: &f, living: &l, cast: &c };
+        assert_eq!(route(&t, 40, 801, false), Route::Cameraman(33034));
+        assert_eq!(route(&t, 40, 720, false), Route::None, "a table miss posts nothing");
+        assert_eq!(route(&t, 36, 801, false), Route::None, "another character is not the filmer");
+        assert_eq!(route(&t, 35, 101, false), Route::None, "the announcers take their own path");
+        assert_eq!(route(&t, 40, 8810, false), Route::Nis);
+        assert_eq!(route(&t, 99, 9105, true), Route::Nis);
+    }
+
+    #[test]
+    fn other_characters_take_the_living_or_main_cast_table_by_word_0() {
+        let (f, l, c) = (table(), living(), cast());
+        let t = Tables { filmer: &f, living: &l, cast: &c };
+        assert_eq!(route(&t, 30, 1703, false), Route::MainCast(135));
+        assert_eq!(route(&t, 26, 101, false), Route::MainCast(7));
+        assert_eq!(route(&t, 92, 101, true), Route::Living(8202));
+        assert_eq!(route(&t, 92, 603, true), Route::Living(8194));
+        assert_eq!(route(&t, 37, 603, false), Route::None, "603 is only in the living-world table");
+        assert_eq!(route(&t, 92, 1703, true), Route::None, "1703 is only in the main-cast table");
+        for id in [701, 705, 801] {
+            assert_eq!(route(&t, 38, id, false), Route::None, "the films ids are in neither table");
+            assert_eq!(route(&t, UNKNOWN, id, false), Route::None, "an unresolved 39 posts nothing");
+        }
+    }
+
+    /// A scripted generator (the draws `824F8248` makes, in order).
+    fn draws(v: &[u32]) -> impl FnMut() -> u32 + '_ {
+        let mut k = 0;
+        move || {
+            k += 1;
+            v[k - 1]
+        }
+    }
+
+    #[test]
+    fn the_unknown_speaker_pick_splits_75_25_and_falls_back_to_39() {
+        let live = [92, 3, 50, 95, 24];
+        assert_eq!(pick_unknown(&live, &mut draws(&[74, 1])), Some(4), "74 < 75: the pros' bucket, entry 1 of [3, 24]");
+        assert_eq!(pick_unknown(&live, &mut draws(&[75, 1])), Some(3), "75: the SkateTeen bucket, entry 1 of [92, 95]");
+        assert_eq!(pick_unknown(&live, &mut draws(&[175, 2])), Some(0), "rand % 100");
+        assert_eq!(pick_unknown(&[3, 50], &mut draws(&[5])), Some(0), "one bucket: one draw");
+        assert_eq!(pick_unknown(&[50, 96], &mut draws(&[1])), Some(1));
+        assert_eq!(pick_unknown(&[50, 39, 30, 88], &mut draws(&[])), None, "nobody below 30 or from 89: stays 39");
+        assert_eq!(pick_unknown(&[], &mut draws(&[])), None);
+        let many: Vec<u32> = (0..12).map(|k| k + 1).collect();
+        assert_eq!(pick_unknown(&many, &mut draws(&[19])), Some(9), "at most 10 per bucket: 19 % 10");
+    }
+
+    #[test]
+    fn the_pick_is_deterministic_for_a_seed_and_near_75_percent_low() {
+        let live = [92, 3, 95, 24];
+        let run = |seed: u32| {
+            let mut rng = super::super::Lcg(seed);
+            (0..4000).map(|_| pick_unknown(&live, &mut rng).unwrap()).collect::<Vec<_>>()
+        };
+        let a = run(7);
+        assert_eq!(a, run(7));
+        let low = a.iter().filter(|&&k| live[k] < 30).count();
+        assert!((2800..3200).contains(&low), "{low} of 4000 from the pros' bucket");
     }
 
     #[test]

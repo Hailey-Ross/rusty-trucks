@@ -181,7 +181,8 @@ pub(crate) struct RaceState {
     /// voice).
     pass: skate_core::challenges::race_run::PassSpeech,
     pass_delay: Option<f32>,
-    speech: Vec<crate::presentation_run::CastSpeech>,
+    /// PlaySkaterSpeech lines queued for the presenter's cast table: (voice, speech id).
+    speech: Vec<(u32, u32)>,
     voices: Vec<Option<u32>>,
     /// The leg whose gates show (ShowGates .. RemoveGates), how many of its gates lie behind the player, and whether
     /// the minimap group needs a refresh.
@@ -546,9 +547,10 @@ fn update(
     let messages = apply(&mut races, &mut challenges, &mut skater, &mut hud, Some(&mut career), population.as_deref_mut(), commands);
     // PlaySkaterSpeech (82843C58 -> cMsgPlayMissionSpeech): the queued lines on their racers' voices.
     if let Some(state) = races.run.as_mut().filter(|s| !s.speech.is_empty()) {
-        match presenter.as_deref().map(|p| p.cast_out.lock()) {
-            Some(Ok(mut out)) => out.append(&mut state.speech),
-            _ => state.speech.clear(),
+        for (character, id) in std::mem::take(&mut state.speech) {
+            if presenter.as_deref().and_then(|p| p.cast_line(character, id, -1)).is_none() {
+                info!("SKATE_RACE pass speech {id} by {character}: no main-cast event");
+            }
         }
     }
     if races.run.as_ref().is_some_and(|s| s.gates_dirty) || races.run.is_none() {
@@ -874,9 +876,9 @@ fn apply(
                 if let Some((who, speech)) = state.pass.check(&order, PLAYER, heat.race_speech_ai_pass_code) {
                     state.pass_delay = Some(heat.race_speech_ai_pass_delay as f32);
                     let voice = state.voices.get(who as usize).copied().flatten();
-                    match (voice, crate::presentation_run::cast_event(speech as u32)) {
-                        (Some(character), Some(event)) => state.speech.push(crate::presentation_run::CastSpeech { character, event, id: speech as u32, param: -1 }),
-                        _ => info!("SKATE_RACE {} pass speech {speech} by {who}: no voice {voice:?} or main-cast event", state.race.id),
+                    match voice {
+                        Some(character) => state.speech.push((character, speech as u32)),
+                        None => info!("SKATE_RACE {} pass speech {speech} by {who}: no voice", state.race.id),
                     }
                 }
             }

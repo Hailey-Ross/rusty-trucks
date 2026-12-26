@@ -257,6 +257,7 @@ PED_MODEL_FIELDS = {
     'Hash_6F9C8A27E4CD37DC': ('announcer_id', 'i32'), # SPCH3Type_char_ID_Ann: the announcer characters 35 / 36 (1 / 2)
     'Hash_90B7031571716686': ('announcer_ip', 'i32'),  # SPCH3Type_ip_id_Ann: word 11 of the lead lines (824AA378)
     'Hash_14B23B4527AF919E': ('announcer_pro', 'i32'),  # SPCH3Type_pro_id_ANN: the word 480_slam_pro names a pro by
+    'Hash_AF7F088CDBEAA429': ('living_word', 'i32'),  # Speech_Play word 0 (824839D8): != 0 living-world table, 0 main cast
 }
 
 

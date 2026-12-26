@@ -181,6 +181,9 @@ pub(crate) struct PedModelJson {
     pub(crate) announcer_id: u32,
     pub(crate) announcer_pro: u32,
     pub(crate) announcer_ip: u32,
+    /// `AF7F088CDBEAA429` (Speech_Play's word 0, `824839D8`): != 0 sends the character's script lines to the
+    /// living-world table, 0 to the main cast's (research b1151). 0 in an install from before the export.
+    pub(crate) living_word: u32,
 }
 
 impl PedModelJson {
@@ -241,6 +244,11 @@ impl WorldTuningJson {
     /// A ped model's fields by its voice id (None: not in the export).
     pub(crate) fn ped_model(&self, voice: u32) -> Option<PedModelJson> {
         self.ped_models.get(&voice.to_string()).copied()
+    }
+
+    /// Each character's Speech_Play word 0 ([`PedModelJson::living_word`]) where it is not 0.
+    pub(crate) fn living_words(&self) -> HashMap<u32, u32> {
+        self.ped_models.iter().filter(|(_, m)| m.living_word != 0).filter_map(|(k, m)| Some((k.parse().ok()?, m.living_word))).collect()
     }
 
     /// The car alarm rule's retail numbers from the export (None: an install from before it; the
