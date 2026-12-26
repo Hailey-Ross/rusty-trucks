@@ -3207,7 +3207,7 @@ Detail moved out of the fork-added code comments of `crates/skate-game/src/retai
 
 ### Menu manifest versions
 
-Manifest version setup writes (3: textured units carry their bitmap id, Milestone 4; 4: screens/main; 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images, the challenge map pictures; 8: the Skate Profile, FE 61; 9: Extras, FE 18; 10: the text viewer, FE 3; 11: the replay editor and help, FE 12 / 13; 12: every DLC pack's text tables, so the Challenge Map names the DLC locations; 13: the credits, FE 25, and their lines file; 14: SpawnSkater, FE 62; 15: every movie on the disc and in the player's DLC, 2026-12-26, research b1156: the listed roots first, then every other `data/fe/source` movie; the cutscene overlays and demo screens come from fedynamic.big).
+Manifest version setup writes (3: textured units carry their bitmap id, Milestone 4; 4: screens/main; 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images, the challenge map pictures; 8: the Skate Profile, FE 61; 9: Extras, FE 18; 10: the text viewer, FE 3; 11: the replay editor and help, FE 12 / 13; 12: every DLC pack's text tables, so the Challenge Map names the DLC locations; 13: the credits, FE 25, and their lines file; 14: SpawnSkater, FE 62; 15: every movie on the disc and in the player's DLC, 2026-12-26, research b1156: the listed roots first, then every other `data/fe/source` movie; the cutscene overlays and demo screens come from fedynamic.big; 16: the disc's other languages, `languages/<name>.json`, 2026-12-26, research b1165, doc 52).
 
 ### Oldest menu manifest
 

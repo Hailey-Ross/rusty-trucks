@@ -30,6 +30,11 @@ def main_checkout():
 
 
 class MenuMovieRules(unittest.TestCase):
+    def test_the_game_reads_the_manifest_version_setup_writes(self):
+        import re
+        rust = (Path(__file__).resolve().parents[1] / 'crates/skate-game/src/retail_menu_movies.rs').read_text(encoding='utf-8')
+        self.assertEqual(int(re.search(r'pub const VERSION: u64 = (\d+);', rust).group(1)), menus.VERSION)
+
     def test_team_logos_are_named_from_their_textures_in_hash_order(self):
         from asset_pipeline.vlt import hash64
         h = lambda name: f'Hash_{hash64(name):016X}'
