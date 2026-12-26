@@ -1715,3 +1715,44 @@ World tuning domain `prop_sounds` ([doc 26a](26a-living-world-overview.md#world-
   mediumcostarea 3, highcostarea 4, roadnetwork 5, extremecostarea 0xFFFFFFFF (reads as -1: evicted first),
   forbiddenarea 0. Ours keeps `n = 1` (the default area) until layer 14 is exported. Open: what sets `DMO+0x74`;
   camera vs player as the distance reference.
+
+## Primitive volumes
+2026-12-26, parity tracker item "prop primitive collision volumes in the exporter". Exporter only; the engine does not
+read them yet.
+
+- Retail tree [data, census of all 136 DMO templates in the `Pres` streams of `worlddmo.big`, read from the disc]: 130
+  templates have a root aggregate (0x00080001 type 6) whose array (0x00080002) holds two members, a type 6 volume ->
+  the ClusteredMesh (0x00080006) and a type 6 volume -> a second array of primitive volumes. 5 templates have only the
+  ClusteredMesh, 1 (`0001F52403E38707`) links to an 0xEB0005 section and has no collision. No template has primitives
+  without a mesh.
+- Volume layout [data + known repo]: the 96 B `rw::collision::Volume` of b5-decomp
+  `src/vendor/renderware/collision/CollisionVolume.hpp` (DWARF `volumedata.h`): +0 four 16 B frame rows (rotation rows,
+  then position), +64 type, +68 type data (box: half extents +68/+72/+76; capsule: half height +68), +80 radius
+  (sphere and capsule radius, box rounding), +84 group, +88 surface, +92 flags (bit 0 enabled). Capsule axis = frame
+  row 2.
+- Array count [data]: the count is the word at +40, not +36 (+36 differs in 103 of 260 arrays and points past
+  the section end in 21; b437 found the same on the park pieces). Check: with +40, the union of the decoded entries'
+  bounds equals the array's own stored bounds (+0 min, +16 max) within 1 mm in 90 of the 130 all-primitive arrays,
+  covering boxes, spheres and capsules; with +36 only 41 match.
+- Cylinders are NOT decoded: all 40 arrays that still miss contain a cylinder, and no axis row (0, 1, 2) with
+  half height +68 and radius +80 reproduces their bounds (misses up to 6.5 m). The exporter writes a cylinder's
+  type, frame, radius and raw words +68..+76 with `decoded: false`.
+- Change [code]: `dynamic_props.py` `template_primitives` / `primitives_from_volume` / `volume_primitive` (both link
+  forms of `template_collision`; aggregate frames composed, row vectors), written per template id to the placement
+  sidecar's new `primitives` map (`private/native-props/<map>.json`, park layouts too), and by `patch-collision`.
+  Each entry: `type`, `rotation` (3 rows), `center`, `radius`, `group`, `surface`, plus `half_extents` (box),
+  `half_height` (capsule) or `words` + `decoded: false` (cylinder). Model space, same frame as `collision`.
+  Plain data keyed by template id like `collision`; the engine-side reader and its mod override come with the engine
+  change.
+- Counts [data, unit-level scan of the disc data, not an exporter run on the install]: 130 of 136 templates gain
+  primitives, 1011 in all (818 boxes, 112 cylinders, 63 capsules, 18 spheres); 21 templates have one primitive, 11 of
+  them a single box; 600 primitives have a rotation other than identity up to axis signs.
+- Engine today [code]: the static prop layer uses the ClusteredMesh (`skate_world.rs` `posed_collision`); the moving
+  body is one box from the AABB of the same triangles (`prop_dynamics.rs` `build_body`, `box_primitive`) for every
+  prop. Which aggregate member retail's body, board and pair tests visit (mesh, primitives or both) is not decoded
+  (research dmo-physics-collision.md open item 1), so the engine was left unchanged.
+- Open: that child-selection read; the cylinder dimension words; `collision_from_volume` still reads the count at +36
+  (it finds the same 135 meshes; switching it changes the walk on 21 arrays and was left for a checked change).
+- Tests: `PrimitiveVolumeTests` in `tools/asset_pipeline/test_dynamic_props.py` (count word +40 with +36 ignored,
+  disabled volume skipped, aggregate frame composition, box / capsule bounds by axis rows, cylinder left undecoded).
+  Fingerprint: only the `maps` asset group changes (outputs change: new sidecar key); customizer unchanged.

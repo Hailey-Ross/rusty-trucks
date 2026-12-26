@@ -179,6 +179,69 @@ class UnitRecordTests(unittest.TestCase):
         self.assertIs(rcm._triangulate_unit, original)
 
 
+def volume(rotation, position, kind, words=(0.0, 0.0, 0.0), radius=0.0, flags=1):
+    raw = bytearray(96)
+    for i, row in enumerate(list(rotation) + [position]):
+        struct.pack_into('>3f', raw, 16*i, *row)
+    struct.pack_into('>I', raw, 64, kind)
+    if kind == 6:
+        struct.pack_into('>I', raw, 68, words)
+    else:
+        struct.pack_into('>3f', raw, 68, *words)
+    struct.pack_into('>f', raw, 80, radius)
+    struct.pack_into('>3I', raw, 84, 0, 0xA0, flags)
+    return raw
+
+
+def mapped_array(entries, count_36):
+    raw = bytearray(64)
+    struct.pack_into('>3I', raw, 36, count_36, len(entries), 0)
+    struct.pack_into('>I', raw, 48, 64)
+    return raw + b''.join(entries)
+
+
+IDENTITY = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+TURN_Y = ((0, 0, -1), (0, 1, 0), (1, 0, 0))
+
+
+class PrimitiveVolumeTests(unittest.TestCase):
+    def tree(self, *sections):
+        raw, table = bytearray(), []
+        for kind, data in sections:
+            table.append((len(raw), 0, len(data), 0, 0, kind))
+            raw += data
+        return bytes(raw), table
+
+    def test_array_count_is_the_word_at_40_and_aggregate_frames_compose(self):
+        from .dynamic_props import primitives_from_volume
+        raw, table = self.tree(
+            (0x00080001, volume(IDENTITY, (0, 0, 0), 6, 1)),
+            # +36 says 7 (the retail word that over-reads); +40 says 3.
+            (0x00080002, mapped_array([volume(IDENTITY, (1, 2, 3), 4, (0.5, 0.25, 0.125)),
+                                       volume(TURN_Y, (10, 0, 0), 6, 2),
+                                       volume(IDENTITY, (0, 0, 0), 1, radius=0.3, flags=0)], 7)),
+            (0x00080002, mapped_array([volume(IDENTITY, (0, 0, 2), 2, (0.4, 0, 0), radius=0.1)], 7)),
+        )
+        found = primitives_from_volume(raw, table, 0)
+        self.assertEqual([p['type'] for p in found], ['box', 'capsule'], 'disabled sphere skipped, no over-read')
+        box, capsule = found
+        self.assertEqual((box['center'], box['half_extents'], box['surface']), ([1, 2, 3], [0.5, 0.25, 0.125], 0xA0))
+        self.assertEqual(capsule['half_height'], np.float32(0.4))
+        np.testing.assert_allclose(capsule['center'], [12, 0, 0], atol=1e-6)
+        np.testing.assert_allclose(capsule['rotation'], TURN_Y, atol=1e-6)
+
+    def test_bounds_follow_the_axis_rows_and_cylinders_stay_undecoded(self):
+        from .dynamic_props import volume_primitive, primitive_aabb
+        box = volume_primitive(volume(TURN_Y, (0, 1, 0), 4, (2, 1, 0.5), radius=0.1), 0)
+        np.testing.assert_allclose(primitive_aabb(box), [[-0.6, -0.1, -2.1], [0.6, 2.1, 2.1]], atol=1e-6)
+        capsule = volume_primitive(volume(TURN_Y, (0, 0, 0), 2, (1, 0, 0), radius=0.5), 0)
+        np.testing.assert_allclose(primitive_aabb(capsule), [[-1.5, -0.5, -0.5], [1.5, 0.5, 0.5]], atol=1e-6)
+        cylinder = volume_primitive(volume(IDENTITY, (0, 0, 0), 5, (1, 2, 3), radius=0.5), 0)
+        self.assertEqual((cylinder['decoded'], cylinder['words']), (False, [1, 2, 3]))
+        self.assertNotIn('half_height', cylinder)
+        self.assertIsNone(primitive_aabb(cylinder))
+
+
 class DmoTypeDataTests(unittest.TestCase):
     def test_characteristics_key_is_the_record_at_120(self):
         payload = bytearray(160)
