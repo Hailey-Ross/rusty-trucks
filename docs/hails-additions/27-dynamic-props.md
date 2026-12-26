@@ -1782,8 +1782,7 @@ read them yet.
 - Tests: `body_compound_is_built_from_the_exported_primitives`, `cylinder_templates_use_the_compound`,
   `prop_rests_on_its_primitives_and_a_mod_box_overrides_them` (prop_dynamics); Python
   `test_cylinder_is_half_height_radius_fatness_on_axis_row_2`, `test_record_cap_counts_the_mesh_and_drops_later_primitives`.
-- Open: peds and cars are not changed (ped obstacles read `obstacle_boxes`, the box;
-  actor volumes in the step's push loop still meet the mesh or the box; the car contact path was not read); a mod-facing primitive list override (only `collision_box`
+- Open: peds and cars, see [Peds meet the prop compound](#peds-meet-the-prop-compound); a mod-facing primitive list override (only `collision_box`
   today); mid-game bodies; disabled primitives in the ground job (b1152 section 5); the part count of multi-part
   assemblies (the exporter reads one part).
 
@@ -1828,3 +1827,37 @@ read them yet.
   `loc_82ACE3D8` (not the whole branch, not checked further); ours now keeps the first 16 and drops the rest.
 - Open: the TU3 instruction comparison above; what retail does past 16 face-face candidates; mass and inertia still
   come from the mesh box.
+
+## Peds meet the prop compound
+2026-12-26, research b1152 (`.local/research/b1152-dmo-collision-members.md`).
+
+- Retail [decomp, b1152 section 2]: DMO x Ped (world +0x55B8) and DMO x Vehicle (+0x55BC) go through aaCollision
+  `8277AB70` and the pair cull `8277A508`, which skips every pair with a type 6 (ClusteredMesh) record: a ped or a car
+  only ever meets a prop's primitive records. The skater (board, skeleton) meets only the mesh (sdCollision).
+- Where peds and cars meet a moving prop in our code:
+
+  | place [code] | kind | before | now | retail |
+  |---|---|---|---|---|
+  | `prop_dynamics.rs` `step_with_actors`, a ped's body A (`physics.rs` `step_props`, `ped_prop_volumes`) | physical (contact rows, shove) | posed mesh; the box while carried | primitive compound (box fallback), carried too | primitives [decomp, b1152] |
+  | same loop, NPC skaters and the local skater | physical | mesh / box | unchanged | mesh (sdCollision) [decomp, b1152] |
+  | `peds.rs` `prop_obstacle_inputs` / `obstacle_boxes` (navmesh cut, step refusal, object flee) | navigation | box | unchanged | the collision body's box (vfunc 160 half extents), doc 26f "Dynamic objects as navigation obstacles" [code] |
+  | `vehicles.rs` `look_ahead`, props from `PedObstacles` | navigation (car brakes) | box footprint | unchanged | not checked |
+  | car body vs prop | physical | none: no car vs prop contact exists (car proxies are only in the skater's solve) | none | primitives [decomp, b1152]; not ported |
+
+- Change [code]: actors with a push mass (`set_actor_push_mass`, peds' body A) are retail's ped pipeline:
+  `ped_compound_manifolds` pairs the body A volume with each of `contact_primitives()` (the compound, or the box when
+  the template has no primitives, the placement scale is non-uniform or a mod `collision_box` is set). The contacts
+  are retail rows (no overlap nudge). In the row solve, every manifold of one ped on one prop shares one body A slot
+  (one mass, one reaction), so a prop of several primitives does not count the ped several times; skater volumes keep
+  a slot each.
+- Behavior: a ped bumps a prop where its primitives are (a cylinder's round side, for example), not at
+  the mesh's outline; a ped walking into a template with no primitives meets its box instead of its mesh.
+- Tests [code]: prop_dynamics `a_ped_meets_the_prop_compound_not_the_mesh` (body A inside the mesh box but clear of a
+  thin cylinder primitive touches nothing; at the cylinder it touches; with no primitives the box is met),
+  `a_compound_bin_shoves_a_ped_through_one_body_a` (a bin of two stacked boxes slides into a ped like the same bin as
+  one box); the existing ped tests `a_carried_bin_shoves_a_ped_instead_of_passing_through`,
+  `a_sliding_bin_shoves_a_ped_whose_body_a_follows`.
+- Open: car vs prop contact (retail has the pair, we have none; cars are kinematic proxies with a Rapier mesh, so a
+  port needs a pair between the car's collision shape (b181) and the prop's primitives); the 21 x 21 group table of `8277A508` on part groups
+  (12 / 13 / 14 for props) is not in our code, so the group gate between body A (group 9) and the prop is not applied
+  (every pair passes); the car look-ahead's retail prop source.
