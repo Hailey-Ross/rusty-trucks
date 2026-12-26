@@ -186,6 +186,10 @@ pub(crate) struct FtlData {
     /// graph play them through Speech_Play. Exports before 2026-12-25 lack them (silent).
     #[serde(default)]
     pub speech: std::collections::BTreeMap<String, RowSpeech>,
+    /// AudioCharacterOverride (eSk8Characters): the speaker the Override speech calls put in place of character 39;
+    /// None or 104 = no swap. Exports before 2026-12-25 lack it.
+    #[serde(default)]
+    pub audio_character_override: Option<u32>,
     /// The challenge character (audio system `+1036`, field 4F16BE5B61BCC625 of the local row, b1095); 104 = nobody.
     #[serde(default)]
     pub announcer: Option<u32>,
@@ -198,16 +202,26 @@ pub(crate) struct RowSpeech {
     pub id: u32,
 }
 
-/// ChallengeSpeech.PlayNPCSpeechUsingAttribute(C.<field>) -> Speech_Play (b1096, b1131 §3): the row's line, if it
-/// sets one, goes through the router; a field the row lacks plays nothing.
-pub(crate) fn play_row_speech(speech: Option<&mut crate::game_audio::WorldSpeech>, row: &FtlData, field: &str)
-    -> Option<skate_audio::world::cameraman::Route> {
+/// The "Unknown" speaker (eSk8Characters 39) the Override call resolves from the row (828437D0, b1151 §3).
+pub(crate) const UNKNOWN_CHARACTER: u32 = 39;
+
+/// ChallengeSpeech.PlayNPCSpeechUsing[Override]Attribute(C.<field>) -> Speech_Play (b1096, b1131 §3, b1151 §3): the
+/// row's line, if it sets one, goes through the router; a field the row lacks plays nothing. On the Override call a
+/// character 39 becomes the row's AudioCharacterOverride when that is set and not 104.
+pub(crate) fn play_row_speech(speech: Option<&mut crate::game_audio::WorldSpeech>, row: &FtlData,
+    hook: skate_core::challenges::film_run::Speech) -> Option<skate_audio::world::cameraman::Route> {
+    use skate_core::challenges::film_run::SpeechCall;
+    let field = hook.field();
     let Some(line) = row.speech.get(field) else {
         info!("SKATE_SPEECH {} {field}: not set on the row", row.id);
         return None;
     };
-    info!("SKATE_SPEECH {} {field} ({}, {})", row.id, line.character, line.id);
-    speech.map(|s| crate::game_audio::speech_play(s, line.character, line.id, 0))
+    let character = match (hook.call(), row.audio_character_override) {
+        (SpeechCall::Override, Some(o)) if line.character == UNKNOWN_CHARACTER && o != skate_audio::world::cameraman::NO_CHARACTER => o,
+        _ => line.character,
+    };
+    info!("SKATE_SPEECH {} {field} ({}, {}) {:?} speaker {character}", row.id, line.character, line.id, hook.call());
+    speech.map(|s| crate::game_audio::speech_play(s, character, line.id, 0))
 }
 
 /// The running film, photo, follow or activity names the challenge character the filmer gate reads (sub_82488330
@@ -1276,7 +1290,7 @@ fn update(
                     info!("SKATE_FTL {id} simulation {}", if on { "paused" } else { "resumed" });
                 }
                 Command::Speech(s) => {
-                    play_row_speech(world_speech.as_deref_mut(), &state.data, s.field());
+                    play_row_speech(world_speech.as_deref_mut(), &state.data, s);
                 }
                 other => info!("SKATE_FTL {id} {other:?}"),
             }
@@ -1426,10 +1440,10 @@ mod tests {
         })).unwrap();
         let mut speech = crate::game_audio::WorldSpeech::default();
         speech.filmer_table = ScriptTable::from_rows(&[[801, 33034]]);
-        assert_eq!(play_row_speech(Some(&mut speech), &row, Speech::Quit.field()), Some(Route::Cameraman(33034)));
-        assert_eq!(play_row_speech(Some(&mut speech), &row, Speech::BeginReplay.field()), Some(Route::None), "712 is not in this table");
-        assert_eq!(play_row_speech(Some(&mut speech), &row, Speech::Won.field()), None, "a field the row lacks plays nothing");
-        assert_eq!(play_row_speech(None, &row, Speech::Quit.field()), None);
+        assert_eq!(play_row_speech(Some(&mut speech), &row, Speech::Quit), Some(Route::Cameraman(33034)));
+        assert_eq!(play_row_speech(Some(&mut speech), &row, Speech::BeginReplay), Some(Route::None), "712 is not in this table");
+        assert_eq!(play_row_speech(Some(&mut speech), &row, Speech::Won), None, "a field the row lacks plays nothing");
+        assert_eq!(play_row_speech(None, &row, Speech::Quit), None);
         assert_eq!(speech.script_lines, [(40, 801, 0)]);
 
         let mut app = App::new();
@@ -1440,6 +1454,26 @@ mod tests {
         app.world_mut().resource_mut::<crate::world_audio::LivingWorldAudio>().announcer = Some(36);
         app.update();
         assert_eq!(app.world().resource::<crate::world_audio::LivingWorldAudio>().announcer, Some(36), "another host's character stands");
+    }
+
+    #[test]
+    fn the_override_calls_swap_character_39_for_the_rows_audio_character_override() {
+        use skate_audio::world::cameraman::{Route, ScriptTable};
+        use skate_core::challenges::film_run::Speech;
+        let row = |over: Option<u32>| -> FtlData {
+            serde_json::from_value(serde_json::json!({
+                "id": "film_test", "start": {"locator": "s", "matrix": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]},
+                "audio_character_override": over,
+                "speech": {"AudioPlayerQuitChallenge": {"character": 39, "id": 801}, "AudioPlayerFailedChallenge": {"character": 39, "id": 801}}
+            })).unwrap()
+        };
+        let mut speech = crate::game_audio::WorldSpeech::default();
+        speech.filmer_table = ScriptTable::from_rows(&[[801, 33034]]);
+        assert_eq!(play_row_speech(Some(&mut speech), &row(Some(40)), Speech::Quit), Some(Route::Cameraman(33034)), "Override: 39 -> 40");
+        assert_eq!(play_row_speech(Some(&mut speech), &row(Some(40)), Speech::Failed), Some(Route::None), "plain call: 39 stays");
+        assert_eq!(play_row_speech(Some(&mut speech), &row(Some(104)), Speech::Quit), Some(Route::None), "104: no swap");
+        assert_eq!(play_row_speech(Some(&mut speech), &row(None), Speech::Quit), Some(Route::None), "no override: no swap");
+        assert_eq!(speech.script_lines, [(40, 801, 0)]);
     }
 
     #[test]

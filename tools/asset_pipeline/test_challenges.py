@@ -7,7 +7,8 @@ from pathlib import Path
 from tools.asset_pipeline.challenges import (AUTO_HIGHLIGHT, CHALLENGE, DEFINITION, ENTERED, GROUP, KILLED_TIME, OBJECTIVES,
                                              OUT_OF_BOUNDS_TIME, OWNED_TIME, POINTS, RETURN_MESSAGE, activity_objectives, chain,
                                              group_points, highlight_definition, objective_programs, objective_titles, parameters, photo_edits, photo_effects, photo_layout, photo_layout_two_page, photo_layout_kind,
-                                             REQUIRED_HULL, required_hulls, teleport_locators, SPEECH_INFO, speech_lines)
+                                             REQUIRED_HULL, required_hulls, teleport_locators, SPEECH_INFO, speech_lines,
+                                             AUDIO_CHARACTER_OVERRIDE, character_override)
 from tools.asset_pipeline.retained import carry
 from tools.asset_pipeline.vlt import hash64
 
@@ -36,6 +37,15 @@ class ChallengeData(unittest.TestCase):
             'Hash_681DDE8CCEAC357C': {'character': 40, 'id': 706},
             'Hash_7FDD51505C384C8E': {'character': 40, 'id': 1703}})
         self.assertEqual(speech_lines({}, None), {})
+
+    def test_character_override_takes_the_first_source_and_keeps_104(self):
+        def override(character):
+            return {AUDIO_CHARACTER_OVERRIDE: {'type': 'Sk8::Audio::eSk8Characters', 'data': '%08X' % character}}
+        self.assertEqual(AUDIO_CHARACTER_OVERRIDE, 'Hash_74DE76CC1D5056B0')
+        self.assertEqual(character_override(override(40), override(38)), {'audio_character_override': 40})
+        self.assertEqual(character_override({}, override(38)), {'audio_character_override': 38})
+        self.assertEqual(character_override(override(104), override(40)), {'audio_character_override': 104})
+        self.assertEqual(character_override({}, None), {})
 
     def test_chain_takes_own_fields_first_then_the_family(self):
         rows = {(CHALLENGE, 'ots_a'): ('own_the_spots', {'x': 1}),

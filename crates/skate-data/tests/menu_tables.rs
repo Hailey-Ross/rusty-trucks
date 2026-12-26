@@ -172,6 +172,15 @@ fn tu3_image_matches_the_documented_tables() {
     assert_eq!(t.mode("Career").unwrap().vtable, "0x82303D54");
     assert_eq!(t.mode("CareerPark").unwrap().vtable, "0x82303D04");
     assert_eq!((t.settings_rows.len(), t.items.len(), t.modes.len()), (36, 49, 9));
+    // Speech_Play's living-world and main-cast lines (b1151): 81 rows at 0x8224EF30, 73 at 0x8224F1B8.
+    assert_eq!((t.addresses["living_lines"].as_str(), t.living_lines.len()), ("0x8224EF30", 81));
+    assert_eq!((t.addresses["cast_lines"].as_str(), t.cast_lines.len()), ("0x8224F1B8", 73));
+    for rows in [&t.living_lines, &t.cast_lines] {
+        let mut ids: Vec<u32> = rows.iter().map(|r| r[0]).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), rows.len(), "one row per script id: the first hit and the map agree");
+    }
     // Screen templates (doc 31 Milestone 6): 133 records from 0x8302F1A8; 12 Background = FE_root, 69 CrossBar,
     // 90 Options, 131 TipsLoader.
     assert_eq!(t.addresses["screen_templates"], "0x8302F1A8");
@@ -242,7 +251,10 @@ fn disc_executable_gives_the_same_tables() {
         eprintln!("disc mode {} {} slots {} at {}", mode.key, mode.title, mode.slots, mode.vtable);
     }
     check_structure(&t);
+    eprintln!("disc speech lines: {} filmer, {} living, {} cast", t.filmer_lines.len(), t.living_lines.len(), t.cast_lines.len());
+    assert!(!t.living_lines.is_empty() && !t.cast_lines.is_empty(), "setup requires Speech_Play's tables");
     if let Some(tu3) = tu3() {
+        assert_eq!((&t.filmer_lines, &t.living_lines, &t.cast_lines), (&tu3.filmer_lines, &tu3.living_lines, &tu3.cast_lines));
         // Same content apart from TU3's Party Play additions, at other addresses.
         assert_eq!(t.items[..], tu3.items[..t.items.len()]);
         let ids: Vec<&str> = t.settings_rows.iter().map(|r| r.id.as_str()).collect();

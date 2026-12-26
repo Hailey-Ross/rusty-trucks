@@ -204,6 +204,8 @@ pub enum Speech {
     Setup,
     Restart,
     LoseTimerExpired,
+    /// end_options' film timer line: the same row field as [`Speech::LoseTimerExpired`], through the plain call.
+    EndLoseTimerExpired,
     TimeLimitLow,
     NotEnoughPoints,
     Wipeout,
@@ -227,7 +229,7 @@ impl Speech {
         match self {
             Self::Setup => "AudioPhotographerSetupPlayerSpeech",
             Self::Restart => "AudioPlayerRestartChallenge",
-            Self::LoseTimerExpired => "AudioLoseTimerExpired",
+            Self::LoseTimerExpired | Self::EndLoseTimerExpired => "AudioLoseTimerExpired",
             Self::TimeLimitLow => "AudioTimeLimitLowSpeech",
             Self::NotEnoughPoints => "AudioPlayerNotEnoughPoint",
             Self::Wipeout => "AudioWipeout",
@@ -244,6 +246,23 @@ impl Speech {
             Self::Quit => "AudioPlayerQuitChallenge",
         }
     }
+
+    /// The ChallengeSpeech binding the graph calls (objectives_shared / photo_skate2 bytecode, doc 42 "Challenge
+    /// speech fields"): end_options.stateenter uses PlayNPCSpeechUsingAttribute, every other hook the Override one.
+    pub fn call(self) -> SpeechCall {
+        match self {
+            Self::Won | Self::Bailed | Self::EndLoseTimerExpired | Self::FailedAttemptOneObjective | Self::Failed => SpeechCall::Plain,
+            _ => SpeechCall::Override,
+        }
+    }
+}
+
+/// PlayNPCSpeechUsingOverrideAttribute (828438C8: the row's AudioCharacterOverride replaces character 39 through
+/// 828437D0) or PlayNPCSpeechUsingAttribute (82843860: the character as the row gives it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeechCall {
+    Override,
+    Plain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -617,7 +636,7 @@ impl FilmRun {
                 out.push(Command::Speech(match self.result {
                     Flow::Win | Flow::Kill => Speech::Won,
                     _ if self.wipe_out => Speech::Bailed,
-                    _ if self.film_timer_expired => Speech::LoseTimerExpired,
+                    _ if self.film_timer_expired => Speech::EndLoseTimerExpired,
                     _ if self.completed_one || self.objective_fail => Speech::FailedAttemptOneObjective,
                     _ => Speech::Failed,
                 }));

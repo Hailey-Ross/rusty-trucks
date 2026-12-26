@@ -499,14 +499,9 @@ fn update(
             // PlaySkaterSpeech(NPCSpeechID, event, param) (82843C58 -> cMsgPlayMissionSpeech -> Speech_Play): the
             // script event's main-cast event (8224F1B8) on the pro's voice.
             Command::Speech { event, param } => {
-                let cast = crate::presentation_run::cast_event(event);
-                match (state.voice, cast, presenter.as_deref()) {
-                    (Some(character), Some(cast), Some(p)) => {
-                        if let Ok(mut out) = p.cast_out.lock() {
-                            out.push(crate::presentation_run::CastSpeech { character, event: cast, id: event, param: param as i32 });
-                        }
-                    }
-                    _ => info!("SKATE_ONEUP {id} speech {event} ({param}): no voice {:?} or main-cast event {cast:?}", state.voice),
+                let cast = state.voice.zip(presenter.as_deref()).and_then(|(character, p)| p.cast_line(character, event, param as i32));
+                if cast.is_none() {
+                    info!("SKATE_ONEUP {id} speech {event} ({param}): no voice {:?} or main-cast event", state.voice);
                 }
             }
             other => info!("SKATE_ONEUP {id} {other:?}"),

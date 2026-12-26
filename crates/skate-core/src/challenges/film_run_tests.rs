@@ -20,6 +20,11 @@ fn every_speech_hook_names_its_own_row_field() {
     assert_eq!(fields.len(), all.len());
     assert!(fields.iter().all(|f| f.starts_with("Audio")));
     assert_eq!((Quit.field(), Setup.field()), ("AudioPlayerQuitChallenge", "AudioPhotographerSetupPlayerSpeech"));
+    assert_eq!(EndLoseTimerExpired.field(), LoseTimerExpired.field());
+    let plain: Vec<_> = all.iter().copied().filter(|s| s.call() == SpeechCall::Plain).collect();
+    assert_eq!(plain, [Won, FailedAttemptOneObjective, Failed, Bailed], "end_options' lines take the plain call");
+    assert_eq!((EndLoseTimerExpired.call(), LoseTimerExpired.call(), Quit.call()),
+        (SpeechCall::Plain, SpeechCall::Override, SpeechCall::Override));
 }
 
 /// Ticks until the state changes (at most `limit`), all commands on the way.

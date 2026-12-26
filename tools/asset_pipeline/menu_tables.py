@@ -37,4 +37,8 @@ def convert(game_exe, xex, assets, log=None):
     if len(tables.get('speakers') or []) != 104:
         output.unlink(missing_ok=True)
         raise ValueError('Menu tables lack the speaker names')
+    # Speech_Play's script line tables (filmer, living world, main cast; doc 11 "The filmer channel and Speech_Play router").
+    if not tables.get('filmer_lines') or not tables.get('living_lines') or not tables.get('cast_lines'):
+        output.unlink(missing_ok=True)
+        raise ValueError("Menu tables lack Speech_Play's script line tables")
     return len(tables['items'])

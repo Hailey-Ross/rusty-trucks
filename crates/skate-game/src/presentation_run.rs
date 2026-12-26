@@ -303,6 +303,8 @@ pub struct SpeechLines {
     /// A line's takes in nisresident.big's file-table order (824A5A08).
     pub lines: BTreeMap<(u32, u32), Vec<String>>,
     pub audio: std::path::PathBuf,
+    /// Speech id -> main-cast event (TU3 0x8224F1B8, read by 824AC050: `menu-tables.json` `cast_lines`).
+    pub cast: skate_audio::world::cameraman::ScriptTable,
     /// Per line: the take order this pass and the cursor (82482130).
     picks: BTreeMap<(u32, u32), (Vec<usize>, usize)>,
     /// The shuffle's random source (retail: the global PRNG 82A8AF10; ours seeded, so runs repeat).
@@ -329,9 +331,10 @@ impl SpeechLines {
     }
 
     pub fn load(asset_root: &std::path::Path) -> Self {
-        let speakers = std::fs::read_to_string(asset_root.join(crate::retail_menus::TABLES)).ok()
+        let (speakers, cast) = std::fs::read_to_string(asset_root.join(crate::retail_menus::TABLES)).ok()
             .and_then(|t| skate_data::menu_tables::MenuTables::from_json(&t).ok())
-            .map(|t| t.speakers).unwrap_or_default();
+            .map(|t| (t.speakers, t.cast_lines)).unwrap_or_default();
+        let cast = skate_audio::world::cameraman::ScriptTable::from_rows(&cast);
         let audio = asset_root.join("private/audio/speech/nis");
         let mut lines: BTreeMap<(u32, u32), Vec<String>> = BTreeMap::new();
         let index = std::fs::read_to_string(asset_root.join("private/audio/speech/nis.json")).ok()
@@ -340,7 +343,12 @@ impl SpeechLines {
             let (Some(c), Some(id), Some(file)) = (l["character"].as_u64(), l["id"].as_u64(), l["file"].as_str()) else { continue };
             lines.entry((c as u32, id as u32)).or_default().push(file.to_owned());
         }
-        Self { speakers, lines, audio, picks: BTreeMap::new(), rng: 0x9E37_79B9, playing: 0.0, started: 0 }
+        Self { speakers, lines, audio, cast, picks: BTreeMap::new(), rng: 0x9E37_79B9, playing: 0.0, started: 0 }
+    }
+
+    /// The main-cast event of a cast speech id (824AC050's table, [`Self::cast`]).
+    pub fn cast_event(&self, id: u32) -> Option<u16> {
+        self.cast.event(id)
     }
 
     fn random(&mut self) -> u32 {
@@ -425,13 +433,16 @@ pub struct CastSpeech {
 /// The first NIS speech id: lower ids are cast / announcer / camera-man lines (824A4EE8: `4999 < id`).
 pub const NIS_FIRST_ID: u32 = 5000;
 
-/// Retail's speech id -> main-cast event table (TU3 `8224F1B8`, 73 rows of [event, id], read by 824AC050). Retail
-/// values as the default; data a mod or a later setup export can replace.
-pub const CAST_SPEECH_EVENTS: [(u16, u32); 73] = [(0, 101), (1, 104), (3, 130), (6, 202), (7, 308), (8, 309), (9, 310), (11, 601), (14, 901), (15, 902), (16, 903), (17, 904), (18, 908), (19, 909), (20, 910), (77, 501), (115, 201), (125, 906), (129, 1706), (131, 1705), (133, 1704), (135, 1703), (136, 1002), (137, 1003), (138, 1006), (141, 1014), (193, 1011), (195, 1010), (213, 1005), (241, 400), (247, 338), (248, 312), (250, 912), (251, 307), (253, 344), (254, 311), (255, 1307), (257, 1232), (258, 1233), (259, 1234), (260, 1235), (261, 1236), (262, 1237), (263, 1238), (264, 1239), (265, 1201), (266, 1203), (267, 1204), (268, 1205), (269, 1206), (270, 1208), (271, 1207), (272, 1209), (273, 1210), (274, 1215), (275, 1216), (276, 1217), (277, 1218), (278, 1221), (279, 1222), (280, 1223), (281, 1225), (282, 1226), (283, 1227), (284, 1230), (285, 1231), (286, 1224), (287, 150), (288, 151), (289, 1707), (290, 911), (292, 1015), (293, 1016)];
-
-/// The main-cast event of a cast speech id (the first row with that id, as 824AC050 scans).
-pub fn cast_event(id: u32) -> Option<u16> {
-    CAST_SPEECH_EVENTS.iter().find(|r| r.1 == id).map(|r| r.0)
+impl Presenter {
+    /// PlaySkaterSpeech's cast line (824AC050): the id's main-cast event from the loaded table, queued for the world
+    /// speech on `character`'s voice. None: no event for the id (nothing posted).
+    pub fn cast_line(&self, character: u32, id: u32, param: i32) -> Option<u16> {
+        let event = self.speech.lock().ok()?.cast_event(id)?;
+        if let Ok(mut out) = self.cast_out.lock() {
+            out.push(CastSpeech { character, event, id, param });
+        }
+        Some(event)
+    }
 }
 
 /// Speech's own limit (821963E4).
@@ -450,7 +461,7 @@ impl Handler for SpeechHandler {
         // Ids under 5000 are cast lines, not NIS (Speech_Play 824A4EE8): the id's main-cast event from retail's table
         // (824AC050), asked of the speaker on the world speech's main cast. The event does not wait on them.
         if id < NIS_FIRST_ID {
-            match cast_event(id) {
+            match lines.cast_event(id) {
                 Some(cast_event) => {
                     info!("PRESENTATION {} {speaker} ({character}) {id}: main-cast event {cast_event}", event.kind);
                     if let Ok(mut out) = self.cast.lock() {
@@ -1232,12 +1243,17 @@ mod tests {
         assert!(p.nis.lock().unwrap().stop);
     }
 
-    /// Retail's id table (8224F1B8): the follow the leader lines 308 / 309 / 310 are main-cast events 7 / 8 / 9.
+    /// The id table (setup's `cast_lines`, synthetic rows here) maps ids to main-cast events; event 0 is a real event.
     #[test]
     fn cast_speech_ids_map_to_main_cast_events() {
-        assert_eq!((cast_event(308), cast_event(309), cast_event(310)), (Some(7), Some(8), Some(9)));
-        assert_eq!(cast_event(101), Some(0));
-        assert_eq!(cast_event(5044), None);
+        let p = Presenter::default();
+        p.speech.lock().unwrap().cast = skate_audio::world::cameraman::ScriptTable::from_rows(&[[101, 0], [309, 8]]);
+        let s = p.speech.lock().unwrap();
+        assert_eq!((s.cast_event(101), s.cast_event(309), s.cast_event(5044)), (Some(0), Some(8), None));
+        drop(s);
+        assert_eq!(p.cast_line(26, 309, 3), Some(8));
+        assert_eq!(p.cast_line(26, 310, 3), None, "no row: nothing queued");
+        assert_eq!(*p.cast_out.lock().unwrap(), [CastSpeech { character: 26, event: 8, id: 309, param: 3 }]);
     }
 
     /// A SpeechNoWait with a cast id asks the main cast for the event in the speaker's voice and does not wait.
@@ -1246,6 +1262,7 @@ mod tests {
         let mut p = Presenter::default();
         if let Ok(mut s) = p.speech.lock() {
             s.speakers = (0..31).map(|i| if i == 30 { "Reda".to_string() } else { format!("s{i}") }).collect();
+            s.cast = skate_audio::world::cameraman::ScriptTable::from_rows(&[[309, 8]]);
         }
         p.manager.start(group("ftl", vec![Event { kind: "SpeechNoWait".into(), args: [Some("Reda".into()), Some("309".into())], mask: 0 }]));
         assert_eq!(p.update(1.0 / 60.0), [Out::GroupFinished("ftl".into())]);

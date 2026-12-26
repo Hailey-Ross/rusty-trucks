@@ -240,6 +240,13 @@ pub struct MenuTables {
     /// research b1131). Empty in tables extracted before they were added.
     #[serde(default)]
     pub filmer_lines: Vec<[u32; 2]>,
+    /// Speech_Play's living-world lines: [script id, living-world event] (TU3 0x8224EF30, read by 824AB590 and the
+    /// character 39 path; research b1151). Empty in tables extracted before they were added.
+    #[serde(default)]
+    pub living_lines: Vec<[u32; 2]>,
+    /// Speech_Play's main-cast lines: [script id, main-cast event] (TU3 0x8224F1B8, read by 824AC050; b1151).
+    #[serde(default)]
+    pub cast_lines: Vec<[u32; 2]>,
     /// Table addresses in this build (diagnostics only).
     pub addresses: std::collections::BTreeMap<String, String>,
 }
@@ -1263,6 +1270,43 @@ fn filmer_lines(img: &Image) -> (u32, Vec<[u32; 2]>) {
     (img.image.base_address + best.0 as u32, best.1)
 }
 
+/// The speech table of rules bank `bank` (event >> 13) that ends right before the table at `next`: the run of
+/// {u32 event, u32 script id 1..4999} rows read backward while the bank matches (Speech_Play's tables sit back to
+/// back: announcer, living world (bank 1), main cast (bank 0), filmer). Rows in image order; empty when none.
+fn speech_table_before(img: &Image, next: u32, bank: u32) -> (u32, Vec<[u32; 2]>) {
+    let data = &img.image.image;
+    let base = img.image.base_address;
+    if next < base {
+        return (0, Vec::new());
+    }
+    let mut o = (next - base) as usize;
+    let mut rows = Vec::new();
+    while o >= 8 && o <= data.len() {
+        let w = |k: usize| u32::from_be_bytes([data[k], data[k + 1], data[k + 2], data[k + 3]]);
+        let (event, id) = (w(o - 8), w(o - 4));
+        if event >> 13 != bank || !(1..5000).contains(&id) {
+            break;
+        }
+        rows.push([id, event]);
+        o -= 8;
+    }
+    rows.reverse();
+    if rows.is_empty() {
+        return (0, rows);
+    }
+    (base + o as u32, rows)
+}
+
+/// The living-world and main-cast script line tables before the filmer's (`filmer_at`, 0: none).
+fn speech_lines(img: &Image, filmer_at: u32) -> ((u32, Vec<[u32; 2]>), (u32, Vec<[u32; 2]>)) {
+    if filmer_at == 0 {
+        return ((0, Vec::new()), (0, Vec::new()));
+    }
+    let cast = speech_table_before(img, filmer_at, 0);
+    let living = if cast.0 == 0 { (0, Vec::new()) } else { speech_table_before(img, cast.0, 1) };
+    (living, cast)
+}
+
 pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
     let img = Image { image };
     let (rows_at, settings_rows, settings_screens) = settings(&img)?;
@@ -1294,6 +1338,7 @@ pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
         })
     };
     let (filmer_at, filmer_lines) = filmer_lines(&img);
+    let ((living_at, living_lines), (cast_at, cast_lines)) = speech_lines(&img, filmer_at);
     if modes.is_empty() {
         return Err("no per-mode crossbar menus found".into());
     }
@@ -1318,6 +1363,8 @@ pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
         ("cas_option_lists", cas_lists_at),
         ("cas_slots", cas_slots_at),
         ("filmer_lines", filmer_at),
+        ("living_lines", living_at),
+        ("cast_lines", cast_at),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), hex(v)))
@@ -1346,6 +1393,8 @@ pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
         cas_options,
         cas_slots,
         filmer_lines,
+        living_lines,
+        cast_lines,
         addresses,
     })
 }
@@ -1377,6 +1426,22 @@ mod filmer_tests {
         assert_eq!(lines.len(), 45);
         assert_eq!(lines[0], [700, 32769]);
         assert_eq!(lines[44], [744, 32769 + 44]);
+    }
+
+    #[test]
+    fn the_living_and_cast_tables_end_where_the_next_begins() {
+        let other: Vec<(u32, u32)> = (0..3).map(|k| (0x6000 + k, 400 + k)).collect();
+        let living: Vec<(u32, u32)> = (0..5).map(|k| (0x2002 + k, 600 + k)).collect();
+        let cast: Vec<(u32, u32)> = (0..4).map(|k| (k, 100 + k)).collect();
+        let filmer: Vec<(u32, u32)> = (0..30).map(|k| (32769 + k, 700 + k)).collect();
+        let all: Vec<(u32, u32)> = [other, living, cast, filmer].concat();
+        let img = image(&all, 16);
+        let (filmer_at, _) = filmer_lines(&Image { image: &img });
+        let ((living_at, l), (cast_at, c)) = speech_lines(&Image { image: &img }, filmer_at);
+        assert_eq!((living_at, cast_at), (0x8200_0000 + 16 + 3 * 8, 0x8200_0000 + 16 + 8 * 8));
+        assert_eq!((l.len(), l[0], l[4]), (5, [600, 0x2002], [604, 0x2006]));
+        assert_eq!((c.len(), c[0], c[3]), (4, [100, 0], [103, 3]));
+        assert_eq!(speech_lines(&Image { image: &img }, 0), ((0, Vec::new()), (0, Vec::new())));
     }
 
     #[test]

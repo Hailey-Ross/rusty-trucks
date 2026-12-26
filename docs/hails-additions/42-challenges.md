@@ -2258,7 +2258,7 @@ All 22 scoring tests and 33 challenge tests pass. Not checked in game yet.
 - The waiting pro (2026-11-24, research b1061): setup_run moves every competitor with `RepositionAI(id, spot, slot, false, 0.0)`, so SpawnOffboard (argument 7) is false and retail places the pro on his board, at once (fade 0.0). PinAI on an AI sets actor +0x770 bit 26; of its ten readers none steps a skater off. `AIController_Update` 824701F8 sets the off-board toggle mode from the placed node's flag bit 3 during the placement hold, pinned or not (ours always asks for on board there), but no 1-Up wait spot's nearest line node has that bit (the spots sit 2 to 24 m from the lines). Research b1066 (2026-11-24) closed the other leads [code]: with fade 0.0 the teleport places at once and both teleport paths place with on_board = !SpawnOffboard; the pin is cleared each update only for ambient AI (kind 0), so the pro stays pinned and the lost test (the NavMesh walk-back) never fires; the AI off-board inputs come only from AIOffBoard_Toggle, whose mode the path tick writes only unpinned; the 1up graph calls nothing else on the waiting pro; pinned at rest only sets a brake-to-rest flag (82DB4048, processed +2476 bit 24), whose use by the action graph is open. Ours (2026-11-24): SPEC, the user's account of retail, not ported code: the waiting pro presses the off-board toggle once after `ChallengeTuning::wait_step_off_seconds` (default 1.0 s, a mod's `challenges` tuning `wait_step_off_seconds`, 0..30) at rest on his board (`PopulationState::wait_step_off`, set by the turn's placement, cleared when he is released or the riders go; `npc_sim` pinned branch, log `steps off while it waits (spec)`); released, the path tick's toggle mode 2 puts him back on, as retail's code does. To settle it: a recomp trace of the AI off-board input slots (830BEACC / 830C0350) and the pro's physical state during a 1-Up wait.
 - Turn fades (2026-12-10) [code]: the graph's Effects.StartEffect(FadeOut / FadeIn, seconds) is LuaBind_StartEffect 82D5B7B8 -> Fade_Start 82D5BEB0 on the Lua controller's fade object (mode = the rounded first argument); ResetEffect 82D5B860 -> Fade_Cancel. The 1-Up host runs its own fade object (`presentation_fade::Fade`, 60 Hz) and answers FadeOutDone / FadeInDone on its finish messages, so the turn swap waits the fade's time (0.5 s out, the teleport, 0.5 s in) instead of jumping at once. [inferred: FadeIn / FadeOut = modes 1 / 2 from the names (the Lua constants are not read); whether the controller's fade object is the presentation's]. The picture does not change yet: who draws the fade alpha is open (b904).
 - Highlight reel (2026-12-10) [code + data]: each landed line of the player that beats HighlightBestSequenceScore (0 at setup_challenge and every setup_round) replaces the player's highlight: AddHighlightUsingDefinition(group, C.HighlightDefinition, false, end = the last frame written, start = 300 frames back). On a win, highlight_reel adds the last 180 frames when there is none, then plays the reel (`ftl_host::ReelState`, as Hall of Meat); restartchallenge removes every highlight. The export now carries the row's HighlightDefinition (own row, then the framework rows, then the bank row; every disc 1-Up: scene highlight_generic_left, from the framework). The dev install got the 14 rows' `highlight` merged (backup `challenges.json.one_ups-backup`); other installs get it at their next Refresh Game Files.
-- Pro speech (2026-12-10, research b1086) [code + data]: PlaySkaterSpeech(NPCSpeechID, event, param) (82843C58) maps the skater index to its character (82D54658: the characters_marquee record's eSk8Characters at +0xC, exported as the profile's `voice`) and posts cMsgPlayMissionSpeech {character, event, param} (8248B0D8; handler 8248B178 -> Speech_Play). The script event becomes its main-cast event through the 8224F1B8 table (`presentation_run::CAST_SPEECH_EVENTS`, 1201 -> 265 and so on) and plays on the pro's main-cast voice through the presentation cast queue. param is a one-hot mask `1 << (param - 1)` in the word its event requests (268: w[11]; 271 / 274 / 275: w[12]; 280: w[13]; `main_cast::set_param`, checked in the recomp of 824AC050). Open: the object at the owner's +0xC is identified by its vtable slot and behavior, its store is not read; the gate 82487ED0 (states 3 / 7) is not ported.
+- Pro speech (2026-12-10, research b1086) [code + data]: PlaySkaterSpeech(NPCSpeechID, event, param) (82843C58) maps the skater index to its character (82D54658: the characters_marquee record's eSk8Characters at +0xC, exported as the profile's `voice`) and posts cMsgPlayMissionSpeech {character, event, param} (8248B0D8; handler 8248B178 -> Speech_Play). The script event becomes its main-cast event through the 8224F1B8 table (`menu-tables.json` `cast_lines`, read into `SpeechLines::cast` and looked up by `Presenter::cast_line`; until 2026-12-25 a committed copy) and plays on the pro's main-cast voice through the presentation cast queue. param is a one-hot mask `1 << (param - 1)` in the word its event requests (268: w[11]; 271 / 274 / 275: w[12]; 280: w[13]; `main_cast::set_param`, checked in the recomp of 824AC050). Open: the object at the owner's +0xC is identified by its vtable slot and behavior, its store is not read; the gate 82487ED0 (states 3 / 7) is not ported.
 - NOT RETAIL YET (logged): the fades' picture (above); the score bias multiplies the pro's lines [inferred: SetScoreBiasMultiplier's consumer is not read, b1055 §6; a static scan of the recomp found no reader of the actor slot +0x60]; the preferred line skill (only 1up_sksc_01 has lines of several skills).
 
 **Verification.** skate-core `one_up_run` tests (turn order and the first score, a 1-up and a letter, elimination and Owned, a loss with no reel and Abandoned, no letter before a score, the difficulty rule, the time limit and the bail); skate-game `a_row_becomes_its_params_and_rows_without_a_pro_are_not_run`, `the_career_one_ups_load_from_the_export` (data-gated). Desktop run `1up_dwtn_05` (oneup1, 2026-11-22): Chris Cole rides first from round 1's start (one line, 100 x 1.05, then a bail ends his run 3 s later), the score is set, his level drops to Easy, the player is placed at the start and he at the wait spot, the "is leading" banner, the player's turn with the 20 s timer. Full run (oneup3, no player input): three rounds, Chris Cole sets 76, 2,840 and 1,265; the player takes a letter each round and is eliminated; "wins", results [(pro, 1st, 0 letters), (player, 2nd, 3 letters)], the end dialog with won=false. A player line that began before the run is not counted (mode 5 arms at a sequence begin). Fixed on the way: `--verify` runs gave up at 45 s whatever SKATE_VERIFY_AT asked for; the limit now follows the capture time.
@@ -2400,7 +2400,7 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
 
 **Change.**
 - `crates/skate-game/src/ftl_host.rs`: a hint row starts its presentation group on the shared presenter (as the tutorials, 82C755B8), and the objectives evaluate once per 60 Hz challenge tick instead of once per frame (at 260 fps the 60-evaluation `Delay` passed every 0.25 s). The tick rate is [inferred]: retail's evaluation rate is still open (b1006 §7).
-- `crates/skate-game/src/presentation_run.rs`: `Speech` / `SpeechNoWait` with an id under 5000 map it through `CAST_SPEECH_EVENTS` (the `8224F1B8` table, retail values as the default) and queue a `CastSpeech` instead of looking for a NIS file; the event does not wait on it.
+- `crates/skate-game/src/presentation_run.rs`: `Speech` / `SpeechNoWait` with an id under 5000 map it through `SpeechLines::cast` (the `8224F1B8` table from `menu-tables.json` `cast_lines`; 2026-12-25: replaces the committed copy `CAST_SPEECH_EVENTS`) and queue a `CastSpeech` instead of looking for a NIS file; the event does not wait on it.
 - `crates/skate-game/src/game_audio/world_speech.rs`: a presentation's cast line is said by the skater in the world with that voice (the leader), through the main cast like its other lines (its distance sets near / far).
 
 **No skater of that voice in the world** (824AC050's other path): the request carries the character's own cast words and flag 2 (far) and plays on a PlayerSpeech instance with no world position (`cast_speaker`). OURS: the block's word order is the pros' (`cast_block`); 824AC050's own order (161E7AD7 / 14FD437D / AF7F / 6F2933E9 / D6EA428C) is not cross-checked.
@@ -2492,20 +2492,59 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
   AudioPlayerNotEnoughPoint, AudioWipeout, AudioLineTimerExpired, AudioReinforcePlayerOnObjectiveOnFail), replay
   (AudioBeginReplay), time warning (AudioTimeLimitLowSpeech), left (AudioPlayerLeftChallenge), objective
   (AudioPlayerCompleteAnObjective), quit (AudioPlayerQuitChallenge).
+- Character override [code, b1151 section 3]: PlayNPCSpeechUsingOverrideAttribute (828438C8, also 82843A80) runs
+  828437D0 first: when the row's `AudioCharacterOverride` is set, is not 104 and the line's character is 39
+  ("Unknown"), the override replaces 39. PlayNPCSpeechUsingAttribute (82843860) does not. A 39 that reaches Speech_Play
+  for 701 / 705 / 801 posts nothing (neither of its 39 tables holds them, b1151 section 6).
+- Which hook uses which call [data: objectives_shared and photo_skate2 handler bytecode, the ChallengeSpeech method
+  and the `C.<field>` it passes, read with `.local/research/tools/sg_summary.py`]: end_options.stateenter calls the
+  plain PlayNPCSpeechUsingAttribute for AudioPlayerWonChallenge, AudioPlayerBailed, AudioLoseTimerExpired,
+  AudioPlayerFailedAttemptOneObj and AudioPlayerFailedChallenge. Every other hook of our runners is the Override call:
+  abandonchallenge and hudcontinue (AudioPlayerQuitChallenge), teleporttransitionfinished (Setup, Restart),
+  highlight_reel.stateenter (AudioBeginReplay), photo_skate2 display_photo.stateenter and the timerexpired /
+  allobjectivecomplete handlers (AudioPlayerSucceedChallenge), timerexpired (AudioLoseTimerExpired,
+  AudioTimeLimitLowSpeech, AudioPlayerNotEnoughPoint), linetimerexpired, objectivecomplete, objectivefailed,
+  triggerexitcollision, wipeout. The activities' abandonchallenge (freeskate_ol and its four leaves) is Override too. No
+  hook is unknown. AudioLoseTimerExpired is Override in timerexpired and plain in end_options, so the runner has two
+  hooks for it (`Speech::LoseTimerExpired`, `Speech::EndLoseTimerExpired`).
+- Export [data]: `challenges.py` `character_override` writes `audio_character_override` (field 74DE76CC1D5056B0,
+  `Sk8::Audio::eSk8Characters`, u32) with the same source order as `speech`; 104 is kept (it overrides a parent's
+  value), a row without it has no key. On the disc's local / framework vaults (base db.big, DLC not counted): 22 rows
+  set 40, 13 set 31, 12 set 38, 10 set 37, 3 set 104, 15 name other characters; the shared films row 47EEA5E668BBA761
+  sets 40.
+- Game [code]: `Speech::call()` gives Override / Plain per hook (graph structure, so code, not data); `play_row_speech`
+  takes the hook and swaps 39 for `audio_character_override` on Override calls when it is set and not 104. Mods reach
+  it through the row data: a mod row sets `audio_character_override` (or 104 to cancel a parent's value) and the
+  characters of its speech fields.
 - Open: FilmReplayStartingSpeech, AudioPlayerWonChallengeLimitedTime (b875 computes PlayerWonChallengeUnderWarning;
-  its use was not read), AudioPhotoPickAShot and the four hashed film fields have no hook in our runners (their graph
-  call sites in objectives_friend / photo_skate2 were not disassembled, b1131 section 3). The 705 extra word (the
-  graph passes (-1, 2.0) / (-1, 1.0) to AudioPlayerSucceedChallenge) is sent as 0. Several lines of the shared
-  `films` parameter row name character 39 (for example AudioPlayerQuitChallenge (39, 801)) [data: the install's
-  challenge_graphs export, row 47EEA5E668BBA761]: Speech_Play's path for characters other than 40 below 5000 was not
-  read, so the router posts nothing for them. The photo rows' challenge characters (`announcer`) are 104, 37, 38, 30
+  its use was not read), AudioPhotoPickAShot and the four hashed film fields have no hook in our runners
+  (objectives_friend's call sites, b1131 section 3, are not ported; photo_skate2 nischallengenotify calls
+  AudioPhotoPickAShot through the Override call). The 705 extra word (the graph passes (-1, 2.0) / (-1, 1.0) to
+  AudioPlayerSucceedChallenge) is sent as 0. Several lines of the shared `films` parameter row name character 39 (for
+  example AudioPlayerQuitChallenge (39, 801)) [data: the install's challenge_graphs export, row 47EEA5E668BBA761]:
+  on the Override hooks they now play as 40 after a refresh; on the end_options hooks they stay 39 and post nothing,
+  as in retail. A 39 with an id that is in Speech_Play's living-world / main-cast tables (a random nearby skater's
+  line, b1151 section 3) now takes one: doc 11 "The filmer channel and Speech_Play router", 2026-12-25 "Other characters
+  and 39". The photo rows' challenge characters (`announcer`) are 104, 37, 38, 30
   and 26 [data: the install's challenges.json]: the gate opens
   only for 40, 30, 31 or mode 55, and `sys+892` mode 55 is not modeled. The order of `sync_announcer` (before the hosts'
   update) and the world speech frame is not fixed, so whether a quit line on abandon still sees the challenge
   character is not checked.
+- Other characters (2026-12-25, b1151) [code + data]: a row line of any character but 40 / 35 / 36 now goes through
+  Speech_Play's living-world or main-cast table by the character's `aud_characteristics` word 0, and 39 first takes a
+  live NPC skater (doc 11 "The filmer channel and Speech_Play router"). The photo characters 26 / 30 / 37 / 38 have
+  word 0 = 0 [data: the install's skater collections], so they take the main-cast table; their film / photo ids that
+  are in neither table (701 / 705 / 801 and the other 7xx ids, b1151 section 6) still post nothing, as in retail.
+  The main-cast table of the presentations, 1-Ups and race pass lines (`presentation_run`) is now the same setup
+  table (`cast_lines`) instead of a committed copy.
 - Fingerprint: the change to `challenges.py` changes the `maps` asset group (versions.fingerprints against the
   committed tree); the customizer fingerprint and cache versions are unchanged. The next start offers Refresh Game
-  Files; older installs have no `speech` (silent) and no activity `announcer`.
-- Verification: exporter test test_speech_lines_name_known_fields_keep_hashes_and_let_the_row_win; core test
-  film_run tests::every_speech_hook_names_its_own_row_field; game test
-  ftl_host::tests::a_rows_speech_fields_go_through_speech_play_and_name_the_challenge_character.
+  Files; older installs have no `speech` (silent) and no activity `announcer`. The `audio_character_override` export
+  changes `maps` again (checked against 34207547's tools; customizer fingerprint and cache versions unchanged); an
+  install without it keeps 39 on every hook.
+- Verification: exporter tests test_speech_lines_name_known_fields_keep_hashes_and_let_the_row_win and
+  test_character_override_takes_the_first_source_and_keeps_104; core test film_run
+  tests::every_speech_hook_names_its_own_row_field (also the Override / Plain split); game tests
+  ftl_host::tests::a_rows_speech_fields_go_through_speech_play_and_name_the_challenge_character and
+  ftl_host::tests::the_override_calls_swap_character_39_for_the_rows_audio_character_override (39 + 40 on Quit plays
+  as the cameraman, the plain Failed call keeps 39, 104 and no override keep 39).
