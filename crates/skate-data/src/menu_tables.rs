@@ -236,6 +236,10 @@ pub struct MenuTables {
     /// The catalog slot names by category number (the part filters' categories; research b1035).
     #[serde(default)]
     pub cas_slots: Vec<String>,
+    /// The filmer's script lines: [script id, cameraman event] (TU3 0x8224F400, 45 rows read by 824ACBC0;
+    /// research b1131). Empty in tables extracted before they were added.
+    #[serde(default)]
+    pub filmer_lines: Vec<[u32; 2]>,
     /// Table addresses in this build (diagnostics only).
     pub addresses: std::collections::BTreeMap<String, String>,
 }
@@ -1230,6 +1234,35 @@ fn ipod_tracks(img: &Image) -> (u32, Vec<String>) {
     }).unwrap_or_default()
 }
 
+/// The filmer script line table: the longest run (at least 30) of 8-byte rows {u32 cameraman event 0x8000..0x8400,
+/// u32 script id 1..4999}. Empty when no such run exists.
+fn filmer_lines(img: &Image) -> (u32, Vec<[u32; 2]>) {
+    let data = &img.image.image;
+    let row = |o: usize| -> Option<[u32; 2]> {
+        let w = |k: usize| u32::from_be_bytes([data[k], data[k + 1], data[k + 2], data[k + 3]]);
+        (o + 8 <= data.len()).then(|| [w(o + 4), w(o)]).filter(|[id, event]| (0x8000..0x8400).contains(event) && (1..5000).contains(id))
+    };
+    let mut best: (usize, Vec<[u32; 2]>) = (0, Vec::new());
+    let mut o = 0;
+    while o + 8 <= data.len() {
+        let start = o;
+        let mut rows = Vec::new();
+        while let Some(r) = row(o) {
+            rows.push(r);
+            o += 8;
+        }
+        if rows.is_empty() {
+            o += 4;
+        } else if rows.len() > best.1.len() {
+            best = (start, rows);
+        }
+    }
+    if best.1.len() < 30 {
+        return (0, Vec::new());
+    }
+    (img.image.base_address + best.0 as u32, best.1)
+}
+
 pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
     let img = Image { image };
     let (rows_at, settings_rows, settings_screens) = settings(&img)?;
@@ -1260,6 +1293,7 @@ pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
             Vec::new()
         })
     };
+    let (filmer_at, filmer_lines) = filmer_lines(&img);
     if modes.is_empty() {
         return Err("no per-mode crossbar menus found".into());
     }
@@ -1283,6 +1317,7 @@ pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
         ("cas_menus", cas_at),
         ("cas_option_lists", cas_lists_at),
         ("cas_slots", cas_slots_at),
+        ("filmer_lines", filmer_at),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), hex(v)))
@@ -1310,8 +1345,46 @@ pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
         cas_menus,
         cas_options,
         cas_slots,
+        filmer_lines,
         addresses,
     })
+}
+
+#[cfg(test)]
+mod filmer_tests {
+    use super::*;
+
+    fn image(rows: &[(u32, u32)], pad: usize) -> XexImage {
+        let mut bytes = vec![0u8; pad];
+        for (event, id) in rows {
+            bytes.extend_from_slice(&event.to_be_bytes());
+            bytes.extend_from_slice(&id.to_be_bytes());
+        }
+        bytes.extend_from_slice(&[0u8; 16]);
+        XexImage { base_address: 0x8200_0000, image: bytes }
+    }
+
+    #[test]
+    fn the_filmer_table_is_the_longest_run_of_event_id_rows() {
+        let rows: Vec<(u32, u32)> = (0..45).map(|k| (32769 + k, 700 + k)).collect();
+        let short: Vec<(u32, u32)> = (0..8).map(|k| (32769 + k, 1 + k)).collect();
+        let mut img = image(&short, 12);
+        let base = img.image.len() + 4;
+        img.image.extend_from_slice(&[0u8; 4]);
+        img.image.extend(image(&rows, 0).image);
+        let (at, lines) = filmer_lines(&Image { image: &img });
+        assert_eq!(at, 0x8200_0000 + base as u32);
+        assert_eq!(lines.len(), 45);
+        assert_eq!(lines[0], [700, 32769]);
+        assert_eq!(lines[44], [744, 32769 + 44]);
+    }
+
+    #[test]
+    fn no_filmer_table_below_thirty_rows() {
+        let rows: Vec<(u32, u32)> = (0..29).map(|k| (32769 + k, 700 + k)).collect();
+        let img = image(&rows, 8);
+        assert_eq!(filmer_lines(&Image { image: &img }), (0, Vec::new()));
+    }
 }
 
 /// Unpacks `xex`, extracts the tables and returns the game's JSON.

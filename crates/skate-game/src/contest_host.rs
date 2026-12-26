@@ -342,12 +342,14 @@ fn type_wrong_words(modifier: u32) -> Vec<u32> {
 }
 
 /// The running contest names the announcer (sub_82488330 binds +1036 from the challenge's row when the running
-/// challenge changes); no contest leaves it to nobody.
-fn sync_announcer(contests: Res<Contests>, audio: Option<ResMut<crate::world_audio::LivingWorldAudio>>) {
+/// challenge changes); a contest that ends leaves it to nobody. Written only when this host's choice changes, so a
+/// film's or activity's character (`ftl_host::sync_announcer`) stands while no contest runs.
+fn sync_announcer(contests: Res<Contests>, audio: Option<ResMut<crate::world_audio::LivingWorldAudio>>, mut last: Local<Option<u32>>) {
     let Some(mut audio) = audio else { return };
     let wanted = contests.run.as_ref().and_then(|s| s.contest.announcer).filter(|&m| m != NO_ANNOUNCER);
-    if audio.announcer != wanted {
+    if *last != wanted {
         info!("SKATE_CONTEST announcer {wanted:?}");
+        *last = wanted;
         audio.announcer = wanted;
     }
 }

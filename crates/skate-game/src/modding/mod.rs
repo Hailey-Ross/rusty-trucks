@@ -1275,7 +1275,8 @@ fn apply_one(
             replay.enter();
         }
         Command::ReplayMarker { label } => world.resource_mut::<crate::replay::Replay>().add_marker(id, label)?,
-        Command::ReplaySetLimits { max_frames, byte_budget, share_max_seconds } => world.resource_mut::<crate::replay::Replay>().set_limits(id, max_frames, byte_budget, share_max_seconds),
+        Command::ReplaySetLimits { max_frames, byte_budget, share_max_seconds, max_markers, max_camera_keys } =>
+            world.resource_mut::<crate::replay::Replay>().set_limits(id, max_frames, byte_budget, share_max_seconds, max_markers, max_camera_keys),
         Command::ReplaySetCamera { collide, radius, leash, follow_eye, fill_section, playback_collide } => {
             let follow_eye = follow_eye.map(|f| match f.as_str() {
                 "skater" => crate::replay::camera_key::FollowEye::Skater,

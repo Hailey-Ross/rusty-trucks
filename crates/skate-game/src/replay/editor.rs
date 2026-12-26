@@ -110,9 +110,6 @@ pub(crate) struct CamKey {
     pub soft: bool,
 }
 
-/// Retail's camera key cap (b381 / b405: 100 markers, `82613500`).
-pub(crate) const MAX_CAMERA_KEYS: usize = 100;
-
 /// Retail's trim rate: at full stick, 0.005 of the timeline per console frame (the scrub filter's clamp, `82610F18`
 /// mode 2, b387), at the console's 30 frames per second.
 pub(crate) const TRIM_RATE: f64 = 0.005;
@@ -276,7 +273,7 @@ impl Editor {
         let lens = self.active(time).map_or(self.camera_rules.lens_default, |i| self.cameras[i].lens);
         let frame = self.frame(time);
         if self.pick_replaces(row, time) {
-            if soft && self.cameras.len() >= MAX_CAMERA_KEYS {
+            if soft && self.cameras.len() >= self.edit.limits.max_camera_keys {
                 return None;
             }
             let c = &self.edit.clips[self.clip];
@@ -302,7 +299,7 @@ impl Editor {
                 self.cameras[i].soft = soft;
                 i
             }
-            None if self.cameras.len() >= MAX_CAMERA_KEYS => return None,
+            None if self.cameras.len() >= self.edit.limits.max_camera_keys => return None,
             None => {
                 let i = self.cameras.partition_point(|k| k.frame < frame);
                 self.cameras.insert(i, CamKey { frame, camera, lens, soft });
@@ -440,7 +437,7 @@ impl Editor {
             }
             return Ok(());
         }
-        if self.cameras.len() >= MAX_CAMERA_KEYS {
+        if self.cameras.len() >= self.edit.limits.max_camera_keys {
             return Err(EditError::NoMoreMarkers);
         }
         if self.key_near(time).is_some() || !self.edit.in_marker_window(self.clip, frame) {
@@ -480,7 +477,7 @@ impl Editor {
                 let keys = &c.markers[lane.index()];
                 keys.len() < self.edit.limits.max_markers_per_lane && c.segment(lane, self.frame(time)).key.is_some_and(|i| keys[i].soft)
             }
-            None => self.cameras.len() < MAX_CAMERA_KEYS && self.active(time).is_some_and(|i| self.cameras[i].soft),
+            None => self.cameras.len() < self.edit.limits.max_camera_keys && self.active(time).is_some_and(|i| self.cameras[i].soft),
         }
     }
 

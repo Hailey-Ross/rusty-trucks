@@ -34,6 +34,7 @@
 //! Spec notes: `audio-specs/world-traffic-audio.md`, `audio-specs/world-ped-audio.md`, `audio-specs/world-speech.md`.
 pub mod ambience;
 pub mod announcer;
+pub mod cameraman;
 pub mod crossfade;
 pub mod keys;
 pub mod moveable;

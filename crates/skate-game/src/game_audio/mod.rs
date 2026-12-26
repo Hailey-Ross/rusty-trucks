@@ -62,6 +62,7 @@ pub(crate) use content::AudioContent;
 pub(crate) use library::Library;
 pub(crate) use native::Native;
 pub(crate) use voices::{Category, Play, Voices};
+pub(crate) use world_speech::{WorldSpeech, speech_play};
 
 /// Volume steps for the menu (percent).
 const STEP: u32 = 5;

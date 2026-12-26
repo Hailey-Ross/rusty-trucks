@@ -40,9 +40,7 @@ impl MotionHost {
             return self.execute_toggle_board(behavior, phase);
         }
         if let MotionOperation::Runout(_) = operation {
-            // The native producer samples a physical runout bundle at Begin.
-            // This host does not yet publish that bundle, so retain the
-            // source-backed state without inventing angle/speed values.
+            // The native producer samples a physical runout bundle at Begin (published by physics/animation_phase.rs).
             let Instance::Runout(state) = self.instances.get_mut(behavior)
                 .ok_or("Unallocated runout behavior")? else {
                 return Err("Runout operation/instance mismatch".into());

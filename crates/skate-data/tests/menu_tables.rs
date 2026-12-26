@@ -57,6 +57,9 @@ fn check_structure(t: &MenuTables) {
     assert_eq!((t.speakers[0].as_str(), t.speakers[30].as_str(), t.speakers[31].as_str(), t.speakers[40].as_str()),
         ("Player", "Reda", "SkateCoach", "CameraMan"));
     assert_eq!(t.speakers[103], "Teammate4");
+    // The filmer script lines (b1131, TU3 0x8224F400): 45 rows, 701 -> 32769 first, 704 -> 33244 last.
+    assert_eq!(t.filmer_lines.len(), 45);
+    assert_eq!((t.filmer_lines[0], t.filmer_lines[44]), ([701, 32769], [704, 33244]));
     // Create-a-Skater's menus (research b1030): EditSkaterMain = Body Mods, Merchandise, Edit Style, trucks, wheels;
     // the shop list and the body modification menu.
     let cas = &t.cas_menus;

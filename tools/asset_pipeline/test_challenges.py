@@ -7,7 +7,7 @@ from pathlib import Path
 from tools.asset_pipeline.challenges import (AUTO_HIGHLIGHT, CHALLENGE, DEFINITION, ENTERED, GROUP, KILLED_TIME, OBJECTIVES,
                                              OUT_OF_BOUNDS_TIME, OWNED_TIME, POINTS, RETURN_MESSAGE, activity_objectives, chain,
                                              group_points, highlight_definition, objective_programs, objective_titles, parameters, photo_edits, photo_effects, photo_layout, photo_layout_two_page, photo_layout_kind,
-                                             REQUIRED_HULL, required_hulls, teleport_locators)
+                                             REQUIRED_HULL, required_hulls, teleport_locators, SPEECH_INFO, speech_lines)
 from tools.asset_pipeline.retained import carry
 from tools.asset_pipeline.vlt import hash64
 
@@ -21,7 +21,22 @@ def points(value):
     return {'type': 'EA::Reflection::Int32', 'data': struct.pack('>i', value).hex().upper()}
 
 
+def speech(character, line):
+    return {'type': SPEECH_INFO, 'data': struct.pack('>IHH', character, line, 0).hex().upper()}
+
+
 class ChallengeData(unittest.TestCase):
+    def test_speech_lines_name_known_fields_keep_hashes_and_let_the_row_win(self):
+        quit_key, replay_key = 'Hash_%016X' % hash64('AudioPlayerQuitChallenge'), 'Hash_%016X' % hash64('AudioBeginReplay')
+        local = {quit_key: speech(40, 801), replay_key: speech(40, 0), 'Hash_681DDE8CCEAC357C': speech(40, 706),
+                 'Other': {'type': 'EA::Reflection::Int32', 'data': '00000001'}}
+        bank = {quit_key: speech(40, 999), replay_key: speech(40, 712), 'Hash_7FDD51505C384C8E': speech(40, 1703)}
+        self.assertEqual(speech_lines(local, bank), {
+            'AudioPlayerQuitChallenge': {'character': 40, 'id': 801},
+            'Hash_681DDE8CCEAC357C': {'character': 40, 'id': 706},
+            'Hash_7FDD51505C384C8E': {'character': 40, 'id': 1703}})
+        self.assertEqual(speech_lines({}, None), {})
+
     def test_chain_takes_own_fields_first_then_the_family(self):
         rows = {(CHALLENGE, 'ots_a'): ('own_the_spots', {'x': 1}),
                 (CHALLENGE, 'own_the_spots'): ('main', {'x': 2, 'y': 3}),

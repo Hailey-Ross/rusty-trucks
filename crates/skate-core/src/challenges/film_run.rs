@@ -220,6 +220,32 @@ pub enum Speech {
     Quit,
 }
 
+impl Speech {
+    /// The row's tSpeechInfo field the graph passes to ChallengeSpeech (b875 §2 countdown, challenge_running,
+    /// highlight_reel, end_options, hudcontinue, abandonchallenge).
+    pub fn field(self) -> &'static str {
+        match self {
+            Self::Setup => "AudioPhotographerSetupPlayerSpeech",
+            Self::Restart => "AudioPlayerRestartChallenge",
+            Self::LoseTimerExpired => "AudioLoseTimerExpired",
+            Self::TimeLimitLow => "AudioTimeLimitLowSpeech",
+            Self::NotEnoughPoints => "AudioPlayerNotEnoughPoint",
+            Self::Wipeout => "AudioWipeout",
+            Self::LineTimerExpired => "AudioLineTimerExpired",
+            Self::LeftChallenge => "AudioPlayerLeftChallenge",
+            Self::CompleteAnObjective => "AudioPlayerCompleteAnObjective",
+            Self::Succeed => "AudioPlayerSucceedChallenge",
+            Self::ReinforceOnFail => "AudioReinforcePlayerOnObjectiveOnFail",
+            Self::BeginReplay => "AudioBeginReplay",
+            Self::Won => "AudioPlayerWonChallenge",
+            Self::FailedAttemptOneObjective => "AudioPlayerFailedAttemptOneObj",
+            Self::Failed => "AudioPlayerFailedChallenge",
+            Self::Bailed => "AudioPlayerBailed",
+            Self::Quit => "AudioPlayerQuitChallenge",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     HudLoaded,

@@ -116,6 +116,8 @@ pub struct EditLimits {
     pub share_max_seconds: u32,
     /// Markers per lane (retail refuses at 100: `82613500`).
     pub max_markers_per_lane: usize,
+    /// Camera keys on the timeline (retail 100, the same `82613500` cap, b381 / b405).
+    pub max_camera_keys: usize,
     /// A key within this fraction of the clip from the cursor is "at the cursor", and no key goes this close to
     /// the clip's ends (retail 0.0089 of the normalized timeline, 0x822428EC / 0.9911 at 0x822F8F74, `825084C8`,
     /// research b382; the unit, the clip span, is inferred).
@@ -137,6 +139,7 @@ impl Default for EditLimits {
             timeline_fps: 30.0,
             share_max_seconds: 60,
             max_markers_per_lane: 100,
+            max_camera_keys: 100,
             marker_spacing: 0.0089,
             round_threshold: 0.5,
             length_round_bias: 0.5,

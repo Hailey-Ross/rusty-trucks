@@ -164,6 +164,8 @@ pub(crate) struct GamePhysics {
     grind_world: std::sync::Arc<crate::grind_world::StaticProvider>,
     /// The living-world cars' rails at this tick's car poses (`set_car_rails`), after the props in the rail query.
     car_rails: crate::grind_world::props::PropRailPoses,
+    /// The shared rail query's rules (retail by default; the `rails` world tuning domain, copied from [`RailTuning`]).
+    pub(crate) rail_rules: crate::grind_world::RailRules,
     grind_materials: grind_materials::GrindMaterials,
     /// Shared with NPC skater workers (read only there).
     offboard_grab_scene: std::sync::Arc<offboard::grab_scene::Registry>,
@@ -817,6 +819,7 @@ impl GamePhysics {
             grind_materials,
             offboard_grab_scene: std::sync::Arc::new(offboard_grab_scene),
             car_rails: Default::default(),
+            rail_rules: Default::default(),
             settings,
             animation_profile,
             query,
@@ -859,6 +862,7 @@ impl GamePhysics {
             grind_materials: self.grind_materials.clone(),
             offboard_grab_scene: std::sync::Arc::clone(&self.offboard_grab_scene),
             car_rails: self.car_rails.clone(),
+            rail_rules: self.rail_rules,
             settings: self.settings.clone(),
             animation_profile: self.animation_profile.clone(),
             query: self.query,
@@ -889,6 +893,7 @@ impl GamePhysics {
         worker.grind_materials.clone_from(&self.grind_materials);
         worker.offboard_grab_scene = std::sync::Arc::clone(&self.offboard_grab_scene);
         worker.car_rails.clone_from(&self.car_rails);
+        worker.rail_rules = self.rail_rules;
         // The per-skater fields in it are placeholders here: the NPC's own are swapped in for its step.
         worker.settings.clone_from(&self.settings);
         worker.animation_profile.clone_from(&self.animation_profile);
@@ -1161,6 +1166,10 @@ pub(crate) fn board_surface(physics: &GamePhysics) -> u32 {
     ground_runtime::active_surface(&physics.riding, &physics.board) & 0xffff
 }
 
+/// A mod's rail query rules (`rails` world tuning domain); absent = retail.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RailTuning(pub crate::grind_world::RailRules);
+
 pub(crate) fn advance(
     mut physics: ResMut<GamePhysics>,
     mut skater: ResMut<SkaterRuntime>,
@@ -1173,7 +1182,12 @@ pub(crate) fn advance(
     mut performance: Option<ResMut<crate::performance::Performance>>,
     mods: Option<Res<crate::modding::Mods>>,
     autopilot: Option<Res<crate::autopilot::Autopilot>>,
+    rail_tuning: Option<Res<RailTuning>>,
 ) {
+    let rules = rail_tuning.map_or_else(Default::default, |r| r.0);
+    if physics.rail_rules != rules {
+        physics.rail_rules = rules;
+    }
     if physics.failed {
         return;
     }

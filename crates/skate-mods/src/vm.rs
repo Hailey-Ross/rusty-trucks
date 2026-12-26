@@ -580,6 +580,12 @@ pub enum Command {
         /// The longest encoded edit that can be shared / saved, s (retail 60, `EditLimits::share_max_seconds`).
         #[serde(default)]
         share_max_seconds: Option<u32>,
+        /// Mod markers held at once (retail 50, provider id 10).
+        #[serde(default)]
+        max_markers: Option<u32>,
+        /// Camera keys on the editor's timeline (retail 100).
+        #[serde(default)]
+        max_camera_keys: Option<u32>,
     },
     /// Override the replay cameras' world collision (switch, sphere radius m) and leash (m), and the frame a Follow
     /// key's eye rides ("camera" = the recorded gameplay camera, "skater"), and whether a camera picked on a clip with
@@ -1178,9 +1184,12 @@ impl Command {
             Self::ReplayOpen {} => true,
             Self::ReplayMarker { label } => !label.is_empty() && label.len() <= 64 && !label.chars().any(char::is_control),
             // 1 s to 10 min at 60 frames per second; 1 MiB to 1 GiB.
-            Self::ReplaySetLimits { max_frames, byte_budget, share_max_seconds } => max_frames.is_none_or(|f| (60..=36_000).contains(&f))
+            Self::ReplaySetLimits { max_frames, byte_budget, share_max_seconds, max_markers, max_camera_keys } =>
+                max_frames.is_none_or(|f| (60..=36_000).contains(&f))
                 && byte_budget.is_none_or(|b| (1 << 20..=1 << 30).contains(&b))
-                && share_max_seconds.is_none_or(|s| (1..=600).contains(&s)),
+                && share_max_seconds.is_none_or(|s| (1..=600).contains(&s))
+                && max_markers.is_none_or(|m| (1..=1000).contains(&m))
+                && max_camera_keys.is_none_or(|k| (1..=1000).contains(&k)),
             // Up to a 2 m sphere; a 1 m to 1 km leash.
             Self::ReplaySetCamera { radius, leash, follow_eye, .. } => radius.is_none_or(|r| (0.0..=2.0).contains(&r))
                 && leash.is_none_or(|l| (1.0..=1000.0).contains(&l))
@@ -3221,6 +3230,9 @@ mod world_audio_tests {
             (json!({"kind":"replay_set_limits"}), true),
             (json!({"kind":"replay_set_limits","max_frames":10}), false),
             (json!({"kind":"replay_set_limits","byte_budget":1}), false),
+            (json!({"kind":"replay_set_limits","max_markers":200,"max_camera_keys":300}), true),
+            (json!({"kind":"replay_set_limits","max_markers":0}), false),
+            (json!({"kind":"replay_set_limits","max_camera_keys":5000}), false),
             (json!({"kind":"replay_set_camera","collide":false}), true),
             (json!({"kind":"replay_set_camera"}), true),
             (json!({"kind":"replay_set_camera","radius":5.0}), false),
@@ -3251,7 +3263,7 @@ mod world_audio_tests {
                 assert(sdk.capabilities.replay == 1, 'replay capability')
                 sdk.replay.open()
                 sdk.replay.marker('kickflip')
-                sdk.replay.set_limits({max_frames = 1800})
+                sdk.replay.set_limits({max_frames = 1800, max_markers = 80, max_camera_keys = 150})
                 sdk.replay.set_limits(nil)
                 sdk.replay.set_camera({collide = false, leash = 80})
             end
@@ -3266,7 +3278,8 @@ mod world_audio_tests {
         assert_eq!(kinds, ["world_set_tuning", "world_set_tuning", "request", "world_reset_moved_props", "world_reset_prop", "world_upright_prop", "world_spawn_prop", "world_remove_prop",
             "replay_open", "replay_marker", "replay_set_limits", "replay_set_limits", "replay_set_camera"]);
         assert!(matches!(&cmds[12], Command::ReplaySetCamera { collide: Some(false), radius: None, leash: Some(80.0), follow_eye: None, fill_section: None, playback_collide: None }));
-        assert!(matches!(&cmds[11], Command::ReplaySetLimits { max_frames: None, byte_budget: None, share_max_seconds: None }), "nil restores");
+        assert!(matches!(&cmds[10], Command::ReplaySetLimits { max_frames: Some(1800), max_markers: Some(80), max_camera_keys: Some(150), .. }));
+        assert!(matches!(&cmds[11], Command::ReplaySetLimits { max_frames: None, byte_budget: None, share_max_seconds: None, max_markers: None, max_camera_keys: None }), "nil restores");
         assert!(cmds.iter().all(Command::validate));
         assert!(matches!(&cmds[1], Command::WorldSetTuning { patch: None, .. }), "nil restores");
         let _ = std::fs::remove_dir_all(root);

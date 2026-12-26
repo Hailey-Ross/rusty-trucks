@@ -418,7 +418,10 @@ function sdk.audio.teleport_effect(amount) submit{kind="audio_teleport_effect",a
 -- ("prop_sounds": enabled, retail true; types = { [prop type key, e.g. "dumpster"] = { material / secondary 0..143,
 -- use_contact_material, impact_min / impact_max m/s, cooldown 0..600 evaluations, speed_attenuation /
 -- spin_attenuation above 0, patch 0..1000 (the loop banks' sound set), loop_max_kmh above 0 } } over the type's
--- retail record) while this mod
+-- retail record) or controller rumble ("rumble": rate_scale (1/60), drop_below (0.001), headroom (0.2), the wireless
+-- curve pad_low {1.2, 0.02} and pad_high {1.05, 0.05}, the wired curve other_scale (0.7); retail values, each 0..100)
+-- or the grind rail query ("rails": prop_radius 0..1000 m (15), cap 1..256 records (40), props / cars, whether the
+-- moving props' and the traffic cars' rails are grindable (true)) while this mod
 -- runs; nil restores
 -- this mod's patch of the domain, everything is restored when the mod stops. First writer wins.
 sdk.world = { version = 1 }
@@ -455,11 +458,14 @@ function sdk.replay.open() submit{kind="replay_open"} end
 -- A marker at the newest recorded frame (retail keeps up to 50, provider id 10); the mod's markers go on disable.
 function sdk.replay.marker(label) submit{kind="replay_marker",label=label} end
 -- Override the recording limits (retail 5400 frames; byte budget ours): opts.max_frames, opts.byte_budget, and
--- opts.share_max_seconds (the longest edit that can be shared or saved, retail 60 s).
+-- opts.share_max_seconds (the longest edit that can be shared or saved, retail 60 s), opts.max_markers (mod markers
+-- held at once, retail 50) and opts.max_camera_keys (camera keys on the editor's timeline, retail 100; reaches an
+-- editor opened afterward). Both caps take 1..1000.
 -- nil restores the defaults; the mod's override goes on disable. Last writer wins.
 function sdk.replay.set_limits(opts)
   opts = opts or {}
-  submit{kind="replay_set_limits",max_frames=opts.max_frames,byte_budget=opts.byte_budget,share_max_seconds=opts.share_max_seconds}
+  submit{kind="replay_set_limits",max_frames=opts.max_frames,byte_budget=opts.byte_budget,share_max_seconds=opts.share_max_seconds,
+    max_markers=opts.max_markers,max_camera_keys=opts.max_camera_keys}
 end
 -- The replay cameras' world collision and leash (retail: collide on, radius 0.1 m, leash 40 m): opts.collide
 -- (false = cameras pass through walls), opts.radius, opts.leash; opts.follow_eye = 'camera' (retail: a Follow key's

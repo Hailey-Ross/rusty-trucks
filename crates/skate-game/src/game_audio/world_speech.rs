@@ -36,7 +36,7 @@ use skate_audio::world::owners::Pool;
 use skate_audio::world::peds::SpeechRequest;
 use skate_audio::world::skater_speech::{Reactions, Say, SkaterSpeech};
 use skate_audio::world::announcer::{self, Context as AnnouncerContext};
-use skate_audio::world::speech::{ANNOUNCER_BANK, Clip, Line, MAIN_CAST_BANK, SPEECH_BANK, SpeechIndex, SpeechSlots, Take};
+use skate_audio::world::speech::{ANNOUNCER_BANK, CAMERAMAN_BANK, Clip, Line, MAIN_CAST_BANK, SPEECH_BANK, SpeechIndex, SpeechSlots, Take};
 use skate_audio::world::speech_manager::{GateInputs, Speaker, SpeechManager, kind, main_cast};
 use skate_audio::world::speech_player::{self, Event, Outcome, PedLevelSelect, Request, SpeechPlayer, SpeechVoices, VoiceParams};
 use skate_audio::world::speech_rules::{ClipHeader, ClipRef, EventTable, Library as SpeechLibrary, Record};
@@ -85,6 +85,7 @@ enum Chan {
     Living,
     Cast,
     Announcer,
+    Filmer,
 }
 
 impl Chan {
@@ -93,8 +94,37 @@ impl Chan {
             Self::Living => "living world",
             Self::Cast => "main cast",
             Self::Announcer => "announcer",
+            Self::Filmer => "filmer",
         }
     }
+}
+
+/// The speaker id of the filmer's character (40, or 30 / 31: no body in the world).
+fn filmer_speaker(character: u32) -> u64 {
+    u64::MAX - 3072 + u64::from(character)
+}
+
+/// The filmer's script lines from the install's menu tables (empty before the export has them).
+pub(crate) fn filmer_table(asset_root: &std::path::Path) -> skate_audio::world::cameraman::ScriptTable {
+    let rows = std::fs::read_to_string(asset_root.join(crate::retail_menus::TABLES))
+        .ok()
+        .and_then(|t| skate_data::menu_tables::MenuTables::from_json(&t).ok())
+        .map(|t| t.filmer_lines)
+        .unwrap_or_default();
+    skate_audio::world::cameraman::ScriptTable::from_rows(&rows)
+}
+
+/// Speech_Play (`824A4EE8`) for a script line: the filmer's ids go to its channel (the gate and the rules
+/// decide there), ids from 5000 are NIS lines (`presentation_run`), anything else posts nothing here.
+pub(crate) fn speech_play(speech: &mut WorldSpeech, character: u32, id: u32, param: u32) -> skate_audio::world::cameraman::Route {
+    use skate_audio::world::cameraman::{Route, route};
+    let r = route(&speech.filmer_table, character, id);
+    match r {
+        Route::Cameraman(_) => speech.script_lines.push((character, id, param)),
+        Route::Nis => info!("AUDIO_WORLD speech_play ({character}, {id}): NIS line (presentation speech)"),
+        Route::None => info!("AUDIO_WORLD speech_play ({character}, {id}): no filmer event, nothing posted"),
+    }
+    r
 }
 
 /// The announcer's speaker ids (one per announcer voice; no world object speaks them).
@@ -190,6 +220,14 @@ pub(crate) struct WorldSpeech {
     announcer: Option<MainCast>,
     /// This frame's announcer requests (engine systems and mods).
     pub(crate) announces: Vec<AnnouncerRequest>,
+    /// The filmer channel (`cameramanspeech.big`, rules bank 4; None: the install has no cameraman index).
+    filmer: Option<MainCast>,
+    /// Script id -> cameraman event (menu tables `filmer_lines`, then mod rows).
+    pub(crate) filmer_table: skate_audio::world::cameraman::ScriptTable,
+    /// This frame's Speech_Play requests (character, script id, param).
+    pub(crate) script_lines: Vec<(u32, u32, u32)>,
+    /// Filmer requests made / refused by the gate (diagnostics).
+    pub(crate) filmer_asked: u64,
     /// Presentation Speech events' and PlaySkaterSpeech's cast lines this frame (voice, main-cast event, param).
     pub(crate) presented: Vec<(u32, u16, i32)>,
     /// The running challenge's announcer character (None: free skate) and the MixMap tick it was
@@ -290,6 +328,10 @@ impl Default for WorldSpeech {
             cast: None,
             announcer: None,
             announces: Vec::new(),
+            filmer: None,
+            filmer_table: Default::default(),
+            script_lines: Vec::new(),
+            filmer_asked: 0,
             presented: Vec::new(),
             announcer_character: None,
             focus_speech: false,
@@ -693,9 +735,16 @@ pub(super) fn frame(
     cues: Res<super::skate_events::Cues>,
     listener: Query<&GlobalTransform, With<super::GameAudioListener>>,
     (living, mut announce, presenter): (Option<Res<crate::world_audio::LivingWorldAudio>>, MessageReader<crate::world_audio::AnnouncerSpeechEvent>, Option<Res<crate::presentation_run::Presenter>>),
+    (config, mut table_read): (Option<Res<crate::config::Config>>, Local<bool>),
 ) {
     let _span = super::hitch_parts::span(super::hitch_parts::SPEECH);
     let speech = &mut *speech;
+    if !*table_read && let Some(config) = config.as_deref() {
+        *table_read = true;
+        let mods = std::mem::take(&mut speech.filmer_table);
+        speech.filmer_table = filmer_table(&config.asset_root);
+        speech.filmer_table.overlay(&mods.0.into_iter().collect::<Vec<_>>());
+    }
     // The announcer: the running challenge's character, and this frame's requests.
     speech.focus_speech = living.as_deref().is_some_and(|l| l.focus_speech);
     let character = living.as_deref().and_then(crate::world_audio::LivingWorldAudio::announcer_character);
@@ -709,7 +758,8 @@ pub(super) fn frame(
     if let Some(mut out) = presenter.as_deref().and_then(|p| p.cast_out.lock().ok()) {
         speech.presented.extend(out.drain(..).map(|c| (c.character, c.event, c.param)));
     }
-    let announcer_idle = speech.announces.is_empty() && !speech.announcer_input && speech.announcer.as_ref().is_none_or(|c| c.player.busy() == 0 && c.player.queued() == 0);
+    let announcer_idle = speech.announces.is_empty() && !speech.announcer_input && speech.announcer.as_ref().is_none_or(|c| c.player.busy() == 0 && c.player.queued() == 0)
+        && speech.script_lines.is_empty() && speech.filmer.as_ref().is_none_or(|c| c.player.busy() == 0 && c.player.queued() == 0);
     let cast_idle = speech.cast.as_ref().is_none_or(|c| c.player.busy() == 0 && c.player.queued() == 0) && announcer_idle;
     let reacting = !speech.skater_speech.is_empty() || speech.skaters.iter().any(|s| s.reactions != Reactions::default());
     if speech.peds.is_empty() && speech.grunts.is_empty() && speech.collides.is_empty() && speech.player.busy() == 0 && speech.player.queued() == 0 && cast_idle && !reacting && speech.skater_slots.holders().next().is_none() && !speech.speech_inputs.contains(&true) {
@@ -720,6 +770,7 @@ pub(super) fn frame(
         speech.grunts.clear();
         speech.collides.clear();
         speech.announces.clear();
+        speech.script_lines.clear();
         return;
     };
     let camera = listener.single().ok().map(|t| (t.translation().to_array(), t.forward().as_vec3().to_array()));
@@ -746,6 +797,10 @@ pub(crate) fn run(speech: &mut WorldSpeech, peds: &[(u64, u32)], native: &mut Na
             }
             if let Some(c) = speech.announcer.as_mut() {
                 let mut v = Voices { mixer: &mut rt.mixer, bank: ANNOUNCER_BANK, data: &c.data, loaded: &mut c.loaded, missing: &mut missing, echo_delay: &mut speech.echo_delay };
+                c.player.clear(&mut v);
+            }
+            if let Some(c) = speech.filmer.as_mut() {
+                let mut v = Voices { mixer: &mut rt.mixer, bank: CAMERAMAN_BANK, data: &c.data, loaded: &mut c.loaded, missing: &mut missing, echo_delay: &mut speech.echo_delay };
                 c.player.clear(&mut v);
             }
             speech.missing_logged = missing;
@@ -796,12 +851,23 @@ pub(crate) fn run(speech: &mut WorldSpeech, peds: &[(u64, u32)], native: &mut Na
                 Err(e) => warn!("AUDIO_WORLD announcer speech off: {e}"),
             }
         }
+        if let Some((index, audio)) = library.speech("cameraman") {
+            match load(&index, audio.clone(), &library.speech_mods("cameraman")) {
+                Ok(data) => {
+                    info!("AUDIO_WORLD filmer speech {}: {} clips, {} events, {} script lines", if audio.is_some() { "on" } else { "chosen but silent (not decoded)" }, data.index.clips.len(), data.table.events.len(), speech.filmer_table.0.len());
+                    let player = SpeechPlayer::with_queue_of(skate_audio::world::cameraman::CHANNEL, &speech.player);
+                    speech.filmer = Some(MainCast { data, manager: SpeechManager::new(library.world_tuning().speech_tuning_bank(skate_audio::world::cameraman::BANK)), player, loaded: VecDeque::new() });
+                }
+                Err(e) => warn!("AUDIO_WORLD filmer speech off: {e}"),
+            }
+        }
     }
     let Some(data) = speech.data.as_mut() else {
         speech.peds.clear();
         speech.grunts.clear();
         speech.collides.clear();
         speech.announces.clear();
+        speech.script_lines.clear();
         return;
     };
     let Native { mixmap, shared, cuts, .. } = native;
@@ -985,15 +1051,27 @@ pub(crate) fn run(speech: &mut WorldSpeech, peds: &[(u64, u32)], native: &mut Na
         speech.announcer_asked += 1;
         new.push((0, Who::Announcer(0), res, -1, Chan::Announcer));
     }
+    // Speech_Play's filmer lines (824ACBC0 -> 824ACD00): the challenge character is system +1036.
+    let gate = skate_audio::world::cameraman::Gate { character: speech.announcer_character, ..Default::default() };
+    for (_, id, param) in std::mem::take(&mut speech.script_lines) {
+        let (Some(f), Some(event)) = (speech.filmer.as_mut(), speech.filmer_table.event(id)) else { continue };
+        let block = skate_audio::world::cameraman::script_block(event, param, &gate);
+        let res = skate_audio::world::cameraman::request(&mut f.manager, &mut f.data.library, &f.data.table, event, &block, &gate, &inputs, &mut speech.rng);
+        speech.filmer_asked += 1;
+        let voice = gate.speaker();
+        speech.voices.insert(filmer_speaker(voice), voice);
+        new.push((filmer_speaker(voice), Who::Skater(voice), res, id as i32, Chan::Filmer));
+    }
     for (speaker, who, res, value, chan) in new {
         match res {
             Ok(line) => {
                 //824ABA18 preflight uses main-cast player0 with living-world records1.
                 let control_available = matches!(chan, Chan::Living)
                     .then(|| speech.cast.as_ref().is_none_or(|c| c.player.available()));
-                let (d, manager, player, loaded, bank) = match (chan, speech.cast.as_mut(), speech.announcer.as_mut()) {
-                    (Chan::Cast, Some(c), _) => (&c.data, &c.manager, &mut c.player, &mut c.loaded, MAIN_CAST_BANK),
-                    (Chan::Announcer, _, Some(c)) => (&c.data, &c.manager, &mut c.player, &mut c.loaded, ANNOUNCER_BANK),
+                let (d, manager, player, loaded, bank) = match (chan, speech.cast.as_mut(), speech.announcer.as_mut(), speech.filmer.as_mut()) {
+                    (Chan::Cast, Some(c), _, _) => (&c.data, &c.manager, &mut c.player, &mut c.loaded, MAIN_CAST_BANK),
+                    (Chan::Announcer, _, Some(c), _) => (&c.data, &c.manager, &mut c.player, &mut c.loaded, ANNOUNCER_BANK),
+                    (Chan::Filmer, _, _, Some(c)) => (&c.data, &c.manager, &mut c.player, &mut c.loaded, CAMERAMAN_BANK),
                     _ => (&*data, &speech.manager, &mut speech.player, &mut speech.loaded, SPEECH_BANK),
                 };
                 let Some(lines) = d.index.picks_to_lines(&line.picks, u32::from(line.event)) else { continue };
@@ -1110,6 +1188,9 @@ pub(crate) fn run(speech: &mut WorldSpeech, peds: &[(u64, u32)], native: &mut Na
     if let Some(c) = speech.announcer.as_mut() {
         channels.push((&c.data, &mut c.player, &mut c.loaded, ANNOUNCER_BANK));
     }
+    if let Some(c) = speech.filmer.as_mut() {
+        channels.push((&c.data, &mut c.player, &mut c.loaded, CAMERAMAN_BANK));
+    }
     channels.push((data, &mut speech.player, &mut speech.loaded, SPEECH_BANK));
     for (d, player, loaded, bank) in channels {
         let mut v = Voices { mixer: &mut rt.mixer, bank, data: d, loaded, missing: &mut missing, echo_delay: &mut speech.echo_delay };
@@ -1163,7 +1244,9 @@ pub(crate) fn run(speech: &mut WorldSpeech, peds: &[(u64, u32)], native: &mut Na
         speech.speech_inputs = inputs;
     }
     // Forget speakers that no longer play or wait.
-    let waiting = speech.player.queued() > 0 || speech.cast.as_ref().is_some_and(|c| c.player.queued() > 0) || speech.announcer.as_ref().is_some_and(|c| c.player.queued() > 0);
+    active.extend(speech.filmer.as_ref().map(|c| c.player.speakers().collect::<Vec<_>>()).unwrap_or_default());
+    let waiting = speech.player.queued() > 0 || speech.cast.as_ref().is_some_and(|c| c.player.queued() > 0) || speech.announcer.as_ref().is_some_and(|c| c.player.queued() > 0)
+        || speech.filmer.as_ref().is_some_and(|c| c.player.queued() > 0);
     if !waiting {
         speech.who.retain(|id, _| active.contains(id));
         speech.voices.retain(|id, _| active.contains(id));

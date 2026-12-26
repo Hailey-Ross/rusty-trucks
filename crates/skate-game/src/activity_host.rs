@@ -305,7 +305,7 @@ fn hud_component(c: HudComponent) -> Option<Component> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn update(
+pub(crate) fn update(
     mut ftl: ResMut<FollowTheLeader>,
     mut skater: ResMut<crate::physics::SkaterRuntime>,
     (mut entered, mut exited, mut central, mut career): (
@@ -319,8 +319,8 @@ fn update(
     (time, mut oob): (Res<Time>, Option<ResMut<crate::oob_static::OobStatic>>),
     mut challenges: Option<ResMut<crate::challenges::Challenges>>,
     (mut autopilot, pad): (Option<ResMut<crate::autopilot::Autopilot>>, Option<Res<crate::input::ControllerInput>>),
-    (mut replay, mut pause, tuning, config): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
-        Option<Res<crate::ftl_host::ChallengeTuning>>, Res<crate::config::Config>),
+    (mut replay, mut pause, tuning, config, mut world_speech): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
+        Option<Res<crate::ftl_host::ChallengeTuning>>, Res<crate::config::Config>, Option<ResMut<crate::game_audio::WorldSpeech>>),
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
@@ -545,8 +545,12 @@ fn update(
                 }
             }
             Command::Complete(c) => finished = Some(c),
+            Command::QuitSpeech => {
+                crate::ftl_host::play_row_speech(world_speech.as_deref_mut(), &state.data,
+                    skate_core::challenges::film_run::Speech::Quit.field());
+            }
             // NOT RETAIL YET (logged): the lot's sign-up presentation, the DPO close status, the trick type filter, the session
-            // marker, the presentation lock, the quit speech, the AI challenge mode.
+            // marker, the presentation lock, the AI challenge mode.
             other => info!("SKATE_ACTIVITY {id} {other:?}"),
         }
     }
