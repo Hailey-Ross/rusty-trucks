@@ -131,9 +131,19 @@ def remove_stale_installations(base, active_stage, report=lambda _:None):
         report('Removing previous installation '+entry.name)
         remove_intermediate(entry,installations)
 
-def download(url,expected,cache,report):
+def bundled_tools():
+    # The release packages carry the pinned archives (tools/bundle_setup_tools.py, doc 50): beside the frozen setup
+    # exe on Windows, in the package root elsewhere.
+    root=Path(sys.executable).parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parents[2]
+    return root/'bundled-tools'
+
+def download(url,expected,cache,report,bundled=...):
     cache.mkdir(parents=True,exist_ok=True)
     archive=cache/url.rsplit('/',1)[1]
+    if bundled is ...:bundled=bundled_tools()
+    packed=bundled/archive.name if bundled is not None else None
+    if (not archive.is_file() or digest(archive)!=expected) and packed is not None and packed.is_file() and digest(packed)==expected:
+        shutil.copy2(packed,archive)
     if not archive.is_file() or digest(archive)!=expected:
         report('Downloading '+archive.name)
         temp=archive.with_suffix('.part')

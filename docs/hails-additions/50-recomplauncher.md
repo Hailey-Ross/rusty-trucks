@@ -22,19 +22,25 @@ The Windows path through `--task` skips setup.py's long-paths UAC prompt (`enabl
 - `recomplauncher.json`, `recomplauncher-setup.cmd`, `recomplauncher-setup.sh`
 - `tools/recomplauncher_prepare.py`, `tools/test_recomplauncher_prepare.py`
 - `scripts/Build-Release.ps1` (copies the manifest and the `.cmd`, runs the test), `.github/workflows/rusty-trucks-unix-build.yml` (packs the manifest and the `.sh`, runs the test), `.gitattributes` (`*.cmd` CRLF)
+- Launcher data folder: `crates/skate-game/src/user_settings.rs` (`launcher_data`), `crash_report.rs`, `custom_models.rs`, `multiplayer/appearance.rs`
+- Bundled setup tools: `tools/bundle_setup_tools.py`, `tools/licenses/vgmstream-cli.txt`, `tools/asset_pipeline/install.py` (`bundled_tools`, `download`), `tools/asset_pipeline/test_dependency.py`
 
 ## Verification
 
 - The manifest validates against the published schema (`https://recomplauncher.com/schema/recomplauncher.json`, draft 7) with `jsonschema` 4.26: 0 errors.
 - `py -3.13 -m unittest tools.test_recomplauncher_prepare`: 6 tests (protocol lines, the fraction never going back or reaching 1 early, wrong-input for a missing copy, another file and a folder without the game content, the manifest's programs being in the repo).
 - `tools/setup.py --task tools/recomplauncher_prepare.py ... --source=<missing .iso>` printed the `wrong-input game` line and exited 1, so the exit code passes through `--task`.
+- `py -3.13 -m unittest tools.asset_pipeline.test_dependency`: 5 tests, two new (a bundled archive with the pinned SHA-256 is used with no download; one with another digest is ignored).
+- skate-game tests `user_settings:: crash_report:: custom_models:: multiplayer::` (release): 27 passed, 0 failed, 4 ignored, including the new `launcher_data_needs_a_non_empty_value`.
+- `tools/bundle_setup_tools.py` for Windows and Linux: fetched the four pinned archives (extract-xiso 23 KB / 22 KB, vgmstream 4.3 MB / 3.4 MB) and wrote both license files for each platform.
 - Not run yet: a real setup from RecompLauncher, the `.cmd` and `.sh` wrappers inside a built package, Proton.
 
 ## Open questions
 
 - **Saves.** Solved: settings and career saves now live in `data/settings` beside the installations folder, which survives Refresh Game Files (doc 08, "Settings folder that survives a refresh"), and the manifest lists it as `"saves": ["{install}/data/settings"]`.
-- **Writes outside the game folder.** Crash reports (`crash_report.rs`) and imported characters (`custom_models.rs`) go to `%LOCALAPPDATA%\Skate3RustEngine`, which the guide does not allow.
-- **ISO downloads.** Setup from an ISO downloads extract-xiso (`install.py` `XISO_URL`) on Windows; the guide wants everything in the release file.
+- **Writes outside the game folder.** Solved for launcher starts: the launcher passes its data folder (`{install}/recompdata`) as `RECOMPLAUNCHER_DATA`, and when it is set crash reports go to `crash-reports`, imported characters to `custom-characters` and the online appearance cache to `cache` inside it (`user_settings::launcher_data`; `crash_report.rs`, `custom_models.rs`, `multiplayer/appearance.rs`). Started any other way, they stay in `%LOCALAPPDATA%\Skate3RustEngine` and the temp folder as before. The Skate launcher's crash report sender does not look in `recompdata`; under RecompLauncher the launcher's own crash report is the way to send one.
+- **Tool downloads.** Solved: setup downloaded extract-xiso (ISO only) and vgmstream (every setup) from GitHub. The Windows and Linux packages now carry the same pinned archives in `bundled-tools` (Windows: `support/bundled-tools`, beside the setup exe) with their licenses in `licenses/` (`tools/bundle_setup_tools.py`, called by `scripts/Build-Release.ps1` and the Linux package step), and `install.py` `download` copies a bundled archive whose SHA-256 matches the pin instead of downloading. macOS keeps using Homebrew's tools. vgmstream's Linux archive has no license file, so its license is kept in `tools/licenses/vgmstream-cli.txt` (the COPYING of the same release's Windows archive).
+- **One-time settings move.** The guide asks games that move their data not to copy old files over on first start. Ours (doc 08) copies `installations/<id>/settings` to `data/settings` once, inside the game folder; a fresh RecompLauncher install has no old folder, so nothing is copied there. Whether the reviewers accept the copy code as it is, or want it gone before listing, is not known.
 - **Pre-release.** Our only release (`hails-additions`) is a pre-release; the guide treats pre-releases as betas and keeps normal players on the latest full release.
 - **Linux package.** The guide prefers one AppImage; a tarball is the fallback it accepts. Setup there needs the system's Python with numpy and Pillow.
 - **Title ID for every region.** `454108E6` is read from our DLC code; whether every region's disc carries it is not checked.

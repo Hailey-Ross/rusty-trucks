@@ -119,6 +119,9 @@ try {
     foreach ($license in Get-ChildItem -LiteralPath "$pythonBase/tcl" -Filter license.terms -Recurse -ErrorAction SilentlyContinue) {
         Copy-Item -LiteralPath $license.FullName -Destination "$stage/licenses/$($license.Directory.Name).txt"
     }
+    # Setup's pinned tools travel in the package, so setup downloads nothing (doc 50).
+    & $packagePython tools/bundle_setup_tools.py --platform windows --out "$stage/support/bundled-tools" --licenses "$stage/licenses"
+    if ($LASTEXITCODE -ne 0) { throw 'Bundling the setup tools failed.' }
     # Own every shipped program component, including future tools and libraries.
     $files = @{}
     foreach ($file in Get-ChildItem -LiteralPath $stage -File -Recurse) {

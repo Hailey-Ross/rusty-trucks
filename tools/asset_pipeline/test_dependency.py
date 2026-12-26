@@ -35,5 +35,22 @@ class ToolDependency(unittest.TestCase):
             download.assert_called_once()
             self.assertEqual(found,cache/'extract-xiso/bin/extract-xiso.exe')
 
+    def test_bundled_archive_is_used_without_downloading(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as temp:
+            bundled=Path(temp)/'bundled-tools'; bundled.mkdir()
+            data=b'pinned tool archive'; sha=hashlib.sha256(data).hexdigest()
+            (bundled/'tool.zip').write_bytes(data)
+            with patch.object(core.urllib.request,'urlopen',side_effect=AssertionError('downloaded')):
+                archive=core.download('https://example.invalid/tool.zip',sha,Path(temp)/'cache',lambda _:None,bundled=bundled)
+            self.assertEqual(archive.read_bytes(),data)
+
+    def test_bundled_archive_with_a_wrong_digest_is_ignored(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bundled=Path(temp)/'bundled-tools'; bundled.mkdir(); (bundled/'tool.zip').write_bytes(b'other')
+            with patch.object(core.urllib.request,'urlopen',side_effect=RuntimeError('would download')):
+                with self.assertRaisesRegex(RuntimeError,'would download'):
+                    core.download('https://example.invalid/tool.zip','0'*64,Path(temp)/'cache',lambda _:None,bundled=bundled)
+
 
 if __name__=='__main__':unittest.main()

@@ -14,6 +14,15 @@ pub(crate) fn dir(asset_root: &Path) -> PathBuf {
     }
 }
 
+/// RecompLauncher's folder for everything the game writes (`{install}/recompdata`, doc 50), when it started the game.
+pub(crate) fn launcher_data() -> Option<PathBuf> {
+    launcher_data_from(std::env::var_os("RECOMPLAUNCHER_DATA"))
+}
+
+fn launcher_data_from(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
 pub(crate) fn file(asset_root: &Path, name: &str) -> PathBuf {
     dir(asset_root).join(name)
 }

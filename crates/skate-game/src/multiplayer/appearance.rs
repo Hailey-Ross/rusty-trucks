@@ -39,7 +39,10 @@ pub(super) fn cleanup(mut exit: MessageReader<AppExit>) {
 }
 pub(crate) fn cache_directory() -> &'static Path {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
-    ROOT.get_or_init(|| std::env::temp_dir().join(format!("skate-online-{:016x}", super::unique())))
+    ROOT.get_or_init(|| {
+        let base = crate::user_settings::launcher_data().map_or_else(std::env::temp_dir, |data| data.join("cache"));
+        base.join(format!("skate-online-{:016x}", super::unique()))
+    })
 }
 pub(super) fn sync(
     mut state: ResMut<Appearances>,

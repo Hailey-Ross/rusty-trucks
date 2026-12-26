@@ -113,3 +113,10 @@ fn a_failed_copy_says_why_and_keeps_the_old_folder_in_use() {
     assert_eq!(std::fs::read(l.legacy.join("audio.json")).unwrap(), b"{}");
     cleanup(&l);
 }
+
+#[test]
+fn launcher_data_needs_a_non_empty_value() {
+    assert_eq!(launcher_data_from(None), None);
+    assert_eq!(launcher_data_from(Some(std::ffi::OsString::new())), None);
+    assert_eq!(launcher_data_from(Some("G:/Games/Skate/recompdata".into())), Some(PathBuf::from("G:/Games/Skate/recompdata")));
+}

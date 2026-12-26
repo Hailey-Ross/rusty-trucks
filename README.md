@@ -222,7 +222,8 @@ Vulkan driver. Run `./BUILD.sh` (`--dev` for the debug profile), then
 `./SETUP.sh /path/to/skate3.iso` once (or pass `default.xex` from an extracted
 game folder) to prepare the assets in `data/`, then `./PLAY.sh`. Setup runs
 headless and downloads the Linux builds of the same pinned extract-xiso and
-vgmstream releases. The character importer, updater and Steam relay remain
+vgmstream releases (the release packages carry them, so a packaged setup
+downloads nothing). The character importer, updater and Steam relay remain
 Windows-only.
 
 Custom animations and climbing support remain available, but no custom clips

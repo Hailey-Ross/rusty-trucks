@@ -398,16 +398,19 @@ fn report(capture: &Capture, outcome: &str, elapsed: f64) -> String {
 }
 
 fn save(text: &str) -> std::io::Result<PathBuf> {
-    let roots = [
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir),
-        std::env::temp_dir(),
-    ];
+    let folders = match crate::user_settings::launcher_data() {
+        Some(data) => vec![data.join("crash-reports")],
+        None => vec![
+            std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir)
+                .join("Skate3RustEngine/CrashReports"),
+            std::env::temp_dir().join("Skate3RustEngine/CrashReports"),
+        ],
+    };
     let mut error = None;
-    for root in roots {
+    for folder in folders {
         let result = (|| {
-            let folder = root.join("Skate3RustEngine/CrashReports");
             std::fs::create_dir_all(&folder)?;
             let stamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)

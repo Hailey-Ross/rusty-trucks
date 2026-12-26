@@ -79,6 +79,8 @@ jobs:
           cp tools/vendor/university/LICENSE-PROJECT.md "$d/licenses/CustomEngineLayer.txt"
           cp vendor/bevy_pbr/LICENSE-MIT "$d/licenses/Bevy-MIT.txt"
           cp vendor/bevy_pbr/LICENSE-APACHE "$d/licenses/Bevy-APACHE.txt"
+          # Setup's pinned tools travel in the package, so setup downloads nothing (doc 50); macOS uses Homebrew's.
+          if [ "$(uname -s)" = Linux ]; then python tools/bundle_setup_tools.py --platform linux --out "$d/bundled-tools" --licenses "$d/licenses"; fi
           # The launcher (tools/skate-launcher) sits in its folder, where it finds its files and updates itself.
           cp target/release/skate-launcher "$d/tools/steam-launcher/skate-launcher"
           chmod +x "$d/bin/skate3rust" "$d/SETUP.sh" "$d/PLAY.sh" "$d/recomplauncher-setup.sh" "$d/tools/steam-launcher/setup.sh" "$d/tools/steam-launcher/skate-launcher"

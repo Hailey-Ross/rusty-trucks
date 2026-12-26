@@ -171,6 +171,9 @@ impl CustomModels {
     }
 }
 pub(crate) fn library_path() -> PathBuf {
+    if let Some(data) = crate::user_settings::launcher_data() {
+        return data.join("custom-characters");
+    }
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
