@@ -124,7 +124,7 @@ Detail moved out of the code comments of `crates/skate-core/src/rumble.rs`; each
 
 ### Rumble
 
-Controller rumble, ported from the TU3 rumble controller (a local research note, constants verified in the TU3 image): each pad keeps channels of {low, high, decay}; a start overwrites its channel (`sub_82694D38`); every tick (`sub_82695010`) sums the channels per motor, caps the sum at `max + (1 - max) * headroom`, then decays each channel and drops it below the threshold; the device curve (`sub_8296D480`) turns the level into a motor speed. Retail's values are [`RumbleTuning::RETAIL`]; a mod can replace them. Engine-independent and deterministic (plain f32, retail's order of operations).
+Controller rumble, ported from the TU3 rumble controller (a local research note, constants verified in the TU3 image): each pad keeps channels of {low, high, decay}; a start overwrites its channel (`sub_82694D38`); every tick (`sub_82695010`) sums the channels per motor, caps the sum at `max + (1 - max) * headroom`, then decays each channel and drops it below the threshold; the device curve (`sub_8296D480`) turns the level into a motor speed. Retail's values are [`RumbleTuning::RETAIL`]; a mod can replace them with the `rumble` world tuning domain (2026-12-25: `sdk.world.set_tuning('rumble', {rate_scale, drop_below, headroom, pad_low, pad_high, other_scale})`, each 0..100, first writer wins per field, nil or the mod's disable restores retail; `RumbleOutput::tuning`, `modding/world_tuning.rs`). Engine-independent and deterministic (plain f32, retail's order of operations).
 
 ### Rumble device curve
 

@@ -1,4 +1,4 @@
-//! SlowMotionController TU382BB1DD8/82BB1EE0/82BB20A8. The host owns
+//! SlowMotionController TU3 82BB1DD8/82BB1EE0/82BB20A8. The host owns
 //! message delivery; this retains the curve, latching and timestep calculation.
 use crate::point_graph::PointGraph;
 

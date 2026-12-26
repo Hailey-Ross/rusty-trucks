@@ -127,6 +127,7 @@ pub(super) fn advance(
     skater.trajectory.set_prop_rails(
         physics.prop_dynamics.as_ref().map(|d| d.rail_poses(d.held())).unwrap_or_default(),
         physics.car_rails.clone(),
+        physics.rail_rules,
     );
     let teleported = input_phase::advance(
         physics,

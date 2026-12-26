@@ -336,7 +336,7 @@ struct Frame {
 }
 
 /// At most this many recorded audio steps go to the host in one frame (a fast scrub merges the rest's pulses into
-/// these, like the host's own step cap).
+/// these). Ours, not retail; the live host caps at 4 (game_audio/native.rs MAX_STEPS_PER_FRAME).
 const MAX_FED_STEPS: usize = 8;
 
 /// The replay NIS entry transition's length (82795A70 ramps over the constant 1.0 at 8231A844; research b1052).
@@ -548,6 +548,8 @@ pub(crate) struct Replay {
     world_time: Option<f64>,
     /// Mod markers on the recording clock (retail provider id 10 holds up to 50).
     markers: VecDeque<Marker>,
+    /// A mod's marker cap (None: retail's [`MAX_MARKERS`]).
+    max_markers: Option<usize>,
     /// The mod whose `sdk.replay.set_limits` is in force (last writer wins).
     limits_owner: Option<String>,
     /// The editor's limits (retail defaults; a mod's `share_max_seconds` lands here). The editor and the instant
@@ -701,8 +703,9 @@ impl Replay {
     /// `sdk.replay.marker`: a marker at the newest frame; refused when nothing is recorded or the cap is reached.
     pub(crate) fn add_marker(&mut self, owner: &str, label: String) -> Result<(), String> {
         let time = self.frames.back().ok_or("replay_marker: nothing recorded yet")?.time;
-        if self.markers.len() >= MAX_MARKERS {
-            return Err(format!("replay_marker: {MAX_MARKERS} markers reached"));
+        let cap = self.max_markers.unwrap_or(MAX_MARKERS);
+        if self.markers.len() >= cap {
+            return Err(format!("replay_marker: {cap} markers reached"));
         }
         self.markers.push_back(Marker { time, label, owner: owner.to_string() });
         Ok(())
@@ -739,18 +742,24 @@ impl Replay {
         );
     }
 
-    /// `sdk.replay.set_limits`: both absent restores the defaults (retail, or the player's Extended Replays).
-    pub(crate) fn set_limits(&mut self, owner: &str, max_frames: Option<u32>, byte_budget: Option<u64>, share_max_seconds: Option<u32>) {
+    /// `sdk.replay.set_limits`: all absent restores the defaults (retail, or the player's Extended Replays). The
+    /// marker and camera key caps reach an editor opened after the call.
+    pub(crate) fn set_limits(&mut self, owner: &str, max_frames: Option<u32>, byte_budget: Option<u64>, share_max_seconds: Option<u32>,
+        max_markers: Option<u32>, max_camera_keys: Option<u32>) {
         let defaults = self.base_limits();
-        if max_frames.is_none() && byte_budget.is_none() && share_max_seconds.is_none() {
+        if max_frames.is_none() && byte_budget.is_none() && share_max_seconds.is_none() && max_markers.is_none() && max_camera_keys.is_none() {
             if self.limits_owner.as_deref() == Some(owner) {
                 self.world.limits = defaults;
                 self.edit_limits = Default::default();
+                self.max_markers = None;
                 self.limits_owner = None;
             }
             return;
         }
-        self.edit_limits.share_max_seconds = share_max_seconds.unwrap_or(skate_core::replay_edit::EditLimits::default().share_max_seconds);
+        let retail = skate_core::replay_edit::EditLimits::default();
+        self.edit_limits.share_max_seconds = share_max_seconds.unwrap_or(retail.share_max_seconds);
+        self.edit_limits.max_camera_keys = max_camera_keys.map_or(retail.max_camera_keys, |k| k as usize);
+        self.max_markers = max_markers.map(|m| m as usize);
         self.world.limits = skate_core::replay_buffer::ReplayLimits {
             max_frames: max_frames.unwrap_or(defaults.max_frames),
             byte_budget: byte_budget.map_or(defaults.byte_budget, |b| b as usize),
@@ -788,7 +797,7 @@ impl Replay {
     /// A mod stopped: its markers, its limits and its camera rules go.
     pub(crate) fn clear_owner(&mut self, owner: &str) {
         self.markers.retain(|m| m.owner != owner);
-        self.set_limits(owner, None, None, None);
+        self.set_limits(owner, None, None, None, None, None);
         self.set_camera(owner, None, None, None, None, None, None);
     }
 
@@ -797,6 +806,7 @@ impl Replay {
         self.markers.clear();
         self.world.limits = self.base_limits();
         self.edit_limits = Default::default();
+        self.max_markers = None;
         self.limits_owner = None;
         self.camera_collision = Default::default();
         self.follow_eye = Default::default();
@@ -816,6 +826,8 @@ impl Replay {
             "bytes": self.world.bytes(),
             "max_frames": self.world.limits.max_frames,
             "byte_budget": self.world.limits.byte_budget,
+            "max_markers": self.max_markers.unwrap_or(MAX_MARKERS),
+            "max_camera_keys": self.edit_limits.max_camera_keys,
             "markers": self.markers.iter()
                 .map(|m| serde_json::json!({"time": m.time, "label": m.label, "owner": m.owner}))
                 .collect::<Vec<_>>(),
@@ -1727,7 +1739,7 @@ pub(crate) fn controls(
     }
     let dt = time.delta_secs().min(0.1);
     // OURS (PC only): C toggles a free camera. Retail's instant replay has none (its cameras are the editor's);
-    // retail Y cycles the edit channel with the film DLC only, A opens the editor (not built yet).
+    // retail Y cycles the edit channel with the film DLC only, A opens the editor (below).
     if keys.just_pressed(KeyCode::KeyC) {
         replay.toggle_camera();
     }

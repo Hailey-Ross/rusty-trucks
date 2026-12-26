@@ -104,7 +104,7 @@ impl Condition {
                 B::Grinding => f.height_mode == 2, B::WasGrinding => f.previous_height_mode == 2,
                 B::OnGround => f.height_mode == 0, B::Reentry => state.flags & 0x10 != 0,
                 B::Road => world.on_road, B::LedgeLeft => world.ledge_left, B::LedgeRight => world.ledge_right,
-                // TU382DF5050 returns false.
+                // TU3 82DF5050 returns false.
                 B::WorldPainter => false,
                 B::Threat => world.under_threat,
                 B::BadCollision => m.rig.positioner.flags & 0x80 != 0

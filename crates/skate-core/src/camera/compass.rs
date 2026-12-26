@@ -1,4 +1,4 @@
-//! Nine stock gameplay compass headings, TU382DF3770/82DF39B0. These are
+//! Nine stock gameplay compass headings, TU3 82DF3770/82DF39B0. These are
 //! subject directions consumed by authored shots, not replay camera controls.
 use super::{ManagerSubject, direction_to_angles};
 use super::manager_state::clamp;

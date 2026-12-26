@@ -711,7 +711,10 @@ rail section. 585 rails in total (Downtown 81, Global 278, Industrial 111, Unive
   looked up by template at query time (runtime copies of a template carry them too), placed like the grab splines
   (origin + basis * (point * axis scale)) from the last completed physics step.
 - `grind_world::RailView`: static rails, then the prop pass, one shared cap; `RailRules` (`prop_radius` 15 m, `cap` 40,
-  `props` on) as named data with the retail values; the carried prop is left out (`skip`).
+  `props` on) as named data with the retail values; the carried prop is left out (`skip`). Mod reach (2026-12-25): the
+  `rails` world tuning domain (`sdk.world.set_tuning('rails', {prop_radius 0..1000, cap 1..256, props, cars})`, first
+  writer wins per field, nil or the mod's disable restores retail) sets `physics::RailTuning`, copied into
+  `GamePhysics::rail_rules` each frame and used by the board grind and air trajectory queries.
 - Board grind (`player_input/grind/pre.rs`) and air trajectory (`air_trajectory/grind.rs`, records kept as copies since
   props move between queries) use the view. Owner of a prop record: tag bit 62 | prop id << 16 | rail index, stable
   across ticks and peers, never equal to a static owner. Flags 0.

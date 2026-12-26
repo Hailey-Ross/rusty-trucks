@@ -784,7 +784,7 @@ skate-game `skitch_state` keeps 940 / 944 and refreshes the board offset each ga
 **Outputs (b58 part 2).** Published now: animation 136 (`skitch_shimmy_136` = the posed hand's step x 60), ground 280
 (`skitch_grab_height_280`), 284 (`skitch_absorb_284` = 956) and 288 (`skitch_along_288` = 936). Their readers are the
 skitch graph nodes (IsSkitchShimmying, SkitchShimmyingBehaviour, SkitchingBehaviour "Crouch" / "absorbspeed",
-IsSkitchingWithAbsorb), not evaluated by our graph host yet. Open: animation 132 (988) / 140 (984) and ground 308 (996)
+IsSkitchingWithAbsorb), evaluated by our graph host (graph_host/motion_skitching.rs, motion_gameplay_conditions.rs). Open: animation 132 (988) / 140 (984) and ground 308 (996)
 from the hand-target step `82D4A378` (b59 decoding), state byte 53.
 
 ## Skitching step 4g: the hands (2026-10-09)

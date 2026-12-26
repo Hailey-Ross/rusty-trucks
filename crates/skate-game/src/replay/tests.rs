@@ -412,16 +412,16 @@ fn mod_markers_and_limits_are_owned_and_go_with_their_mod() {
         replay.add_marker("b", "x".into()).unwrap();
     }
     assert!(replay.add_marker("a", "one too many".into()).is_err());
-    replay.set_limits("a", Some(1800), None, None);
+    replay.set_limits("a", Some(1800), None, None, None, None);
     assert_eq!(replay.world.limits.max_frames, 1800);
     assert!((replay.window() - 30.).abs() < 1e-9);
     // Another mod's reset does not drop a's limits; a's disable does.
-    replay.set_limits("b", None, None, None);
+    replay.set_limits("b", None, None, None, None, None);
     assert_eq!(replay.world.limits.max_frames, 1800);
     replay.clear_owner("a");
     assert_eq!(replay.world.limits.max_frames, 5400);
     // A mod's share limit (b470 item 5) reaches the editor's limits; its disable restores retail's 60 s.
-    replay.set_limits("a", None, None, Some(120));
+    replay.set_limits("a", None, None, Some(120), None, None);
     assert_eq!(replay.edit_limits.share_max_seconds, 120);
     replay.clear_owner("a");
     assert_eq!(replay.edit_limits.share_max_seconds, 60);
@@ -786,6 +786,44 @@ fn the_living_world_freezes_during_a_replay() {
 }
 
 #[test]
+fn mod_marker_and_camera_key_caps_are_owned_and_restored() {
+    let mut replay = Replay::default();
+    replay.record(pose(0.), 1. / 60., false);
+    replay.set_limits("a", None, None, None, Some(3), Some(2));
+    for _ in 0..3 {
+        replay.add_marker("a", "x".into()).unwrap();
+    }
+    assert!(replay.add_marker("a", "over".into()).is_err(), "a's cap of 3");
+    assert_eq!(replay.state()["max_markers"], 3);
+    let mut e = editor::Editor::open(0.0, 20.0, replay.edit_limits.clone()).unwrap();
+    e.drop_marker(2.0, false).unwrap();
+    e.drop_marker(4.0, false).unwrap();
+    assert_eq!(e.drop_marker(6.0, false), Err(skate_core::replay_edit::EditError::NoMoreMarkers), "a's 2 camera keys");
+    // A second mod overrides (last writer wins); its absent camera cap is retail's.
+    replay.set_limits("b", None, None, None, Some(5), None);
+    assert_eq!(replay.edit_limits.max_camera_keys, MAX_RETAIL_CAMERA_KEYS);
+    replay.add_marker("b", "y".into()).unwrap();
+    // a's reset and a's disable leave b's limits; b's nil restores retail's.
+    replay.set_limits("a", None, None, None, None, None);
+    replay.clear_owner("a");
+    assert_eq!(replay.state()["max_markers"], 5);
+    replay.set_limits("b", None, None, None, None, None);
+    assert_eq!(replay.state()["max_markers"], MAX_MARKERS);
+    assert_eq!(replay.state()["max_camera_keys"], MAX_RETAIL_CAMERA_KEYS);
+    // Disable takes the owner's caps away.
+    replay.set_limits("c", None, None, None, Some(1), Some(1));
+    replay.clear_owner("c");
+    assert_eq!(replay.state()["max_markers"], MAX_MARKERS);
+    assert_eq!(replay.edit_limits.max_camera_keys, MAX_RETAIL_CAMERA_KEYS);
+    replay.set_limits("c", None, None, None, Some(1), Some(1));
+    replay.clear_mods();
+    assert_eq!(replay.state()["max_markers"], MAX_MARKERS);
+    assert_eq!(replay.edit_limits, skate_core::replay_edit::EditLimits::default());
+}
+
+const MAX_RETAIL_CAMERA_KEYS: usize = 100;
+
+#[test]
 fn extended_replays_scale_the_window_and_a_mod_still_wins() {
     let retail = skate_core::replay_buffer::ReplayLimits::default();
     let mut replay = Replay::default();
@@ -793,7 +831,7 @@ fn extended_replays_scale_the_window_and_a_mod_still_wins() {
     assert_eq!(replay.world.limits.max_frames, 240 * 60);
     assert_eq!(replay.world.limits.byte_budget, retail.byte_budget * 240 / 90);
     // A mod's limits win; clearing them goes back to the player's length, not retail.
-    replay.set_limits("m", Some(600), None, None);
+    replay.set_limits("m", Some(600), None, None, None, None);
     assert_eq!(replay.world.limits.max_frames, 600);
     replay.set_user_length(Some(120));
     assert_eq!(replay.world.limits.max_frames, 600);

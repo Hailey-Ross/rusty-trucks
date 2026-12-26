@@ -260,6 +260,33 @@ fn rebuild(world: &mut World, t: &WorldTuning, domain: &str) {
                 s.set_roads(roads, p.district, root.as_deref());
             }
         }
+        "rumble" => {
+            let p = t.merged(domain, |p| if let Patch::Rumble(p) = p { Some(p) } else { None });
+            let r = skate_core::rumble::RumbleTuning::RETAIL;
+            let tuning = skate_core::rumble::RumbleTuning {
+                rate_scale: p.rate_scale.unwrap_or(r.rate_scale),
+                drop_below: p.drop_below.unwrap_or(r.drop_below),
+                headroom: p.headroom.unwrap_or(r.headroom),
+                pad_low: p.pad_low.unwrap_or(r.pad_low),
+                pad_high: p.pad_high.unwrap_or(r.pad_high),
+                other_scale: p.other_scale.unwrap_or(r.other_scale),
+            };
+            world.get_resource_or_init::<crate::rumble::RumbleOutput>().tuning = tuning;
+        }
+        "rails" => {
+            let p = t.merged(domain, |p| if let Patch::Rails(p) = p { Some(p) } else { None });
+            let r = crate::grind_world::RailRules::default();
+            let s = crate::physics::RailTuning(crate::grind_world::RailRules {
+                prop_radius: p.prop_radius.unwrap_or(r.prop_radius),
+                cap: p.cap.map_or(r.cap, |c| c as usize),
+                props: p.props.unwrap_or(r.props),
+                cars: p.cars.unwrap_or(r.cars),
+            });
+            match world.get_resource_mut::<crate::physics::RailTuning>() {
+                Some(mut o) => *o = s,
+                None => world.insert_resource(s),
+            }
+        }
         _ => {}
     }
 }
@@ -871,6 +898,15 @@ pub(crate) fn read(world: &World, domain: &str) -> Value {
         }),
         "backdrop" => world.get_resource::<BackdropSettings>().map_or(Value::Null, |s| json!({"visible": s.visible, "proxy_terrain": s.proxy_terrain})),
         "respawn" => world.get_resource::<RespawnSettings>().map_or(Value::Null, |s| json!({"air_timeout_ticks": s.air_timeout_ticks})),
+        "rumble" => world.get_resource::<crate::rumble::RumbleOutput>().map_or(Value::Null, |o| {
+            let t = o.tuning;
+            json!({"rate_scale": t.rate_scale, "drop_below": t.drop_below, "headroom": t.headroom, "pad_low": t.pad_low,
+                "pad_high": t.pad_high, "other_scale": t.other_scale})
+        }),
+        "rails" => {
+            let r = world.get_resource::<crate::physics::RailTuning>().copied().unwrap_or_default().0;
+            json!({"prop_radius": r.prop_radius, "cap": r.cap, "props": r.props, "cars": r.cars})
+        }
         "challenges" => world.get_resource::<crate::ftl_host::ChallengeTuning>().map_or(Value::Null, |s| json!({
             "meter_red_fraction": s.meter.red_fraction, "meter_refresh_ticks": s.meter.refresh_ticks, "reel_enabled": s.reel_enabled,
             "reel_slots": s.reel_slots, "reel_transition_seconds": s.reel_transition_seconds, "wait_step_off_seconds": s.wait_step_off_seconds})),
@@ -1061,6 +1097,36 @@ mod tests {
         assert_eq!(w.resource::<RespawnSettings>().air_timeout_ticks, 600, "the next mod's patch applies");
         clear_all(&mut w);
         assert_eq!(*w.resource::<RespawnSettings>(), RespawnSettings::default(), "mod disable restores retail");
+    }
+
+    #[test]
+    fn rumble_and_rail_rules_default_to_retail_follow_the_owner_and_reset_on_disable() {
+        use crate::grind_world::RailRules;
+        use skate_core::rumble::RumbleTuning;
+        let mut w = world();
+        w.init_resource::<crate::rumble::RumbleOutput>();
+        assert_eq!(read(&w, "rails"), json!({"prop_radius": 15.0, "cap": 40, "props": true, "cars": true}));
+        set(&mut w, "dev.a", "rumble", Some(json!({"headroom": 0.5}))).unwrap();
+        set(&mut w, "dev.b", "rumble", Some(json!({"headroom": 0.9, "other_scale": 1.0}))).unwrap();
+        let t = w.resource::<crate::rumble::RumbleOutput>().tuning;
+        assert_eq!((t.headroom, t.other_scale, t.pad_low), (0.5, 1.0, RumbleTuning::RETAIL.pad_low), "first writer wins per field");
+        set(&mut w, "dev.a", "rails", Some(json!({"cap": 80, "cars": false}))).unwrap();
+        set(&mut w, "dev.b", "rails", Some(json!({"cap": 10, "prop_radius": 30.0}))).unwrap();
+        assert_eq!(w.resource::<crate::physics::RailTuning>().0, RailRules { cap: 80, cars: false, prop_radius: 30.0, props: true });
+        assert_eq!(read(&w, "rails")["cap"], json!(80));
+        assert!(set(&mut w, "dev.a", "rails", Some(json!({"cap": 0}))).is_err());
+        set(&mut w, "dev.a", "rumble", None).unwrap();
+        assert_eq!(w.resource::<crate::rumble::RumbleOutput>().tuning.headroom, 0.9, "nil restores a's patch, b's applies");
+        clear_owner(&mut w, "dev.a");
+        assert_eq!(w.resource::<crate::physics::RailTuning>().0, RailRules { cap: 10, prop_radius: 30.0, ..RailRules::default() });
+        clear_owner(&mut w, "dev.b");
+        assert_eq!(w.resource::<crate::rumble::RumbleOutput>().tuning, RumbleTuning::RETAIL);
+        assert_eq!(w.resource::<crate::physics::RailTuning>().0, RailRules::default());
+        set(&mut w, "dev.c", "rails", Some(json!({"props": false}))).unwrap();
+        set(&mut w, "dev.c", "rumble", Some(json!({"rate_scale": 0.5}))).unwrap();
+        clear_all(&mut w);
+        assert_eq!(w.resource::<crate::physics::RailTuning>().0, RailRules::default(), "mod disable restores retail");
+        assert_eq!(w.resource::<crate::rumble::RumbleOutput>().tuning, RumbleTuning::RETAIL);
     }
 
     #[test]

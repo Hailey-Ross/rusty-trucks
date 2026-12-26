@@ -1,4 +1,4 @@
-//! Seven normal-camera anchors created by TU382DF2DB8 and updated82DF69C0.
+//! Seven normal-camera anchors created by TU3 82DF2DB8 and updated 82DF69C0.
 //! Names come from that constructor; notably HipsAnchor reads reckoned COM.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnchorInputs {

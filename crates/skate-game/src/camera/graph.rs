@@ -119,7 +119,7 @@ impl Host for CameraHost<'_> {
             }
         }
     }
-    // CameraChooseShot Update/End both resolve to TU382B61BB8 (return).
+    // CameraChooseShot Update/End both resolve to TU3 82B61BB8 (return).
     fn update(&mut self, id: usize, _: [u32; 6], frame: &Frame) {
         let request = slow_motion_update(self.slow_motion[id].as_mut(), self.slow_motion_subject, frame.dt,
             self.physical.slow_motion_air_duration, self.slow_motion_settings);

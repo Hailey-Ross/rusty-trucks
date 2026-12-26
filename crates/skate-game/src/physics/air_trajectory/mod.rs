@@ -23,6 +23,7 @@ pub struct AirTrajectoryRuntime {
     /// The props' rails at the last stepped pose (`set_prop_rails` each tick; carried prop left out).
     prop_rails: crate::grind_world::props::PropRailPoses,
     car_rails: crate::grind_world::props::PropRailPoses,
+    rail_rules: crate::grind_world::RailRules,
     /// 82D69D68 keeps the records of the last real query (copies: props move between queries).
     nearby_grinds: Vec<crate::grind_world::RailHit>,
 }
@@ -50,6 +51,7 @@ impl AirTrajectoryRuntime {
             grind_world: None,
             prop_rails: Default::default(),
             car_rails: Default::default(),
+            rail_rules: Default::default(),
             nearby_grinds: Vec::new(),
         })
     }
@@ -78,9 +80,11 @@ impl AirTrajectoryRuntime {
         }
         Ok(launched)
     }
-    pub fn set_prop_rails(&mut self, props: crate::grind_world::props::PropRailPoses, cars: crate::grind_world::props::PropRailPoses) {
+    pub fn set_prop_rails(&mut self, props: crate::grind_world::props::PropRailPoses, cars: crate::grind_world::props::PropRailPoses,
+        rules: crate::grind_world::RailRules) {
         self.prop_rails = props;
         self.car_rails = cars;
+        self.rail_rules = rules;
     }
     pub fn bind_grind_world(&mut self, provider: Arc<StaticProvider>) {
         self.grind_world = Some(provider);
@@ -105,7 +109,7 @@ impl AirTrajectoryRuntime {
             props: Some(&self.prop_rails),
             cars: Some(&self.car_rails),
             skip: None,
-            rules: Default::default(),
+            rules: self.rail_rules,
         };
         let valid = self.selector.complete_batch(
             &results,

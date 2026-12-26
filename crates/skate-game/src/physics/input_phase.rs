@@ -130,7 +130,7 @@ pub(super) fn advance(
         props: props.map(|d| d as &dyn crate::grind_world::RailSource),
         cars: Some(&physics.car_rails),
         skip: props.and_then(|d| d.held()),
-        rules: Default::default(),
+        rules: physics.rail_rules,
     };
     let arrival = super::player_input::ArrivalSolids {
         props: physics.prop_layer.as_ref().map(crate::skate_world::PropCollisionLayer::world),

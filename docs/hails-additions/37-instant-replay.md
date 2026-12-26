@@ -46,9 +46,11 @@ when the replay opened, so a replay of a line past a crowd shows a still picture
   - `sdk.replay.marker(label)` (`replay_marker`): a marker at the newest frame, label 1..64 characters; at most 50
     (retail provider id 10); markers leave with the window and the mod's markers go on disable.
   - `sdk.replay.set_limits{max_frames, byte_budget}` (`replay_set_limits`): 60..36,000 frames, 1 MiB..1 GiB; nil
-    restores the defaults; last writer wins; the override goes when that mod is disabled.
-  - Read-only `snapshot.replay_state`: active, cursor, start, end, frames, bytes, max_frames, byte_budget, markers
-    (time, label, owner). `snapshot.replay` stays the old boolean.
+    restores the defaults; last writer wins; the override goes when that mod is disabled. 2026-12-25: also
+    `max_markers` (mod markers held at once, retail 50) and `max_camera_keys` (editor camera keys, retail 100,
+    `EditLimits::max_camera_keys`; reaches an editor opened after the call), each 1..1000, same owner rules.
+  - Read-only `snapshot.replay_state`: active, cursor, start, end, frames, bytes, max_frames, byte_budget, max_markers,
+    max_camera_keys, markers (time, label, owner). `snapshot.replay` stays the old boolean.
   - Still to come: a mod-side provider (record per-frame mod values, read them back during playback).
 - Ids are the stable network ids (`LivingWorldId::to_u64`, prop instance ids), keys are plain bytes with counts, so
   a recording is serializable. Replay stays refused in multiplayer for now (unchanged).
