@@ -609,3 +609,65 @@ fn a_flee_goal_stays_behind_a_wall_and_moves_off_an_island() {
     let g = goal_on_mesh(&split, start.poly, far);
     assert!((g[0] - 9.0).abs() < 1e-3 && (g[2] - 0.5).abs() < 1e-3, "nearest reachable edge: {g:?}");
 }
+
+#[test]
+fn the_reused_search_scratch_finds_the_same_chains_as_fresh_arrays() {
+    // Two meshes of different sizes on one thread (the scratch is rebuilt when the size changes), holes, three area
+    // costs, and a small expansion cap so some searches give up.
+    let mut seed = 0x2545_f491_u32;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let mut compared = 0;
+    for (nx, nz, cap) in [(24, 18, 6000), (9, 7, 6000), (24, 18, 40), (30, 30, 6000)] {
+        let input = grid(nx, nz, 2.0, |i, j| match (i * 7 + j * 13) % 11 {
+            0 => None,
+            1 => Some(AREA_ROAD),
+            _ => Some(AREA_DEFAULT),
+        });
+        let rules = NavRules { area_cost: vec![(AREA_ROAD, 3.0)], max_expansions: cap, ..NavRules::default() };
+        let m = NavMesh::build(&input, rules);
+        for _ in 0..400 {
+            let p = |r: u32| [(r % (nx as u32 * 200)) as f32 / 100.0, 0.0, ((r / 7) % (nz as u32 * 200)) as f32 / 100.0];
+            let (Some(a), Some(b)) = (m.locate(p(next())), m.locate(p(next()))) else { continue };
+            assert_eq!(m.search_chain_scratch(a, b), m.search_chain_reference(a, b), "{nx}x{nz} cap {cap}: {a:?} -> {b:?}");
+            compared += 1;
+        }
+    }
+    assert!(compared > 1000, "only {compared} searches compared");
+}
+
+#[test]
+fn the_ring_search_finds_the_same_nearest_point_as_the_full_scan() {
+    // Holes split the grid into islands (unreachable ones must be skipped), blocked squares, and query points on,
+    // between and far outside the mesh, with and without a distance cap.
+    let mut seed = 0x9e37_79b9_u32;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let mut compared = 0;
+    for (nx, nz) in [(20, 14), (6, 5), (31, 9)] {
+        let input = grid(nx, nz, 2.0, |i, j| match (i * 5 + j * 3) % 13 {
+            0 | 1 => None,
+            2 => Some(AREA_OTHER),
+            _ => Some(AREA_DEFAULT),
+        });
+        let m = mesh(&input);
+        for _ in 0..500 {
+            let r = next();
+            let p = [(r % 9000) as f32 / 100.0 - 20.0, ((r >> 8) % 400) as f32 / 100.0 - 2.0, ((r >> 4) % 7000) as f32 / 100.0 - 20.0];
+            let from = next() % m.polys_len() as u32;
+            for cap in [f32::MAX, 3.0, 0.0] {
+                assert_eq!(m.locate_nearest(p, from, cap), m.locate_nearest_reference(p, from, cap), "{nx}x{nz} {p:?} from {from} cap {cap}");
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared >= 4500);
+}

@@ -285,7 +285,10 @@ fn request_path(mesh: &NavMesh, here: NavPoint, located: Option<NavPoint>, targe
     if let Some(c) = located.and_then(|to| mesh.find_path(here, to)) {
         return Some((target, c));
     }
-    let to = mesh.locate_nearest(target, here.poly, range)?;
+    let nearest = super::nav_timing::part(super::nav_timing::NEAREST);
+    let to = mesh.locate_nearest(target, here.poly, range);
+    drop(nearest);
+    let to = to?;
     mesh.find_path(here, to).map(|c| (to.position, c))
 }
 
@@ -339,8 +342,12 @@ impl PedNav {
                 (t, mesh.locate(t))
             }
         } else {
+            let _t = super::nav_timing::part(super::nav_timing::CHOOSE);
             choose_target_clear(mesh, params, here, dir, skip, obstacles)
         };
+        if self.route.is_some() {
+            drop(super::nav_timing::part(super::nav_timing::ROUTE));
+        }
         self.targets_chosen += 1;
         self.target = Some(target);
         self.next = 0;
@@ -348,7 +355,13 @@ impl PedNav {
         self.holding = false;
         // An approach goal keeps its own rule (no path: stand and ask again, b515 / b516), so no rewrite for it.
         let range = if self.hold_on_fail { 0.0 } else { params.rewrite_range };
-        self.corners = match request_path(mesh, here, located, target, range) {
+        let path_time = super::nav_timing::part(super::nav_timing::PATH);
+        let path = request_path(mesh, here, located, target, range);
+        drop(path_time);
+        if path.is_none() {
+            drop(super::nav_timing::part(super::nav_timing::FAIL));
+        }
+        self.corners = match path {
             Some((to, c)) => {
                 self.target = Some(to);
                 c
@@ -438,7 +451,9 @@ impl PedNav {
     ) -> NavOutput {
         let velocity = self.last_position.filter(|_| dt > 0.0).map_or([0.0; 2], |l| [(position[0] - l[0]) / dt, (position[2] - l[2]) / dt]);
         self.last_position = Some(position);
+        let located = super::nav_timing::part(super::nav_timing::LOCATE);
         let here = self.poly.and_then(|k| mesh.point_on(k, position)).or_else(|| mesh.locate(position));
+        drop(located);
         let Some(here) = here else {
             self.waiting = NavWait::OffMesh;
             return NavOutput { intent: Intent::Idle, turn: 0.0, waiting: NavWait::OffMesh, turn_degrees: 0, steer: 0.0 };
@@ -470,7 +485,9 @@ impl PedNav {
         if self.stuck.is_none_or(|(_, t)| t == 0.0) {
             self.still_fired = false;
         }
+        let planning = super::nav_timing::part(super::nav_timing::PLAN);
         if std::mem::take(&mut self.repath_due) && !give_up {
+            let _t = super::nav_timing::part(super::nav_timing::REPATH);
             self.repath(mesh, params, here, obstacles);
         }
         // Arrival / no plan: choose the next target (the bot's state 1).
@@ -482,14 +499,17 @@ impl PedNav {
             self.stuck_count += 1;
         }
         if arrived || give_up {
+            let _t = super::nav_timing::part(super::nav_timing::ARRIVE);
             self.plan(mesh, params, here, heading, obstacles);
         } else if let Some(o) = obstacles.filter(|o| o.version != self.obstacle_version) {
+            let _t = super::nav_timing::part(super::nav_timing::DETOUR);
             let rest = self.corners.split_off(self.next.min(self.corners.len()));
             self.corners = o.detour(mesh, position, &rest, mesh.agent[1]);
             self.corners.dedup_by(|x, y| dist_xz(*x, *y) < 1e-3);
             self.next = 0;
             self.obstacle_version = o.version;
         }
+        drop(planning);
         if self.holding {
             self.waiting = NavWait::None;
             return NavOutput { intent: Intent::Idle, turn: 0.0, waiting: NavWait::None, turn_degrees: 0, steer: 0.0 };
@@ -498,6 +518,7 @@ impl PedNav {
         // reach over the surface; before that the ped keeps walking to the corner (the corners
         // are mesh boundary vertices, so cutting one early walks into the boundary: fix 17).
         let at = NavPoint { poly: here.poly, position };
+        let cornering = super::nav_timing::part(super::nav_timing::CORNERS);
         while self.next + 1 < self.corners.len() && dist_xz(self.corners[self.next], position) < params.corner_radius && mesh.clear_line(at, self.corners[self.next + 1]) {
             self.next += 1;
         }
@@ -517,6 +538,7 @@ impl PedNav {
         } else {
             self.stall = None;
         }
+        drop(cornering);
         let corner = self.corners[self.next.min(self.corners.len() - 1)];
         let to = [corner[0] - position[0], corner[2] - position[2]];
         let desired = if to[0] * to[0] + to[1] * to[1] > 1e-8 { heading_of(to) } else { heading };
@@ -534,6 +556,7 @@ impl PedNav {
         let mut yield_to = false;
         // The closest ped I have priority over standing in my way (I walk round it).
         let mut blocker: Option<(f32, [f32; 2])> = None;
+        let neighbouring = super::nav_timing::part(super::nav_timing::NEIGHBOURS);
         for o in others {
             if o.order == me {
                 continue;
@@ -575,6 +598,8 @@ impl PedNav {
             let steer = [to[0] + push[0] * 2.0, to[1] + push[1] * 2.0];
             error = wrap(heading_of(steer) - heading);
         }
+        drop(neighbouring);
+        let obstacle_time = super::nav_timing::part(super::nav_timing::OBSTACLES);
         // Side-step round skaters and moving props: docs/hails-additions/26f-living-world-peds.md#predictive-side-step
         let ignore = super::obstacles::Ignore { id: None, skaters: self.ignore_skaters };
         // Braking at the path end skips the side-step and stops the ped (`82E9FC20`, research b716).
@@ -600,10 +625,12 @@ impl PedNav {
         // Ours: while the avoidance stand-in steers, no turn is posted and the stand-in's stop / pivot rule runs (it
         // walks the ped off its path on purpose; retail's avoidance is NavPower's, not decoded).
         let avoiding = blocker.is_some() || push != [0.0, 0.0] || side_stepping;
+        drop(obstacle_time);
 
         // Crosswalk rule (mods): wait before the first road polygon while the walk light is not
         // green.
         let mut wait = NavWait::None;
+        let crossing = super::nav_timing::part(super::nav_timing::CROSSWALK);
         if rule == CrosswalkRule::WalkSignal && mesh.polys[here.poly as usize].area != super::nav::AREA_ROAD {
             let probe = [position[0] + f[0] * params.corner_radius * 2.0, position[1], position[2] + f[1] * params.corner_radius * 2.0];
             if let Some(next) = mesh.locate(probe) {
@@ -616,6 +643,7 @@ impl PedNav {
                 }
             }
         }
+        drop(crossing);
         if yield_to && wait == NavWait::None {
             wait = NavWait::Yield;
         }

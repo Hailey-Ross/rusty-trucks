@@ -153,6 +153,7 @@ impl TextAssets {
         let mut out = Self::default();
         out.language =
             serde_json::from_value(json["language"].clone()).map_err(|e| e.to_string())?;
+        crate::language::overlay(&mut out.language);
         for (id, text) in ENGINE_STRINGS {
             out.language.entry((*id).to_owned()).or_insert_with(|| (*text).to_owned());
         }

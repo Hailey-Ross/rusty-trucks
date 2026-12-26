@@ -783,3 +783,38 @@ Result (one run each, DownTown, the machine noisier in the second run, so parts 
 0.063 -> 0.027 ms per frame (-57 %), challenge HUD 0.106 -> 0.067 ms (-37 %). The collections left are frames where a
 movie really changed (a playing clip).
 
+### Ped navigation: where the step's time went (2026-12-26)
+
+New opt-in split of `step_avoiding` (`skate-core` `living_world/peds/nav_timing.rs`, on with `SKATE_FIXED_TIMING=1`,
+printed as `PED_NAV_TIMING` with time and calls per frame). The living-world spans are now summed in nanoseconds:
+per-ped spans last under a microsecond, and the old microsecond sum dropped them.
+
+DownTown, full desktop, uncapped, 40 s, exclusive slot, Normal priority. Of 0.237 ms per frame, 0.235 was the
+arrival plan's path request (`request_path`), 0.72 calls per frame, almost all from peds on routes; 41 % of those
+requests fail. The failing ones went to `NavMesh::locate_nearest`, which scanned every polygon of the map (about
+0.7 ms a call, 58 calls a second). A failed request ends the path and the ped asks again next tick (retail, b190), so
+this cost was steady.
+
+Changes, each with a test that compares it to the old code on generated meshes:
+- `locate_nearest`: rings of grid cells outward from the point, stopping when a ring is farther than the best point
+  so far (the same pattern as `locate_start_nearest`); same polygon and point, ties to the lowest index. Test
+  `the_ring_search_finds_the_same_nearest_point_as_the_full_scan` (4,500 queries, islands, blocked squares, caps).
+- The grid's occupied cell range is kept at build time (`grid_bounds`), so finding the last ring no longer walks
+  every grid key on each call. Same value as before.
+- The A* search reuses a per-thread scratch (stamped slots) instead of three mesh-sized arrays per call. Test
+  `the_reused_search_scratch_finds_the_same_chains_as_fresh_arrays` (over 1,000 searches, area costs, a small
+  expansion cap, two mesh sizes on one thread).
+
+Results (one run each, so frame numbers carry run-to-run noise; the parts are the measure):
+
+| | before | scratch | ring search | grid range |
+|---|---|---|---|---|
+| `locate_nearest` ms per frame | (in path) | 0.204 | 0.054 | 0.0014 |
+| path requests ms per frame | 0.216 | 0.205 | 0.055 | 0.0021 |
+| `advance_peds` ms per frame | 0.248 | 0.237 | 0.083 | 0.028 |
+| frame median / p90 / p99 ms | 4.04 / 7.42 / 8.67 | 3.95 / 7.54 / 8.85 | 4.13 / 6.80 / 8.17 | 3.94 / 6.74 / 7.85 |
+| average fps | 204 | 206 | 212 | 217 |
+
+The ped update is about 89 % cheaper on DownTown. It still runs one ped at a time, which keeps the retail order of who
+sees whose new position.
+

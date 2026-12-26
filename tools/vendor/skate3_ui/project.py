@@ -10,7 +10,7 @@ from .bitmap_font import parse_bitmap_font
 from .big import BigArchive, BigEntry
 from .binary import FormatError
 from .geo import parse_geo
-from .language import pair_language_tables
+from .language import language_by_label, pair_language_tables
 from .rw4 import extract_textures
 
 
@@ -30,13 +30,18 @@ UI_EXTENSIONS = {
     ".jpg",
     ".png",
 }
+# The disc's other playable languages (research b1165): Japanese is an empty stub and "largest" a layout test table.
+PLAYABLE_LANGUAGES = ("french", "german", "italian", "spanish", "dutch")
 SUPPORT_PATHS = {
     "data/fe/languages/english/language_english_global_skate3ng.bin",
     "data/fe/languages/labels/language_labels_global_skate3ng.bin",
     "data/fe/languages/english/language_english_histogram_skate3ng.bin",
+} | {
+    f"data/fe/languages/{lang}/language_{lang}_{kind}_skate3ng.bin"
+    for lang in PLAYABLE_LANGUAGES for kind in ("global", "histogram")
 }
 SUPPORT_PREFIXES = ("data/fe/fonts/",)
-CACHE_VERSION = 4
+CACHE_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -351,6 +356,30 @@ def extract_project(
             message = f"English global language pair: {error}"
             errors.append(message)
 
+    # The other languages: label -> text by string hash (their pools carry extra separators, so no pool split).
+    other_languages = {}
+    if labels_key in extracted:
+        for lang in PLAYABLE_LANGUAGES:
+            values_key = f"data/fe/languages/{lang}/language_{lang}_global_skate3ng.bin"
+            if values_key not in extracted:
+                continue
+            histogram = extracted.get(f"data/fe/languages/{lang}/language_{lang}_histogram_skate3ng.bin")
+            try:
+                strings = language_by_label(
+                    extracted[labels_key].read_bytes(), extracted[values_key].read_bytes(),
+                    histogram.read_bytes() if histogram else None,
+                )
+                target = output / "metadata" / "languages" / f"{lang}_global.json"
+                _write_json(target, {"format": "skate3rust.language", "version": 1, "language": lang,
+                                     "strings": strings}, force)
+                other_languages[f"{lang}_global"] = {
+                    "metadata": target.relative_to(output).as_posix(),
+                    "entries": len(strings),
+                }
+            except (FormatError, OSError, ValueError) as error:
+                message = f"{lang} global language table: {error}"
+                errors.append(message)
+
     manifest = {
         "format": "skate3-native-ui-asset-cache",
         "version": CACHE_VERSION,
@@ -364,9 +393,7 @@ def extract_project(
         "archives": archive_records,
         "selected_files": file_records,
         "bundles": bundle_records,
-        "languages": {"english_global": language_record}
-        if language_record
-        else {},
+        "languages": ({"english_global": language_record} if language_record else {}) | other_languages,
         "errors": errors,
         "summary": {
             "files": len(file_records),

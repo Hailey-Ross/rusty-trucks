@@ -48,20 +48,20 @@ pub(crate) fn span(index: usize) -> Span {
 
 impl Drop for Span {
     fn drop(&mut self) {
-        let us = self.1.elapsed().as_micros() as u64;
-        US[self.0].fetch_add(us, Ordering::Relaxed);
-        SECOND_US[self.0].fetch_add(us, Ordering::Relaxed);
+        let ns = self.1.elapsed().as_nanos() as u64;
+        US[self.0].fetch_add(ns, Ordering::Relaxed);
+        SECOND_US[self.0].fetch_add(ns, Ordering::Relaxed);
     }
 }
 
 /// This frame's sums in microseconds, reset to zero.
 pub(crate) fn take() -> [u64; NAMES.len()] {
-    std::array::from_fn(|i| US[i].swap(0, Ordering::Relaxed))
+    std::array::from_fn(|i| US[i].swap(0, Ordering::Relaxed) / 1000)
 }
 
 /// The sums since the last call in microseconds, reset to zero.
 pub(crate) fn take_second() -> [u64; NAMES.len()] {
-    std::array::from_fn(|i| SECOND_US[i].swap(0, Ordering::Relaxed))
+    std::array::from_fn(|i| SECOND_US[i].swap(0, Ordering::Relaxed) / 1000)
 }
 
 /// Per-event costs of in-play loading work (`LOAD_EVENTS` line, `system_timing.rs`): count, total and longest.

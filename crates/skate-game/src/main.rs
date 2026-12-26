@@ -39,6 +39,7 @@ mod music_playlist;
 mod ui_fonts;
 mod hud_central;
 mod hud_runtime;
+mod language;
 mod scoring_runtime;
 mod scoring_hud;
 mod animation_pose;

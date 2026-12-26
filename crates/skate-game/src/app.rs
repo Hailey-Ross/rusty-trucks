@@ -128,6 +128,7 @@ pub(crate) fn build(
 ) -> App {
     let retail_scene = config.map.as_ref().is_some_and(|map| crate::retail_render::RetailScene::for_map(map));
     let single_fixed_executor = fixed_executor(crate::graphics_menu::physics_threads_multi(&config.asset_root));
+    crate::language::init(&config.asset_root);
     let mut app = App::new();
     crate::custom_models::register_source(&mut app);
     crate::modding::register_source(&mut app);

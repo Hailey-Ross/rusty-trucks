@@ -609,7 +609,7 @@ impl Host for Bindings {
             ("HUDComponents", "Objective_GetActivityType") => Ok(Value::Text(String::new())),
             ("HUDComponents", "Objective_GetActivityNameVisibility") => Ok(Value::Bool(s.activity_title.is_some())),
             ("HUDComponents", "Objective_GetActivityTypeVisibility") => Ok(Value::Bool(false)),
-            ("FELanguage", "GetLanguage") => Ok(Value::Text("english".into())),
+            ("FELanguage", "GetLanguage") => Ok(Value::Text(crate::language::name().into())),
             ("FELanguage", "GetLocalizedFormatStringCustom") => {
                 let id = args.first().map(|v| v.text()).unwrap_or_default();
                 Ok(Value::Text(self.movie.text_assets.localize(&id)))

@@ -93,7 +93,7 @@ impl Host for Bindings {
             // The HUD never enumerates prototype properties. Marking their
             // enumeration flags therefore leaves its observable fields intact.
             ("global", "ASSetPropFlags") => Ok(Value::Undefined),
-            ("FELanguage", "GetLanguage") => Ok(Value::Text("english".into())),
+            ("FELanguage", "GetLanguage") => Ok(Value::Text(crate::language::name().into())),
             ("Tricks", "GetLineTimerMaxPoints") => {
                 Ok(Value::Number(self.input.line_capacity as f64))
             }

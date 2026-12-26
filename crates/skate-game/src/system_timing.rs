@@ -17,7 +17,11 @@ pub(crate) fn on() -> bool {
 /// Whether the fixed-step readout is on, read once.
 pub(crate) fn fixed_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("SKATE_FIXED_TIMING").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| {
+        let on = std::env::var("SKATE_FIXED_TIMING").is_ok_and(|v| v == "1");
+        skate_core::living_world::peds::nav_timing::enable(on);
+        on
+    })
 }
 
 /// The span name of the fixed step (`bevy_app` `FixedMain::run_fixed_main`).
@@ -280,6 +284,11 @@ fn report(mut state: Local<ReportState>) {
     let parts_e: Vec<String> = crate::living_world::timing::EVENT_NAMES.iter().zip(events).map(|(n, (c, us, max))| format!("{n}={c}/{:.2}/{:.2}", us as f64 / 1e3, max as f64 / 1e3)).collect();
     info!("LOAD_EVENTS count/total_ms/max_ms | {}", parts_e.join(" "));
     info!("LIVING_TIMING frames={frames} ms_per_frame={:.3} | {}", living[..crate::living_world::timing::PARTS].iter().sum::<u64>() as f64 / 1e3 / frames as f64, parts.join(" "));
+    let nav = skate_core::living_world::peds::nav_timing::take();
+    let parts_n: Vec<String> = skate_core::living_world::peds::nav_timing::NAMES.iter().zip(nav).map(|(n, ns)| format!("{n}={:.4}", ns as f64 / 1e6 / frames as f64)).collect();
+    let calls = skate_core::living_world::peds::nav_timing::take_calls();
+    let parts_c: Vec<String> = skate_core::living_world::peds::nav_timing::NAMES.iter().zip(calls).map(|(n, c)| format!("{n}={:.2}", c as f64 / frames as f64)).collect();
+    info!("PED_NAV_TIMING ms_per_frame | {} | calls_per_frame {}", parts_n.join(" "), parts_c.join(" "));
 }
 
 #[derive(Default)]
