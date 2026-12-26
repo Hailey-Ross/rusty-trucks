@@ -14,6 +14,58 @@ pub struct Obstacle {
     pub id: Option<u64>,
 }
 
+/// Which props a car looks out for (prop producer 82C556B8, b1154): docs/hails-additions/26h-living-world-traffic.md#props-in-the-look-ahead
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PropObstacleParams {
+    pub enabled: bool,
+    /// Only props whose origin or a footprint corner is on a road (body bit +4464 0x04, 826B3B18).
+    pub road_gate: bool,
+    /// Props lighter than this are skipped (vault 0x9F862C2EAA016CE5 field 9AB57B38D5BB9449, 5.5 kg; strict).
+    pub min_mass: f32,
+    /// Radius = scale x the smallest full box dimension (0x8209975C, 0.5).
+    pub radius_scale: f32,
+    /// Also add the four footprint corners (prop +4288..+4336) with the same radius.
+    pub corners: bool,
+}
+
+impl Default for PropObstacleParams {
+    fn default() -> Self {
+        Self { enabled: true, road_gate: true, min_mass: 5.5, radius_scale: 0.5, corners: true }
+    }
+}
+
+/// One prop as the car look-ahead sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PropBody {
+    pub origin: Vec3,
+    pub corners: [Vec3; 4],
+    /// Full local box size.
+    pub size: Vec3,
+    pub mass: f32,
+}
+
+/// The hard obstacle records of the props (origin first, then the corners).
+pub fn prop_obstacles(props: &[PropBody], params: &PropObstacleParams, on_road: impl Fn(Vec3) -> bool) -> Vec<Obstacle> {
+    let mut out = Vec::new();
+    if !params.enabled {
+        return out;
+    }
+    for p in props {
+        if params.road_gate && !on_road(p.origin) && !p.corners.iter().any(|c| on_road(*c)) {
+            continue;
+        }
+        if p.mass < params.min_mass {
+            continue;
+        }
+        let radius = params.radius_scale * p.size[0].min(p.size[1]).min(p.size[2]);
+        out.push(Obstacle { position: p.origin, radius, soft: false, id: None });
+        if params.corners {
+            out.extend(p.corners.iter().map(|c| Obstacle { position: *c, radius, soft: false, id: None }));
+        }
+    }
+    out
+}
+
 /// The car's frame on the ground plane (unit forward / side, center, half extents).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CarFrame {
@@ -171,5 +223,25 @@ mod tests {
         assert_eq!(obstacle_accel(10.0, 13.0, 2.0), None);
         // A slow car without the opt-in ignores soft records.
         assert!(nearest(&c, &q, &[ped], 1.0, false, &p).is_none());
+    }
+
+    fn prop(x: f32, mass: f32) -> PropBody {
+        let c = |dx: f32, dz: f32| [x + dx, 0.0, dz];
+        PropBody { origin: [x, 0.0, 0.0], corners: [c(0.3, 0.2), c(-0.3, 0.2), c(-0.3, -0.2), c(0.3, -0.2)], size: [0.6, 1.2, 0.4], mass }
+    }
+
+    #[test]
+    fn props_need_a_road_and_the_minimum_mass() {
+        let p = PropObstacleParams::default();
+        let road = |v: Vec3| v[0] > 0.0;
+        let list = prop_obstacles(&[prop(5.0, 20.0), prop(-5.0, 20.0), prop(5.0, 5.0), prop(5.0, 5.5)], &p, road);
+        // The heavy prop on the road and the one at exactly 5.5 kg: origin plus four corners each.
+        assert_eq!(list.len(), 10);
+        assert!(list.iter().all(|o| !o.soft && (o.radius - 0.2).abs() < 1e-6));
+        // A corner on the road is enough.
+        assert_eq!(prop_obstacles(&[prop(-0.1, 20.0)], &p, road).len(), 5);
+        let open = PropObstacleParams { road_gate: false, corners: false, ..p };
+        assert_eq!(prop_obstacles(&[prop(-5.0, 20.0)], &open, road).len(), 1);
+        assert!(prop_obstacles(&[prop(5.0, 20.0)], &PropObstacleParams { enabled: false, ..p }, road).is_empty());
     }
 }

@@ -1842,7 +1842,7 @@ read them yet.
   | same loop, NPC skaters and the local skater | physical | mesh / box | unchanged | mesh (sdCollision) [decomp, b1152] |
   | `peds.rs` `prop_obstacle_inputs` / `obstacle_boxes` (navmesh cut, step refusal, object flee) | navigation | box | unchanged | the collision body's box (vfunc 160 half extents), doc 26f "Dynamic objects as navigation obstacles" [code] |
   | `vehicles.rs` `look_ahead`, props from `PedObstacles` | navigation (car brakes) | box footprint | unchanged | not checked |
-  | car body vs prop | physical | none: no car vs prop contact exists (car proxies are only in the skater's solve) | none | primitives [decomp, b1152]; not ported |
+  | car body vs prop | physical | none: no car vs prop contact exists (car proxies are only in the skater's solve) | none | none: the car's one record is its mesh and the pair drops mesh records (b1153); cars stop short of props through the look-ahead (doc 26h [Props in the look-ahead](26h-living-world-traffic.md#props-in-the-look-ahead)) |
 
 - Change [code]: actors with a push mass (`set_actor_push_mass`, peds' body A) are retail's ped pipeline:
   `ped_compound_manifolds` pairs the body A volume with each of `contact_primitives()` (the compound, or the box when
@@ -1857,7 +1857,6 @@ read them yet.
   `a_compound_bin_shoves_a_ped_through_one_body_a` (a bin of two stacked boxes slides into a ped like the same bin as
   one box); the existing ped tests `a_carried_bin_shoves_a_ped_instead_of_passing_through`,
   `a_sliding_bin_shoves_a_ped_whose_body_a_follows`.
-- Open: car vs prop contact (retail has the pair, we have none; cars are kinematic proxies with a Rapier mesh, so a
-  port needs a pair between the car's collision shape (b181) and the prop's primitives); the 21 x 21 group table of `8277A508` on part groups
+- Car vs prop contact: none in retail either (b1153), so none is added. Open: the 21 x 21 group table of `8277A508` on part groups
   (12 / 13 / 14 for props) is not in our code, so the group gate between body A (group 9) and the prop is not applied
-  (every pair passes); the car look-ahead's retail prop source.
+  (every pair passes) (the car look-ahead's prop gates: doc 26h, 2026-12-26).

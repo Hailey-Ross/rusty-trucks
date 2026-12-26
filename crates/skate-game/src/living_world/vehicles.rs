@@ -600,7 +600,7 @@ pub(crate) fn drive_traffic(
     mut cars_q: Query<(&TrafficCar, &mut CarMotion, &mut TrafficAudio, &mut AudioVelocity)>,
     mut despawns: MessageWriter<LivingWorldDespawn>,
     mut events: MessageWriter<TrafficEvent>,
-    (observers, peds, ped_obstacles): (Res<super::LivingWorldObservers>, Query<(&super::peds::Pedestrian, &super::peds::PedBody)>, Option<Res<super::peds::PedObstacles>>),
+    (observers, peds, physics, car_props): (Res<super::LivingWorldObservers>, Query<(&super::peds::Pedestrian, &super::peds::PedBody)>, Option<Res<crate::physics::GamePhysics>>, Option<Res<CarPropRules>>),
     skater: Option<Res<crate::physics::SkaterRuntime>>,
     npc_sims: Query<&super::npc_sim::NpcSim>,
     (alarms, parked_q): (Option<Res<crate::game_audio::world_bridge::Bridge>>, Query<Has<crate::world_audio::VehicleParked>>),
@@ -646,7 +646,10 @@ pub(crate) fn drive_traffic(
         car.player_held = Some(car.key) == held;
         car.held = car.player_held || npc_held.contains(&car.key);
     }
-    look_ahead(traffic, &cars_q, &observers, &peds, ped_obstacles.as_deref(), held.is_some());
+    let props = physics.as_deref().and_then(|p| p.prop_dynamics()).map(|d| d.car_obstacle_bodies()).unwrap_or_default();
+    let rules = car_props.as_deref().copied().unwrap_or_default().0;
+    let prop_list = skate_core::living_world::traffic::obstacles::prop_obstacles(&props, &rules, |p| skate_core::living_world::traffic::spawn::road_under(net, p).is_some());
+    look_ahead(traffic, &cars_q, &observers, &peds, prop_list, held.is_some());
     let now = st.world.tick();
     let from = traffic.last_tick.unwrap_or(now);
     traffic.last_tick = Some(now);
@@ -844,13 +847,17 @@ pub(crate) fn apply_vehicle_hits(
     }
 }
 
+/// Which props traffic cars stop for (world tuning domain `car_props`; retail values by default).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct CarPropRules(pub skate_core::living_world::traffic::obstacles::PropObstacleParams);
+
 /// V4 look-ahead: obstacle lists (826B2EE0, b42) against each car's look-ahead quad: docs/hails-additions/26h-living-world-traffic.md#car-look-ahead
 fn look_ahead(
     traffic: &mut TrafficState,
     cars_q: &Query<(&TrafficCar, &mut CarMotion, &mut TrafficAudio, &mut AudioVelocity)>,
     observers: &super::LivingWorldObservers,
     peds: &Query<(&super::peds::Pedestrian, &super::peds::PedBody)>,
-    props: Option<&super::peds::PedObstacles>,
+    props: Vec<skate_core::living_world::traffic::obstacles::Obstacle>,
     local_skitching: bool,
 ) {
     use skate_core::living_world::traffic::horn::ObstacleHit;
@@ -893,13 +900,8 @@ fn look_ahead(
             (car.id.serial, frame, [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]])
         })
         .collect();
-    // Props: active (not obstacle-off) DMOs; mod bodies live above `MOD_BODY_OBSTACLE_BASE` and are not DMOs.
-    list.extend(props.into_iter().flat_map(|p| p.0.states.iter()).filter(|(id, st)| **id < super::peds::MOD_BODY_OBSTACLE_BASE && !st.inactive).map(|(_, st)| Obstacle {
-        position: [st.now.center[0], st.now.y_min, st.now.center[1]],
-        radius: st.now.half[0].min(st.now.half[1]),
-        soft: false,
-        id: None,
-    }));
+    // Props (82C556B8, b1154): on a road, heavy enough, origin and footprint corners; mod bodies are not DMOs.
+    list.extend(props);
     for (serial, frame, size) in &cars {
         let Some(car) = traffic.cars.iter_mut().find(|c| c.key == *serial) else { continue };
         let quad = look_ahead_quad(frame, car.speed, car.obstacle_standoff(), 0.0, None, &params);

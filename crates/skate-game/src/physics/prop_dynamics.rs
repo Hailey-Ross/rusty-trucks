@@ -2367,6 +2367,22 @@ impl PropDynamics {
         out
     }
 
+    /// The props as the car look-ahead sees them (82C556B8, b1154): origin, footprint corners, full box size, mass.
+    pub(crate) fn car_obstacle_bodies(&self) -> Vec<skate_core::living_world::traffic::obstacles::PropBody> {
+        use skate_core::living_world::peds::obstacles::{Footprint, ObstacleInput};
+        let mut list: Vec<_> = self.bodies.iter().filter(|b| !b.dormant).collect();
+        list.sort_by_key(|b| b.id);
+        list.into_iter()
+            .map(|b| {
+                let (c, h) = (b.rates.position, b.half_extents);
+                let input = ObstacleInput { id: 0, center: [c.x, c.y, c.z], axes: b.rates.basis.columns, half_extents: [h.x, h.y, h.z], velocity: [0.0; 3], inactive: false, held: false };
+                let corners = Footprint::of(&input, 0.0).corners(0.0).map(|p| [p[0], c.y, p[1]]);
+                let mass = if b.inertia.inverse_mass > 0.0 { 1.0 / b.inertia.inverse_mass } else { f32::INFINITY };
+                skate_core::living_world::traffic::obstacles::PropBody { origin: [c.x, c.y, c.z], corners, size: [2.0 * h.x.abs(), 2.0 * h.y.abs(), 2.0 * h.z.abs()], mass }
+            })
+            .collect()
+    }
+
     /// A body's model name for logs ("DMO_DT_BenchFlat_1015"), or "?".
     pub(crate) fn describe_template(&self, id: u32) -> String {
         self.template_of(id).map_or("?".to_owned(), |t| t.split_once('/').map_or(t, |x| x.1).split("_0x").next().unwrap_or(t).to_owned())

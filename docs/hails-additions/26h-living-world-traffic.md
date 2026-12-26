@@ -1522,6 +1522,19 @@ The skater's body hit a car (`sub_82C3C150`, actor branch): a contact ahead of t
 
 V4 look-ahead (`skate_core::living_world::traffic::obstacles`): the obstacle lists (`sub_826B2EE0`: skaters radius 0 and peds, soft; movable props (DMOs) radius half their smallest extent, hard; traffic cars add nothing, `b42`) against each car's look-ahead quad from last frame's pose; the nearest free distance goes to the follower car. Ours: the ped radius is the fallback ped radius (retail 0.5 x the body extents' z, the per-ped value is collision data), props carry no corner points, a bailing skater's four extra points are not added, and the turn widening is off (the turn side `+3748` is open; threshold 0.025).
 
+### Props in the look-ahead
+
+2026-12-26, b1153 / b1154. Retail traffic cars never touch a moving prop physically: a car's one collision record is its mesh (type 6, every car in livingworld.big [data]) and the DMO x Vehicle pair drops type-6 records (8277AB70 / 8277A508) [code]. Cars only stop short of props through the look-ahead. The prop producer `82C556B8` adds a prop as hard records when [code]:
+- it is on a road: body bit +4464 0x04, set by `82C55920` when the road manager (`826B3880` -> `826B3B18`, a 2D point-in-road-triangle test within 10 m) finds the prop's origin or one of its four points +4288..+4336;
+- it is not switched off as an obstacle (word +4396 == 1; never set by Move Object);
+- its type mass (template characteristics +304) is not below the vault value at offset 140 of class 0x9F862C2EAA016CE5 "default" (field 9AB57B38D5BB9449, 5.5 [data]); the compare is strict, 5.5 kg is an obstacle.
+
+Radius: 0.5 (`0x8209975C`, verified) x the smallest of the template's full local box size (max - min, height included) [code]. Records: the origin, then the four points with the same radius.
+
+Ours (`traffic::obstacles::prop_obstacles`, `PropDynamics::car_obstacle_bodies`, `vehicles.rs` `drive_traffic`): the same gates; the road test is `traffic::spawn::road_under`; the four points are the box's ground footprint corners at the box center's height; the origin is the box center; the mass is the body's mass (mod mass overrides apply). Mod reach: world tuning domain `car_props` (`enabled`, `road_gate`, `min_mass`, `radius_scale`, `corners`). Before this change the list came from the ped obstacle footprints with radius min(half x, half z) and no road or mass gate.
+
+NOT RETAIL YET / open: who calls `82C55920` (how often the road bit refreshes; ours tests every tick); the four points being footprint corners is inferred from `82C55D10`'s sign pattern [inferred]; whether a DLC vault overrides the 5.5; `826C30E0` distance filtering not re-read.
+
 ### Car grab splines
 
 The cars' authored grab splines into the grab scene each tick (retail: the vehicle provider `82C35B98`, scene slot `+4088`, answering the riding skitch query's mode 255; b49). The car's world transform is the record frame, its velocity the record vector. NOT RETAIL YET: the assembly is a stand-in with the car's id (retail reads it from the car's `+172` interface, object open).

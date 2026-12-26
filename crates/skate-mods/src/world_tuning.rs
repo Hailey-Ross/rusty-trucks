@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const DOMAINS: [&str; 16] = ["living_world", "props", "carry", "shadows", "backdrop", "respawn", "exposure", "ghost", "decals", "video_screens", "prop_sounds", "vehicles", "roads", "challenges", "rumble", "rails"];
+pub const DOMAINS: [&str; 17] = ["living_world", "props", "carry", "shadows", "backdrop", "respawn", "exposure", "ghost", "decals", "video_screens", "prop_sounds", "vehicles", "roads", "challenges", "rumble", "rails", "car_props"];
 
 /// Longest skater fade-in after a placement a mod may set (s).
 pub const MAX_GHOST_FADE_IN_SECONDS: f32 = 60.0;
@@ -1096,6 +1096,24 @@ pub struct RailsPatch {
     pub cars: Option<bool>,
 }
 
+/// Which props traffic cars stop for (`PropObstacleParams`, retail values by default): `enabled`, `road_gate`, `min_mass`
+/// (5.5 kg, 0..=100000), `radius_scale` (0.5, 0..=10), `corners`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CarPropsPatch {
+    pub enabled: Option<bool>,
+    pub road_gate: Option<bool>,
+    pub min_mass: Option<f32>,
+    pub radius_scale: Option<f32>,
+    pub corners: Option<bool>,
+}
+
+impl CarPropsPatch {
+    pub fn validate(&self) -> bool {
+        self.min_mass.is_none_or(|v| v.is_finite() && (0.0..=100000.0).contains(&v)) && self.radius_scale.is_none_or(|v| v.is_finite() && (0.0..=10.0).contains(&v))
+    }
+}
+
 impl RailsPatch {
     pub fn validate(&self) -> bool {
         self.prop_radius.is_none_or(|v| v.is_finite() && (0.0..=1000.0).contains(&v)) && self.cap.is_none_or(|c| (1..=256).contains(&c))
@@ -1424,6 +1442,12 @@ impl Merge for RumblePatch {
     }
 }
 
+impl Merge for CarPropsPatch {
+    fn merge(&mut self, b: &Self) {
+        merge_opts!(self, b; enabled, road_gate, min_mass, radius_scale, corners);
+    }
+}
+
 impl Merge for RailsPatch {
     fn merge(&mut self, b: &Self) {
         merge_opts!(self, b; prop_radius, cap, props, cars);
@@ -1714,6 +1738,7 @@ pub enum Patch {
     Challenges(ChallengesPatch),
     Rumble(RumblePatch),
     Rails(RailsPatch),
+    CarProps(CarPropsPatch),
 }
 
 /// Parse and validate a patch for `domain` (`None` = unknown domain, unknown field or bad value).
@@ -1735,6 +1760,7 @@ pub fn parse(domain: &str, patch: &Value) -> Option<Patch> {
         "challenges" => Patch::Challenges(serde_json::from_value(patch.clone()).ok()?),
         "rumble" => Patch::Rumble(serde_json::from_value(patch.clone()).ok()?),
         "rails" => Patch::Rails(serde_json::from_value(patch.clone()).ok()?),
+        "car_props" => Patch::CarProps(serde_json::from_value(patch.clone()).ok()?),
         _ => return None,
     };
     let ok = match &p {
@@ -1754,6 +1780,7 @@ pub fn parse(domain: &str, patch: &Value) -> Option<Patch> {
         Patch::Challenges(p) => p.validate(),
         Patch::Rumble(p) => p.validate(),
         Patch::Rails(p) => p.validate(),
+        Patch::CarProps(p) => p.validate(),
     };
     ok.then_some(p)
 }
@@ -1933,6 +1960,9 @@ mod tests {
         assert!(!valid_patch("rails", &json!({"cap": 0})));
         assert!(!valid_patch("rails", &json!({"cap": 1000})));
         assert!(!valid_patch("rails", &json!({"prop_radius": -1.0})));
+        assert!(valid_patch("car_props", &json!({"enabled": true, "road_gate": false, "min_mass": 20.0, "radius_scale": 0.6, "corners": false})));
+        assert!(!valid_patch("car_props", &json!({"min_mass": -1.0})));
+        assert!(!valid_patch("car_props", &json!({"radius_scale": 50.0})));
         assert!(valid_inspect("world_tuning:rumble") && valid_inspect("world_tuning:rails"));
     }
 
