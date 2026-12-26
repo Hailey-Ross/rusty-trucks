@@ -4,9 +4,14 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-/// Measured systems, in `FRAME_HITCH` order.
-pub(crate) const NAMES: [&str; 10] =
-    ["population", "dmo_stream", "ped_obstacles", "think_peds", "advance_peds", "npc_avoid", "npc_advance", "npc_sim", "traffic", "vehicle_contacts"];
+/// Measured systems, in `FRAME_HITCH` order; from `PARTS` on, parts of a system above (not added to the total).
+pub(crate) const NAMES: [&str; 22] = [
+    "population", "dmo_stream", "ped_obstacles", "think_peds", "advance_peds", "npc_avoid", "npc_advance", "npc_sim", "traffic",
+    "vehicle_contacts", "advance_peds.steps", "advance_peds.ground", "advance_peds.steer", "advance_peds.anim",
+    "advance_peds.nav", "hud.challenge", "hud.central", "hud.minimap", "hud.scoring",
+    "hud.challenge.advance", "hud.challenge.drain", "hud.challenge.collect",
+];
+pub(crate) const PARTS: usize = 10;
 pub(crate) const POPULATION: usize = 0;
 pub(crate) const DMO_STREAM: usize = 1;
 pub(crate) const PED_OBSTACLES: usize = 2;
@@ -17,6 +22,18 @@ pub(crate) const NPC_ADVANCE: usize = 6;
 pub(crate) const NPC_SIM: usize = 7;
 pub(crate) const TRAFFIC: usize = 8;
 pub(crate) const VEHICLE_CONTACTS: usize = 9;
+pub(crate) const PED_STEPS: usize = 10;
+pub(crate) const PED_GROUND: usize = 11;
+pub(crate) const PED_STEER: usize = 12;
+pub(crate) const PED_ANIM: usize = 13;
+pub(crate) const PED_NAV: usize = 14;
+pub(crate) const HUD_CHALLENGE: usize = 15;
+pub(crate) const HUD_CENTRAL: usize = 16;
+pub(crate) const HUD_MINIMAP: usize = 17;
+pub(crate) const HUD_SCORING: usize = 18;
+pub(crate) const HUD_CH_ADVANCE: usize = 19;
+pub(crate) const HUD_CH_DRAIN: usize = 20;
+pub(crate) const HUD_CH_COLLECT: usize = 21;
 
 static US: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
 /// The same sums since the last `LIVING_TIMING` line (`system_timing.rs`).

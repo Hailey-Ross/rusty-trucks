@@ -713,6 +713,7 @@ fn advance(
             sounds.write(crate::ui_audio::FrontendSound { key: hud_challenge::COUNTER_TICK_SOUND });
         }
         // Writers of shared globals first, each copied on at once: the DPO reads the leaderboard's height in SetupDPO.
+        let challenge_span = crate::living_world::timing::span(crate::living_world::timing::HUD_CHALLENGE);
         let mut order: Vec<usize> = (0..hud.challenge.len()).collect();
         order.sort_by_key(|&i| !hud_challenge::SHARED_GLOBALS.iter().any(|(w, _)| *w == hud.challenge[i].runtime.component));
         for i in order {
@@ -744,8 +745,10 @@ fn advance(
             }
         }
         share_globals(&mut hud.challenge);
+        drop(challenge_span);
     }
     if hud.generation == map.generation {
+        let _central_span = crate::living_world::timing::span(crate::living_world::timing::HUD_CENTRAL);
         if let Some(central) = hud.central.as_mut().filter(|c| !c.failed) {
             if central.runtime.bindings.image_slots.team_logos != challenge.team_logos {
                 central.runtime.bindings.image_slots.team_logos.clone_from(&challenge.team_logos);
@@ -775,15 +778,18 @@ fn advance(
         }
     }
     messages.clear();
+    let minimap_span = crate::living_world::timing::span(crate::living_world::timing::HUD_MINIMAP);
     if let Some(m) = hud.minimap.as_mut().filter(|m| !m.failed) {
         if let Err(error) = m.runtime.update() {
             error!("Minimap HUD stopped: {error}");
             m.failed = true;
         }
     }
+    drop(minimap_span);
     if hud.failed || hud.generation != map.generation {
         return;
     }
+    let _scoring_span = crate::living_world::timing::span(crate::living_world::timing::HUD_SCORING);
     let started = std::time::Instant::now();
     if let Some(parts) = presenter.as_ref().and_then(|p| p.trick_display.lock().ok().map(|p| *p)) {
         for state in parts.states(hud.trick_parts) {

@@ -992,6 +992,7 @@ pub(crate) fn advance_peds(
         let target = tick.saturating_sub(ped.spawn_tick);
         let body = &mut *body;
         let me = id_order(ped.id);
+        let steps_span = super::timing::span(super::timing::PED_STEPS);
         while body.ticks < target {
             let mut turn = 0.0;
             let step_from = body.position;
@@ -1213,6 +1214,7 @@ pub(crate) fn advance_peds(
             body.player.tier = skate_core::living_world::peds::anim::Tier::Default;
             // RestFromChase's Tired packet; its End posts StopTired (`8269F608`, b684).
             body.player.resting = mind.is_some_and(|m| m.brain.chase_resting);
+            let steer_span = super::timing::span(super::timing::PED_STEER);
             match data.nav.as_deref() {
                 _ if body.player.state == Locomotion::Reaction => body.player.intent = skate_core::living_world::peds::anim::Intent::Idle,
                 _ if (locked || sliding) && face.is_none() => {
@@ -1253,7 +1255,9 @@ pub(crate) fn advance_peds(
                     let avoid_peds = mind.is_none_or(|m| m.brain.nav_modifier(skate_core::living_world::peds::brain::nav_modifier::PEDESTRIAN));
                     let neighbours_now: &[_] = if avoid_peds { &neighbours } else { &[] };
                     body.nav.ignore_skaters = mind.is_some_and(|m| !m.brain.nav_modifier(skate_core::living_world::peds::brain::nav_modifier::SKATER_AVOIDANCE));
+                    let nav_span = super::timing::span(super::timing::PED_NAV);
                     let out = body.nav.step_avoiding(mesh, &nav_settings.wander, nav_settings.crosswalk, signals, me, body.position.to_array(), body.heading, body.player.state, neighbours_now, Some(obstacles), dt);
+                    drop(nav_span);
                     // Fleeing: run (the chase run cycle) where the nav walks.
                     let fleeing = mind.is_some_and(|m| m.flee_goal.is_some() || m.chase_goal.is_some());
                     let (intent, tier) = skate_core::living_world::peds::anim::moving_intent(out.intent, fleeing, mind.and_then(|m| m.brain.speed_suggestion), &set.speed_rows, settings.ped_brain.speed_bump);
@@ -1316,7 +1320,10 @@ pub(crate) fn advance_peds(
                     }
                 }
             }
+            drop(steer_span);
+            let anim_span = super::timing::span(super::timing::PED_ANIM);
             let out = body.player.step(dt, set, &*data);
+            drop(anim_span);
             body.heading += turn;
             let rotation = Quat::from_rotation_y(body.heading);
             let to = body.position + rotation * Vec3::from_array(out.root.translation);
@@ -1429,6 +1436,8 @@ pub(crate) fn advance_peds(
                 events.write(PedEvent::State { id: ped.id, state: s });
             }
         }
+        drop(steps_span);
+        let ground_span = super::timing::span(super::timing::PED_GROUND);
         // Render ground: a line query round the navmesh height, never fed back into navigation (fix 17): docs/hails-additions/26f-living-world-peds.md#ped-render-ground
         let mut shown = body.position;
         // Retail NavPower mover probe 82EA5F48 (b359, b358): 1.6 m casts, then up / down 4L after a miss: docs/hails-additions/26f-living-world-peds.md#ped-ground-probe-82ea5f48
@@ -1461,6 +1470,7 @@ pub(crate) fn advance_peds(
                 );
             }
         }
+        drop(ground_span);
         transform.rotation = Quat::from_rotation_y(body.heading);
         audio.feet_down = body.feet_down;
         audio.body_fall = body.body_fall;

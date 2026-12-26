@@ -18,6 +18,7 @@ const EFFECTS: &str = "private/particles/effects.json";
 const TEXTURES: &str = "private/particles";
 /// EAF8 row the local player's controller reads (record +152 bit 31).
 const LOCAL_SURFACES: &str = "local";
+const SPLASH: &str = "splash";
 /// AudioSurfaceMap word +0x2C: the particle surface id.
 const SURFACE_WORD: usize = 11;
 
@@ -39,6 +40,12 @@ impl Plugin for ParticlesPlugin {
 pub(crate) struct WheelTrigger {
     /// Surface id -> emitter index of the `land` slot.
     land: BTreeMap<u32, Option<usize>>,
+    /// Surface id -> emitter index of the looping `slide` and `roll_rear` slots.
+    slide: BTreeMap<u32, Option<usize>>,
+    roll_rear: BTreeMap<u32, Option<usize>>,
+    /// The looping slots' live effects per wheel: (effect, emitter index).
+    sliding: [Option<(EffectId, usize)>; 4],
+    rolling: [Option<(EffectId, usize)>; 4],
     /// AudioSurfaceMap word +0x2C per material (row 94 for materials past it).
     surface_ids: Vec<i32>,
     landed: [Landed; 4],
@@ -46,14 +53,18 @@ pub(crate) struct WheelTrigger {
 
 impl WheelTrigger {
     fn new(file: &EffectsFile) -> Self {
-        let land = file
-            .skater_surfaces
-            .get(LOCAL_SURFACES)
-            .map(|rows| {
-                rows.iter().map(|r| (r.surface, r.land.as_deref().and_then(|id| file.index_of(id)))).collect()
-            })
-            .unwrap_or_default();
-        Self { land, ..Self::default() }
+        let slot = |pick: fn(&skate_data::particles::SurfaceRow) -> Option<&str>| -> BTreeMap<u32, Option<usize>> {
+            file.skater_surfaces
+                .get(LOCAL_SURFACES)
+                .map(|rows| rows.iter().map(|r| (r.surface, pick(r).and_then(|id| file.index_of(id)))).collect())
+                .unwrap_or_default()
+        };
+        Self {
+            land: slot(|r| r.land.as_deref()),
+            slide: slot(|r| r.slide.as_deref()),
+            roll_rear: slot(|r| r.roll_rear.as_deref()),
+            ..Self::default()
+        }
     }
 
     /// The surface id of a wheel material: the fallback for no contact or an id outside the surface map.
@@ -80,6 +91,18 @@ impl WheelTrigger {
     }
 }
 
+/// The skater record fields the controller reads (audio state `+0`, `+620..`, `+208`, `+232`, `+812`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SkaterInput {
+    pub skater: [f32; 3],
+    pub under_water: bool,
+    pub contact: [bool; 4],
+    pub material: [u32; 4],
+    pub position: [[f32; 3]; 4],
+    pub ground_speed: f32,
+    pub slip: f32,
+}
+
 #[derive(Resource)]
 pub(crate) struct Particles {
     pub defs: Vec<EmitterDef>,
@@ -87,6 +110,9 @@ pub(crate) struct Particles {
     pub manager: ParticleManager,
     wheels: WheelTrigger,
     one_shots: Vec<EffectId>,
+    /// The under-water `splash` (type 9) emitter and its live effect.
+    splash_def: Option<usize>,
+    splash: Option<EffectId>,
 }
 
 impl Particles {
@@ -97,6 +123,8 @@ impl Particles {
             manager: ParticleManager::new(0),
             wheels: WheelTrigger::new(file),
             one_shots: Vec::new(),
+            splash_def: file.index_of(SPLASH),
+            splash: None,
         }
     }
 
@@ -114,10 +142,73 @@ impl Particles {
         });
     }
 
+    pub(crate) fn has_splash(&self) -> bool {
+        self.splash_def.is_some()
+    }
+
+    /// 8279A2D0 start: while the skater is under water a `splash` follows the skater point; released when it clears.
+    fn under_water(&mut self, input: &SkaterInput) {
+        let at = skate_core::particles::Transform::at(input.skater);
+        match (self.splash, input.under_water) {
+            (None, true) => {
+                self.splash = self.splash_def.and_then(|def| self.manager.create(&self.defs, def, at, &self.constants));
+            }
+            (Some(id), true) => {
+                if let Some(effect) = self.manager.get_mut(id) {
+                    effect.transform = at;
+                }
+            }
+            (Some(id), false) => {
+                self.manager.release(id);
+                self.splash = None;
+            }
+            (None, false) => {}
+        }
+    }
+
+    /// The looping wheel slots (8279A774 rear roll, 8279A8A4 slide): each frame the slot's effect is stopped, then
+    /// emits again while its condition holds; a surface change re-creates it; no effect for the surface releases it.
+    fn loops(&mut self, wheels: &SkaterInput) {
+        let c = &self.constants;
+        let moving = wheels.ground_speed > c.wheel_speed_gate;
+        for w in 0..4 {
+            let latched = self.wheels.landed[w].latched();
+            let surface = self.wheels.surface_id(wheels.material[w], c);
+            let at = skate_core::particles::Transform::at(wheels.position[w]);
+            let slide = (latched && moving && wheels.slip != c.wheel_slip_gate)
+                .then(|| self.wheels.slide.get(&surface).copied().flatten())
+                .flatten();
+            let roll = (w >= 2 && latched && moving).then(|| self.wheels.roll_rear.get(&surface).copied().flatten()).flatten();
+            let (manager, defs) = (&mut self.manager, &self.defs);
+            for (slot, want) in [(&mut self.wheels.sliding[w], slide), (&mut self.wheels.rolling[w], roll)] {
+                if let Some((id, _)) = *slot {
+                    manager.set_emitting(id, false);
+                }
+                match (*slot, want) {
+                    (Some((id, have)), Some(def)) if have == def => {
+                        manager.set_emitting(id, true);
+                        if let Some(effect) = manager.get_mut(id) {
+                            effect.transform = at;
+                        }
+                    }
+                    (old, Some(def)) => {
+                        if let Some((id, _)) = old {
+                            manager.release(id);
+                        }
+                        *slot = manager.create(defs, def, at, c).map(|id| (id, def));
+                    }
+                    (_, None) => {}
+                }
+            }
+        }
+    }
+
     /// Controllers, then the manager update (827991A0 order).
-    pub(crate) fn step(&mut self, wheels: Option<([bool; 4], [u32; 4], [[f32; 3]; 4])>, simulate: bool, dt: f32) {
+    pub(crate) fn step(&mut self, wheels: Option<SkaterInput>, simulate: bool, dt: f32) {
         self.manager.simulate = simulate;
-        if let Some((contact, material, position)) = wheels {
+        if let Some(input) = &wheels {
+            self.under_water(input);
+            let (contact, material, position) = (input.contact, input.material, input.position);
             for (w, def) in self.wheels.landings(contact, material, &self.constants).into_iter().enumerate() {
                 let Some(def) = def else { continue };
                 let at = skate_core::particles::Transform::at(position[w]);
@@ -125,6 +216,7 @@ impl Particles {
                     self.one_shots.push(id);
                 }
             }
+            self.loops(input);
         }
         self.manager.update(&self.defs, &self.constants, dt);
         self.release_finished();
@@ -237,7 +329,15 @@ fn tick(
     let simulate = !replay.is_some_and(|r| r.active);
     let wheels = cues.map(|c| {
         let a = &c.raw.audio;
-        (a.wheel_contact, a.wheel_material, a.wheel_position)
+        SkaterInput {
+            skater: a.com_position,
+            under_water: a.under_water,
+            contact: a.wheel_contact,
+            material: a.wheel_material,
+            position: a.wheel_position,
+            ground_speed: a.ground_speed,
+            slip: a.slip,
+        }
     });
     particles.step(wheels, simulate, time.delta_secs());
 }
@@ -367,9 +467,19 @@ mod tests {
              "emission_duration": 0.1, "fade_in_pct": 10, "fade_out_pct": 50},
             {"id": "grassland", "key": "F4688E7E", "type": 6, "texture": "grass", "life": 0.3,
              "emission_rate": 10, "emission_duration": 0.1, "fade_in_pct": 10, "fade_out_pct": 50},
+            {"id": "dustslide", "key": "0C24A1A6", "type": 4, "texture": "dust", "life": 0.3,
+             "emission_rate": 10, "emission_duration": 0, "fade_in_pct": 10, "fade_out_pct": 50},
+            {"id": "grassslide", "key": "39B33AE0", "type": 7, "texture": "grass", "life": 0.3,
+             "emission_rate": 10, "emission_duration": 0, "fade_in_pct": 10, "fade_out_pct": 50},
+            {"id": "pebble", "key": "27295041", "type": 5, "texture": "dust", "life": 0.3,
+             "emission_rate": 10, "emission_duration": 0, "fade_in_pct": 10, "fade_out_pct": 50},
+            {"id": "splash", "key": "3962AB63", "type": 9, "texture": "water", "life": 0.5,
+             "emission_rate": 10, "emission_duration": 0, "fade_in_pct": 10, "fade_out_pct": 50},
             {"id": "invalid", "key": "74E2E0A0", "type": 15}],
         "skater_surfaces": {"local": [
-            {"surface": 0, "land": "dustland"}, {"surface": 1, "land": "grassland"}, {"surface": 3, "land": "invalid"}]},
+            {"surface": 0, "land": "dustland", "slide": "dustslide", "roll_rear": "pebble"},
+            {"surface": 1, "land": "grassland", "slide": "grassslide", "roll_rear": "invalid"},
+            {"surface": 3, "land": "invalid", "slide": "invalid", "roll_rear": "invalid"}]},
         "props": [], "world_locators": [], "ambient": []}"#;
 
     fn particles() -> Particles {
@@ -381,9 +491,65 @@ mod tests {
 
     const DT: f32 = 1.0 / 60.0;
 
+    fn roll(p: &mut Particles, frames: usize, material: u32, speed: f32, slip: f32) {
+        for _ in 0..frames {
+            let input = SkaterInput { contact: [true; 4], material: [material; 4], ground_speed: speed, slip, ..SkaterInput::default() };
+            p.step(Some(input), true, DT);
+        }
+    }
+    fn live(p: &Particles, type_id: u8) -> usize {
+        p.manager.lists[type_id as usize].iter().filter(|e| e.held && !e.stopped).count()
+    }
+
+    #[test]
+    fn rolling_on_concrete_kicks_pebbles_from_the_rear_wheels_and_slides_dust_from_all() {
+        let mut p = particles();
+        // In the air for more than 5 frames, then down: the landed latch is set (rolling.rs Landed).
+        run(&mut p, 10, false, 0);
+        roll(&mut p, 1, 0, 0.0, 0.0);
+        roll(&mut p, 3, 0, 5.0, 0.2);
+        assert_eq!(live(&p, 5), 2, "pebbles from wheels 2 and 3 only");
+        assert_eq!(live(&p, 4), 4, "dust slide from every wheel");
+        // The same effects keep emitting frame after frame (no re-create).
+        let ids: Vec<_> = p.wheels.sliding.iter().map(|s| s.map(|(id, _)| id)).collect();
+        roll(&mut p, 3, 0, 5.0, 0.2);
+        assert_eq!(ids, p.wheels.sliding.iter().map(|s| s.map(|(id, _)| id)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_splash_follows_the_skater_under_water_and_is_released_when_out() {
+        let mut p = particles();
+        let step = |p: &mut Particles, under_water: bool, x: f32| {
+            p.step(Some(SkaterInput { under_water, skater: [x, 1.0, 0.0], ..SkaterInput::default() }), true, DT);
+        };
+        step(&mut p, true, 0.0);
+        let id = p.splash.expect("splash created");
+        step(&mut p, true, 2.0);
+        assert_eq!(p.splash, Some(id), "kept, not re-created");
+        assert_eq!(p.manager.get_mut(id).unwrap().transform, skate_core::particles::Transform::at([2.0, 1.0, 0.0]));
+        step(&mut p, false, 2.0);
+        assert!(p.splash.is_none());
+        assert!(p.manager.get_mut(id).is_none_or(|e| !e.held), "released");
+    }
+
+    #[test]
+    fn slow_or_no_slip_stops_the_loops_and_a_surface_change_recreates_them() {
+        let mut p = particles();
+        // In the air for more than 5 frames, then down: the landed latch is set (rolling.rs Landed).
+        run(&mut p, 10, false, 0);
+        roll(&mut p, 1, 0, 0.0, 0.0);
+        roll(&mut p, 2, 0, 5.0, 0.2);
+        roll(&mut p, 1, 0, 5.0, 0.0);
+        assert_eq!((live(&p, 4), live(&p, 5)), (0, 2), "no slip: slides stop, pebbles go on");
+        roll(&mut p, 1, 0, 0.5, 0.2);
+        assert_eq!((live(&p, 4), live(&p, 5)), (0, 0), "at or under the speed gate nothing emits");
+        roll(&mut p, 1, 1, 5.0, 0.2);
+        assert_eq!((live(&p, 7), live(&p, 4), live(&p, 5)), (4, 0, 0), "grass: grass slides, no pebbles");
+    }
+
     fn run(p: &mut Particles, frames: usize, contact: bool, material: u32) {
         for _ in 0..frames {
-            p.step(Some(([contact; 4], [material; 4], [[0.0; 3]; 4])), true, DT);
+            p.step(Some(SkaterInput { contact: [contact; 4], material: [material; 4], ..SkaterInput::default() }), true, DT);
         }
     }
 
@@ -447,7 +613,7 @@ mod tests {
     fn frozen_manager_creates_nothing() {
         let mut p = particles();
         run(&mut p, 10, false, NO_MATERIAL);
-        p.step(Some(([true; 4], [0; 4], [[0.0; 3]; 4])), false, DT);
+        p.step(Some(SkaterInput { contact: [true; 4], material: [0; 4], ..SkaterInput::default() }), false, DT);
         assert_eq!(p.manager.live_effects(3), 0);
     }
 }

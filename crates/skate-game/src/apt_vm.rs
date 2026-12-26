@@ -194,12 +194,43 @@ pub const MAX_OBJECTS: usize = 16_384;
 /// text viewer's word layout over a long text (retail allows 81626 characters, FE 3) needs far more than the 100000
 /// this was (2026-10-19: 12.5 k characters ran out); a real infinite loop still stops.
 pub const UPDATE_BUDGET: usize = 2_000_000;
+/// The VM's object slots. Reads go through as a slice; every mutable access marks them changed, so `collect` can
+/// skip a graph that did not change since its last pass (docs/hails-additions/49-lower-end-machines.md#fixed-step-split-2026-12-26).
+#[derive(Default)]
+pub struct Objects {
+    slots: Vec<Object>,
+    changed: bool,
+}
+
+impl std::ops::Deref for Objects {
+    type Target = [Object];
+    fn deref(&self) -> &[Object] {
+        &self.slots
+    }
+}
+
+impl std::ops::DerefMut for Objects {
+    fn deref_mut(&mut self) -> &mut [Object] {
+        self.changed = true;
+        &mut self.slots
+    }
+}
+
+impl Objects {
+    pub fn push(&mut self, object: Object) {
+        self.changed = true;
+        self.slots.push(object);
+    }
+}
+
 #[derive(Default)]
 pub struct Vm {
-    pub objects: Vec<Object>,
+    pub objects: Objects,
     free_objects: Vec<usize>,
     /// `collect`'s mark bits, kept between collections.
     marked: Vec<bool>,
+    /// The roots and global of the last finished collection; with no object change since, a new one gives the same.
+    collected: Option<(Vec<usize>, usize)>,
     functions: Vec<Function>,
     pub global: usize,
     remaining: usize,
@@ -401,10 +432,14 @@ impl Vm {
         if self.depth != 0 {
             return Err("Cannot collect during an APT call".into());
         }
+        let roots: Vec<usize> = host_roots.into_iter().collect();
+        if !self.objects.changed && self.collected.as_ref().is_some_and(|(r, g)| *r == roots && *g == self.global) {
+            return Ok(&self.free_objects);
+        }
         let mut marked = std::mem::take(&mut self.marked);
         marked.clear();
         marked.resize(self.objects.len(), false);
-        let mut pending: Vec<_> = host_roots.into_iter().collect();
+        let mut pending = roots.clone();
         pending.push(self.global);
         while let Some(id) = pending.pop() {
             let seen = marked.get_mut(id).ok_or("Invalid APT collection root")?;
@@ -438,6 +473,8 @@ impl Vm {
             }
         }
         self.marked = marked;
+        self.objects.changed = false;
+        self.collected = Some((roots, self.global));
         Ok(&self.free_objects)
     }
     pub fn set(
@@ -1235,6 +1272,52 @@ impl Vm {
 
 #[cfg(test)]
 mod tests {
+    /// The collector's skip (no object change, same roots) leaves the free list and every later allocation the same as
+    /// a full pass, over a seeded mix of allocations, links, unlinks, root changes and collections.
+    #[test]
+    fn a_skipped_collection_matches_a_full_one() {
+        use super::*;
+        let (mut skip, mut full) = (Vm::new(), Vm::new());
+        let mut rng = 0x2545_f491_u32;
+        let mut next = |n: usize| {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng as usize % n
+        };
+        let mut roots: Vec<usize> = Vec::new();
+        let mut skipped = 0;
+        for step in 0..4000 {
+            let op = next(10);
+            let (a, b) = (next(64), next(64));
+            for vm in [&mut skip, &mut full] {
+                let n = vm.objects.len();
+                match op {
+                    0 | 1 => {
+                        let id = vm.object(ObjectKind::Plain);
+                        vm.set(vm.global, format!("k{a}"), Value::Object(id)).unwrap();
+                    }
+                    2 | 3 if n > 1 => vm.set(a % n, format!("k{b}"), Value::Object(b % n)).unwrap(),
+                    4 => vm.set(vm.global, format!("k{a}"), Value::Undefined).unwrap(),
+                    _ => {}
+                }
+            }
+            if op == 5 {
+                roots = (0..next(3)).map(|_| next(skip.objects.len().max(1))).collect();
+            }
+            if op >= 6 {
+                let unchanged = !skip.objects.changed;
+                full.objects.changed = true;
+                let s = skip.collect(roots.iter().copied()).map(|f| f.to_vec());
+                let f = full.collect(roots.iter().copied()).map(|f| f.to_vec());
+                assert_eq!(s, f, "step {step}");
+                skipped += usize::from(unchanged && s.is_ok());
+            }
+        }
+        assert_eq!(skip.objects.len(), full.objects.len());
+        assert!(skipped > 100, "the skip was exercised ({skipped})");
+    }
+
     /// `Vm::get` before the folded-key skip (exact pass, then a case-insensitive scan of every object in the chain).
     fn get_reference(vm: &Vm, object: usize, key: &str) -> Value {
         for exact in [true, false] {
@@ -1274,7 +1357,7 @@ mod tests {
             }
             let (object, key) = (ids[next(ids.len())], names[next(names.len())]);
             assert_eq!(vm.get(object, key), get_reference(&vm, object, key), "step {step}: {key} on {object}");
-            for o in &vm.objects {
+            for o in vm.objects.iter() {
                 let mut folded: std::collections::HashMap<String, u32> = Default::default();
                 for k in o.fields.keys() {
                     *folded.entry(k.to_ascii_lowercase()).or_default() += 1;

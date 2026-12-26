@@ -105,8 +105,11 @@ fn detect(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<EntryState>,
     look: Option<Res<crate::water_look::WaterLookSettings>>,
+    particles: Option<Res<crate::particles::Particles>>,
 ) {
     let (Some(mut physics), Some(skater), Some(assets)) = (physics, skater, assets) else { return };
+    // The retail under-water splash (particles.rs) replaces the skater's plume when the install has it.
+    let retail_splash = particles.is_some_and(|p| p.has_splash());
     // Props falling into water (Better Water's props in water): a puff sized to the prop. Checked before taking the
     // props mutably, so a frame without entries never touches them.
     if physics.prop_dynamics().is_some_and(|d| d.has_water_entries())
@@ -134,6 +137,7 @@ fn detect(
         if let Some(surface) = surface
             && !was
             && speed > MIN_SPEED
+            && (is_board || !retail_splash)
         {
             let at = Vec3::new(body.position.x, surface, body.position.z);
             let share = entry.map_or(1.0, |(_, share)| share);

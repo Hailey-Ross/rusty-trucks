@@ -711,12 +711,75 @@ that runs slightly slow gives some frames two steps and some none, which reads a
 Change: deadline pacing. `pace_schedule` keeps a grid of deadlines one period apart: a late wake shortens the next
 wait; a frame later than one whole period starts a new grid from now (no burst of short frames). Gameplay is
 unchanged (the fixed step does not depend on the cap); only when frames are presented moves.
-Verification: unit test `pacing_makes_up_oversleep_and_resets_after_a_long_frame`. Open: a capped mode and a
-frame-to-frame delta metric in `tools/dev-bench/perf-suite.ps1` (it writes `{}` settings, so fps 0), then measure
-uncapped vs capped 60 before and after.
+Verification: unit test `pacing_makes_up_oversleep_and_resets_after_a_long_frame`. `perf-suite.ps1` gained `-Cap <fps>`
+(writes `{"fps":N}` instead of `{}`, checks the game logged that cap) and two pacing numbers per run: `jitter` (mean
+absolute change between consecutive frames, ms) and `uneven` (frames more than 25 % off the median).
+Measured 2026-12-26, DownTown, full desktop (28 CPUs), 1280x800, cap 60, one 40 s run each (15 s skipped),
+exclusive gate slot, Normal priority:
+
+| build | median | p99 | worst | 1% low | avg | jitter | uneven |
+|---|---|---|---|---|---|---|---|
+| before (12-25, sleep from last wake) | 16.89 ms | 18.32 | 19.53 | 53 fps | 59 fps | 0.59 ms | 0 |
+| after (deadline grid) | 16.68 ms | 17.49 | 18.33 | 56 fps | 60 fps | 0.47 ms | 0 |
+
+The old cap ran slightly under 60 (median above 16.67 ms); the new one holds 60 with a tighter tail. One run each:
+the size of the difference is not proven beyond run-to-run noise.
 
 Next candidates from b1159, in order: split the fixed step's cost (trace-all, measurement only), then run
 `advance_peds` per actor on the compute pool like `npc_sim` (`npc_sim.rs:859`); cull skinned actors with
 padded bounds instead of `NoFrustumCulling` (11 places); write transforms only on change; batch start-up mesh
 uploads (ask 778, parked); a 40 / 45 FPS cap for handhelds (the list today is 0, 30, 60, 90, 120, 144, 165, 240).
+
+## Fixed step split (2026-12-26)
+
+Measured with `SKATE_FIXED_TIMING=1` / `SKATE_SYSTEM_TIMING=1` through `perf-suite.ps1` (env set before the suite starts
+the game), full desktop, uncapped, one 40 s run per map, exclusive gate slot, Normal priority. Per fixed step (60 per
+second), mean / worst ms:
+
+| system | DownTown | University |
+|---|---|---|
+| whole step | 3.87 / 4.80 | 2.86 / 4.23 |
+| peds::advance_peds | 0.85 | 0.13 |
+| physics::advance | 0.82 | 0.71 |
+| npc_sim::simulate | 0.81 | 0.85 |
+| scoring_hud::advance | 0.38 | 0.37 |
+| peds::think_peds | 0.28 | 0.20 |
+
+Uncapped, about 200 frames a second share 60 steps, so the frames that carry a step are about 4 ms longer (DownTown
+median 4.1 ms, p90 7.6 ms): a smaller step narrows that gap directly.
+
+Inside `advance_peds` (new sub-timers `advance_peds.steps` / `advance_peds.ground` in `living_world/timing.rs`,
+printed on the `LIVING_TIMING` line, not added to its total), DownTown per frame: steps 0.219 ms of 0.232 (94 %), the
+render ground queries 0.007 ms (3 %). So moving the ground queries to other threads gains nothing. The steps loop is
+in-order on purpose: each ped's new position goes into `neighbours[k]` before the next ped steers (`peds.rs`, the
+`neighbours[k].position` write), so a parallel version needs a split of that loop into an in-order steering part and
+per-ped work that reads no neighbour (animation player, foot events); not measured yet which part costs.
+Finer split (sub-timers `advance_peds.steer` round the navigation `match`, `advance_peds.anim` round
+`body.player.step`), DownTown per frame: steer 0.212 ms of 0.237 (89 %), animation 0.002 ms, ground 0.007 ms. The cost
+is the navigation step (`skate_core` `wander.rs` `step_avoiding`: `point_on` / `locate`, `clear_line` per corner,
+`plan` / `repath`, then the neighbour avoidance), which is also the in-order part. Spreading peds over threads would
+change who sees whose new position, so the next pass is a per-call cost of `step_avoiding` (a CPU profile) and a
+cheaper but identical version of its hot call, not a parallel loop.
+Third split (DownTown, per frame): `advance_peds.nav` (the `step_avoiding` call alone) 0.215 of the steer part's 0.218
+ms, so all of it is inside `skate_core` `wander.rs`; the neighbour loop there is one square root per pair, so the cost
+is the polygon lookups, corner checks and path planning (not split further yet).
+Scoring HUD (`scoring_hud::advance`, same run, per frame): challenge HUD movies 0.084 ms, central message 0.013, scoring
+HUD 0.014, minimap 0.001. In free skate no challenge HUD is shown, yet every loaded challenge movie runs its update each
+step (timelines, queued actions, then the VM collector over all its objects). Next: time those three parts; if the
+collector dominates, skip a collection when nothing changed since the last one (same graph, same free list, so the
+same result), with the object list made private so the compiler finds every change.
+
+### Challenge HUD collector skip (2026-12-26)
+
+Split of the challenge HUD movies' update (DownTown free skate, per frame): timelines 0.028 ms, queued actions 0.000,
+VM collector 0.063 ms of 0.106. Change (`apt_vm.rs`): the object list is an `Objects` type that marks itself changed
+on every mutable access (`DerefMut`, `push`); `collect` returns the previous free list without a pass when nothing
+changed and the roots and global are the ones of the last finished pass. Same graph, so the same free list and the same
+later allocations: test `apt_vm::tests::a_skipped_collection_matches_a_full_one` (4000 seeded steps of
+allocations, links, unlinks, root changes and collections, a skipping VM against a full-pass VM, free lists equal
+after every collection). `hud_challenge.rs` `set_shared_global` compares before taking the mutable handle (it wrote
+nothing on equal values already, but the handle alone marked the list changed).
+Result (one run each, DownTown, the machine noisier in the second run, so parts compared, not totals): collector
+0.063 -> 0.027 ms per frame (-57 %), challenge HUD 0.106 -> 0.067 ms (-37 %). The collections left are frames where a
+movie really changed (a playing clip).
 

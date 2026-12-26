@@ -279,7 +279,7 @@ fn report(mut state: Local<ReportState>) {
     let events = crate::living_world::timing::take_events();
     let parts_e: Vec<String> = crate::living_world::timing::EVENT_NAMES.iter().zip(events).map(|(n, (c, us, max))| format!("{n}={c}/{:.2}/{:.2}", us as f64 / 1e3, max as f64 / 1e3)).collect();
     info!("LOAD_EVENTS count/total_ms/max_ms | {}", parts_e.join(" "));
-    info!("LIVING_TIMING frames={frames} ms_per_frame={:.3} | {}", living.iter().sum::<u64>() as f64 / 1e3 / frames as f64, parts.join(" "));
+    info!("LIVING_TIMING frames={frames} ms_per_frame={:.3} | {}", living[..crate::living_world::timing::PARTS].iter().sum::<u64>() as f64 / 1e3 / frames as f64, parts.join(" "));
 }
 
 #[derive(Default)]

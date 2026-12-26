@@ -161,3 +161,46 @@ audio tuning domain). A mod API still needs these:
 - The EAF8 `local` row is always used (record +152 bit 31). Bit 30, which skips all wheel effects, is not ported
   because its meaning has not been checked.
 - Spawning runs at our fixed tick rate. The retail frame rate is open (see step 2).
+
+## Particles: wheel slide and rear-wheel roll (2026-12-26)
+
+The skater controller's two looping wheel slots (research b1108 part F) [code]:
+- Rear roll (8279A774): wheels 2 and 3 only, landed latch set, board ground speed (`+208`, signed) > `wheel_speed_gate`
+  (1.0, 8231A844): the surface row's `roll_rear` (surface 0: `pebble`; grass: none).
+- Slide (8279A8A4): every wheel, latch set, speed over the gate and slip (`+232`) != `wheel_slip_gate` (0.0,
+  82165A10): the row's `slide` (`dustslide` / `grassslide`).
+- Lifetime: each frame the slot's effect is stopped (bit 0x400), then emits again while its condition holds, follows the
+  wheel, is re-created when the surface's effect changes and released when the surface has none.
+
+Change: `particles.rs` `WheelInput` (contact, material, position, ground speed, slip from the audio state) and
+`Particles::loops`. Both gates and every effect come from effects.json.
+NOT RETAIL YET: an effect whose condition stops holding is stopped but kept (not released) until its surface changes;
+retail's removal point for a held looping slot was not traced. The latch is the audio conditioner's
+(`skate_audio::player::rolling::Landed`), as for the landing dust.
+Verification: `particles` tests `rolling_on_concrete_kicks_pebbles_from_the_rear_wheels_and_slides_dust_from_all`,
+`slow_or_no_slip_stops_the_loops_and_a_surface_change_recreates_them`.
+
+## Particles: the under-water splash (2026-12-26)
+
+8279A2D0, before the wheel slots [code, recomp `sub_8279A2D0`]: the skater record's +172 bit 0x20000000 (audio state
+`under_water`, +812) set and no splash held: create kind 9 (`li r5,9`, `splash`) at record +0 (the followed point,
+audio `com_position`); held: the effect's position follows record +0 every frame; bit clear: released.
+Change: `particles.rs` `SkaterInput` (was `WheelInput`) gains `skater` and `under_water`; `Particles::under_water`.
+`water_splash.rs` (our footage-based stand-in) no longer spawns the skater's entry plume when effects.json has
+`splash`; its board and prop puffs stay (no retail slot for them was found in the skater controller).
+NOT RETAIL YET: the effect's orientation. Retail builds it from record +32 (recomp sub_8279A2D0, after the create):
+z = normalize(record +32) with its y negated, x = cross(z, the constant vector at 0x82139A20, value not read), y =
+cross(x, z); rows stored at effect +32 / +48 / +64, the position at +80 [code]. Record +32 (SystemReckoning +96) is
+not mapped to an engine value yet, so the splash keeps the identity rotation.
+Verification: `particles` test `a_splash_follows_the_skater_under_water_and_is_released_when_out`.
+
+## Props: retail shows no prop dust (2026-12-26)
+
+The particle singleton's prop (DMO) list (+8460 count, +8464 array, +8468 byte) is only ever written by its init
+82798DA0, with zero (`li r26,0`; recomp `skate3_recomp.35.cpp` 12143 / 12147, checked by main), and only read by
+827991A0, which hands it to 8279AB10; that loop is skipped at count 0 [code]. So the `props` rows of effects.json
+(`dmodustland`, `dmodustslide`, `small_dmo`, `water`) are data no retail code spawns, and the engine spawns none
+either. Not checked: indexed stores with computed offsets and code the recomp did not translate (no sign of either).
+The entry layout (for a possible opt-in mod feature: position +0, row key +16, id +24, flags +28; slot A placed once
+while the entry is not airborne, slot B following the entry while bit 30 is set) is in research b1161.
+

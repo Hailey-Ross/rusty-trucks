@@ -405,13 +405,15 @@ def refs(value):
 
 
 REQUIRED_HULL = _field('RequiredChallengeHull')
+# A contest round's extra hulls (contest_shared Lua: LoadAdditionalChallengeHull per entry; research b1160).
+ROUND_HULLS = _field('RequiredChallengeHulls')
 
 
-def required_hulls(fields, binary):
+def required_hulls(fields, binary, field=REQUIRED_HULL):
     """The row's RequiredChallengeHull names; retail (82DD52F0) loads each, and the row's own name only when the list is
     empty (doc 42 "Hull names")."""
     out = []
-    for item in ((fields.get(REQUIRED_HULL) or {}).get('array') or {}).get('items') or []:
+    for item in ((fields.get(field) or {}).get('array') or {}).get('items') or []:
         offset = struct.unpack_from('>I', bytes.fromhex(item), 0)[0]
         if offset:
             out.append(cstring(binary, offset).decode('utf-8').casefold())
@@ -1300,6 +1302,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                                   path_end=volume_ref(bytes.fromhex(path_end)) if path_end else None),
                 result_columns=[(r.get(c) or {}).get('data') or '' for c in RESULT_COLUMNS],
                 speech=round_speech(r),
+                hulls=required_hulls(r, binary, ROUND_HULLS),
                 ai_paths=dict(names=names,
                               all_paths=struct.unpack_from('>I', paths, 0x320)[0] == 1 if len(paths) >= 0x328 else True,
                               param=struct.unpack_from('>I', paths, 0x324)[0] if len(paths) >= 0x328 else 0)))
@@ -1663,10 +1666,12 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
     icon_names = {hash64(k): k for (c, k) in rows if c == class_of('fe_map_icons')}
     result, tutorials, races, contests, follows, films, skipped = [], [], [], [], [], [], []
     homs, photos, one_ups, activities = [], [], [], []
+    hull_lists = {}
     for (cls, key), (parent, _) in sorted(rows.items()):
         if cls != CHALLENGE or key.endswith('_ol'):
             continue
         fields, walked = chain(rows, cls, key)
+        hull_lists[key] = required_hulls(fields, origin[cls, key][1]) or [key]
         if TUTORIAL in walked[1:]:
             try:
                 tutorials.append(tutorial(key, fields, origin[cls, key][1]))
@@ -1833,7 +1838,13 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         report(f'Challenges whose StateGraph is not a known graph: {", ".join(bad_graph)}')
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    # The challenge and contest courses (missions.big hulls with a mesh, research b1160) beside challenges.json.
+    from .challenge_hulls import export as write_hulls
+    drawn = write_hulls(hulls, Path(work), output.parent / 'hulls', report)
+    hull_table = dict(files=sorted(drawn), by_challenge={k: [h for h in v if h in drawn] for k, v in sorted(hull_lists.items())
+                                                         if any(h in drawn for h in v)})
     output.write_text(json.dumps({'format': FORMAT, 'version': VERSION, 'challenges': result, 'tutorials': tutorials,
+                                  'hulls': hull_table,
                                   'own_the_lots': lots, 'races': races, 'contests': contests, 'follow_the_leaders': follows,
                                   'films': films, 'hall_of_meats': homs, 'photos': photos, 'one_ups': one_ups, 'freeskate_activities': activities, 'map_items': items,
                                   'photo_edits': photo_edits(rows)},
