@@ -23,6 +23,10 @@ pub(crate) fn shape(primitive: ContactPrimitive) -> Option<(SharedShape, Pose)> 
             SharedShape::round_cuboid(half_extents.x, half_extents.y, half_extents.z, radius),
             center, Quat::from_mat3(&Mat3::from_cols_array_2d(&basis.columns)).normalize(),
         ),
+        ContactPrimitive::Cylinder { center, basis, half_height, radius, fatness } => {
+            let axis = Vec3::from_array(basis.columns[2]).try_normalize()?;
+            (SharedShape::round_cylinder(half_height, radius, fatness), center, Quat::from_rotation_arc(Vec3::Y, axis))
+        }
         ContactPrimitive::Triangle(_) => return None,
     };
     Some((shape, Pose::from_parts(vector(center), Rotation::from_xyzw(rotation.x, rotation.y, rotation.z, rotation.w))))

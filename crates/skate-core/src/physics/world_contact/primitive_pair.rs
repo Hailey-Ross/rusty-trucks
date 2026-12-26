@@ -9,7 +9,7 @@
 use super::ContactPrimitive;
 use super::{
     PrimitiveContactManifold, PrimitiveKind, best_separating_direction,
-    find_feature_intersection_prism,
+    cylinder::cylinder_separating_direction, find_feature_intersection_prism,
     primitive_query::{
         box_box_sat,
         geometry::{pack, xyz},
@@ -163,7 +163,9 @@ pub fn primitive_pair_contacts(
     })
 }
 
-/// Exact non-cylinder entries of original dispatch table 82FD56F0.
+/// Entries of original dispatch table 82FD56F0. Cylinder row and column follow
+/// the RW table (b5-decomp GPRegistration.cpp): cylinder first as is, cylinder
+/// second swapped and negated; cylinder pairs take the row.
 fn separating_direction(
     a: &[u32; 48],
     a_kind: PrimitiveKind,
@@ -171,6 +173,11 @@ fn separating_direction(
     b_kind: PrimitiveKind,
 ) -> (f32, [u32; 4]) {
     let (separation, direction) = match (a_kind, b_kind) {
+        (PrimitiveKind::Cylinder, _) => cylinder_separating_direction(a, b, b_kind),
+        (_, PrimitiveKind::Cylinder) => {
+            let (separation, normal) = cylinder_separating_direction(b, a, a_kind);
+            (separation, normal.map(|w| w ^ 0x8000_0000))
+        }
         (PrimitiveKind::Sphere, PrimitiveKind::Sphere) => {
             // Specialized 82ACE9C0. The generic no-edge fallback is Z, so it
             // cannot substitute for this center-to-center sphere-pair axis.

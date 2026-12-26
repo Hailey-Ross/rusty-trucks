@@ -702,3 +702,21 @@ as the team brand ids, so the mod texture is an RGBA8 member of the class of its
 - Whether Skate 3 fetches some textures with the 360's gamma conversion (piecewise-linear degamma), which could move
   colors more than the DXT rounding.
 - Why the launcher does not close within 15 s on `CloseMainWindow`.
+
+## Frame pacing (2026-12-26, research b1159)
+
+Problem: the FPS cap (`graphics_menu.rs` `pace`, in `Last`) slept "period minus the time since the last sleep
+ended", so time lost to oversleeping was never made up and the frame grid drifted; with the 60 Hz fixed step, a cap
+that runs slightly slow gives some frames two steps and some none, which reads as stutter. Not measured yet.
+Change: deadline pacing. `pace_schedule` keeps a grid of deadlines one period apart: a late wake shortens the next
+wait; a frame later than one whole period starts a new grid from now (no burst of short frames). Gameplay is
+unchanged (the fixed step does not depend on the cap); only when frames are presented moves.
+Verification: unit test `pacing_makes_up_oversleep_and_resets_after_a_long_frame`. Open: a capped mode and a
+frame-to-frame delta metric in `tools/dev-bench/perf-suite.ps1` (it writes `{}` settings, so fps 0), then measure
+uncapped vs capped 60 before and after.
+
+Next candidates from b1159, in order: split the fixed step's cost (trace-all, measurement only), then run
+`advance_peds` per actor on the compute pool like `npc_sim` (`npc_sim.rs:859`); cull skinned actors with
+padded bounds instead of `NoFrustumCulling` (11 places); write transforms only on change; batch start-up mesh
+uploads (ask 778, parked); a 40 / 45 FPS cap for handhelds (the list today is 0, 30, 60, 90, 120, 144, 165, 240).
+

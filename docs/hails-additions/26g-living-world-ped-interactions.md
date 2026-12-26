@@ -765,8 +765,8 @@ plugin view is the prop's waypoint (facing point along its orientation) and its 
 releases the waypoint. The motion side plays the front active packet (`PED_PLUGIN_MOTION`) and ends it; Converse keeps
 the last-stage fallback. Logs `PED_PLUGINS`, `PED_GRAPH plugin <class>`, `PED_PLUGIN_PROP`.
 
-**NOT RETAIL YET / open.** Benches (DMO hotpoint seats) are not exported yet, so only the placed vending machines and
-trash bins are offered; the offer's own tests (vfuncs 9 / 10 / 18) and the radius source are open (radius = the class
+**NOT RETAIL YET / open.** Benches (DMO hotpoint seats) were not exported when this section was written; they are now
+(2026-10-10, section "Ped plugins on world props" below: `tools/asset_pipeline/hotpoint_data.py`, `ped_plugins::map_props`). The offer's own tests (vfuncs 9 / 10 / 18) and the radius source are open (radius = the class
 field `E2101F2B17A0E6B5`, inference); the step tables stand in for the motion graph; hand props (vending can,
 newspaper, trash throw), the sit-avoid states and the Collision exits are not ported; the packet queue is one packet
 per name (retail queues them).

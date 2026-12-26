@@ -3207,7 +3207,7 @@ Detail moved out of the fork-added code comments of `crates/skate-game/src/retai
 
 ### Menu manifest versions
 
-Manifest version setup writes (3: textured units carry their bitmap id, Milestone 4; 4: screens/main; 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images, the challenge map pictures; 8: the Skate Profile, FE 61; 9: Extras, FE 18; 10: the text viewer, FE 3; 11: the replay editor and help, FE 12 / 13; 12: every DLC pack's text tables, so the Challenge Map names the DLC locations; 13: the credits, FE 25, and their lines file; 14: SpawnSkater, FE 62).
+Manifest version setup writes (3: textured units carry their bitmap id, Milestone 4; 4: screens/main; 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images, the challenge map pictures; 8: the Skate Profile, FE 61; 9: Extras, FE 18; 10: the text viewer, FE 3; 11: the replay editor and help, FE 12 / 13; 12: every DLC pack's text tables, so the Challenge Map names the DLC locations; 13: the credits, FE 25, and their lines file; 14: SpawnSkater, FE 62; 15: every movie on the disc and in the player's DLC, 2026-12-26, research b1156: the listed roots first, then every other `data/fe/source` movie; the cutscene overlays and demo screens come from fedynamic.big).
 
 ### Oldest menu manifest
 
@@ -3228,3 +3228,28 @@ Detail moved out of the fork-added code comments of `crates/skate-game/src/hud_r
 ### HUD blend space
 
 The layer target holds display (gamma) values and blends them there, like the console's front end: retail's APT draw state is straight SRC_ALPHA / INV_SRC_ALPHA (`sub_827E4AF0`, bound by `sub_825D4490`) on a display-value image (research menus-m6 "Retail blend state", medium-high confidence: the 2D pass's format is inferred). Blending in linear made the soft low-alpha glow layers of a selected menu row far too bright. The composite (`hud_composite.wgsl`) converts the layer to linear once. mode.x = 1 (the retail menus and the gameplay HUD, one APT player in retail): the color transform applies to the display value of the texel. mode.x = 0 keeps the linear transform for any other user, stored as display values.
+
+## Four more APT opcodes (2026-12-26)
+
+With every disc movie exported (manifest version 15), ten movies use action opcodes our VM rejected. The handler table at
+`0x82FC9BF0` (4 bytes per opcode, words read from the TU3 image) points 0x18 / 0x2c / 0x3b / 0x81 to `82E6D0A0` /
+`82E74F40` / `82E6E190` / `82E72460` [code]; behavior from research b1158 (TU3 recomp asm, numbering as the Burnout
+Paradise Apt decomp):
+- 0x18 ToInteger: pops a value, pushes `to_integer` as a number; undefined stays undefined (the version >= 7 rule;
+  Skate's movies are `Apt Data:1:8:4`). Used by `throwdownresults` (`int(s.slice(1))`).
+- 0x2c ImplementsOp: n = ToInteger of the second value from the top, then n + 2 values are dropped; nothing when the
+  stack holds fewer (82E875A8). No interfaces are recorded. Used by the seven `nis` movies (`_global.X implements
+  iscreenmodule`).
+- 0x3b Delete2: pops a name, clears the variable, always pushes 1 (`dynamic_selectable_list`: `delete arr.pop()`,
+  `delete tempClip`). NOT RETAIL YET: retail calls setVariable (82E68770) with a null value; which scope that clears
+  is not decoded; ours removes a local of that name, else the field on `this`.
+- 0x81 GotoFrame: a u32 0-based frame operand; gotoAndStop(frame + 1) on the current target (82E5ADF0 clears the
+  playing bit; a following Play resumes). Used by `unranked_custom_freeskate` (frame 149 loops to frame 1).
+
+Clip depth: with every disc movie exported, 3 placements carry a clip depth (the 23 menu and 2 HUD movies of Milestone
+3f carry none). Retail draws them unmasked, as ours does, so the set test now reports the count instead of failing;
+sprite bounds, when they land, must skip them.
+Open: which value kinds besides undefined keep undefined in ToInteger (null is not a value kind in our VM).
+Verification: `apt_vm` tests `to_integer_truncates_and_keeps_undefined`, `implements_drops_the_interface_group`,
+`delete2_removes_the_variable_and_pushes_one`, `goto_frame_stops_on_the_one_based_frame`.
+

@@ -466,9 +466,9 @@ Mods (Rust side not built yet; b1114 section 5): a mod graph is named `mod:<mod 
 state, message) wins over a mod graph of that name, which wins over the retail graph; a challenge row can point its
 `graph` at a mod graph; disabling the mod removes its graphs.
 
-Open: the full resolved challenge row the handlers read as their first argument (`table`, 198 fields per b1114) is
-not exported yet. Whether the DLC packs carry their own state graphs: not checked (the export reads them if present).
-The enum tables (b1114 `enums.json`): not exported.
+The challenge rows the handlers read (`table`, 198 fields per b1114) are exported as raw provider rows: `challenge_graphs/data.json` +
+`vaults.bin` (`tools/asset_pipeline/challenge_table.py`); their struct semantics are not decoded yet. Whether the DLC packs carry their own state graphs: not checked (the export reads them if present).
+The enum tables (b1114): exported to `challenge_graphs/enums.json` (`tools/asset_pipeline/graph_enums.py`).
 
 ## Change: empty arrays at the end of a vault (`tools/asset_pipeline/vlt.py`)
 

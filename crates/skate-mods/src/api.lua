@@ -421,7 +421,9 @@ function sdk.audio.teleport_effect(amount) submit{kind="audio_teleport_effect",a
 -- retail record) or controller rumble ("rumble": rate_scale (1/60), drop_below (0.001), headroom (0.2), the wireless
 -- curve pad_low {1.2, 0.02} and pad_high {1.05, 0.05}, the wired curve other_scale (0.7); retail values, each 0..100)
 -- or the grind rail query ("rails": prop_radius 0..1000 m (15), cap 1..256 records (40), props / cars, whether the
--- moving props' and the traffic cars' rails are grindable (true)) while this mod
+-- moving props' and the traffic cars' rails are grindable (true)) or the props traffic cars stop for ("car_props":
+-- enabled, road_gate (only props on a road), min_mass 0..100000 kg (5.5), radius_scale 0..10 (0.5 x the smallest
+-- box dimension), corners (the footprint corners too); retail values) while this mod
 -- runs; nil restores
 -- this mod's patch of the domain, everything is restored when the mod stops. First writer wins.
 sdk.world = { version = 1 }

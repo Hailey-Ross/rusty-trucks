@@ -1663,13 +1663,26 @@ fn pace(menu: Option<Res<Menu>>, mut pacer: ResMut<FramePacer>) {
     let Some(menu) = menu else {
         return;
     };
-    if menu.settings.fps > 0 {
-        let period = Duration::from_secs_f64(1. / f64::from(menu.settings.fps));
-        if let Some(wait) = period.checked_sub(pacer.0.elapsed()) {
-            std::thread::sleep(wait);
-        }
+    if menu.settings.fps == 0 {
+        pacer.0 = Instant::now();
+        return;
     }
-    pacer.0 = Instant::now();
+    // Deadline pacing (doc 49 "Frame pacing"): oversleep is made up on the next frame; a frame later than a whole
+    // period starts a new schedule instead of bursting.
+    let period = Duration::from_secs_f64(1. / f64::from(menu.settings.fps));
+    let (wait, next) = pace_schedule(pacer.0, period, Instant::now());
+    if let Some(wait) = wait {
+        std::thread::sleep(wait);
+    }
+    pacer.0 = next;
+}
+fn pace_schedule(last: Instant, period: Duration, now: Instant) -> (Option<Duration>, Instant) {
+    let deadline = last + period;
+    match deadline.checked_duration_since(now) {
+        Some(wait) if !wait.is_zero() => (Some(wait), deadline),
+        _ if now.duration_since(deadline) < period => (None, deadline),
+        _ => (None, now),
+    }
 }
 fn apply_custom_difficulty(mut menu: ResMut<Menu>, config: Res<crate::config::Config>,
     mut skater: ResMut<crate::physics::SkaterRuntime>) {
@@ -1689,6 +1702,23 @@ fn apply_custom_difficulty(mut menu: ResMut<Menu>, config: Res<crate::config::Co
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pacing_makes_up_oversleep_and_resets_after_a_long_frame() {
+        let start = Instant::now();
+        let period = Duration::from_millis(16);
+        let (wait, next) = pace_schedule(start, period, start + Duration::from_millis(10));
+        assert_eq!((wait, next), (Some(Duration::from_millis(6)), start + period));
+        // The last sleep woke 2 ms late: the next wait is 2 ms shorter, the schedule keeps its grid.
+        let (wait, next2) = pace_schedule(next, period, next + Duration::from_millis(14));
+        assert_eq!((wait, next2), (Some(Duration::from_millis(2)), start + period * 2));
+        // A frame 5 ms over its deadline: no wait, still on the grid.
+        let (wait, next3) = pace_schedule(next2, period, next2 + Duration::from_millis(21));
+        assert_eq!((wait, next3), (None, start + period * 3));
+        // More than a whole period late: a new schedule from now, no burst of short frames.
+        let late = next3 + Duration::from_millis(40);
+        assert_eq!(pace_schedule(next3, period, late), (None, late));
+    }
+
     /// Every opt-in row names an opt-in (removing two opt-ins once left rows that panicked when the overlay opened).
     #[test]
     fn every_opt_in_row_has_an_opt_in() {

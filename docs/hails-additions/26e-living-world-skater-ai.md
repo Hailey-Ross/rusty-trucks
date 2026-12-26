@@ -697,7 +697,7 @@ slots map to the living-world models 89..96) [inferred: a pro's slot 0 is not pr
 801 pass. Not play-tested.
 
 Still to port: the host comment (needs our challenge host as a ped speaker, unverified) and the local player's
-branch: 32797 `718_40_collide_skater` (cameramanspeech.big, not exported by our setup) is silent in free skate
+branch: 32797 `718_40_collide_skater` (cameramanspeech.big; exported since 2026-12-24, whether this event now plays in free skate is not checked) is silent in free skate
 (b270 [code 0x824ACD00]: the gate reads the raw host model, 104 in free skate), then announcer 24630 / 24698 by
 on-foot `+716`. Open: whether retail NPC skaters ever get ped contacts (`collide_other`, needs a trace).
 

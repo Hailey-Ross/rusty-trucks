@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use skate_core::{
     math::{Basis3, Vector3},
     physics::{
-        board_world::{BoardWorld, BoardWorldVolume},
+        board_world::{BoardWorld, BoardWorldVolume, cylinder_extent},
         contact::{
             RetailContactBodyState, RetailContactInput, RetailContactMaterial,
             combine_contact_materials, generate_contact,
@@ -415,9 +415,11 @@ pub(crate) enum ShapeKind {
     Box { half_extents: Vector3, radius: f32 },
     Sphere { radius: f32 },
     Capsule { half_height: f32, radius: f32 },
+    Cylinder { half_height: f32, radius: f32, fatness: f32 },
 }
 
-/// One exported primitive volume (sidecar `primitives`), template space: rotation rows (row 2 = capsule axis), center.
+/// One exported primitive volume (sidecar `primitives`), template space: rotation rows (row 2 = capsule and
+/// cylinder axis), center.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TemplatePrimitive {
     pub axes: [Vector3; 3],
@@ -433,8 +435,7 @@ struct BodyShape {
     kind: ShapeKind,
 }
 
-/// One template's `primitives` list. Cylinders have no exact contact primitive in the core narrow phase, so a
-/// template holding one is an error (the caller keeps that template on the box).
+/// One template's `primitives` list. An unknown type is an error (the caller keeps that template on the box).
 pub(crate) fn parse_template_primitives(list: &serde_json::Value) -> Result<Vec<TemplatePrimitive>, String> {
     let list = list.as_array().ok_or("primitives must be a list")?;
     list.iter()
@@ -457,6 +458,11 @@ pub(crate) fn parse_template_primitives(list: &serde_json::Value) -> Result<Vec<
                 }
                 Some("sphere") => ShapeKind::Sphere { radius },
                 Some("capsule") => ShapeKind::Capsule { half_height: number(&p["half_height"])?.abs(), radius },
+                Some("cylinder") => ShapeKind::Cylinder {
+                    half_height: number(&p["half_height"])?.abs(),
+                    radius,
+                    fatness: number(&p["fatness"])?.max(0.0),
+                },
                 Some(other) => return Err(format!("no contact primitive for {other}")),
                 None => return Err("primitive missing type".into()),
             };
@@ -1324,6 +1330,9 @@ impl PropBody {
                 ShapeKind::Box { half_extents, radius } => ShapeKind::Box { half_extents: scale(half_extents, s), radius: radius * s },
                 ShapeKind::Sphere { radius } => ShapeKind::Sphere { radius: radius * s },
                 ShapeKind::Capsule { half_height, radius } => ShapeKind::Capsule { half_height: half_height * s, radius: radius * s },
+                ShapeKind::Cylinder { half_height, radius, fatness } => {
+                    ShapeKind::Cylinder { half_height: half_height * s, radius: radius * s, fatness: fatness * s }
+                }
             };
             let offset = sub(scale(p.center, s), self.local_center);
             let half = match kind {
@@ -1336,6 +1345,10 @@ impl PropBody {
                 ShapeKind::Capsule { half_height, radius } => {
                     let a = p.axes[2];
                     [a.x.abs() * half_height + radius, a.y.abs() * half_height + radius, a.z.abs() * half_height + radius]
+                }
+                ShapeKind::Cylinder { half_height, radius, fatness } => {
+                    let e = cylinder_extent([p.axes[2].x, p.axes[2].y, p.axes[2].z], half_height, radius, fatness);
+                    [e.x, e.y, e.z]
                 }
             };
             for (i, o) in [offset.x, offset.y, offset.z].into_iter().enumerate() {
@@ -1350,7 +1363,7 @@ impl PropBody {
         !self.shapes.is_empty() && self.tuning.collision_box.is_none()
     }
 
-    /// The moving body against the world, other props, peds and cars: the template's retail primitives
+    /// The moving body against the world, other props and peds (retail also cars, not ported): the template's retail primitives
     /// (docs/hails-additions/27-dynamic-props.md#prop-body-compound), else the box.
     fn contact_primitives(&self) -> Vec<ContactPrimitive> {
         if !self.uses_shapes() {
@@ -1377,6 +1390,13 @@ impl PropBody {
                         axis: axes[2],
                         half_length: half_height,
                         radius,
+                    },
+                    ShapeKind::Cylinder { half_height, radius, fatness } => ContactPrimitive::Cylinder {
+                        center,
+                        basis: Basis3 { columns: axes.map(|a| [a.x, a.y, a.z]) },
+                        half_height,
+                        radius,
+                        fatness,
                     },
                 }
             })
@@ -2040,6 +2060,19 @@ impl PropDynamics {
         self.actor_push_mass.extend_from_slice(actors);
     }
 
+    /// Actors with a push mass are peds' body A: retail meets them in the DMO x Ped pair (aaCollision), not the
+    /// skater's mesh pipeline.
+    fn is_ped_actor(&self, actor: u64) -> bool {
+        self.actor_push_mass.iter().any(|a| a.0 == actor)
+    }
+
+    /// A ped volume against the prop's primitive compound (box fallback), one manifold per touching primitive in
+    /// primitive order: docs/hails-additions/27-dynamic-props.md#peds-meet-the-prop-compound
+    fn ped_compound_manifolds(&self, index: usize, volume: &BoardWorldVolume) -> Vec<PrimitiveContactManifold> {
+        let pair = self.pair_for(index);
+        self.bodies[index].contact_primitives().into_iter().filter_map(|shape| primitive_pair_contacts(volume.primitive, shape, pair)).collect()
+    }
+
     /// The local skater's skeleton body inverse masses by part index, for this tick's step.
     pub(crate) fn set_skater_body_masses(&mut self, inverse_masses: impl IntoIterator<Item = f32>) {
         self.skater_body_inverse_mass.clear();
@@ -2332,6 +2365,22 @@ impl PropDynamics {
             .collect();
         out.sort_by_key(|b| b.0);
         out
+    }
+
+    /// The props as the car look-ahead sees them (82C556B8, b1154): origin, footprint corners, full box size, mass.
+    pub(crate) fn car_obstacle_bodies(&self) -> Vec<skate_core::living_world::traffic::obstacles::PropBody> {
+        use skate_core::living_world::peds::obstacles::{Footprint, ObstacleInput};
+        let mut list: Vec<_> = self.bodies.iter().filter(|b| !b.dormant).collect();
+        list.sort_by_key(|b| b.id);
+        list.into_iter()
+            .map(|b| {
+                let (c, h) = (b.rates.position, b.half_extents);
+                let input = ObstacleInput { id: 0, center: [c.x, c.y, c.z], axes: b.rates.basis.columns, half_extents: [h.x, h.y, h.z], velocity: [0.0; 3], inactive: false, held: false };
+                let corners = Footprint::of(&input, 0.0).corners(0.0).map(|p| [p[0], c.y, p[1]]);
+                let mass = if b.inertia.inverse_mass > 0.0 { 1.0 / b.inertia.inverse_mass } else { f32::INFINITY };
+                skate_core::living_world::traffic::obstacles::PropBody { origin: [c.x, c.y, c.z], corners, size: [2.0 * h.x.abs(), 2.0 * h.y.abs(), 2.0 * h.z.abs()], mass }
+            })
+            .collect()
     }
 
     /// A body's model name for logs ("DMO_DT_BenchFlat_1015"), or "?".
@@ -2907,47 +2956,53 @@ impl PropDynamics {
                     if !body_bounds.overlaps(volume_bounds) {
                         continue;
                     }
-                    // The carried prop's layer triangles are parked away from it, so it meets actors by its box.
-                    let mesh = if self.tuning.solver.skater_push_box || held { None } else { self.skater_mesh_manifold(layer, index, volume) };
-                    let on_mesh = mesh.is_some();
-                    let Some(manifold) = mesh.unwrap_or_else(|| {
-                        primitive_pair_contacts(volume.primitive, self.bodies[index].box_primitive(), self.pair_for(index))
-                    }) else {
-                        continue;
+                    let (manifolds, retail_pair) = if self.is_ped_actor(actor) {
+                        (self.ped_compound_manifolds(index, volume), true)
+                    } else {
+                        // The carried prop's layer triangles are parked away from it, so it meets skaters by its box.
+                        let mesh = if self.tuning.solver.skater_push_box || held { None } else { self.skater_mesh_manifold(layer, index, volume) };
+                        let on_mesh = mesh.is_some();
+                        let manifold = mesh.unwrap_or_else(|| primitive_pair_contacts(volume.primitive, self.bodies[index].box_primitive(), self.pair_for(index)));
+                        (manifold.into_iter().collect::<Vec<_>>(), on_mesh)
                     };
+                    if manifolds.is_empty() {
+                        continue;
+                    }
                     if !self.bodies[index].touched_by.contains(&actor) {
                         self.bodies[index].touched_by.push(actor);
                     }
-                    let pushes = self.stats.skater_pushes;
                     let mass = self.pusher_mass(index, actor, volume);
                     // The held prop's mesh is parked while carried, so its box contact gives the rows (and the ped its shove).
-                    let rows = (on_mesh || held) && self.tuning.solver.skater_rows && self.tuning.solver.row_solver;
-                    let contact = self.push_from_skater(index, volume, &manifold, mass, on_mesh, rows);
-                    if self.stats.skater_pushes > pushes {
-                        self.bodies[index].pushed_by = Some(actor);
-                        self.bodies[index].audio_pushed |= actor == LOCAL_PUSHER;
-                    }
-                    // A bailing actor's contacts only clamp the prop (bail clamp below), so they add no rows.
-                    if rows && contact != SkaterContact::Separate && !self.bailing.contains(&actor) {
-                        let board = matches!(volume.body, skate_core::physics::board_step::CollisionBody::Board(_));
-                        // A closing touch wakes a resting prop (ours until retail's wake source is found, b617); the rows then
-                        // push it only as far as the contact and its floor friction allow.
-                        if contact == SkaterContact::Closing {
-                            self.bodies[index].wake();
+                    let rows = (retail_pair || held) && self.tuning.solver.skater_rows && self.tuning.solver.row_solver;
+                    for manifold in manifolds {
+                        let pushes = self.stats.skater_pushes;
+                        let contact = self.push_from_skater(index, volume, &manifold, mass, retail_pair, rows);
+                        if self.stats.skater_pushes > pushes {
                             self.bodies[index].pushed_by = Some(actor);
                             self.bodies[index].audio_pushed |= actor == LOCAL_PUSHER;
                         }
-                        self.skater_contacts.push((index, manifold, volume.motion.linear_velocity, mass, volume.material, actor));
-                        let body = &mut self.bodies[index];
-                        let log = body.push_log.get_or_insert((body.rates.position, 0, 0.0, 0.0, scale(manifold.normal, -1.0), board));
-                        log.1 += 1;
+                        // A bailing actor's contacts only clamp the prop (bail clamp below), so they add no rows.
+                        if rows && contact != SkaterContact::Separate && !self.bailing.contains(&actor) {
+                            let board = matches!(volume.body, skate_core::physics::board_step::CollisionBody::Board(_));
+                            // A closing touch wakes a resting prop (ours until retail's wake source is found, b617); the rows then
+                            // push it only as far as the contact and its floor friction allow.
+                            if contact == SkaterContact::Closing {
+                                self.bodies[index].wake();
+                                self.bodies[index].pushed_by = Some(actor);
+                                self.bodies[index].audio_pushed |= actor == LOCAL_PUSHER;
+                            }
+                            self.skater_contacts.push((index, manifold, volume.motion.linear_velocity, mass, volume.material, actor));
+                            let body = &mut self.bodies[index];
+                            let log = body.push_log.get_or_insert((body.rates.position, 0, 0.0, 0.0, scale(manifold.normal, -1.0), board));
+                            log.1 += 1;
+                        }
+                        match contact {
+                            SkaterContact::Closing => closing = true,
+                            SkaterContact::OverlapOnly => overlapping = true,
+                            SkaterContact::Separate => {}
+                        }
+                        bail_touch |= contact != SkaterContact::Separate && self.bailing.contains(&actor);
                     }
-                    match contact {
-                        SkaterContact::Closing => closing = true,
-                        SkaterContact::OverlapOnly => overlapping = true,
-                        SkaterContact::Separate => {}
-                    }
-                    bail_touch |= contact != SkaterContact::Separate && self.bailing.contains(&actor);
                 }
                 // A bailing actor touched it: retail caps the prop's velocity and wakes it (once per prop per tick).
                 let solver = self.tuning.solver;
@@ -3361,13 +3416,21 @@ impl PropDynamics {
         // Skater mesh contacts (b617): the volume is body A with its own mass and velocity and a reaction slot of its
         // own, the prop body B; only the prop's correction is used (the board solver handles the skater side).
         let skaters = std::mem::take(&mut self.skater_contacts);
+        // A ped's manifolds on several primitives of one prop share its body A; skater volumes keep one each.
+        let slots: Vec<usize> = (0..skaters.len())
+            .map(|k| {
+                let (index, actor) = (skaters[k].0, skaters[k].5);
+                if self.is_ped_actor(actor) { skaters.iter().position(|s| s.0 == index && s.5 == actor).unwrap_or(k) } else { k }
+            })
+            .collect();
         for (k, (index, manifold, velocity, mass, material, _)) in skaters.iter().enumerate() {
             if !awake.contains(index) || *mass <= 0.0 {
                 continue;
             }
+            let slot = slots[k];
             let skater = RetailContactBodyState {
-                contact_body_id: u32::MAX - 1 - k as u32,
-                reaction_id: (count + 1 + k) as u32,
+                contact_body_id: u32::MAX - 1 - slot as u32,
+                reaction_id: (count + 1 + slot) as u32,
                 center_of_mass: manifold.points[0].a,
                 inverse_inertia_full: Vector3::ZERO,
                 inverse_inertia_split: Vector3::ZERO,
@@ -3388,7 +3451,7 @@ impl PropDynamics {
         // The actors' own corrections: retail solves a ped's body A as a finite-mass body and moves the ped's root to
         // it (sub_82E38FB8, kind 1); the host applies them (`living_world::ped_body`).
         for (k, (index, manifold, velocity, _, _, actor)) in skaters.iter().enumerate() {
-            if !awake.contains(index) {
+            if !awake.contains(index) || slots[k] != k {
                 continue;
             }
             let r = reactions[count + 1 + k];
@@ -3681,6 +3744,10 @@ fn volume_bounds(
                 Vector3::new(hi.x + r, hi.y + r, hi.z + r),
             ])
         }
+        ContactPrimitive::Cylinder { center, basis, half_height, radius, fatness } => {
+            let e = cylinder_extent(basis.columns[2], half_height, radius, fatness);
+            skate_core::physics::board_world::query_metadata::Bounds::from_points([sub(center, e), add(center, e)])
+        }
         _ => None,
     }
 }
@@ -3948,14 +4015,108 @@ mod tests {
         assert!((center.y - (p.y + 0.1)).abs() < 1e-6 && (axis.y + 1.0).abs() < 1e-6 && half_length == 0.2 && radius == 0.1);
     }
 
+    fn cylinder_json(axis_row: [f32; 3], fatness: f32) -> serde_json::Value {
+        let rows = if axis_row[1] != 0.0 { [[1., 0., 0.], [0., 0., -1.], axis_row] } else { [[0., 1., 0.], [0., 0., 1.], axis_row] };
+        serde_json::json!({"template": [{"type": "cylinder", "rotation": rows, "center": [0, 0, 0], "radius": 0.3,
+            "half_height": 0.4, "fatness": fatness, "group": 0, "surface": 0}]})
+    }
+
     #[test]
-    fn cylinder_templates_stay_on_the_box() {
-        let list = serde_json::json!([{"type": "cylinder", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "center": [0, 0, 0],
-            "radius": 0.2, "half_height": 0.4, "fatness": 0.0, "group": 0, "surface": 0}]);
-        assert!(parse_template_primitives(&list).is_err());
+    fn cylinder_templates_use_the_compound() {
         let (_, _, mut dynamics) = fixture([0., REST_Y + 1., 0.]);
-        assert_eq!(dynamics.set_primitives(&parsed(&serde_json::json!({"template": list}))), 0);
-        assert_eq!(dynamics.bodies[0].contact_primitives().len(), 1);
+        assert_eq!(dynamics.set_primitives(&parsed(&cylinder_json([0., 1., 0.], 0.05))), 1);
+        let shapes = dynamics.bodies[0].contact_primitives();
+        assert_eq!(shapes.len(), 1);
+        let ContactPrimitive::Cylinder { center, basis, half_height, radius, fatness } = shapes[0] else { panic!("cylinder") };
+        assert!(center == dynamics.bodies[0].rates.position && (basis.columns[2][1] - 1.0).abs() < 1e-6);
+        assert!(half_height == 0.4 && radius == 0.3 && fatness == 0.05);
+        let unknown = serde_json::json!([{"type": "cone", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "center": [0, 0, 0], "radius": 0.2}]);
+        assert!(parse_template_primitives(&unknown).is_err());
+    }
+
+    /// A ped's body A meets the prop's primitives (DMO x Ped pair, b1152), not the mesh: beside a thin cylinder inside
+    /// a 0.5 m mesh box it touches nothing until it reaches the cylinder; a template without primitives keeps the box.
+    #[test]
+    fn a_ped_meets_the_prop_compound_not_the_mesh() {
+        use crate::living_world::ped_body::{body_a_id, body_a_volume, PedProxy};
+        let thin = serde_json::json!({"template": [{"type": "cylinder", "rotation": [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+            "center": [0, 0, 0], "radius": 0.15, "half_height": 0.45, "fatness": 0.0, "group": 0, "surface": 0}]});
+        let proxy = PedProxy::default();
+        let id = body_a_id(3);
+        let touched = |primitives: bool, x: f32| {
+            let (world, mut layer, mut dynamics) = fixture([0., REST_Y, 0.]);
+            if primitives {
+                assert_eq!(dynamics.set_primitives(&parsed(&thin)), 1);
+            }
+            dynamics.set_actor_push_mass(&[(id, proxy.mass)]);
+            let feet = bevy::prelude::Vec3::new(x, super::super::ground::HEIGHT, 0.0);
+            dynamics.step_with_actors(&world, &mut layer, &[], &[(id, body_a_volume(feet, bevy::prelude::Vec3::ZERO, &proxy))]);
+            dynamics.bodies[0].touched_by.contains(&id)
+        };
+        let in_box = 0.5 + proxy.radius - 0.1;
+        let at_cylinder = 0.15 + proxy.radius - 0.05;
+        assert!(touched(false, in_box), "no primitives: the box");
+        assert!(!touched(true, in_box), "inside the mesh box, clear of the cylinder");
+        assert!(touched(true, at_cylinder), "on the cylinder");
+    }
+
+    /// A bin of two stacked boxes slides into a ped like the same bin as one box: both primitives' contacts share the
+    /// ped's one body A, so the ped is not counted twice.
+    #[test]
+    fn a_compound_bin_shoves_a_ped_through_one_body_a() {
+        use crate::living_world::ped_body::{body_a_id, body_a_volume, PedProxy};
+        let one = serde_json::json!({"template": [{"type": "box", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            "center": [0, 0, 0], "radius": 0.0, "group": 0, "surface": 0, "half_extents": [0.3, 0.45, 0.3]}]});
+        let stacked = serde_json::json!({"template": [
+            {"type": "box", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "center": [0, -0.225, 0], "radius": 0.0,
+             "group": 0, "surface": 0, "half_extents": [0.3, 0.225, 0.3]},
+            {"type": "box", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "center": [0, 0.225, 0], "radius": 0.0,
+             "group": 0, "surface": 0, "half_extents": [0.3, 0.225, 0.3]}]});
+        let rest = super::super::ground::HEIGHT + 0.45;
+        let run = |list: &serde_json::Value| {
+            let (world, mut layer, mut dynamics) = box_fixture([0., rest, 0.], [0.3, 0.45, 0.3]);
+            assert_eq!(dynamics.set_primitives(&parsed(list)), 1);
+            dynamics.bodies[0].rates.linear_velocity = Vector3::new(4.0, 0.0, 0.0);
+            dynamics.bodies[0].wake();
+            let proxy = PedProxy::default();
+            let id = body_a_id(3);
+            dynamics.set_actor_push_mass(&[(id, proxy.mass)]);
+            let mut feet = bevy::prelude::Vec3::new(1.2, super::super::ground::HEIGHT, 0.0);
+            let (mut shoves, mut carried) = (Vec::new(), bevy::prelude::Vec3::ZERO);
+            for _ in 0..90 {
+                dynamics.step_with_actors(&world, &mut layer, &[], &[(id, body_a_volume(feet, carried, &proxy))]);
+                dynamics.take_actor_shoves(&mut shoves);
+                carried = bevy::prelude::Vec3::ZERO;
+                for (_, shove, _, solved) in shoves.drain(..) {
+                    feet += bevy::prelude::Vec3::new(shove.x, 0.0, shove.z);
+                    carried = bevy::prelude::Vec3::new(solved.x, 0.0, solved.z);
+                }
+            }
+            (dynamics.bodies[0].rates.position.x, feet.x)
+        };
+        let (bin_one, ped_one) = run(&one);
+        let (bin_two, ped_two) = run(&stacked);
+        assert!(ped_one > 1.5 && ped_two > 1.5, "both shove the ped: {ped_one:.2} / {ped_two:.2}");
+        assert!((bin_one - bin_two).abs() < 0.15 && (ped_one - ped_two).abs() < 0.15, "one box: bin {bin_one:.2} ped {ped_one:.2}; stacked: bin {bin_two:.2} ped {ped_two:.2}");
+    }
+
+    /// A cylinder prop settles on its cap (half height 0.4 + fatness) or on its side (radius 0.3 + fatness).
+    #[test]
+    fn cylinder_prop_rests_on_its_cap_and_on_its_side() {
+        let rest = |axis_row: [f32; 3], fatness: f32| {
+            let (world, mut layer, mut dynamics) = fixture([0., REST_Y + 1., 0.]);
+            dynamics.set_primitives(&parsed(&cylinder_json(axis_row, fatness)));
+            dynamics.bodies[0].wake();
+            for _ in 0..240 {
+                dynamics.step(&world, &mut layer, &[]);
+            }
+            dynamics.bodies[0].rates.position.y
+        };
+        let floor = super::super::ground::HEIGHT;
+        for (axis, fatness, expected) in [([0., 1., 0.], 0.0, 0.4), ([0., 1., 0.], 0.05, 0.45), ([1., 0., 0.], 0.0, 0.3)] {
+            let y = rest(axis, fatness);
+            assert!((y - (floor + expected)).abs() < 0.05, "axis {axis:?} fatness {fatness}: {y}");
+        }
     }
 
     /// The body lands on its primitive box (half height 0.3), not on the mesh bounds (0.5); a mod collision_box

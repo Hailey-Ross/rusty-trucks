@@ -275,6 +275,7 @@ pub(crate) fn build(
     app.add_plugins(crate::asset_check::AssetCheckPlugin);
     app.add_plugins(crate::debug_cam::DebugCamPlugin);
     app.add_plugins(crate::water_splash::WaterSplashPlugin);
+    app.add_plugins(crate::particles::ParticlesPlugin);
     app.add_plugins(crate::ui_audio::UiAudioPlugin);
     app.add_plugins(crate::game_audio::GameAudioPlugin);
     app.add_plugins(crate::living_world::LivingWorldPlugin);

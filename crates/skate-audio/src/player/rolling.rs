@@ -214,16 +214,20 @@ fn layer_speed(s: &AudioState, t: &RollingTuning, layer: i32) -> i32 {
 
 /// The bridge's per-wheel landed latch (`+464` wheel 0, `+467` wheel 3; the conditioner
 /// `sub_82772FD8`): set at a touchdown after more than 5 frames in the air, cleared once in the air
-/// for more than 5 frames. Starts clear.
+/// for more than 5 frames. Starts clear. The particle wheel triggers (8279A2D0) read the same latch.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Landed {
+pub struct Landed {
     prev: bool,
     air: u32,
     latch: bool,
 }
 
 impl Landed {
-    fn step(&mut self, now: bool) {
+    pub fn latched(&self) -> bool {
+        self.latch
+    }
+
+    pub fn step(&mut self, now: bool) {
         if !self.prev && self.air > 5 {
             self.latch = now;
         }

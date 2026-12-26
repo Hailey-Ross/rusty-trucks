@@ -152,11 +152,31 @@ pub(super) fn primitive_bounds(primitive: ContactPrimitive) -> Option<Bounds> {
             }
             return Bounds::from_points(t.vertices).map(|b| b.expanded(t.fatness.abs()));
         }
+        ContactPrimitive::Cylinder {
+            center,
+            basis,
+            half_height,
+            radius,
+            fatness,
+        } => {
+            let e = cylinder_extent(basis.columns[2], half_height, radius, fatness);
+            return Bounds::from_points([
+                Vector3::new(center.x - e.x, center.y - e.y, center.z - e.z),
+                Vector3::new(center.x + e.x, center.y + e.y, center.z + e.z),
+            ]);
+        }
     };
     if !radius.is_finite() {
         return None;
     }
     Bounds::from_points([center]).map(|b| b.expanded(radius.abs()))
+}
+
+/// Cylinder GetBBox half size (b5-decomp CylinderVolume.cpp GetBBox, TU3
+/// 82ADA578): |a_i| (hh + fat) + sqrt(1 - a_i^2) (r + fat) per world axis.
+pub fn cylinder_extent(axis: [f32; 3], half_height: f32, radius: f32, fatness: f32) -> Vector3 {
+    let e = |a: f32| a.abs() * (half_height + fatness) + (1.0 - a * a).max(0.0).sqrt() * (radius + fatness);
+    Vector3::new(e(axis[0]), e(axis[1]), e(axis[2]))
 }
 
 pub(super) fn conservative_bounds(bounds: Bounds, padding: f32) -> Bounds {

@@ -287,6 +287,21 @@ fn rebuild(world: &mut World, t: &WorldTuning, domain: &str) {
                 None => world.insert_resource(s),
             }
         }
+        "car_props" => {
+            let p = t.merged(domain, |p| if let Patch::CarProps(p) = p { Some(p) } else { None });
+            let r = skate_core::living_world::traffic::obstacles::PropObstacleParams::default();
+            let s = crate::living_world::vehicles::CarPropRules(skate_core::living_world::traffic::obstacles::PropObstacleParams {
+                enabled: p.enabled.unwrap_or(r.enabled),
+                road_gate: p.road_gate.unwrap_or(r.road_gate),
+                min_mass: p.min_mass.unwrap_or(r.min_mass),
+                radius_scale: p.radius_scale.unwrap_or(r.radius_scale),
+                corners: p.corners.unwrap_or(r.corners),
+            });
+            match world.get_resource_mut::<crate::living_world::vehicles::CarPropRules>() {
+                Some(mut o) => *o = s,
+                None => world.insert_resource(s),
+            }
+        }
         _ => {}
     }
 }
@@ -906,6 +921,10 @@ pub(crate) fn read(world: &World, domain: &str) -> Value {
         "rails" => {
             let r = world.get_resource::<crate::physics::RailTuning>().copied().unwrap_or_default().0;
             json!({"prop_radius": r.prop_radius, "cap": r.cap, "props": r.props, "cars": r.cars})
+        }
+        "car_props" => {
+            let r = world.get_resource::<crate::living_world::vehicles::CarPropRules>().copied().unwrap_or_default().0;
+            json!({"enabled": r.enabled, "road_gate": r.road_gate, "min_mass": r.min_mass, "radius_scale": r.radius_scale, "corners": r.corners})
         }
         "challenges" => world.get_resource::<crate::ftl_host::ChallengeTuning>().map_or(Value::Null, |s| json!({
             "meter_red_fraction": s.meter.red_fraction, "meter_refresh_ticks": s.meter.refresh_ticks, "reel_enabled": s.reel_enabled,

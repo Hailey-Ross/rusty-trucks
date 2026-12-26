@@ -181,6 +181,7 @@ mod park_layout;
 mod skate_world;
 mod map_validation;
 mod water_splash;
+mod particles;
 mod water_bodies;
 pub(crate) mod water_look;
 mod game_audio;
