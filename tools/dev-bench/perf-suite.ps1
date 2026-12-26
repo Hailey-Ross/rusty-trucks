@@ -22,6 +22,7 @@ param(
     [int]$SkipSeconds = 15,
     [ValidateSet('offscreen', 'minimized')][string]$Window = 'offscreen',
     [ValidateSet('defaults', 'user')][string]$Settings = 'defaults',
+    [int]$Cap = 0,
     [switch]$GpuPass,
     [ValidateSet('full', 'low')][string]$GpuShape = 'full',
     [int]$TraceSeconds = 0,
@@ -86,6 +87,8 @@ function Get-Stats([double[]]$ms, [double[]]$main) {
         frames = $s.Count; median = (& $q $s 0.5); p90 = (& $q $s 0.9); p99 = (& $q $s 0.99)
         low1_fps = 1000.0 / $low; worst = $s[-1]; main_median = (& $q $m 0.5); main_p90 = (& $q $m 0.9)
         avg_fps = 1000.0 / (($s | Measure-Object -Average).Average)
+        jitter = $(if ($ms.Count -gt 1) { (@(1..($ms.Count - 1) | ForEach-Object { [Math]::Abs($ms[$_] - $ms[$_ - 1]) }) | Measure-Object -Average).Average } else { 0 })
+        uneven = @($ms | Where-Object { [Math]::Abs($_ - (& $q $s 0.5)) -gt 0.25 * (& $q $s 0.5) }).Count
     }
 }
 
@@ -130,8 +133,9 @@ function Invoke-Run([string]$map, [string]$shape, [int]$rep, [bool]$gpu) {
         # "{}" = every GraphicsSettings field at its default (serde(default), graphics_menu.rs:40, 80-103).
         if ($Settings -eq 'defaults') {
             $gjRun = Join-Path $settingsDir 'graphics.json'
-            [IO.File]::WriteAllText($gjRun, '{}')
-            if ([IO.File]::ReadAllText($gjRun) -ne '{}') { Stop-Suite "$label could not write the defaults graphics.json" }
+            $gjText = $(if ($Cap -gt 0) { '{"fps":' + $Cap + '}' } else { '{}' })
+            [IO.File]::WriteAllText($gjRun, $gjText)
+            if ([IO.File]::ReadAllText($gjRun) -ne $gjText) { Stop-Suite "$label could not write the defaults graphics.json" }
         }
         $argList = @('--assets', "`"$(Join-Path $Work 'assets')`"", '--map', "`"$mapFile`"", '--mute', '--verify', "`"$png`"")
         if ($script:TraceRun) { $argList += @('--trace', "`"$(Join-Path $dir 'trace.json')`"", '--trace-seconds', "$TraceSeconds") }
@@ -165,7 +169,7 @@ function Invoke-Run([string]$map, [string]$shape, [int]$rep, [bool]$gpu) {
         $gs = @(Select-String -CaseSensitive -Path $err -Pattern 'GRAPHICS_SETTINGS .*' | ForEach-Object { $_.Matches[0].Value })
         if (-not $gs.Count) { Stop-Suite "$label log has no GRAPHICS_SETTINGS line" }
         # Defaults: 1280x800, 100 %, no cap, draw distance 1.00, frame stats off (graphics_menu.rs:83-90, 713-721).
-        if ($Settings -eq 'defaults' -and $gs[0] -notlike 'GRAPHICS_SETTINGS 1280x800 scale 100% framerate cap unlimited npc draw distance 1.00 frame stats false*') {
+        if ($Settings -eq 'defaults' -and $gs[0] -notlike "GRAPHICS_SETTINGS 1280x800 scale 100% framerate cap $(if ($Cap -gt 0) { $Cap } else { 'unlimited' }) npc draw distance 1.00 frame stats false*") {
             Stop-Suite "$label did not start with the defaults: $($gs[0])"
         }
         $cap = Test-Capture $png
@@ -191,6 +195,7 @@ function Invoke-Run([string]$map, [string]$shape, [int]$rep, [bool]$gpu) {
             label = $label; settings = $Settings; map = $map; shape = $shape; rep = $rep; cpus = $bits; frames = $st.frames
             median = $st.median; p90 = $st.p90; p99 = $st.p99; low1_fps = $st.low1_fps; avg_fps = $st.avg_fps; worst = $st.worst
             hitches = $hitches; main_median = $st.main_median; main_p90 = $st.main_p90; capture = $cap; gpu = $gpuMs
+            fps_cap = $Cap; jitter = $st.jitter; uneven = $st.uneven
         }
     } finally {
         Remove-Item $lock -ErrorAction SilentlyContinue
@@ -201,9 +206,9 @@ function Invoke-Run([string]$map, [string]$shape, [int]$rep, [bool]$gpu) {
         if ($p -and -not $p.HasExited) { throw "STOP: $label game still running; settings not restored" }
         Restore-Settings
     }
-    '{0,-28} cpus={1,2} frames={2,6} median={3,6:N2} p90={4,6:N2} p99={5,6:N2} 1%low={6,6:N0}fps avg={7,6:N0}fps worst={8,7:N2} hitches={9,3} main={10,5:N2}/{11,5:N2} {12} {13}' -f `
+    '{0,-28} cpus={1,2} frames={2,6} median={3,6:N2} p90={4,6:N2} p99={5,6:N2} 1%low={6,6:N0}fps avg={7,6:N0}fps worst={8,7:N2} hitches={9,3} main={10,5:N2}/{11,5:N2} jitter={14,5:N2} uneven={15,4} {12} {13}' -f `
         $result.label, $result.cpus, $result.frames, $result.median, $result.p90, $result.p99, $result.low1_fps, $result.avg_fps,
-        $result.worst, $result.hitches, $result.main_median, $result.main_p90, $result.capture, $result.gpu | Write-Host
+        $result.worst, $result.hitches, $result.main_median, $result.main_p90, $result.capture, $result.gpu, $result.jitter, $result.uneven | Write-Host
     $result
 }
 
@@ -221,7 +226,7 @@ $fixedSettings = Join-Path (Split-Path $instRoot -Parent) 'settings'
 if ((Split-Path $instRoot -Leaf) -eq 'installations' -and ((Test-Path -LiteralPath $fixedSettings -PathType Container) -or -not (Test-Path -LiteralPath $settingsDir -PathType Container))) { $settingsDir = $fixedSettings }
 # A leftover "{}" means an earlier run did not restore: never back that up as the user's settings.
 $gj = Join-Path $settingsDir 'graphics.json'
-if ((Test-Path $gj) -and ([IO.File]::ReadAllText($gj).Trim() -eq '{}')) { Stop-Suite "installation graphics.json is the suite's defaults file; restore it from the backup first" }
+if ((Test-Path $gj) -and ([IO.File]::ReadAllText($gj).Trim() -match '^\{("fps":\d+)?\}$')) { Stop-Suite "installation graphics.json is the suite's defaults file; restore it from the backup first" }
 $backup = Join-Path $Work 'install-settings-backup'
 if (Test-Path $backup) { Remove-Item -Recurse -Force $backup }
 Copy-Item -Recurse $settingsDir $backup

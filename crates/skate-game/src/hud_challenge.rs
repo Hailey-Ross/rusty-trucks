@@ -668,10 +668,9 @@ impl Runtime {
 
     pub fn set_shared_global(&mut self, key: &str, value: Value) {
         let global = self.vm.global;
-        if let Some(o) = self.vm.objects.get_mut(global) {
-            if o.fields.get(key) != Some(&value) {
-                o.fields.insert(key.to_owned(), value);
-            }
+        // Compared before the mutable access, which marks the objects changed for the collector.
+        if self.vm.objects.get(global).is_some_and(|o| o.fields.get(key) != Some(&value)) {
+            self.vm.objects[global].fields.insert(key.to_owned(), value);
         }
     }
 
@@ -911,8 +910,13 @@ impl Runtime {
     /// One frame of the movie's timelines.
     pub fn update(&mut self) -> Result<(), String> {
         self.vm.begin_update();
+        let span = crate::living_world::timing::span(crate::living_world::timing::HUD_CH_ADVANCE);
         self.bindings.movie.advance(&mut self.vm)?;
+        drop(span);
+        let span = crate::living_world::timing::span(crate::living_world::timing::HUD_CH_DRAIN);
         self.drain()?;
+        drop(span);
+        let _span = crate::living_world::timing::span(crate::living_world::timing::HUD_CH_COLLECT);
         self.vm.collect(self.bindings.movie.instances.keys().copied())?;
         Ok(())
     }

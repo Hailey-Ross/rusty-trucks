@@ -2548,3 +2548,29 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
   ftl_host::tests::a_rows_speech_fields_go_through_speech_play_and_name_the_challenge_character and
   ftl_host::tests::the_override_calls_swap_character_39_for_the_rows_audio_character_override (39 + 40 on Quit plays
   as the cameraman, the plain Failed call keeps 39, 104 and no override keep 39).
+
+## Challenge courses: export (2026-12-26)
+
+Problem: contest and challenge courses (ramps, rails, prop sets) live in missions.big as hulls that retail loads with the
+challenge or per contest round, on top of the district. We exported none of them, so courses were missing.
+
+Retail (research b1160, b1162): a hull folder `missions/<hull>/` holds `<hull>_pres` / `_sim` / `_tex` tables plus
+`cPres_Global.xsf` and `cSim_Global.xsf` [data]. The challenge loads its `RequiredChallengeHull` list, else its own row
+name (82DD52F0) [code]; contest_shared Lua loads each round's `RequiredChallengeHulls` with
+`LoadAdditionalChallengeHull` (82DD30A0) at round start and unloads them at round end [data: compiled Lua strings].
+A hull keys its textures by the material's binary id, which is the material's string id with bit 63 set
+(`0x0000673003e3870a` names texture `0x8000673003e3870a`); in Maloof Money Cup, the one district checked, both ids are
+the same [data, b1162]. Which retail function looks the texture up was not traced [inferred from the data].
+
+Change: `tools/asset_pipeline/challenge_hulls.py` converts each hull with a mesh to `assets/private/hulls/<hull>.skate`
+(render, collision, rails) with the map converter, keying textures through `key_textures`. The challenge export writes
+`hulls` into challenges.json: `files` (the converted hulls) and `by_challenge` (each challenge's hull list, existing
+files only); each contest round carries its own `hulls`. Fingerprint: post_maps.
+
+Verification: on the disc 44 of 401 hulls have a mesh; all 44 convert in 33 s, 98.6 MB, every used texture found
+(before the bit 63 fix street_univ_01 lacked 32 of 35). 26 challenges list a hull; contest rounds list their prop sets
+(street_indu_01: `street_indu_01_props_r1` .. `_r3`). Test: `test_challenge_hulls`.
+
+Open: the engine does not load the courses yet (additive load with collision and rails at challenge / round start,
+unload at the end, a Lua entry point). NOT RETAIL YET until it does. Dynamic hulls (cChallengeDynamicHullManager) are
+not exported as such.
