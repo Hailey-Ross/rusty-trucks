@@ -137,6 +137,8 @@ mod challenges;
 mod challenge_graph_runtime;
 #[cfg_attr(not(test), allow(dead_code))]
 mod challenge_graph_host;
+#[cfg(test)]
+mod challenge_graph_ots_diff;
 #[cfg_attr(not(test), allow(dead_code))]
 mod challenge_graphs;
 #[cfg_attr(not(test), allow(dead_code))]

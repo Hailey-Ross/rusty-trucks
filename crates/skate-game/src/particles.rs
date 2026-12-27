@@ -117,10 +117,11 @@ pub(crate) struct Particles {
 
 impl Particles {
     pub(crate) fn from_file(file: &EffectsFile) -> Self {
+        let constants = file.constants.to_constants();
         Self {
             defs: file.defs(),
-            constants: file.constants.to_constants(),
-            manager: ParticleManager::new(0),
+            manager: ParticleManager::new(constants.rng_seed),
+            constants,
             wheels: WheelTrigger::new(file),
             one_shots: Vec::new(),
             splash_def: file.index_of(SPLASH),

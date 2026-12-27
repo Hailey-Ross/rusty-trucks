@@ -83,6 +83,8 @@ pub struct ConstantsRow {
     pub quad_half_size: f32,
     pub fluff_bounds: Vec4,
     pub fallback_surface: u32,
+    pub color_base: Vec4,
+    pub rng_seed: u32,
 }
 
 impl Default for ConstantsRow {
@@ -97,6 +99,8 @@ impl Default for ConstantsRow {
             quad_half_size: c.quad_half_size,
             fluff_bounds: c.fluff_bounds,
             fallback_surface: c.fallback_surface,
+            color_base: c.color_base,
+            rng_seed: c.rng_seed,
         }
     }
 }
@@ -112,7 +116,8 @@ impl ConstantsRow {
             quad_half_size: self.quad_half_size,
             fluff_bounds: self.fluff_bounds,
             fallback_surface: self.fallback_surface,
-            ..Constants::default()
+            color_base: self.color_base,
+            rng_seed: self.rng_seed,
         }
     }
 }
@@ -182,6 +187,7 @@ mod tests {
         assert_eq!(c.wheel_speed_gate, 2.0);
         assert_eq!(c.max_effects_per_type, 64);
         assert_eq!(c.waypoint_removal_factor, 1.5);
+        assert_eq!((c.color_base, c.rng_seed), ([1.0, 1.0, 1.0, 0.0], 0x1234_56A2));
         assert_eq!(file.skater_surfaces["local"][0].slide, None);
         assert_eq!(file.index_of("a"), Some(0));
         assert_eq!(file.props[0]["land"], "a");
