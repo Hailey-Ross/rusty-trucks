@@ -471,6 +471,12 @@ pub enum Command {
     /// Show (true, the default) or hide the alerts over peds that warn or chase the player; released when the
     /// mod stops.
     UiChaseAlerts { enabled: bool },
+    /// Start (or move) a retail particle effect by its emitter id at a world position; released when the mod stops.
+    ParticleSpawn { key: String, effect: String, position: [f32; 3] },
+    /// Release a mod's particle effect (its live particles finish).
+    ParticleStop { key: String },
+    /// Add or override an effects.json emitter row by id with these fields; undone when the mod stops.
+    ParticleDefine { effect: String, fields: serde_json::Map<String, Value> },
     CameraRig { body: String, options: crate::presentation::CameraRigOptions },
     AudioPreload { path: String },
     AudioPlay { key: String, options: crate::audio::AudioPlayOptions },
@@ -1148,6 +1154,19 @@ impl Command {
             Self::UiCanvas { key, options } => crate::schema::valid_id(key) && options.validate(),
             Self::UiRemove { key } => crate::schema::valid_id(key),
             Self::UiChaseAlerts { .. } => true,
+            Self::ParticleSpawn { key, effect, position } => {
+                crate::schema::valid_id(key)
+                    && !effect.is_empty()
+                    && effect.len() <= 64
+                    && !effect.chars().any(char::is_control)
+                    && position.iter().all(|v| v.is_finite() && v.abs() <= 100_000.0)
+            }
+            Self::ParticleStop { key } => crate::schema::valid_id(key),
+            Self::ParticleDefine { effect, fields } => {
+                crate::schema::valid_id(effect)
+                    && fields.len() <= 40
+                    && fields.iter().all(|(k, v)| k.len() <= 40 && serde_json::to_string(v).is_ok_and(|s| s.len() <= 256))
+            }
             Self::UiCentralMessage { text, seconds } => {
                 !text.is_empty()
                     && text.chars().count() <= 64
@@ -1528,6 +1547,9 @@ fn command_kind(command: &Command) -> &'static str {
         Command::UiRemove { .. } => "ui_remove",
         Command::UiCentralMessage { .. } => "ui_central_message",
         Command::UiChaseAlerts { .. } => "ui_chase_alerts",
+        Command::ParticleSpawn { .. } => "particle_spawn",
+        Command::ParticleStop { .. } => "particle_stop",
+        Command::ParticleDefine { .. } => "particle_define",
         Command::CameraRig { .. } => "camera_rig",
         Command::AudioPreload { .. } => "audio_preload",
         Command::AudioPlay { .. } => "audio_play",
@@ -1922,6 +1944,7 @@ impl Vm {
             capabilities.set("solid_bridge", 3)?;
             capabilities.set("model_collision", 1)?;
             capabilities.set("deformation", 1)?;
+            capabilities.set("particles", 1)?;
             capabilities.set("physics_debug", 1)?;
             capabilities.set("scene_transforms", 2)?;
             capabilities.set("skater", 4)?;

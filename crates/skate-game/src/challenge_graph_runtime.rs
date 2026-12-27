@@ -193,22 +193,27 @@ impl TeleportRun {
 }
 
 /// The loaded graph data (once per install; a failed load is logged once).
-struct Loaded {
-    graph: Arc<Graph>,
-    graph_key: u64,
-    natives: NativeRegistry,
-    table: Arc<ChallengeTable>,
+pub(crate) struct Loaded {
+    pub(crate) graph: Arc<Graph>,
+    pub(crate) graph_key: u64,
+    pub(crate) natives: NativeRegistry,
+    pub(crate) table: Arc<ChallengeTable>,
 }
 
 fn load(assets: &std::path::Path) -> Result<Loaded, String> {
+    load_graph(assets, GRAPH)
+}
+
+/// One graph with the challenge table and the retail natives and enums.
+pub(crate) fn load_graph(assets: &std::path::Path, name: &str) -> Result<Loaded, String> {
     // Mods have no challenge graph folder yet (b1114 section 5): the install's folder only.
     let folders = [GraphLibrary::retail_folder(assets)];
     let library = GraphLibrary::load(&folders)?;
-    let graph = Arc::new(library.graph(GRAPH)?);
+    let graph = Arc::new(library.graph(name)?);
     let table = Arc::new(ChallengeTable::load(&folders)?);
     let mut natives = NativeRegistry::retail();
     natives.load_enums(&folders)?;
-    Ok(Loaded { graph, graph_key: hash(GRAPH), natives, table })
+    Ok(Loaded { graph, graph_key: hash(name), natives, table })
 }
 
 #[derive(Resource, Default)]

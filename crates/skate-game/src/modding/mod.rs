@@ -1001,6 +1001,7 @@ fn apply(world: &mut World, mods: &mut Mods) {
         career::clear_owner(world, id);
         music::clear_owner(world, id);
         capture::clear_owner(world, id);
+        crate::particles::clear_owner(world, id);
         clear_camera_angle(world, Some(id));
         clear_water_look(world, Some(id));
         clear_chase_alerts(world, Some(id));
@@ -1088,6 +1089,7 @@ fn apply(world: &mut World, mods: &mut Mods) {
             career::clear_owner(world, &id);
             music::clear_owner(world, &id);
             capture::clear_owner(world, &id);
+            crate::particles::clear_owner(world, &id);
             clear_camera_angle(world, Some(&id));
             clear_water_look(world, Some(&id));
             clear_chase_alerts(world, Some(&id));
@@ -1128,6 +1130,7 @@ fn apply(world: &mut World, mods: &mut Mods) {
             career::clear_owner(world, &id);
             music::clear_owner(world, &id);
             capture::clear_owner(world, &id);
+            crate::particles::clear_owner(world, &id);
             clear_camera_angle(world, Some(&id));
             clear_water_look(world, Some(&id));
             clear_chase_alerts(world, Some(&id));
@@ -1201,6 +1204,23 @@ fn apply_one(
         Command::UiChaseAlerts { enabled } => {
             if let Some(mut alerts) = world.get_resource_mut::<crate::living_world::ped_alerts::PedAlerts>() {
                 if enabled { alerts.clear_owner(Some(id)); } else { alerts.hidden_by = Some(id.to_owned()); }
+            }
+        }
+        Command::ParticleSpawn { key, effect, position } => {
+            let Some(mut particles) = world.get_resource_mut::<crate::particles::Particles>() else {
+                return Err("particles are not loaded (Refresh Game Files)".into());
+            };
+            particles.mod_spawn(id, &key, &effect, position)?;
+        }
+        Command::ParticleDefine { effect, fields } => {
+            let Some(mut particles) = world.get_resource_mut::<crate::particles::Particles>() else {
+                return Err("particles are not loaded (Refresh Game Files)".into());
+            };
+            particles.mod_define(id, &effect, fields)?;
+        }
+        Command::ParticleStop { key } => {
+            if let Some(mut particles) = world.get_resource_mut::<crate::particles::Particles>() {
+                particles.mod_stop(id, &key);
             }
         }
         Command::UiCentralMessage { text, seconds } => {

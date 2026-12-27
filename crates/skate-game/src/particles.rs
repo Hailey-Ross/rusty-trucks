@@ -113,6 +113,27 @@ pub(crate) struct Particles {
     /// The under-water `splash` (type 9) emitter and its live effect.
     splash_def: Option<usize>,
     splash: Option<EffectId>,
+    /// Emitter ids in `defs` order, for mods naming an effect.
+    ids: Vec<String>,
+    /// Mod effects by (owner, key): the effect and its emitter index.
+    mod_effects: BTreeMap<(String, String), (EffectId, usize)>,
+    /// The rows from setup; mod rows are laid over them by id (`mod_define`).
+    base_rows: Vec<skate_data::particles::EmitterRow>,
+    /// Mod field overrides by (owner, emitter id), applied in owner order over `base_rows`.
+    mod_rows: BTreeMap<(String, String), serde_json::Map<String, serde_json::Value>>,
+}
+
+/// Releases every particle effect a stopped mod started.
+pub(crate) fn clear_owner(world: &mut World, owner: &str) {
+    if let Some(mut particles) = world.get_resource_mut::<Particles>() {
+        particles.mod_clear(owner);
+    }
+}
+
+/// 82D9AA00 builds the corners with Rz * Ry * Rx over the camera rows right, up, forward; Bevy's camera Z points back,
+/// so the x and y angles flip sign (doc 51, "Corner rotation").
+fn corner_spin(r: [f32; 3]) -> Quat {
+    Quat::from_rotation_z(r[2]) * Quat::from_rotation_y(-r[1]) * Quat::from_rotation_x(-r[0])
 }
 
 impl Particles {
@@ -126,6 +147,115 @@ impl Particles {
             one_shots: Vec::new(),
             splash_def: file.index_of(SPLASH),
             splash: None,
+            ids: file.emitters.iter().map(|e| e.id.clone()).collect(),
+            mod_effects: BTreeMap::new(),
+            base_rows: file.emitters.clone(),
+            mod_rows: BTreeMap::new(),
+        }
+    }
+
+    /// `sdk.particles.define`: lays `fields` over the emitter row `effect` (a new id starts from the defaults). Only
+    /// row fields are accepted, the type must be a retail type (0..15) and the texture one setup exported.
+    pub(crate) fn mod_define(&mut self, owner: &str, effect: &str, fields: serde_json::Map<String, serde_json::Value>)
+        -> Result<(), String> {
+        let known = serde_json::to_value(skate_data::particles::EmitterRow::default()).map_err(|e| e.to_string())?;
+        if let Some(bad) = fields.keys().find(|k| *k == "id" || known.get(k.as_str()).is_none()) {
+            return Err(format!("particle field {bad:?} is not an emitter row field"));
+        }
+        let slot = (owner.to_owned(), effect.to_owned());
+        let before = self.mod_rows.insert(slot.clone(), fields);
+        if let Err(e) = self.rebuild_defs() {
+            match before {
+                Some(old) => self.mod_rows.insert(slot, old),
+                None => self.mod_rows.remove(&slot),
+            };
+            self.rebuild_defs()?;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Base rows with every mod's fields over them; ids added by mods stay at the end so effect indexes hold. A removed
+    /// mod row falls back to its base row, or for an id only a mod added, to the defaults with no texture.
+    fn rebuild_defs(&mut self) -> Result<(), String> {
+        let textures: Vec<&str> = self.base_rows.iter().map(|r| r.texture.as_str()).collect();
+        let mut defs = Vec::with_capacity(self.ids.len());
+        let mut ids = self.ids.clone();
+        for ((_, id), _) in &self.mod_rows {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        for id in &ids {
+            let mut row = match self.base_rows.iter().find(|r| &r.id == id) {
+                Some(r) => serde_json::to_value(r).map_err(|e| e.to_string())?,
+                None => serde_json::to_value(skate_data::particles::EmitterRow { id: id.clone(), ..Default::default() })
+                    .map_err(|e| e.to_string())?,
+            };
+            for ((_, rid), fields) in &self.mod_rows {
+                if rid == id {
+                    for (k, v) in fields {
+                        row[k.as_str()] = v.clone();
+                    }
+                }
+            }
+            let row: skate_data::particles::EmitterRow =
+                serde_json::from_value(row).map_err(|e| format!("particle effect {id:?}: {e}"))?;
+            if self.mod_rows.keys().any(|(_, rid)| rid == id) {
+                if row.type_id as usize >= INVALID_TYPE as usize {
+                    return Err(format!("particle effect {id:?}: type {} is not a retail type", row.type_id));
+                }
+                if !textures.contains(&row.texture.as_str()) {
+                    return Err(format!("particle effect {id:?}: texture {:?} was not exported", row.texture));
+                }
+            }
+            defs.push(row.to_def());
+        }
+        self.defs = defs;
+        self.ids = ids;
+        Ok(())
+    }
+
+    /// `sdk.particles.spawn`: the same key with the same effect moves it; another effect replaces it.
+    pub(crate) fn mod_spawn(&mut self, owner: &str, key: &str, effect: &str, position: [f32; 3]) -> Result<(), String> {
+        let defined = self.base_rows.iter().any(|r| r.id == effect) || self.mod_rows.keys().any(|(_, id)| id == effect);
+        let def = self.ids.iter().position(|id| id == effect).filter(|_| defined)
+            .ok_or_else(|| format!("unknown particle effect {effect:?}"))?;
+        let at = skate_core::particles::Transform::at(position);
+        let slot = (owner.to_owned(), key.to_owned());
+        if let Some(&(id, d)) = self.mod_effects.get(&slot) {
+            if d == def {
+                if let Some(e) = self.manager.get_mut(id) {
+                    e.transform = at;
+                    return Ok(());
+                }
+            }
+            self.manager.release(id);
+            self.mod_effects.remove(&slot);
+        }
+        let id = self.manager.create(&self.defs, def, at, &self.constants)
+            .ok_or_else(|| format!("particle effect {effect:?} not created (type full or invalid)"))?;
+        self.mod_effects.insert(slot, (id, def));
+        Ok(())
+    }
+
+    pub(crate) fn mod_stop(&mut self, owner: &str, key: &str) {
+        if let Some((id, _)) = self.mod_effects.remove(&(owner.to_owned(), key.to_owned())) {
+            self.manager.release(id);
+        }
+    }
+
+    fn mod_clear(&mut self, owner: &str) {
+        let keys: Vec<_> = self.mod_effects.keys().filter(|(o, _)| o == owner).cloned().collect();
+        for k in keys {
+            if let Some((id, _)) = self.mod_effects.remove(&k) {
+                self.manager.release(id);
+            }
+        }
+        let before = self.mod_rows.len();
+        self.mod_rows.retain(|(o, _), _| o != owner);
+        if self.mod_rows.len() != before {
+            let _ = self.rebuild_defs();
         }
     }
 
@@ -430,7 +560,7 @@ fn draw(
             for effect in list.iter().filter(|e| forward.dot(Vec3::from_array(e.transform.origin) - eye) >= 0.0) {
                 for p in &effect.emitter.particles {
                     let half = p.size * half_scale;
-                    let spin = rotation * Quat::from_euler(EulerRot::XYZ, p.rotation[0], p.rotation[1], p.rotation[2]);
+                    let spin = rotation * corner_spin(p.rotation);
                     let (right, up) = (spin * Vec3::X * half, spin * Vec3::Y * half);
                     let center = Vec3::from_array(p.position) - anchor;
                     let base = positions.len() as u32;
@@ -460,6 +590,18 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corners_follow_the_retail_matrix_with_forward_flipped_to_bevy() {
+        let (rx, ry, rz) = (0.3f32, -0.7f32, 1.1f32);
+        let (sx, cx, sy, cy, sz, cz) = (rx.sin(), rx.cos(), ry.sin(), ry.cos(), rz.sin(), rz.cos());
+        let right = Vec3::new(cy * cz, cy * sz, -sy);
+        let up = Vec3::new(sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy);
+        let flip = Vec3::new(1.0, 1.0, -1.0);
+        let spin = corner_spin([rx, ry, rz]);
+        assert!((spin * Vec3::X - right * flip).length() < 1e-5);
+        assert!((spin * Vec3::Y - up * flip).length() < 1e-5);
+    }
 
     const FILE: &str = r#"{"version": 1, "constants": {},
         "emitters": [
@@ -573,6 +715,42 @@ mod tests {
         assert_eq!(p.manager.live_effects(3), 4);
         run(&mut p, 5, true, 0);
         assert_eq!(p.manager.live_effects(3), 4, "one-shot: no new effects while rolling");
+    }
+
+    #[test]
+    fn mods_start_move_stop_and_lose_their_effects_when_they_stop() {
+        let mut p = particles();
+        assert!(p.mod_spawn("m", "k", "nope", [0.0; 3]).is_err());
+        p.mod_spawn("m", "k", "dustland", [0.0; 3]).unwrap();
+        let (id, _) = p.mod_effects[&("m".into(), "k".into())];
+        p.mod_spawn("m", "k", "dustland", [1.0, 2.0, 3.0]).unwrap();
+        assert_eq!(p.mod_effects[&("m".into(), "k".into())].0, id);
+        assert_eq!(p.manager.get_mut(id).unwrap().transform.origin, [1.0, 2.0, 3.0]);
+        p.mod_spawn("m", "j", "dustland", [0.0; 3]).unwrap();
+        p.mod_spawn("other", "k", "dustland", [0.0; 3]).unwrap();
+        p.mod_stop("m", "k");
+        assert!(p.manager.get_mut(id).is_none_or(|e| !e.held));
+        p.mod_clear("m");
+        assert_eq!(p.mod_effects.keys().map(|(o, k)| (o.as_str(), k.as_str())).collect::<Vec<_>>(), [("other", "k")]);
+    }
+
+    #[test]
+    fn mods_define_rows_over_setup_and_lose_them_when_they_stop() {
+        let mut p = particles();
+        let life = p.defs[0].life;
+        let fields = |v: serde_json::Value| v.as_object().unwrap().clone();
+        p.mod_define("m", "dustland", fields(serde_json::json!({"life": 2.5}))).unwrap();
+        assert_eq!(p.defs[0].life, 2.5);
+        assert!(p.mod_define("m", "dustland", fields(serde_json::json!({"lief": 1.0}))).is_err());
+        assert!(p.mod_define("m", "mine", fields(serde_json::json!({"type": 15, "texture": "dust"}))).is_err());
+        assert!(p.mod_define("m", "mine", fields(serde_json::json!({"type": 3, "texture": "nope"}))).is_err());
+        assert_eq!(p.defs[0].life, 2.5);
+        p.mod_define("m", "mine", fields(serde_json::json!({"type": 3, "texture": "dust", "life": 1.0}))).unwrap();
+        p.mod_spawn("m", "k", "mine", [0.0; 3]).unwrap();
+        p.mod_clear("m");
+        assert_eq!(p.defs[0].life, life);
+        assert!(p.mod_effects.is_empty());
+        assert!(p.mod_spawn("m", "k", "mine", [0.0; 3]).is_err());
     }
 
     #[test]

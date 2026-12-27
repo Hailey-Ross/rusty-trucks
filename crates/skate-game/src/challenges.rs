@@ -316,7 +316,7 @@ const OWNED_DISPLAY_TIME: f32 = 3.1;
 const KILLED_DISPLAY_TIME: f32 = 3.3;
 pub(crate) const RETURN_TO_AREA: &str = "ID_CHALLENGE_CENTRAL_MESSAGE_OBJECTIVE_RETURNTOCHAL";
 
-fn params(c: &Challenge) -> Result<Params, String> {
+pub(crate) fn params(c: &Challenge) -> Result<Params, String> {
     Ok(Params {
         boundary: u64::from_str_radix(&c.boundary.id, 16).map_err(|e| format!("{}: boundary id {e}", c.id))?,
         owned_points: c.owned_points,
@@ -383,7 +383,8 @@ impl Objectives {
 
 pub(crate) struct Run {
     pub challenge: Challenge,
-    pub ots: Ots,
+    /// The hand port, or the retail graph with Graph Own The Spot on (challenge_graph_ots.rs).
+    pub ots: crate::challenge_graph_ots::OtsDriver,
     pub objectives: Objectives,
     tick_carry: f32,
     /// Inside the discovery sphere last frame (retail 8255BEB8 diffs it per frame); None before the first look.
@@ -500,6 +501,8 @@ pub(crate) struct Challenges {
     pub tutorial: Option<crate::tutorial_run::TutorialRun>,
     tutorial_carry: f32,
     verify_tutorial: Option<String>,
+    /// The own the spot graph data for Graph Own The Spot, loaded at its first run (a failed load is logged once).
+    ots_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
 }
 
 impl Challenges {
@@ -529,6 +532,7 @@ fn arm(
     mut volumes: ResMut<crate::trigger_volumes::TriggerVolumes>,
     mut hud: ResMut<ChallengeHudState>,
     mut skater: ResMut<crate::physics::SkaterRuntime>,
+    living: Option<Res<crate::living_world::LivingWorldSettings>>,
 ) {
     if challenges.generation == Some(map.generation) {
         return;
@@ -582,10 +586,42 @@ fn arm(
         info!("SKATE_CHALLENGE {wanted} is not on {}", map.name);
         return;
     };
-    start_run(&mut challenges, &mut volumes, c);
+    start_run(&mut challenges, &mut volumes, c, graph_assets(living.as_deref(), &config));
 }
 
-fn start_run(challenges: &mut Challenges, volumes: &mut crate::trigger_volumes::TriggerVolumes, c: Challenge) {
+/// The install's assets while Graph Own The Spot is on (living_world/opt_ins.rs).
+fn graph_assets<'c>(living: Option<&crate::living_world::LivingWorldSettings>, config: &'c crate::config::Config) -> Option<&'c Path> {
+    living.is_some_and(|l| crate::living_world::opt_ins::in_effect(l).graph_ots).then_some(config.asset_root.as_path())
+}
+
+/// Graph Own The Spot: the run on the retail graph, or None (opt-in off, data missing, a mod changed the values, the
+/// challenge's StateGraph is another graph); every reason but the opt-in is logged.
+fn graph_run(challenges: &mut Challenges, graph_assets: Option<&Path>, c: &Challenge, best: i32, intro_seen: bool)
+    -> Option<crate::challenge_graph_ots::GraphOts> {
+    let assets = graph_assets?;
+    // r0 is the disc row; a mod's value overrides (sdk.challenges) only reach the hand port.
+    if challenges.mods.overrides.keys().any(|(_, id)| *id == c.id) {
+        info!("SKATE_GRAPH_OTS {}: a mod overrides its values, the hand port runs it", c.id);
+        return None;
+    }
+    let loaded = challenges.ots_graph.get_or_insert_with(|| {
+        let l = crate::challenge_graph_runtime::load_graph(assets, crate::challenge_graph_ots::GRAPH);
+        if let Err(e) = &l {
+            warn!("SKATE_GRAPH_OTS off, the graph data did not load: {e}");
+        }
+        l
+    });
+    let data = loaded.as_ref().ok()?;
+    match crate::challenge_graph_ots::GraphOts::for_challenge(&c.id, data, best, intro_seen) {
+        Ok(g) => Some(g),
+        Err(e) => {
+            warn!("SKATE_GRAPH_OTS {e}; the hand port runs it");
+            None
+        }
+    }
+}
+
+fn start_run(challenges: &mut Challenges, volumes: &mut crate::trigger_volumes::TriggerVolumes, c: Challenge, graph_assets: Option<&Path>) {
     let c = challenges.mods.apply(c);
     match params(&c) {
         Ok(p) => {
@@ -595,7 +631,14 @@ fn start_run(challenges: &mut Challenges, volumes: &mut crate::trigger_volumes::
             info!("SKATE_CHALLENGE start {} owned={} killed={} best={best} record={:?} intro_seen={intro_seen}", c.id,
                 c.owned_points, c.killed_points, saved.completion);
             challenges.mods.event(serde_json::json!({"name": "challenge_started", "challenge": c.id}));
-            let mut ots = Ots::new(p, best, intro_seen);
+            let port = Ots::new(p, best, intro_seen);
+            let mut ots = match graph_run(challenges, graph_assets, &c, best, intro_seen) {
+                Some(g) => crate::challenge_graph_ots::OtsDriver::with_graph(&c.id, port, g),
+                None => crate::challenge_graph_ots::OtsDriver::port(&c.id, port),
+            };
+            if ots.on_graph() {
+                info!("SKATE_GRAPH_OTS {} runs on {}", c.id, crate::challenge_graph_ots::GRAPH);
+            }
             challenges.pending.extend(ots.start());
             // Own the spot runs its owned it rows (the killed it set has the same shape; which group retail swaps
             // in for the kill target is not read [inferred]).
@@ -826,11 +869,11 @@ fn update(
     mut career: MessageWriter<crate::career::ChallengeResult>,
     mut markers: MessageReader<crate::ui_audio::SessionMarkerEvent>,
     config: Res<crate::config::Config>,
-    extras: (Option<Res<crate::input::ControllerInput>>, Option<Res<crate::physics::GamePhysics>>, Option<Res<crate::trick_guide_host::TrickGuideData>>, Option<ResMut<crate::camera::CameraRuntime>>, ResMut<crate::presentation_run::Presenter>),
+    extras: (Option<Res<crate::input::ControllerInput>>, Option<Res<crate::physics::GamePhysics>>, Option<Res<crate::trick_guide_host::TrickGuideData>>, Option<ResMut<crate::camera::CameraRuntime>>, ResMut<crate::presentation_run::Presenter>, Option<Res<crate::living_world::LivingWorldSettings>>),
     mut end_dialog: ResMut<crate::end_dialog_host::EndDialogScreen>,
     reel_res: (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>, Option<Res<crate::ftl_host::ChallengeTuning>>),
 ) {
-    let (pad, physics, guide, mut camera, mut presenter) = extras;
+    let (pad, physics, guide, mut camera, mut presenter, living) = extras;
     let (mut replay, mut pause, tuning) = reel_res;
     use crate::ui_audio::SessionMarkerAction;
     let marker_flags: Vec<bool> = markers.read().filter_map(|m| match m.action {
@@ -846,7 +889,7 @@ fn update(
             .find(|t| t.id == id && map.path.as_deref().is_some_and(|p| crate::teleport_menu::same_map(p, &t.map))).cloned();
         let idle = challenges.run.is_none() && challenges.tutorial.is_none();
         match (found, tutorial) {
-            (Some(c), _) if idle => start_run(&mut challenges, &mut volumes, c),
+            (Some(c), _) if idle => start_run(&mut challenges, &mut volumes, c, graph_assets(living.as_deref(), &config)),
             (None, Some(t)) if idle => {
                 info!("SKATE_TUTORIAL start {}", t.id);
                 let groups = crate::challenge_objectives::trick_groups(&config.asset_root);
