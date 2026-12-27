@@ -154,11 +154,17 @@ mod challenge_graph_films;
 #[cfg(test)]
 mod challenge_graph_films_diff;
 #[cfg(test)]
+mod challenge_graph_ftl_diff;
+#[cfg(test)]
 mod challenge_graph_photos_diff;
 #[cfg_attr(not(test), allow(dead_code))]
 mod challenge_graph_one_up;
 #[cfg(test)]
 mod challenge_graph_one_up_diff;
+#[cfg_attr(not(test), allow(dead_code))]
+mod challenge_graph_contests;
+#[cfg(test)]
+mod challenge_graph_contests_diff;
 #[cfg_attr(not(test), allow(dead_code))]
 mod challenge_graphs;
 #[cfg_attr(not(test), allow(dead_code))]

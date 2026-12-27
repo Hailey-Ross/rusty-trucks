@@ -1,9 +1,9 @@
 //! Films on retail's own graph `objectives_shared` (opt-in Graph Challenges; doc 42 "Films on the retail graph"). The
 //! pattern of challenge_graph_activities.rs: own the spot's natives table plus the film natives, the recorded calls
 //! translated to the hand port's `film_run::Command`s so ftl_host.rs carries them out the same way either way. Follow
-//! the leader (same graph, V.ChallengeType) stays on the hand port: its AI path natives are not registered. Photos run
-//! `photo_skate2` (objectives_shared with its own challenge_cleanup and display_photo; doc 42 "Photos on the retail
-//! graph").
+//! the leader and the films with competitors share the AI natives, answered from the host (doc 42 "Follow the leader on
+//! the retail graph"); the leader's riding stays the host's. Photos run `photo_skate2` (objectives_shared with its own
+//! challenge_cleanup and display_photo; doc 42 "Photos on the retail graph").
 use std::sync::{Arc, Mutex};
 
 use skate_core::challenges::film_run::{Command, Event, FilmRun, HudComponent, Kind, Message, Speech, SpeechCall, State};
@@ -19,10 +19,12 @@ use crate::challenge_table::TableReader;
 
 pub(crate) const GRAPH: &str = "objectives_shared";
 pub(crate) const PHOTO_GRAPH: &str = "photo_skate2";
+/// Challenge.eChallengeTypes.Follow (enums.json).
+const FOLLOW: f32 = 23.0;
 
-/// Whether a row's family runs on objectives_shared (films and anywhere films; follow the leader stays on the port).
+/// Whether a row's family runs on objectives_shared (films, anywhere films, follow the leader).
 pub(crate) fn on_graph(kind: Kind) -> bool {
-    matches!(kind, Kind::Film | Kind::SpotFilm | Kind::AnywhereFilm)
+    matches!(kind, Kind::Film | Kind::SpotFilm | Kind::AnywhereFilm | Kind::Follow)
 }
 
 /// The graph a row's family runs on, None for the hand port only.
@@ -42,6 +44,13 @@ const NATIVES: &[(&str, NativeKind)] = &[
     ("AI.UnpinAI", NativeKind::Request),
     ("AI.FilterReset", NativeKind::Request),
     ("AI.UnloadPaths", NativeKind::Request),
+    ("AI.SpawnAIAtLocation", NativeKind::Request),
+    ("AI.StartPath", NativeKind::Request),
+    ("AI.UnspawnAI", NativeKind::Request),
+    ("FollowTheLeader.SetActorIDs", NativeKind::Request),
+    ("FollowTheLeader.StartDistanceUpdates", NativeKind::Request),
+    ("FollowTheLeader.StopDistanceUpdates", NativeKind::Request),
+    ("HUD2.SetupDistanceHUDData", NativeKind::Request),
     ("ChallengeAsset.ActivateChallengeAssetLoadScreen", NativeKind::Request),
     ("ChallengeAsset.DeactivateChallengeAssetLoadScreen", NativeKind::Request),
     ("ChallengePresentation.RemoveAllPresentationGroups", NativeKind::Request),
@@ -94,6 +103,10 @@ pub(crate) struct FilmAnswers {
     pub(crate) challenge_type: Option<f32>,
     /// The photo NIS's shots (NIS.GetPhotoNISCount over the objective's playback definition).
     pub(crate) photo_shots: u32,
+    /// Whether the competitors can ride (Entity.DoesSkaterExist in check_ai): the host loaded its riders.
+    pub(crate) ai_exist: bool,
+    /// The player's distance to the leader (FollowTheLeader.GetDistance).
+    pub(crate) distance: f32,
 }
 
 fn register_film(registry: &mut NativeRegistry, film: &Arc<Mutex<FilmAnswers>>) {
@@ -106,7 +119,13 @@ fn register_film(registry: &mut NativeRegistry, film: &Arc<Mutex<FilmAnswers>>) 
     answer(registry, "Progression.GetChallengeCompletionType", |_| Value::Num(0.0));
     answer(registry, "Progression.GetDesiredReplayType", |_| Value::Num(0.0));
     answer(registry, "SimulPlay.GetSimulPlayCompletionType", |_| Value::Num(0.0));
-    answer(registry, "Entity.DoesSkaterExist", |_| Value::Bool(true));
+    answer(registry, "Entity.DoesSkaterExist", |f| Value::Bool(f.ai_exist));
+    answer(registry, "FollowTheLeader.GetDistance", |f| Value::Num(f.distance));
+    // setup@35-38 adds the count to NumAiPathLoaded, read only by a print; the host loads the row's lines itself.
+    registry.register("AI.LoadPaths", |ctx: &mut NativeCtx, args: &[Value], _: &mut Heap| {
+        ctx.request(args);
+        Ok(vec![Value::Num(1.0)])
+    });
     answer(registry, "Challenge.GetChallengeType", |f| f.challenge_type.map_or(Value::Nil, Value::Num));
     answer(registry, "Objectives.IsTrackedUniqueTrickGroup", |f| Value::Bool(f.track_unique));
     answer(registry, "Objectives.GetTotalNumObjectives", |f| Value::Num(f.total));
@@ -239,6 +258,10 @@ pub(crate) struct Fold<'a> {
     pub(crate) texts: &'a RowTexts,
     /// The r0 field hash behind a Light userdata handle (the challenge table reader).
     pub(crate) light_field: &'a dyn Fn(u64) -> Option<u64>,
+    /// The step was a triggerentercollision: its AI.PinAI is the leader that reached the end volume.
+    pub(crate) trigger: bool,
+    /// V.ChallengeType is Follow: prefilm_display@25-33 adds the DistanceMeter to the group's components.
+    pub(crate) follow: bool,
 }
 
 fn group_of(args: &[Arg]) -> Option<f32> {
@@ -252,15 +275,32 @@ pub(crate) fn translate(cmds: &[GraphCommand], fold: &Fold) -> Translated {
         _ => None,
     };
     let message_of = |args: &[Arg]| strs(args).first().and_then(|s| fold.texts.messages.iter().find(|(k, _)| k == s)).map(|(_, v)| *v);
+    // spawn_player's spawn follows AI.EnterAiBasedChallenge; every later SpawnAIAtLocation puts the riders back.
+    let mut entering = false;
     for c in cmds {
         let n = nums(&c.args);
         let player = n.first() == Some(&fold.player);
+        // FilmAIID[1] = LocalPlayerID + 1 (setup@26-31): the port's AI commands cover every competitor at once.
+        let leader = n.first() == Some(&(fold.player + 1.0));
         // The group loops run per group (owned, then killed); the port has one command for both.
         let owned_group = fold.owned.is_none() || group_of(&c.args) == fold.owned;
         let killed_group = fold.killed.is_some() && group_of(&c.args) == fold.killed;
         let twin = match c.native.as_str() {
             "AI.PinAI" if player => Some(Command::PinPlayer(true)),
             "AI.UnpinAI" if player => Some(Command::PinPlayer(false)),
+            "AI.PinAI" if leader && fold.trigger => Some(Command::PinLeader),
+            "AI.PinAI" if leader => Some(Command::PinAi(true)),
+            "AI.UnpinAI" if leader => Some(Command::PinAi(false)),
+            "AI.StartPath" if leader => Some(Command::StartAiPaths),
+            "AI.RepositionAI" if leader => Some(Command::RespawnAiAtStart),
+            "AI.SpawnAIAtLocation" if leader => Some(if entering { Command::SpawnAi } else { Command::RespawnAiAtStart }),
+            "AI.LoadPaths" => Some(Command::LoadAiPaths),
+            "AI.EnterAiBasedChallenge" => {
+                entering = true;
+                None
+            }
+            "FollowTheLeader.StartDistanceUpdates" => Some(Command::DistanceUpdates(true)),
+            "FollowTheLeader.StopDistanceUpdates" => Some(Command::DistanceUpdates(false)),
             "Pause.DisablePauseMenuAndBackpack" => Some(Command::PauseMenu(false)),
             "Pause.EnablePauseMenuAndBackpack" => Some(Command::PauseMenu(true)),
             "SessionMarker.DisableUseSessionMarker" => Some(Command::SessionMarkerUse(false)),
@@ -269,7 +309,7 @@ pub(crate) fn translate(cmds: &[GraphCommand], fold: &Fold) -> Translated {
             "SessionMarker.DisableSetSessionMarker" => Some(Command::SessionMarkerSet(false)),
             "SessionMarker.SetSessionMarker" => Some(Command::SetSessionMarkerHere),
             "Teleport.TeleportLocalPlayerToSessionMarker" => Some(Command::TeleportToSessionMarker),
-            "HUD2.CreateGroup" => Some(Command::CreateHud { distance_meter: false }),
+            "HUD2.CreateGroup" => Some(Command::CreateHud { distance_meter: fold.follow }),
             "HUD2.Show" => n.first().and_then(|x| hud(*x as i32)).zip(last_bool(&c.args)).map(|(h, on)| Command::ShowHud(h, on)),
             "ChallengePresentation.StartPresentation" => Some(Command::StartPresentation),
             "AI.RepositionAI" if player => Some(Command::RepositionPlayer),
@@ -337,6 +377,7 @@ pub(crate) struct GraphFilm {
     pub(crate) host: GraphHost<'static>,
     pub(crate) film: Arc<Mutex<FilmAnswers>>,
     pub(crate) texts: RowTexts,
+    trigger: bool,
 }
 
 impl GraphFilm {
@@ -354,6 +395,7 @@ impl GraphFilm {
             failure_text: start.failure_text,
             total: start.objectives.max(1) as f32,
             photo_shots: 1,
+            ai_exist: true,
             ..Default::default()
         }));
         register(&mut natives, &answers);
@@ -363,7 +405,7 @@ impl GraphFilm {
         host.state.local_player_id = crate::challenge_graph_runtime::LOCAL_PLAYER;
         host.state.asset_load_complete = false;
         host.install(&mut runner.heap)?;
-        Ok(GraphFilm { graph, runner, host, film, texts })
+        Ok(GraphFilm { graph, runner, host, film, texts, trigger: false })
     }
 
     /// A run with r0 = the film's provider row from the challenge table.
@@ -408,13 +450,16 @@ impl GraphFilm {
 
     fn finish(&mut self, errors: Vec<VmError>) -> Step {
         let raw = self.host.drain();
-        let f = self.film.lock().unwrap();
+        let trigger = std::mem::take(&mut self.trigger);
+        let film = self.film.clone();
+        let f = film.lock().unwrap();
         // Challenge.eChallengeFlow.Kill (enums.json)
         let killed_result = self.var("ChallengeResult") == Some(4.0);
         let reader = self.host.reader();
         let light_field = |h: u64| reader.and_then(|r| r.light_field(h));
         let fold = Fold { player: self.host.state.local_player_id, owned: f.owned, killed: f.killed, killed_result,
-            completing_killed: f.completing_killed, failure_text: f.failure_text.as_deref(), texts: &self.texts, light_field: &light_field };
+            completing_killed: f.completing_killed, failure_text: f.failure_text.as_deref(), texts: &self.texts, light_field: &light_field,
+            trigger, follow: f.challenge_type == Some(FOLLOW) };
         let out = translate(&raw, &fold);
         drop(f);
         Step { out, errors, log: self.host.drain_log() }
@@ -461,6 +506,7 @@ impl GraphFilm {
             Event::TriggerEnter { volume: v, competitor } => {
                 let vol = volume(self, v);
                 let id = self.host.state.local_player_id + competitor as f32;
+                self.trigger = true;
                 self.post("triggerentercollision", &[("PlayerID", Value::Num(id)), ("VolumeID", vol)], &mut errors)
             }
             Event::TriggerExit { volume: v } => {
@@ -554,6 +600,20 @@ impl FilmDriver {
     pub(crate) fn set_photo_shots(&mut self, shots: u32) {
         if let Some(g) = &self.graph {
             g.film.lock().unwrap().photo_shots = shots;
+        }
+    }
+
+    /// Whether the host's competitors can ride, what check_ai's DoesSkaterExist answers.
+    pub(crate) fn set_ai_exist(&mut self, exist: bool) {
+        if let Some(g) = &self.graph {
+            g.film.lock().unwrap().ai_exist = exist;
+        }
+    }
+
+    /// The player's distance to the leader, what FollowTheLeader.GetDistance answers.
+    pub(crate) fn set_distance(&mut self, distance: f32) {
+        if let Some(g) = &self.graph {
+            g.film.lock().unwrap().distance = distance;
         }
     }
 

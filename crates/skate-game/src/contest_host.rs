@@ -508,7 +508,8 @@ impl Default for AiScoreStandIn {
 
 pub(crate) struct ContestState {
     pub contest: Contest,
-    pub run: ContestRun,
+    /// The hand port, and retail's contest_shared while Graph Challenges is on (the port answers the queries).
+    pub run: crate::challenge_graph_contests::ContestDriver,
     /// A team row's two team names (teams::names; text ids or #literals).
     team_names: Option<[String; 2]>,
     /// The teams' logo textures (`team_logo_assets`).
@@ -584,6 +585,7 @@ pub(crate) struct Contests {
     /// The last finished contest's result line (tests, the autopilot).
     pub result: Option<String>,
     pending: Vec<Command>,
+    graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
 }
 
 impl Contests {
@@ -603,7 +605,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     mut population: Option<ResMut<crate::living_world::PopulationState>>,
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>, challenges: Option<Res<crate::challenges::Challenges>>,
     career: Option<Res<crate::career::CareerState>>, skater: Option<Res<crate::physics::SkaterRuntime>>,
-    presenter: Option<Res<crate::presentation_run::Presenter>>) {
+    presenter: Option<Res<crate::presentation_run::Presenter>>, living: Option<Res<crate::living_world::LivingWorldSettings>>) {
     let mut wanted = None;
     if contests.generation != Some(map.generation) {
         contests.generation = Some(map.generation);
@@ -645,10 +647,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     let teammates: Vec<String> = career.as_deref().map(|c| c.career.team.teammates.iter().filter(|t| t.joined).map(|t| t.character.clone()).collect())
         .unwrap_or_default();
     let rows = rider_rows(&contest, &teammates, skater.as_deref().is_some_and(|s| s.animation.regular_stance()));
-    let mut run = ContestRun::new(params(&contest, seed, rows.len()));
-    info!("SKATE_CONTEST start {} rounds={} ai={} demo={} teams={} riders={rows:?}", contest.id, contest.rounds.len(), rows.len(), contest.demo,
-        contest.teams.enabled);
-    let commands = run.start();
+    let port = ContestRun::new(params(&contest, seed, rows.len()));
     let looks = crate::race_ai_host::looks(&config.asset_root);
     let mut names = vec![format!("#{}", crate::multiplayer::local_player_name(&config.asset_root))];
     names.extend(rows.iter().map(|c| looks.get(c).map_or_else(|| format!("#{c}"), |l| l.name_id.clone())));
@@ -656,6 +655,29 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
         crate::contest_ai_host::ContestAi::load_with(&config.asset_root, &contest.id, &rows, crate::race_ai_host::start_seed(map.generation),
             !contest.teams.enabled)
     };
+    let regular = skater.as_deref().is_some_and(|s| s.animation.regular_stance());
+    // A row whose riders failed to load stays on the port: the graph would wait for them forever.
+    let graph = if !rows.is_empty() && ai.is_none() {
+        info!("SKATE_GRAPH_CONTEST {}: its riders did not load, the hand port runs it", contest.id);
+        None
+    } else {
+        contest_graph_run(&mut contests.graph, crate::challenges::graph_assets(living.as_deref(), &config), challenges.as_deref(), &contest, rows.len())
+    };
+    let mut run = match graph {
+        Some(g) => {
+            {
+                let mut a = g.contest.lock().unwrap();
+                a.regular = regular;
+                a.team_pick = seed as usize;
+                a.team_name = career.as_deref().map(|c| c.career.team.name.clone()).unwrap_or_default();
+            }
+            crate::challenge_graph_contests::ContestDriver::with_graph(&contest.id, port, g)
+        }
+        None => crate::challenge_graph_contests::ContestDriver::port(&contest.id, port),
+    };
+    info!("SKATE_CONTEST start {} rounds={} ai={} demo={} teams={} riders={rows:?} graph={}", contest.id, contest.rounds.len(), rows.len(), contest.demo,
+        contest.teams.enabled, run.on_graph());
+    let commands = run.start();
     let n = rows.len() + 1;
     let npc_voices = std::fs::read(config.asset_root.join("private/living_world/skater_profiles.json"))
         .map(|b| crate::living_world::npc_voices(&b)).unwrap_or_default();
@@ -678,6 +700,32 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
         }
         _ => contests.pending = commands,
     }
+}
+
+/// Graph Challenges for a contest: the run on `contest_shared`, or None (opt-in off, data missing, a mod changed the
+/// row, a row the translation does not cover, the graph setting up another competitor count than the host); every
+/// reason but the opt-in is logged.
+fn contest_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
+    challenges: Option<&crate::challenges::Challenges>, contest: &Contest, ai: usize) -> Option<crate::challenge_graph_contests::GraphContest> {
+    use crate::challenge_graph_contests::{port_only, GraphContest, GRAPH};
+    let assets = graph_assets?;
+    let id = &contest.id;
+    if challenges.is_some_and(|c| c.mods.overrides.keys().any(|(_, o)| o == id)) {
+        info!("SKATE_GRAPH_CONTEST {id}: a mod overrides its values, the hand port runs it");
+        return None;
+    }
+    if let Some(why) = port_only(contest) {
+        info!("SKATE_GRAPH_CONTEST {id}: {why}, the hand port runs it");
+        return None;
+    }
+    let loaded = crate::challenges::graph_data(cache, assets, GRAPH, "SKATE_GRAPH_CONTEST")?;
+    let mut probe = GraphContest::for_challenge(id, loaded).map_err(|e| warn!("SKATE_GRAPH_CONTEST {e}; the hand port runs it")).ok()?;
+    probe.start();
+    if probe.competitors() != ai + 1 {
+        info!("SKATE_GRAPH_CONTEST {id}: the graph sets up {} competitors, the host {}; the hand port runs it", probe.competitors(), ai + 1);
+        return None;
+    }
+    GraphContest::for_challenge(id, loaded).map_err(|e| warn!("SKATE_GRAPH_CONTEST {e}; the hand port runs it")).ok()
 }
 
 impl Contests {
@@ -852,6 +900,9 @@ fn update(
                     state.gates[c].exit_spot();
                 }
             }
+            for index in (0..spots.len().min(64)).filter(|i| (mask ^ was_mask) & (1 << i) != 0) {
+                commands.extend(state.run.handle(Event::SpotVolume { competitor: c, index, inside: mask & (1 << index) != 0 }));
+            }
             state.inside[c].1 = mask;
         }
     }
@@ -859,6 +910,7 @@ fn update(
     let player_active = skater.scoring.sequence_active();
     if running && player_active && !state.player_sequence {
         state.gates[0].sequence_begin(variant);
+        commands.extend(state.run.handle(Event::SequenceBegin { competitor: 0 }));
     }
     state.player_sequence = player_active;
     // The lines: (competitor, points, tricks, flipped).
@@ -868,6 +920,7 @@ fn update(
             && let Some(c) = rider_of(state, *id).filter(|c| *c < state.gates.len())
         {
             state.gates[c].sequence_begin(variant);
+            commands.extend(state.run.handle(Event::SequenceBegin { competitor: c }));
         }
     }
     let lines = frame_lines(&challenges.banked_this_frame, &npc_list, |id| rider_of(state, id));
@@ -1199,7 +1252,6 @@ fn update(
                 }
             }
             Command::Complete(c) => finished = Some(c),
-            other => info!("SKATE_CONTEST {id} {other:?}"),
         }
     }
     if let (Some(ai), Some(index), Some(pop)) = (state.ai.as_mut(), index.as_deref(), population.as_deref()) {

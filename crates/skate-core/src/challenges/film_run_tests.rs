@@ -159,6 +159,47 @@ fn follow_the_leader_too_far_behind_fails_the_objective_and_ends_the_run() {
 }
 
 #[test]
+fn a_loss_disables_the_pause_menu_twice_and_a_failed_objective_picks_the_end_speech() {
+    let mut run = ftl();
+    to_running(&mut run);
+    let out = run.handle(Event::ObjectiveFailed);
+    // killed_it.stateenter@2 and @15
+    assert!(out.ends_with(&[Command::PauseMenu(false), Command::PinPlayer(true), Command::PauseMenu(false)]), "{out:?}");
+    let out = tick_until(&mut run, State::EndOptions, 100);
+    // end_options.stateenter@163-178: ObjectiveFail without a completed objective is the failed line.
+    assert!(out.contains(&Command::Speech(Speech::Failed)), "{out:?}");
+    let mut run = ftl();
+    to_running(&mut run);
+    run.handle(Event::ObjectiveComplete { killed: false, last: false });
+    run.handle(Event::ObjectiveFailed);
+    let out = tick_until(&mut run, State::EndOptions, 100);
+    assert!(out.contains(&Command::Speech(Speech::FailedAttemptOneObjective)), "{out:?}");
+}
+
+#[test]
+fn a_session_marker_restarts_follow_the_leaders_paths_after_a_second_but_not_a_films() {
+    let mut run = ftl();
+    to_running(&mut run);
+    assert_eq!(run.handle(Event::UseMarker), [Command::RespawnAiAtStart]);
+    // usemarker@47-48: RestartAIPathTimerID = 1 s for the types that are not films
+    assert!((60..=61).contains(&tick_until_command(&mut run, Command::StartAiPaths, 61)));
+    let mut run = FilmRun::new(Params { competitors: 1, reset_objectives_on_marker: false, ..Params::retail(Kind::Film) });
+    to_running(&mut run);
+    assert_eq!(run.handle(Event::UseMarker), [Command::RespawnAiAtStart]);
+    assert!((0..120).all(|_| !run.tick().contains(&Command::StartAiPaths)), "a film's riders restart only on the marker reset");
+}
+
+/// Ticks until `cmd` comes out; the tick count.
+fn tick_until_command(run: &mut FilmRun, cmd: Command, limit: u32) -> u32 {
+    for n in 1..=limit {
+        if run.tick().contains(&cmd) {
+            return n;
+        }
+    }
+    panic!("{cmd:?} not out after {limit} ticks");
+}
+
+#[test]
 fn an_offline_film_has_no_time_limit_but_keeps_the_low_time_speech() {
     let mut run = film();
     let out = to_running(&mut run);

@@ -12,13 +12,20 @@ use crate::challenge_graph_runtime::Loaded;
 use crate::ftl_host::FtlData;
 
 #[derive(Clone, Copy, Debug)]
-enum Step {
+pub(crate) enum Step {
     Start,
     Ev(Event),
     Ticks(i32),
+    /// AssetsLoaded, then with competitors the host's AiExist(true): the graph's check_ai asks DoesSkaterExist in the
+    /// same step, the port waits for the host's answer.
+    Assets { competitors: bool },
 }
 
-fn graph_step(side: &mut GraphFilm, step: Step, errors: &mut Vec<String>, log: &mut Vec<String>) -> Translated {
+fn assets(competitors: bool) -> Vec<Event> {
+    if competitors { vec![Event::AssetsLoaded, Event::AiExist(true)] } else { vec![Event::AssetsLoaded] }
+}
+
+pub(crate) fn graph_step(side: &mut GraphFilm, step: Step, errors: &mut Vec<String>, log: &mut Vec<String>) -> Translated {
     let mut out = Translated::default();
     let mut take = |s: crate::challenge_graph_films::Step| {
         out.twins.extend(s.out.twins);
@@ -30,27 +37,30 @@ fn graph_step(side: &mut GraphFilm, step: Step, errors: &mut Vec<String>, log: &
         Step::Start => take(side.start()),
         Step::Ev(ev) => take(side.handle(ev)),
         Step::Ticks(n) => (0..n).for_each(|_| take(side.tick())),
+        Step::Assets { competitors } => assets(competitors).into_iter().for_each(|ev| take(side.handle(ev))),
     }
     out
 }
 
-fn port_step(t: &mut FilmRun, step: Step) -> Vec<Command> {
+pub(crate) fn port_step(t: &mut FilmRun, step: Step) -> Vec<Command> {
     match step {
         Step::Start => t.start(),
         Step::Ev(ev) => t.handle(ev),
         Step::Ticks(n) => (0..n).flat_map(|_| t.tick()).collect(),
+        Step::Assets { competitors } => assets(competitors).into_iter().flat_map(|ev| t.handle(ev)).collect(),
     }
 }
 
-fn driver_step(d: &mut FilmDriver, step: Step) -> Vec<Command> {
+pub(crate) fn driver_step(d: &mut FilmDriver, step: Step) -> Vec<Command> {
     match step {
         Step::Start => d.start(),
         Step::Ev(ev) => d.handle(ev),
         Step::Ticks(n) => (0..n).flat_map(|_| d.tick()).collect(),
+        Step::Assets { competitors } => assets(competitors).into_iter().flat_map(|ev| d.handle(ev)).collect(),
     }
 }
 
-fn snake(state: State) -> String {
+pub(crate) fn snake(state: State) -> String {
     let mut out = String::new();
     for (i, ch) in format!("{state:?}").chars().enumerate() {
         if ch.is_ascii_uppercase() && i > 0 {
@@ -64,12 +74,12 @@ fn snake(state: State) -> String {
     }
 }
 
-struct Disc {
-    data: Loaded,
+pub(crate) struct Disc {
+    pub(crate) data: Loaded,
     rows: Vec<FtlData>,
 }
 
-fn disc() -> Option<Disc> {
+pub(crate) fn disc() -> Option<Disc> {
     let root = PathBuf::from(std::env::var_os("SKATE3_ASSET_ROOT")?);
     let dir = crate::challenge_graphs::GraphLibrary::retail_folder(&root);
     if !dir.join("index.json").is_file() {
@@ -82,10 +92,14 @@ fn disc() -> Option<Disc> {
 
 impl Disc {
     fn films(&self) -> Vec<&FtlData> {
-        self.rows.iter().filter(|r| on_graph(crate::ftl_host::kind(r))).collect()
+        self.rows.iter().filter(|r| on_graph(crate::ftl_host::kind(r)) && crate::ftl_host::kind(r) != Kind::Follow).collect()
     }
 
-    fn sides(&self, row: &FtlData) -> Option<(Params, GraphFilm)> {
+    pub(crate) fn follows(&self) -> Vec<&FtlData> {
+        self.rows.iter().filter(|r| crate::ftl_host::kind(r) == Kind::Follow).collect()
+    }
+
+    pub(crate) fn sides(&self, row: &FtlData) -> Option<(Params, GraphFilm)> {
         let p = crate::ftl_host::params(row);
         // An objective with its own failure text, so objectivefailed shows it (the port always shows one).
         let start = crate::challenge_graph_films::Start { failure_text: Some("ID_FILM_DIFF_FAILURE".into()),
@@ -95,12 +109,12 @@ impl Disc {
     }
 }
 
-fn to_run(p: &Params) -> Vec<Step> {
+pub(crate) fn to_run(p: &Params) -> Vec<Step> {
     let mut steps = vec![Step::Start, Step::Ev(Event::HudLoaded)];
     if p.intro_events {
         steps.push(Step::Ev(Event::PresentationFinished));
     }
-    steps.push(Step::Ev(Event::AssetsLoaded));
+    steps.push(Step::Assets { competitors: p.competitors > 0 });
     if p.kind != Kind::AnywhereFilm {
         steps.push(Step::Ev(Event::TeleportFinished));
         steps.push(Step::Ticks(Timers::ticks(p.countdown_delay) + 1));
@@ -119,13 +133,13 @@ fn owned_to_end(p: &Params) -> Vec<Step> {
         Step::Ev(Event::HighlightReelComplete)]])
 }
 
-fn cat(parts: Vec<Vec<Step>>) -> Vec<Step> {
+pub(crate) fn cat(parts: Vec<Vec<Step>>) -> Vec<Step> {
     parts.concat()
 }
 
-struct Scenario {
-    name: &'static str,
-    steps: Vec<Step>,
+pub(crate) struct Scenario {
+    pub(crate) name: &'static str,
+    pub(crate) steps: Vec<Step>,
 }
 
 fn scenarios(p: &Params) -> Vec<Scenario> {
@@ -157,7 +171,7 @@ fn scenarios(p: &Params) -> Vec<Scenario> {
     ]
 }
 
-fn run_row(d: &Disc, row: &FtlData, report: &mut String) -> (Vec<String>, usize, usize) {
+pub(crate) fn run_row(d: &Disc, row: &FtlData, scenarios: fn(&Params) -> Vec<Scenario>, report: &mut String) -> (Vec<String>, usize, usize) {
     let (mut mismatches, mut vm_errors, mut compared) = (Vec::new(), 0, 0);
     let p0 = d.sides(row).unwrap().0;
     let _ = writeln!(report, "# {GRAPH} on {} ({:?})", row.id, p0.kind);
@@ -201,7 +215,7 @@ fn run_row(d: &Disc, row: &FtlData, report: &mut String) -> (Vec<String>, usize,
     (mismatches, vm_errors, compared)
 }
 
-fn write_report(kind: Kind, report: &str) {
+pub(crate) fn write_report(kind: Kind, report: &str) {
     eprintln!("{report}");
     if let Some(path) = std::env::var_os("SKATE_FILM_DIFF_REPORT") {
         std::fs::write(format!("{}.{kind:?}", path.to_string_lossy()), report).unwrap();
@@ -213,7 +227,7 @@ fn graph_matches_the_port(kind: Kind, min_compared: usize, pinned: &[&str]) {
     let row = d.films().into_iter().find(|r| crate::ftl_host::kind(r) == kind && (kind == Kind::AnywhereFilm || r.boundary.is_some())
         && d.sides(r).is_some()).expect("a disc film row");
     let mut report = String::new();
-    let (mismatches, vm_errors, compared) = run_row(&d, row, &mut report);
+    let (mismatches, vm_errors, compared) = run_row(&d, row, scenarios, &mut report);
     let _ = writeln!(report, "\nport commands compared: {compared}, steps with a mismatch: {}, VM errors: {vm_errors}", mismatches.len());
     write_report(kind, &report);
     assert_eq!(vm_errors, 0, "the VM could not run the graph:\n{report}");
@@ -267,10 +281,6 @@ fn live_driver_on_film_disc_rows_matches_the_port() {
             skipped.push(format!("{} (no graph run)", row.id));
             continue;
         };
-        if p.competitors > 0 {
-            skipped.push(format!("{} (competitors)", row.id));
-            continue;
-        }
         let texts = side.texts.clone();
         let (_, mut probe) = d.sides(row).unwrap();
         let (mut errors, mut log) = (Vec::new(), Vec::new());
@@ -298,13 +308,14 @@ fn live_driver_on_film_disc_rows_matches_the_port() {
     }
     println!("film disc rows on {GRAPH}: {} checked, skipped {skipped:?}\n{report}", checked.len());
     assert_eq!(checked.len() + skipped.len(), d.films().len());
-    let with_competitors: Vec<String> = ["film_dwtn_05", "film_dwtn_06", "film_indu_02", "film_indu_03", "film_indu_05", "film_univ_03"]
-        .iter().map(|id| format!("{id} (competitors)")).collect();
-    assert_eq!(skipped, with_competitors);
-    assert_eq!(checked.len(), 27, "{checked:?}");
+    // the six rows with competitors (film_dwtn_05, film_dwtn_06, film_indu_02, film_indu_03, film_indu_05,
+    // film_univ_03) run on the graph too, their AI natives answered as for follow the leader
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(checked.len(), 33, "{checked:?}");
     // setup@125-129 enables setting the session marker only when C.AllowSessionMarkersToBeSet; these rows leave it
     // off, the export does not carry the field and the port uses the family default.
-    let pinned = ["film_indu_01 step 2", "film_indu_04 step 2", "film_indu_06 step 2"];
+    let pinned = ["film_indu_01 step 2", "film_indu_02 step 2", "film_indu_03 step 2", "film_indu_04 step 2", "film_indu_05 step 2",
+        "film_indu_06 step 2"];
     assert_eq!(mismatches, pinned, "graph vs port on disc rows:\n{report}");
 }
 
