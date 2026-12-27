@@ -428,6 +428,8 @@ pub(crate) struct FollowTheLeader {
     pub activity: Option<crate::activity_host::ActivityState>,
     /// MoreActivities on an activity's end dialog: the lot whose list opens again.
     pub reopen_lot: Option<String>,
+    /// Graph Challenges: each activity leaf graph's data, loaded at its first run.
+    pub activity_graphs: std::collections::BTreeMap<&'static str, Option<Result<crate::challenge_graph_runtime::Loaded, String>>>,
 }
 
 impl FollowTheLeader {

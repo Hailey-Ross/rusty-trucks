@@ -15,6 +15,8 @@ use skate_core::challenges::objectives::Event as GroupEvent;
 use skate_core::challenges::timers::TICKS_PER_SECOND;
 use skate_core::challenges::Completion;
 
+use crate::challenge_graph_activities::ActivityDriver;
+
 /// The export's `activity` block of a row.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct ActivityJson {
@@ -97,7 +99,7 @@ pub(crate) struct ActivityState {
     pub data: FtlData,
     /// The end dialog's MoreActivities was picked: the lot list opens again once the run is gone.
     more_activities: bool,
-    run: ActivityRun,
+    run: ActivityDriver,
     groups: Vec<FtlGroup>,
     solo: Option<Vec<FtlGroup>>,
     lot: Option<String>,
@@ -164,7 +166,8 @@ pub(crate) fn lot_list(lot: &LotRow, rows: &[FtlData], has_result: impl Fn(&str)
 fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map: Res<crate::map_transition::CurrentMap>,
     mut volumes: ResMut<crate::trigger_volumes::TriggerVolumes>, challenges: Option<Res<crate::challenges::Challenges>>,
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>, mut poster: Option<ResMut<crate::poster_host::PosterScreen>>,
-    mut generation: Local<Option<u64>>, mut pending_lot: Local<Option<String>>) {
+    mut generation: Local<Option<u64>>, mut pending_lot: Local<Option<String>>,
+    living: Option<Res<crate::living_world::LivingWorldSettings>>) {
     let mut requested = None;
     if *generation != Some(map.generation) {
         *generation = Some(map.generation);
@@ -201,12 +204,14 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
         }
     }
     if let Some(id) = requested.filter(|id| ftl.activity_rows.iter().any(|r| &r.id == id)) {
-        start(&mut ftl, id, &config, &map, &mut volumes, challenges.as_deref());
+        let graph_assets = crate::challenges::graph_assets(living.as_deref(), &config);
+        start(&mut ftl, id, &config, &map, &mut volumes, challenges.as_deref(), graph_assets);
     }
 }
 
 fn start(ftl: &mut FollowTheLeader, id: String, config: &crate::config::Config, map: &crate::map_transition::CurrentMap,
-    volumes: &mut crate::trigger_volumes::TriggerVolumes, challenges: Option<&crate::challenges::Challenges>) {
+    volumes: &mut crate::trigger_volumes::TriggerVolumes, challenges: Option<&crate::challenges::Challenges>,
+    graph_assets: Option<&std::path::Path>) {
     let busy = challenges.is_some_and(|c| c.run.is_some() || c.tutorial.is_some()) || ftl.run.is_some() || ftl.hom.is_some()
         || ftl.one_up.is_some();
     if busy {
@@ -264,13 +269,40 @@ fn start(ftl: &mut FollowTheLeader, id: String, config: &crate::config::Config, 
     let lot = parent.as_ref().map(|l| Lot { passed: passed(&l.id), count: l.children.len() as u32,
         not_passed: l.children.iter().filter(|c| !passed(&c.id)).map(|c| c.id.clone()).collect() });
     let best = records.and_then(|r| r.get(&id).best_time).unwrap_or(0.0);
-    let mut run = ActivityRun::new(params(&data, variant, accumulation, lot, best));
+    let port = ActivityRun::new(params(&data, variant, accumulation, lot, best));
+    let start_values = crate::challenge_graph_activities::Start {
+        personal_best: best,
+        passed: parent.iter().flat_map(|l| l.children.iter().map(|c| &c.id).chain([&l.id])).filter(|c| passed(c)).cloned().collect(),
+        ..Default::default()
+    };
+    let lot_id = parent.as_ref().map(|l| l.id.as_str());
+    let mut run = match graph_run(&mut ftl.activity_graphs, graph_assets, challenges, &id, variant, lot_id, start_values) {
+        Some(g) => ActivityDriver::with_graph(&id, port, g),
+        None => ActivityDriver::port(&id, port),
+    };
     let queued = run.start();
-    info!("SKATE_ACTIVITY start {id} variant={variant:?} lot={:?} goals={} limit={:?} boundary={:?}", parent.as_ref().map(|l| &l.id),
-        data.objectives.owned.len(), data.time_limit, data.boundary.as_ref().map(|v| &v.name));
+    info!("SKATE_ACTIVITY start {id} variant={variant:?} lot={:?} goals={} limit={:?} boundary={:?} graph={}", parent.as_ref().map(|l| &l.id),
+        data.objectives.owned.len(), data.time_limit, data.boundary.as_ref().map(|v| &v.name), run.on_graph());
     ftl.activity = Some(ActivityState { data, run, groups, solo, lot: parent.map(|l| l.id), evaluating: false, pinned: false,
         awaiting_teleport: false, more_activities: false, carry: 0.0, eval_carry: 0.0, feed: ObjectiveFeed::default(), queued, dialog_open: false,
         reel: Default::default(), highlight_start: 0.0, in_sequence: false, line_grind: 0.0 });
+}
+
+/// Graph Challenges for an activity: the run on its retail leaf graph, or None (opt-in off, a leaf not on the graph
+/// yet, data missing, a mod changed the row, no parent lot); every reason but the opt-in and the leaf is logged.
+#[allow(clippy::too_many_arguments)]
+fn graph_run(cache: &mut std::collections::BTreeMap<&'static str, Option<Result<crate::challenge_graph_runtime::Loaded, String>>>,
+    graph_assets: Option<&std::path::Path>, challenges: Option<&crate::challenges::Challenges>, id: &str, variant: Variant,
+    lot: Option<&str>, start: crate::challenge_graph_activities::Start) -> Option<crate::challenge_graph_activities::GraphActivity> {
+    let assets = graph_assets?;
+    let graph = crate::challenge_graph_activities::graph_for(variant)?;
+    if challenges.is_some_and(|c| c.mods.overrides.keys().any(|(_, o)| o == id)) {
+        info!("SKATE_GRAPH_ACTIVITY {id}: a mod overrides its values, the hand port runs it");
+        return None;
+    }
+    let data = crate::challenges::graph_data(cache.entry(graph).or_default(), assets, graph, "SKATE_GRAPH_ACTIVITY")?;
+    crate::challenge_graph_activities::GraphActivity::for_challenge(id, lot, data, start)
+        .map_err(|e| warn!("SKATE_GRAPH_ACTIVITY {e}; the hand port runs it")).ok()
 }
 
 /// The single player DPO title (DPOSetTitle in each leaf's setup_challenge.stateenter [data]).

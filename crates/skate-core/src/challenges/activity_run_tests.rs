@@ -126,9 +126,18 @@ fn retry_starts_the_challenge_again_with_a_fresh_clock() {
     assert_eq!(run.state(), State::EndOptions);
     let out = run.handle(Event::Retry);
     assert!(out.contains(&Command::PresentationLock(false)) && out.contains(&Command::RepositionToLocation));
+    assert!(out.contains(&Command::CloseLoadingScreen), "hudretry clears ClosedLoadingScreen");
     ticks(&mut run, 91 + 181);
     assert_eq!(run.state(), State::RunChallenge);
     assert_eq!(run.time_left_ticks(), Some(7200));
+}
+
+#[test]
+fn the_pause_menu_restart_keeps_the_loading_screen_closed() {
+    let mut run = running(gap(None));
+    let out = run.handle(Event::Restart);
+    assert_eq!(run.state(), State::Countdown);
+    assert!(!out.contains(&Command::CloseLoadingScreen), "restartchallenge leaves ClosedLoadingScreen set");
 }
 
 #[test]

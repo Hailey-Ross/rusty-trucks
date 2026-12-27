@@ -146,6 +146,10 @@ mod challenge_graph_tutorials;
 #[cfg(test)]
 mod challenge_graph_tutorials_diff;
 #[cfg_attr(not(test), allow(dead_code))]
+mod challenge_graph_activities;
+#[cfg(test)]
+mod challenge_graph_activities_diff;
+#[cfg_attr(not(test), allow(dead_code))]
 mod challenge_graphs;
 #[cfg_attr(not(test), allow(dead_code))]
 mod challenge_table;
