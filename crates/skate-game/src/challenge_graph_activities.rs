@@ -4,7 +4,9 @@
 //! carries them out the same way either way.
 use std::sync::{Arc, Mutex};
 
-use skate_core::challenges::activity_run::{ActivityRun, Command, Event, HudComponent, Params, Variant};
+use skate_core::challenges::activity_run::{
+    ActivityRun, Command, DpoFormat, DpoIcon, Event, HudComponent, Params, SequenceValues, TrickFilter, Variant,
+};
 use skate_core::challenges::graph_vm::runner::{Graph, Runner, INITIAL};
 use skate_core::challenges::graph_vm::value::{Heap, UserdataKind, Value};
 use skate_core::challenges::graph_vm::VmError;
@@ -16,13 +18,18 @@ use crate::challenge_graph_ots::{last_bool, nums, register, register_table, show
 use crate::challenge_table::TableReader;
 
 pub(crate) const GAP_TAG: &str = "freeskate_ol_gap_tag";
+pub(crate) const ACCUMULATION: &str = "freeskate_ol_accumulation";
+pub(crate) const TRICK_LIST: &str = "freeskate_ol_trick_list";
+pub(crate) const SIMULTANEOUS_TRICK: &str = "freeskate_ol_simultaneous_trick";
 
-/// The leaf graph a variant runs on, where it runs on the graph yet.
+/// The leaf graph a variant runs on.
 pub(crate) fn graph_for(variant: Variant) -> Option<&'static str> {
-    match variant {
-        Variant::GapTag => Some(GAP_TAG),
-        _ => None,
-    }
+    Some(match variant {
+        Variant::GapTag => GAP_TAG,
+        Variant::Accumulation => ACCUMULATION,
+        Variant::TrickList => TRICK_LIST,
+        Variant::SimultaneousTrick => SIMULTANEOUS_TRICK,
+    })
 }
 
 /// setup_common builds SkaterData[i].ID = i - 1 and LocalPlayerIndex = LocalPlayerID + 1: the single player is 0.
@@ -32,6 +39,8 @@ const NATIVES: &[(&str, Kind)] = &[
     ("AI.EnterAiBasedChallenge", Kind::Request),
     ("AI.PinAI", Kind::Request),
     ("AI.UnpinAI", Kind::Request),
+    ("ChallengeManager.DisableAllTrickTypes", Kind::Request),
+    ("ChallengeManager.EnableTrickType", Kind::Request),
     ("ChallengePresentation.AddSignupPresentationEventsToGroup", Kind::Request),
     ("ChallengeSpeech.PlayNPCSpeechUsingOverrideAttribute", Kind::Request),
     ("Effects.ResetEffect", Kind::Request),
@@ -47,6 +56,7 @@ const NATIVES: &[(&str, Kind)] = &[
     ("HUD2.DPOSetTeamColour", Kind::Request),
     ("HUD2.ShowTeamCentralMessage", Kind::Request),
     ("HUD2.StartCountdown", Kind::StartTimerHud),
+    ("Objectives.ForceObjectiveComplete", Kind::Request),
     ("Objectives.MakeObjectives", Kind::MakeObjectives),
     ("Online.GetSkaterName", Kind::Answer(Answer::GamerTag)),
     ("Online.GetTeam", Kind::Answer(Answer::Zero)),
@@ -69,6 +79,10 @@ pub(crate) struct LotAnswers {
     pub(crate) lot_intro: bool,
     pub(crate) completed: f32,
     pub(crate) highlights: u32,
+    /// The index AddHighlightUsingDefinition hands back next (the graph keeps it for RemoveHighlight).
+    pub(crate) next_highlight: u32,
+    /// Trick.GetCompleted*: the posted sequence's values.
+    pub(crate) sequence: SequenceValues,
 }
 
 /// Challenge.GameMode.SinglePlayer (enums.json).
@@ -110,9 +124,30 @@ fn register_activity(registry: &mut NativeRegistry, lot: &Arc<Mutex<LotAnswers>>
             ctx.request(args);
             let mut l = l.lock().unwrap();
             l.highlights = if delta == 0 { 0 } else { l.highlights.saturating_add_signed(delta) };
-            Ok(Vec::new())
+            if delta != 1 {
+                return Ok(Vec::new());
+            }
+            l.next_highlight += 1;
+            Ok(vec![Value::Num((l.next_highlight - 1) as f32)])
         });
     }
+    let values: [(&str, fn(&SequenceValues) -> f32); 6] = [
+        ("Trick.GetCompletedSequenceScore", |s| s.score),
+        ("Trick.GetCompletedSequenceGrindDistance", |s| s.grind_distance),
+        ("Trick.GetCompletedAirTime", |s| s.air_time),
+        ("Trick.GetCompletedAirHorizontalDistance", |s| s.air_horizontal_distance),
+        ("Trick.GetCompletedAirHeight", |s| s.air_height),
+        ("Trick.GetHOMScore", |s| s.hom_score),
+    ];
+    for (name, f) in values {
+        let l = lot.clone();
+        registry.register(name, move |_: &mut NativeCtx, _: &[Value], _: &mut Heap| Ok(vec![Value::Num(f(&l.lock().unwrap().sequence))]));
+    }
+    // Recorded so sequencebegin's HighlightStart read shows up as the port's MarkHighlightStart.
+    registry.register("ChallengeReplay.GetLastFrameNumberWritten", |ctx: &mut NativeCtx, args: &[Value], _: &mut Heap| {
+        ctx.request(args);
+        Ok(vec![Value::Num(0.0)])
+    });
 }
 
 /// One step's commands: the port's twins, and the graph-only calls (as text).
@@ -129,6 +164,43 @@ pub(crate) struct Fold {
     time: f32,
     title: String,
     options: Vec<i32>,
+    dpo_format: Option<DpoFormat>,
+    dpo: bool,
+    tricks: Option<Vec<i32>>,
+    /// The step handles objectivecomplete (its highlight replaces the kept one) / sequencebegin.
+    replace: bool,
+    sequence_begin: bool,
+}
+
+fn dpo_format(n: i32) -> Option<DpoFormat> {
+    // HUD2.eDPOFormat (enums.json)
+    Some(match n {
+        0 => DpoFormat::Ints,
+        1 => DpoFormat::Points,
+        2 => DpoFormat::Time,
+        3 => DpoFormat::Distance,
+        _ => return None,
+    })
+}
+
+fn dpo_icon(n: i32) -> Option<DpoIcon> {
+    // HUD2.eDPOIcon (enums.json)
+    match n {
+        4 => Some(DpoIcon::Accumulation),
+        6 => Some(DpoIcon::List),
+        _ => None,
+    }
+}
+
+/// Trick.eTrickType (enums.json) sets setup_challenge enables after DisableAllTrickTypes.
+fn trick_filter(enabled: &[i32]) -> Option<TrickFilter> {
+    let mut e = enabled.to_vec();
+    e.sort_unstable();
+    match e.as_slice() {
+        [1, 2, 3, 4] => Some(TrickFilter::AirOnly),
+        [5] => Some(TrickFilter::GrindOnly),
+        _ => None,
+    }
 }
 
 /// eSk8BEEndMissionOptions (enums.json).
@@ -189,6 +261,32 @@ pub(crate) fn translate(cmds: &[GraphCommand], fold: &mut Fold, result: Option<C
             // Effects.eChallengeEffect.OOB = 0
             "Effects.StartEffect" if n.first() == Some(&0.0) => Some(Command::OutOfBoundsEffect(true)),
             "Effects.ResetEffect" if n.first() == Some(&0.0) => Some(Command::OutOfBoundsEffect(false)),
+            "ChallengeManager.DisableAllTrickTypes" => {
+                fold.tricks = Some(Vec::new());
+                continue;
+            }
+            "ChallengeManager.EnableTrickType" => {
+                let Some(tricks) = fold.tricks.as_mut() else { continue };
+                tricks.extend(n.first().map(|x| *x as i32));
+                let Some(filter) = trick_filter(tricks) else { continue };
+                fold.tricks = None;
+                Some(Command::TrickFilter(filter))
+            }
+            "HUD2.DPOSetFormatType" => {
+                fold.dpo_format = n.first().and_then(|x| dpo_format(*x as i32));
+                continue;
+            }
+            "HUD2.DPOSetIcon" => {
+                let setup = fold.dpo_format.zip(n.first().and_then(|x| dpo_icon(*x as i32)));
+                fold.dpo |= setup.is_some();
+                setup.map(|(format, icon)| Command::DpoSetup { format, icon })
+            }
+            "HUD2.DPOSetParams" if fold.dpo && n.len() == 2 => Some(Command::DpoParams { value: n[0], target: n[1] }),
+            "HUD2.DPOSetStatus" if fold.dpo && n.len() == 1 && n[0] == 1.0 => Some(Command::DpoClose),
+            "Objectives.MakeObjectives" if s.contains(&"ObjectivesSolo") => Some(Command::RemakeObjectivesSolo),
+            "ChallengeReplay.GetLastFrameNumberWritten" if fold.sequence_begin => Some(Command::MarkHighlightStart),
+            "ChallengeReplay.GetLastFrameNumberWritten" | "HighlightReel.RemoveHighlight" => continue,
+            "HighlightReel.AddHighlightUsingDefinition" if fold.replace => Some(Command::ReplaceHighlight),
             "HighlightReel.AddHighlightUsingDefinition" => Some(Command::HighlightFromDefinition),
             "HighlightReel.PlayHighlightReel" => Some(Command::PlayHighlightReel),
             "HighlightReel.RemoveAllHighlights" => Some(Command::RemoveAllHighlights),
@@ -322,10 +420,28 @@ impl GraphActivity {
         }
     }
 
+    /// V.FinalResults[1]'s score and time (OnlineChallengeComplete's row; simultaneous trick sets no Results_SetPlayer*).
+    fn final_result(&self) -> Option<(f32, f32)> {
+        let heap = &self.runner.heap;
+        let Value::Table(vars) = self.runner.vars.clone() else { return None };
+        let Ok(Value::Table(rows)) = heap.get_field(vars, "FinalResults") else { return None };
+        let Ok(Value::Table(row)) = heap.get(rows, &Value::Num(1.0)) else { return None };
+        let at = |i: f32| heap.get(row, &Value::Num(i)).ok().and_then(|v| v.to_number());
+        at(3.0).zip(at(4.0))
+    }
+
     fn finish(&mut self, errors: Vec<VmError>) -> Step {
         let raw = self.host.drain();
         let result = self.result();
-        Step { out: translate(&raw, &mut self.fold, result), errors, log: self.host.drain_log() }
+        // Gap tag's Results_SetPlayerData / _SetPlayerTime later in the step set the same values.
+        if let Some((score, time)) = self.final_result() {
+            self.fold.score = score;
+            self.fold.time = time;
+        }
+        let out = translate(&raw, &mut self.fold, result);
+        self.fold.replace = false;
+        self.fold.sequence_begin = false;
+        Step { out, errors, log: self.host.drain_log() }
     }
 
     pub(crate) fn start(&mut self) -> Step {
@@ -349,12 +465,23 @@ impl GraphActivity {
         match event {
             Event::HudLoaded => self.post("hudloaded", &[("GroupHash", Value::Num(GROUP_HASH))], &mut errors),
             Event::TeleportFinished => self.post("skaterteleportcomplete", &[player], &mut errors),
-            Event::ObjectiveComplete { index, completed, .. } => {
-                self.lot.lock().unwrap().completed = completed as f32;
+            Event::ObjectiveComplete { index, completed, sequence } => {
+                {
+                    let mut l = self.lot.lock().unwrap();
+                    l.completed = completed as f32;
+                    l.sequence = sequence.unwrap_or_default();
+                }
+                self.fold.replace = true;
                 self.post("objectivecomplete", &[group, ("ObjectiveIndex", Value::Num(index as f32))], &mut errors)
             }
-            Event::AllObjectivesComplete { .. } => self.post("allobjectivecomplete", &[group], &mut errors),
-            Event::SequenceBegin => {}
+            Event::AllObjectivesComplete { sequence_score } => {
+                self.lot.lock().unwrap().sequence = SequenceValues { score: sequence_score, ..Default::default() };
+                self.post("allobjectivecomplete", &[group], &mut errors)
+            }
+            Event::SequenceBegin => {
+                self.fold.sequence_begin = true;
+                self.post("sequencebegin", &[player], &mut errors)
+            }
             Event::TriggerExit { volume: v } => {
                 let vol = volume(self, v);
                 self.post("triggerexitcollision", &[player, ("VolumeID", vol)], &mut errors)

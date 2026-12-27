@@ -5,11 +5,13 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use skate_core::challenges::activity_run::{ActivityRun, Command, Event, Lot, Params, State, Variant};
+use skate_core::challenges::activity_run::{ActivityRun, Command, Event, Lot, Params, SequenceValues, State, Variant};
 use skate_core::challenges::timers::Timers;
 
 use crate::activity_host::{self, LotRow};
-use crate::challenge_graph_activities::{graph_for, ActivityDriver, GraphActivity, Start, Translated, GAP_TAG};
+use crate::challenge_graph_activities::{
+    graph_for, ActivityDriver, GraphActivity, Start, Translated, ACCUMULATION, GAP_TAG, SIMULTANEOUS_TRICK, TRICK_LIST,
+};
 use crate::challenge_graph_runtime::Loaded;
 use crate::ftl_host::FtlData;
 
@@ -126,14 +128,39 @@ fn to_run(p: &Params) -> Vec<Step> {
     ]
 }
 
+/// A completed sequence worth `v` in every accumulation type's value.
+fn sequence(v: f32) -> Event {
+    let s = SequenceValues { score: v, grind_distance: v, air_time: v, air_horizontal_distance: v, air_height: v, hom_score: v };
+    Event::ObjectiveComplete { index: 0, completed: 1, sequence: Some(s) }
+}
+
+/// Each variant's goals completing: gap tag's objectives; accumulation half the target, a smaller close one, then a
+/// bigger finishing one (highlight kept, not replaced, replaced); every trick list entry plus a repeat; a simultaneous
+/// trick's sequence.
+fn goals(p: &Params) -> Vec<Step> {
+    let ev = Step::Ev;
+    match p.variant {
+        Variant::GapTag => vec![ev(Event::ObjectiveComplete { index: 0, completed: 1, sequence: None }), Step::Ticks(30),
+            ev(Event::AllObjectivesComplete { sequence_score: 0.0 })],
+        Variant::Accumulation => {
+            let t = p.target();
+            vec![ev(sequence(t * 0.5)), Step::Ticks(30), ev(sequence(t * 0.45)), Step::Ticks(30), ev(sequence(t * 0.6))]
+        }
+        Variant::TrickList => {
+            let mut steps: Vec<Step> = (0..p.objective_count as usize)
+                .flat_map(|i| [ev(Event::ObjectiveComplete { index: i, completed: i as i32 + 1, sequence: None }), Step::Ticks(20)])
+                .collect();
+            steps.insert(2.min(steps.len()), ev(Event::ObjectiveComplete { index: 0, completed: 1, sequence: None }));
+            steps.push(ev(Event::AllObjectivesComplete { sequence_score: 0.0 }));
+            steps
+        }
+        Variant::SimultaneousTrick => vec![ev(Event::SequenceBegin), Step::Ticks(30), ev(Event::SequenceBegin), Step::Ticks(30),
+            ev(Event::AllObjectivesComplete { sequence_score: 4321.0 })],
+    }
+}
+
 fn owned(p: &Params) -> Vec<Step> {
-    vec![
-        Step::Ev(Event::ObjectiveComplete { index: 0, completed: 1, sequence: None }),
-        Step::Ticks(30),
-        Step::Ev(Event::AllObjectivesComplete { sequence_score: 0.0 }),
-        Step::Ticks(Timers::ticks(p.end_delay) + 1),
-        Step::Ev(Event::HighlightReelComplete),
-    ]
+    cat(vec![goals(p), vec![Step::Ticks(Timers::ticks(p.end_delay) + 1), Step::Ev(Event::HighlightReelComplete)]])
 }
 
 /// The end of a run for a lot state, from the results to the end options.
@@ -155,9 +182,9 @@ fn cat(parts: Vec<Vec<Step>>) -> Vec<Step> {
     parts.concat()
 }
 
-/// Gap tag: start, the goals completing, the clock running out, leaving the area and coming back, the out of bounds
+/// Start, the goals completing, the clock running out, leaving the area and coming back, the out of bounds
 /// reposition, retry, the pause menu restart and quit, in each lot state.
-fn gap_tag_scenarios(p: &Params) -> Vec<Scenario> {
+fn scenarios(p: &Params) -> Vec<Scenario> {
     use Event::*;
     let ev = Step::Ev;
     let b = p.boundary.unwrap_or(0);
@@ -182,11 +209,14 @@ fn gap_tag_scenarios(p: &Params) -> Vec<Scenario> {
             to_run(p)[3..].to_vec(), vec![ev(Abandon)]])),
         sc("quitting_mid_run", LotState::Fresh, cat(vec![to_run(p), vec![Step::Ticks(30), ev(Abandon)]])),
         sc("quitting_in_the_countdown", LotState::Fresh, cat(vec![to_run(p)[..4].to_vec(), vec![ev(Abandon)]])),
+        sc("owning_then_retry_and_the_clock_runs_out", LotState::Fresh, cat(vec![to_run(p), owned(p),
+            lot_end(p, LotState::Fresh), vec![ev(Retry)], to_run(p)[3..].to_vec(), goals(p)[..1].to_vec(), vec![clock],
+            // A retried trick list keeps the owned result: the time-up shows the lot progress again.
+            if p.variant == Variant::TrickList { lot_end(p, LotState::Fresh) } else { Vec::new() }, vec![ev(Continue)]])),
     ]
 }
 
-fn run_scenarios(graph: &str, variant: Variant, scenarios: fn(&Params) -> Vec<Scenario>, report: &mut String)
-    -> (Vec<String>, usize, usize) {
+fn run_scenarios(graph: &str, variant: Variant, report: &mut String) -> (Vec<String>, usize, usize) {
     let Some(d) = disc(graph) else { return (Vec::new(), 0, 0) };
     let row = d
         .variant_rows(variant)
@@ -196,6 +226,7 @@ fn run_scenarios(graph: &str, variant: Variant, scenarios: fn(&Params) -> Vec<Sc
     let _ = writeln!(report, "# {graph} on {}", row.id);
     let (mut mismatches, mut vm_errors, mut compared) = (Vec::new(), 0, 0);
     let p0 = d.sides(row, variant, LotState::Fresh).unwrap().0;
+    let _ = writeln!(report, "target {} objectives {} accumulation {:?}", p0.target(), p0.objective_count, p0.accumulation);
     for sc in scenarios(&p0) {
         let (p, mut side) = d.sides(row, variant, sc.lot).unwrap();
         let mut port = ActivityRun::new(p);
@@ -241,41 +272,62 @@ fn write_report(report: &str) {
     }
 }
 
-#[test]
-#[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
-fn retail_gap_tag_graph_matches_the_port() {
-    if disc(GAP_TAG).is_none() {
+fn graph_matches_the_port(graph: &str, variant: Variant, min_compared: usize, pinned: &[&str]) {
+    if disc(graph).is_none() {
         test_skip!("SKATE3_ASSET_ROOT challenge_graphs missing");
     }
     let mut report = String::new();
-    let (mismatches, vm_errors, compared) = run_scenarios(GAP_TAG, Variant::GapTag, gap_tag_scenarios, &mut report);
+    let (mismatches, vm_errors, compared) = run_scenarios(graph, variant, &mut report);
     let _ = writeln!(report, "\nport commands compared: {compared}, steps with a mismatch: {}, VM errors: {vm_errors}", mismatches.len());
     write_report(&report);
     assert_eq!(vm_errors, 0, "the VM could not run the graph:\n{report}");
-    assert!(compared > 250, "too few port commands compared ({compared}):\n{report}");
-    let pinned: [&str; 0] = [];
+    assert!(compared > min_compared, "too few port commands compared ({compared}):\n{report}");
     assert_eq!(mismatches, pinned, "graph vs port parity changed:\n{report}");
 }
 
-/// The live path: every disc gap tag row through the challenge table (`GraphActivity::for_challenge`), the port from the
-/// same row, an owned run to Continue through the driver gives the port's commands.
 #[test]
 #[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
-fn live_driver_on_gap_tag_disc_rows_matches_the_port() {
-    let Some(d) = disc(GAP_TAG) else { test_skip!("SKATE3_ASSET_ROOT challenge_graphs missing") };
+fn retail_gap_tag_graph_matches_the_port() {
+    graph_matches_the_port(GAP_TAG, Variant::GapTag, 250, &[]);
+}
+
+#[test]
+#[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
+fn retail_accumulation_graph_matches_the_port() {
+    graph_matches_the_port(ACCUMULATION, Variant::Accumulation, 250, &[]);
+}
+
+#[test]
+#[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
+fn retail_trick_list_graph_matches_the_port() {
+    graph_matches_the_port(TRICK_LIST, Variant::TrickList, 250, &[]);
+}
+
+#[test]
+#[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
+fn retail_simultaneous_trick_graph_matches_the_port() {
+    graph_matches_the_port(SIMULTANEOUS_TRICK, Variant::SimultaneousTrick, 250, &[]);
+}
+
+/// The live path: every disc row of a leaf through the challenge table (`GraphActivity::for_challenge`), the port from
+/// the same row, an owned run to Continue through the driver gives the port's commands. Rows in no lot's children list
+/// (OTL.GetOTLChallengeParent has no row to answer; cleanup_challenge reads the parent's OnlineFreeSkateActivities), so
+/// the lot list never offers them, stay on the hand port and are pinned by name.
+fn live_driver_on_disc_rows(graph: &str, variant: Variant, unlisted: &[&str], checked_rows: usize) {
+    let Some(d) = disc(graph) else { test_skip!("SKATE3_ASSET_ROOT challenge_graphs missing") };
     let (mut checked, mut skipped, mut mismatches) = (Vec::new(), Vec::new(), Vec::new());
     let mut report = String::new();
-    for row in d.variant_rows(Variant::GapTag) {
+    for row in d.variant_rows(variant) {
         if d.data.table.provider(&row.id).and_then(|h| d.data.table.state_graph(h)) != Some(d.data.graph_key) {
-            skipped.push(format!("{} (not on {GAP_TAG})", row.id));
+            skipped.push(format!("{} (not on {graph})", row.id));
             continue;
         }
-        let Some((p, graph)) = d.sides(row, Variant::GapTag, LotState::Fresh) else {
+        let Some((p, side)) = d.sides(row, variant, LotState::Fresh) else {
             skipped.push(format!("{} (no parent lot)", row.id));
             continue;
         };
         let steps = cat(vec![to_run(&p), owned(&p), lot_end(&p, LotState::Fresh), vec![Step::Ev(Event::Continue)]]);
-        let mut driver = ActivityDriver::with_graph(&row.id, ActivityRun::new(p.clone()), graph);
+        let mut driver = ActivityDriver::with_graph(&row.id, ActivityRun::new(p.clone()), side);
         let mut port = ActivityRun::new(p);
         for (i, &step) in steps.iter().enumerate() {
             let ours = driver_step(&mut driver, step);
@@ -289,73 +341,114 @@ fn live_driver_on_gap_tag_disc_rows_matches_the_port() {
         assert!(port.finished(), "{}", row.id);
         checked.push(row.id.clone());
     }
-    println!("gap tag disc rows on {GAP_TAG}: {} checked, skipped {skipped:?}\n{report}", checked.len());
-    assert_eq!(checked.len() + skipped.len(), d.variant_rows(Variant::GapTag).len());
-    // In no lot's children list (OTL.GetOTLChallengeParent has no row to answer; cleanup_challenge reads the parent's
-    // OnlineFreeSkateActivities), so the lot list never offers them: they stay on the hand port.
-    let unlisted = ["otl_indu_01_gap_02", "otl_indu_02_gap_02", "otl_indu_02_tag_02", "otl_indu_02_tag_03", "otl_univ_01_gap_02",
-        "otl_univ_01_gap_03", "otl_univ_01_gap_04", "otl_univ_02_tag_01", "otl_univ_03_tag_02"];
+    println!("{variant:?} disc rows on {graph}: {} checked, skipped {skipped:?}\n{report}", checked.len());
+    assert_eq!(checked.len() + skipped.len(), d.variant_rows(variant).len());
     let no_lot: Vec<String> = unlisted.iter().map(|id| format!("{id} (no parent lot)")).collect();
     assert_eq!(skipped, no_lot);
-    assert_eq!(checked.len(), 57, "57 of the 66 gap tag rows run {GAP_TAG}");
+    assert_eq!(checked.len(), checked_rows, "{checked:?}");
     let pinned: [&str; 0] = [];
     assert_eq!(mismatches, pinned, "graph vs port on disc rows:\n{report}");
 }
+
+#[test]
+#[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
+fn live_driver_on_gap_tag_disc_rows_matches_the_port() {
+    let unlisted = ["otl_indu_01_gap_02", "otl_indu_02_gap_02", "otl_indu_02_tag_02", "otl_indu_02_tag_03", "otl_univ_01_gap_02",
+        "otl_univ_01_gap_03", "otl_univ_01_gap_04", "otl_univ_02_tag_01", "otl_univ_03_tag_02"];
+    live_driver_on_disc_rows(GAP_TAG, Variant::GapTag, &unlisted, 57);
+}
+
+#[test]
+#[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
+fn live_driver_on_accumulation_disc_rows_matches_the_port() {
+    live_driver_on_disc_rows(ACCUMULATION, Variant::Accumulation,
+        &["otl_ind_01_accu_01", "otl_indu_01_accu_01", "otl_univ_01_accu_01"], 15);
+}
+
+#[test]
+#[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
+fn live_driver_on_trick_list_disc_rows_matches_the_port() {
+    live_driver_on_disc_rows(TRICK_LIST, Variant::TrickList, &["otl_dwtn_01_trick_01"], 14);
+}
+
+#[test]
+#[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
+fn live_driver_on_simultaneous_trick_disc_rows_matches_the_port() {
+    live_driver_on_disc_rows(SIMULTANEOUS_TRICK, Variant::SimultaneousTrick, &[], 16);
+}
+
+const LEAVES: [(&str, Variant); 4] = [(GAP_TAG, Variant::GapTag), (ACCUMULATION, Variant::Accumulation),
+    (TRICK_LIST, Variant::TrickList), (SIMULTANEOUS_TRICK, Variant::SimultaneousTrick)];
 
 /// A graph that fails mid-run hands the run back to the hand port, which saw the same events.
 #[test]
 #[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
 fn live_driver_falls_back_to_the_port_on_a_graph_error() {
-    let Some(d) = disc(GAP_TAG) else { test_skip!("SKATE3_ASSET_ROOT challenge_graphs missing") };
-    let row = d.variant_rows(Variant::GapTag).into_iter().find(|r| d.sides(r, Variant::GapTag, LotState::Fresh).is_some()).unwrap();
-    let (p, mut side) = d.sides(row, Variant::GapTag, LotState::Fresh).unwrap();
-    assert!(side.host.natives.remove("AI.PinAI"));
-    let mut driver = ActivityDriver::with_graph("fallback", ActivityRun::new(p.clone()), side);
-    let mut port = ActivityRun::new(p.clone());
-    let steps = to_run(&p);
-    for &step in &steps[..3] {
-        assert_eq!(driver_step(&mut driver, step), port_step(&mut port, step));
+    for (graph, variant) in LEAVES {
+        let Some(d) = disc(graph) else { test_skip!("SKATE3_ASSET_ROOT challenge_graphs missing") };
+        let row = d.variant_rows(variant).into_iter().find(|r| d.sides(r, variant, LotState::Fresh).is_some()).unwrap();
+        let (p, mut side) = d.sides(row, variant, LotState::Fresh).unwrap();
+        assert!(side.host.natives.remove("AI.PinAI"));
+        let mut driver = ActivityDriver::with_graph("fallback", ActivityRun::new(p.clone()), side);
+        let mut port = ActivityRun::new(p.clone());
+        let steps = to_run(&p);
+        for &step in &steps[..3] {
+            assert_eq!(driver_step(&mut driver, step), port_step(&mut port, step), "{graph}");
+        }
+        assert!(driver.on_graph(), "{graph}");
+        // The reposition delay's expiry enters countdown, which pins the player.
+        assert_eq!(driver_step(&mut driver, steps[3]), port_step(&mut port, steps[3]), "{graph}");
+        assert!(!driver.on_graph(), "{graph}: a missing native stops the graph");
+        for step in cat(vec![steps[4..].to_vec(), owned(&p), lot_end(&p, LotState::Fresh), vec![Step::Ev(Event::Continue)]]) {
+            assert_eq!(driver_step(&mut driver, step), port_step(&mut port, step), "{graph}");
+        }
+        assert!(port.finished(), "{graph}");
     }
-    assert!(driver.on_graph());
-    // The reposition delay's expiry enters countdown, which pins the player.
-    assert_eq!(driver_step(&mut driver, steps[3]), port_step(&mut port, steps[3]));
-    assert!(!driver.on_graph(), "a missing native stops the graph");
-    for step in cat(vec![steps[4..].to_vec(), owned(&p), lot_end(&p, LotState::Fresh), vec![Step::Ev(Event::Continue)]]) {
-        assert_eq!(driver_step(&mut driver, step), port_step(&mut port, step));
-    }
-    assert!(port.finished());
 }
 
 /// Which online / team natives the offline owned run reaches: each one removed in turn, a reached one stops the VM.
 #[test]
 #[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
 fn the_offline_run_reaches_these_online_natives() {
-    let Some(d) = disc(GAP_TAG) else { test_skip!("SKATE3_ASSET_ROOT challenge_graphs missing") };
-    let row = d.variant_rows(Variant::GapTag).into_iter().find(|r| d.sides(r, Variant::GapTag, LotState::Fresh).is_some()).unwrap();
     let online = ["Challenge.GetGameMode", "ChallengeManager.GetSkaterCount", "Online.GetSkaterName", "Online.GetTeam",
         "Online.IsOnline", "Online.IsPlayerDisconnected", "Online.IsTeamChallenge", "Online.LeaveGame",
         "Online.OnlineChallengeComplete", "Online.SetLeaderboardTime", "SimulPlay.IsInSimulPlay", "Teams.GetName",
-        "HUD2.ShowTeamCentralMessage", "HUD2.DPOSetTeamColour", "HUD2.DPOSetHighlight", "HUD2.DPOSetIcon", "HUD2.DPOSetStatus"];
-    let mut reached = Vec::new();
-    for name in online {
-        let (p, mut side) = d.sides(row, Variant::GapTag, LotState::Fresh).unwrap();
-        assert!(side.host.natives.remove(name), "{name} is registered");
-        let steps = cat(vec![to_run(&p), owned(&p), lot_end(&p, LotState::Fresh), vec![Step::Ev(Event::Continue)]]);
-        let (mut errors, mut log) = (Vec::new(), Vec::new());
-        for step in steps {
-            graph_step(&mut side, step, &mut errors, &mut log);
+        "HUD2.ShowTeamCentralMessage", "HUD2.DPOSetTeamColour", "HUD2.DPOSetHighlight", "HUD2.DPOSetIcon", "HUD2.DPOSetStatus",
+        "HUD2.DPOUseSecondDPO", "Objectives.ForceObjectiveComplete"];
+    for (graph, variant) in LEAVES {
+        let Some(d) = disc(graph) else { test_skip!("SKATE3_ASSET_ROOT challenge_graphs missing") };
+        let row = d.variant_rows(variant).into_iter().find(|r| d.sides(r, variant, LotState::Fresh).is_some()).unwrap();
+        let mut reached = Vec::new();
+        for name in online {
+            let (p, mut side) = d.sides(row, variant, LotState::Fresh).unwrap();
+            assert!(side.host.natives.remove(name), "{name} is registered");
+            let steps = cat(vec![to_run(&p), owned(&p), lot_end(&p, LotState::Fresh), vec![Step::Ev(Event::Continue)]]);
+            let (mut errors, mut log) = (Vec::new(), Vec::new());
+            for step in steps {
+                graph_step(&mut side, step, &mut errors, &mut log);
+            }
+            if !errors.is_empty() {
+                reached.push(name);
+            }
         }
-        if !errors.is_empty() {
-            reached.push(name);
+        println!("{graph}: online natives reached offline: {reached:?}");
+        let mut expected = vec!["Challenge.GetGameMode", "Online.GetSkaterName", "Online.GetTeam", "Online.IsOnline",
+            "Online.IsPlayerDisconnected", "Online.OnlineChallengeComplete", "Online.SetLeaderboardTime", "SimulPlay.IsInSimulPlay"];
+        if matches!(variant, Variant::Accumulation | Variant::TrickList) {
+            // setup_challenge's DPO: format, icon, status 0 (the team DPO calls stay unreached).
+            expected.extend(["HUD2.DPOSetIcon", "HUD2.DPOSetStatus"]);
         }
+        if variant == Variant::TrickList {
+            // objectivecomplete's skater loop forces the entry on every skater's group, the local one included.
+            expected.push("Objectives.ForceObjectiveComplete");
+        }
+        assert_eq!(reached, expected, "{graph}");
     }
-    println!("online natives reached offline: {reached:?}");
-    assert_eq!(reached, ["Challenge.GetGameMode", "Online.GetSkaterName", "Online.GetTeam", "Online.IsOnline",
-        "Online.IsPlayerDisconnected", "Online.OnlineChallengeComplete", "Online.SetLeaderboardTime", "SimulPlay.IsInSimulPlay"]);
 }
 
 #[test]
-fn only_the_ported_leaves_have_a_graph() {
-    assert_eq!(graph_for(Variant::GapTag), Some(GAP_TAG));
-    assert_eq!(graph_for(Variant::Accumulation), None);
+fn every_listed_leaf_has_its_graph() {
+    for (graph, variant) in LEAVES {
+        assert_eq!(graph_for(variant), Some(graph));
+    }
 }
