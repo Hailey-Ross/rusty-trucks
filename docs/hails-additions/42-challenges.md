@@ -390,6 +390,71 @@ film disc row without competitors (27 of 33), the fallback (a missing AI.PinAI h
 step), and the online natives the offline owned run reaches (Online.GetLocalPlayerID, SimulPlay.IsInSimulPlay,
 FrontEnd.Results_SetNumPlayers). In game: not checked yet.
 
+### One up on the retail graph (2026-12-26)
+
+Runs live behind the Graph Challenges opt-in: `one_up_host.rs` starts a one up with `OneUpDriver::with_graph` when the
+opt-in is on and no mod overrides the row (`one_up_graph_run`; the graph data is loaded once into
+`FollowTheLeader::one_up_graph`; every fallback reason is logged with `SKATE_GRAPH_ONEUP`), else with the hand port alone.
+The host's queries (state, letters, standings, the run clock and score, the score bias) read the port, which hears every
+event the graph does. `challenge_graph_one_up.rs` runs a one up row on retail's `1up` graph (parent
+turn_based_leader): the shared natives tables, the one up natives answered as offline single player
+(Challenge.GetGameMode = SinglePlayer, Online.IsTeamChallenge / IsPlayerDisconnected false, Online.GetLocalPlayerID 0 so
+the competitor ids are the port's indexes: the player 0, the pros 1..), and the recorded calls translated to
+`one_up_run::Command`. The pro's riding stays the hand port's contest AI (AI.StartPath, the path skill and score bias are
+only translated to `AiDifficulty`). `OneUpDriver` is the FilmDriver pattern (port alongside, graph commands carried out,
+port takes over on a VM error, a first difference from the port is logged once).
+
+Translation notes: banners are told apart by their text id (ISLEADING, OTHERSTURN / SETYOURSCORE / YOURTURN, ONEUPPED,
+BAIL, ELIMINATED, SCORENOTSET, SCORESET, OUTFORROUND / SCOREDLOW, ROUNDOVER, WINS), the competitor by the name
+Online.GetSkaterName answers (`P<id>`). The turn banner is put before LeaderboardSetTurn (the graph shows it after, in
+the same step). The highlight_reel fallback clip (AddHighlightUsingDefinition only with no highlight) is the port's
+`HighlightIfNone`, emitted with PlayHighlightReel. cleanup_challenge's UnpinAI of the player has no twin.
+`RunStop` is a host step (it hides the run's timer HUD and logs the run's score), not an objectives change: on a bail
+it comes from perform_run.wipeout@138's SetEvaluationStatus(false); on a timed out run perform_run.timerexpired@2-6
+only changes state (the HUD countdown ran out), so the translation emits RunStop when ChallengeTimerID expires.
+
+Port changes, proven by the graph (tests in `one_up_run_tests.rs`):
+- check_players.stateenter@17-18 waits 0.5 s (WaitOnPresEntitiesTimerID) before dynamic_character_nis and nis_overview:
+  `Command::Intro` now comes from a 0.5 s timer (`Params::pres_wait`), not from `start` (test
+  `the_intro_waits_check_players_half_second`).
+- The turn lines (countdown.stateenter@153-160 1226 / 1227) and end_run's 1215 / 1216 pass SpeechDifficultyParam, which
+  only the last SetAIDifficulty sets (setup_code closure6); the port took a level from the new run's score (0 at the
+  countdown). perform_run.timerexpired@89 plays 1208 without a parameter (test
+  `the_turn_line_takes_the_last_set_difficulty_param`).
+- end_run.stateenter@266-295 tests RoundHasLeader after this run's result: the round's first score plays 1215 / 1216
+  too; the port checked the leader before the run.
+- end_run.timerexpired ShowLettersTimerID@154-158: CalculateScores and UpdateLeaderboardHUD run when the letters banner
+  ends, so `Letters` moved from end_run's entry to that timer (test
+  `the_round_first_score_talks_and_the_letters_board_updates_when_the_banner_ends`).
+- end_run.timerexpired: once the letters banner's ShowLettersTimerID (3 s) fires, EndRunTimerID is
+  AddHUDCountdownTimer(r5) (pc 146-150; the walker printed 3.0 there): r5 = LOADK 1.0 at pc 4, LOADK 3.0 at pc 109
+  after the Eliminated banner and at pc 136 after the OutForRound one. So the round-over case (no banner) waits 1 s.
+  A timer probe on the VM showed the 1 s one (61 ticks). The port waited 3 s always; now `Params::after_letters` 1.0
+  and `after_letters_banner` 3.0 (test `end_run_waits_one_second_after_the_letters_or_three_after_their_banner`).
+- end_round.stateenter: EndRoundTimerID is AddHUDCountdownTimer(r5) (pc 96-100): r5 = LOADK 1.0 at pc 4, LOADK 3.0 at
+  pc 11 when the RoundOver banner shows (not ChallengeOver, RoundHasLeader). The port waited 3 s always; now
+  `Params::end_round` 3.0 after the banner and `end_round_quiet` 1.0 otherwise (the challenge over). ShowWinnerTimerID
+  (end_round.timerexpired@79) stays 3.0.
+- end_round.stateenter@174-211: only the player's 1223 passes the one-letter param; 1224 (the pro's) and the other
+  round lines have none. The port passed it on every line (test
+  `only_the_players_round_over_line_carries_the_one_letter_param`).
+- Host fix (one_up_host.rs `banner_text`): countdown.stateenter passes the runner's name to every turn message (pc
+  53-56 load `Competitor[CurrentCompetitorIndex].Name`, pc 97 passes it to ShowModifiedCentralMessage with the message
+  id in r5), the player's own SetYourScore / YourTurn included. The host passed no name for the player, so the game
+  run on 1up_dwtn_01 showed "{0:s}, Set Your Score!"; now the player's name fills it (test in `one_up_host.rs`).
+
+Mismatches left: none (`challenge_graph_one_up_diff.rs` pins by scenario and state, the list is empty). 1up has no
+scoring boundary and no out of bounds handler, so there is no out of bounds scenario.
+
+Tests (`challenge_graph_one_up_diff.rs`, ignored, need the install): seven scenarios driven by the port's commands
+(beating, matching and missing the leader, a bail, quitting mid run and in the countdown, a restart, a retry), every
+disc row (the 5 rows with a pro run on the graph with no VM error and no mismatch; all 15 rows name 1up in the
+challenge table), the live driver on those 5 rows in all seven scenarios (stays on the graph, hands the host exactly
+the port's commands, completes), the
+fallback (a missing HUD2.StartTimer hands the run to the port), and the online natives the offline run reaches
+(Online.GetLocalPlayerID, GetSkaterName, IsPlayerDisconnected, GetTeam, SwitchCamera, Challenge.GetGameMode,
+FrontEnd.Results_SetNumPlayers).
+
 ### Photos on the retail graph (2026-12-26)
 
 Which graph: every photo row (22 photos, 10 anywhere photos) names `photo_skate2` as its graph in

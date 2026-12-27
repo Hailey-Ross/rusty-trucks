@@ -444,6 +444,8 @@ pub(crate) struct FollowTheLeader {
     pub film_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
     /// Graph Challenges: photo_skate2's data for photos, loaded at the first photo run.
     pub photo_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
+    /// Graph Challenges: 1up's data for one ups, loaded at the first one up run.
+    pub one_up_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
 }
 
 impl FollowTheLeader {

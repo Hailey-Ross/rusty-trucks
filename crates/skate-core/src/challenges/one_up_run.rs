@@ -44,13 +44,22 @@ pub struct Params {
     pub countdown: f32,
     pub end_run: f32,
     pub letters: f32,
+    /// end_run.timerexpired: EndRunTimerID once the letters banner ends (pc 4 LOADK 1.0), or after the Eliminated /
+    /// OutForRound banner it shows then (pc 109 / 136 LOADK 3.0).
+    pub after_letters: f32,
+    pub after_letters_banner: f32,
+    /// end_round.stateenter: EndRoundTimerID after the RoundOver banner (pc 11 LOADK 3.0), else (the challenge over,
+    /// no leader) pc 4 LOADK 1.0.
     pub end_round: f32,
+    pub end_round_quiet: f32,
     pub winner: f32,
     pub bail: f32,
     pub fade: f32,
     pub fade_delay: f32,
     pub load_delay: f32,
     pub leading: f32,
+    /// check_players.stateenter@17: WaitOnPresEntitiesTimerID before the intro.
+    pub pres_wait: f32,
     /// AudioDefine*: the last-chance and idle warnings (seconds before the end), the low score, the epic run count,
     /// the 1-upped margins and the big-sequence fraction.
     pub last_chance: f32,
@@ -67,8 +76,8 @@ impl Params {
         Self {
             competitors, time_limit: 20.0, cumulative: true, pro_goes_first: true, allow_bail: false,
             thresholds: [0.0; 4], multipliers: [0.95, 1.0, 1.05, 1.1, 1.15],
-            max_letters: 3, countdown: 3.0, end_run: 3.0, letters: 3.0, end_round: 3.0, winner: 3.0, bail: 3.0,
-            fade: 0.5, fade_delay: 0.1, load_delay: 1.0, leading: 3.0,
+            max_letters: 3, countdown: 3.0, end_run: 3.0, letters: 3.0, after_letters: 1.0, after_letters_banner: 3.0, end_round: 3.0, end_round_quiet: 1.0, winner: 3.0, bail: 3.0,
+            fade: 0.5, fade_delay: 0.1, load_delay: 1.0, leading: 3.0, pres_wait: 0.5,
             last_chance: 5.0, idle: 11.0, low_score: 400.0, epic_run: 4, margins: [400.0, 200.0], big_fraction: 0.35,
         }
     }
@@ -207,6 +216,7 @@ struct Competitor {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Ids {
+    pres_wait: Option<TimerId>,
     fade_out_delay: Option<TimerId>,
     fade_in_delay: Option<TimerId>,
     load_delay: Option<TimerId>,
@@ -250,6 +260,7 @@ pub struct OneUpRun {
     round_over: bool,
     challenge_over: bool,
     multiplier: f32,
+    skill: Skill,
     result: Completion,
 }
 
@@ -261,7 +272,7 @@ impl OneUpRun {
             competitors: vec![Competitor::default(); n], non_eliminated: Vec::new(), in_round: Vec::new(), order: 0,
             round_start: 0, rotation: 0, round_best: 0.0, highlight_best: 0.0, leader: None, run_best: 0.0, runner: 0, bailed: false,
             new_leader: false, one_upped_run: false, setting_score: true, run_count: 0, first_round: true, round_over: false,
-            challenge_over: false, multiplier: 1.0, result: Completion::Abandoned,
+            challenge_over: false, multiplier: 1.0, skill: Skill::Easy, result: Completion::Abandoned,
         }
     }
 
@@ -292,10 +303,9 @@ impl OneUpRun {
     }
 
     pub fn start(&mut self) -> Vec<Command> {
-        let mut out = vec![Command::Intro];
         self.state = State::Intro;
-        self.flush(&mut out);
-        out
+        self.ids.pres_wait = self.add(self.params.pres_wait);
+        Vec::new()
     }
 
     pub fn handle(&mut self, event: Event) -> Vec<Command> {
@@ -349,6 +359,7 @@ impl OneUpRun {
 
     fn set_difficulty(&mut self, skill: Skill, out: &mut Vec<Command>) {
         self.multiplier = self.params.multipliers[skill.index()];
+        self.skill = skill;
         out.push(Command::AiDifficulty { skill, multiplier: self.multiplier });
     }
 
@@ -368,8 +379,9 @@ impl OneUpRun {
         order
     }
 
+    /// SpeechDifficultyParam: what the last SetAIDifficulty set (setup_code closure6), not the running score.
     fn speech_param(&self) -> u32 {
-        match self.params.skill_for(self.run_best) {
+        match self.skill {
             Skill::Easy | Skill::Medium => 1,
             Skill::Hard | Skill::VeryHard => 2,
             Skill::Extreme => 3,
@@ -457,7 +469,6 @@ impl OneUpRun {
                 let score = self.run_best;
                 self.refresh_ai(score, out);
                 self.new_leader = false;
-                let leader_before = self.leader;
                 if score > self.round_best {
                     out.push(Command::Banner(Banner::ScoreSet { runner: self.runner, score, first: self.round_best == 0.0 }));
                     self.new_leader = true;
@@ -469,13 +480,13 @@ impl OneUpRun {
                     c.letters = (c.letters + 1).min(p.max_letters);
                     let letters = c.letters;
                     out.push(Command::ShowLetters { runner: self.runner, letters });
-                    out.push(Command::Letters(self.letters()));
                     self.ids.show_letters = self.add(p.letters);
                 } else {
                     out.push(Command::Banner(Banner::ScoreNotSet));
                     self.ids.end_run = self.add(p.end_run);
                 }
-                if leader_before.is_some() && (self.setting_score || self.new_leader) {
+                // end_run.stateenter@266-295: RoundHasLeader after this run's result, so the round's first score talks too.
+                if self.leader.is_some() && (self.setting_score || self.new_leader) {
                     out.push(Command::Speech { event: if self.runner != 0 { 1216 } else { 1215 }, param: self.speech_param() });
                 }
                 if self.leader.is_some() {
@@ -483,15 +494,18 @@ impl OneUpRun {
                 }
             }
             State::EndRound => {
+                // end_round.stateenter@4 / 11: EndRoundTimerID is 1.0 s, 3.0 s after the RoundOver banner.
+                let mut wait = p.end_round_quiet;
                 if !self.challenge_over {
                     if let Some(l) = self.leader {
                         out.push(Command::Banner(Banner::RoundOver { leader: l }));
                         self.round_start = l;
+                        wait = p.end_round;
                     }
                 }
                 self.leader = None;
                 out.push(Command::Dpo { score: 0.0, target: None, title: None });
-                self.ids.end_round = self.add(p.end_round);
+                self.ids.end_round = self.add(wait);
                 let npc = self.runner != 0;
                 let tied = self.competitors.len() == 2 && self.competitors[0].letters == self.competitors[1].letters;
                 let event = if self.challenge_over {
@@ -505,7 +519,9 @@ impl OneUpRun {
                 } else {
                     1223
                 };
-                out.push(Command::Speech { event, param: u32::from(self.competitors[self.runner].letters == 1) });
+                // end_round.stateenter@174-211: only the player's 1223 carries the one-letter param.
+                let param = if event == 1223 { u32::from(self.competitors[self.runner].letters == 1) } else { 0 };
+                out.push(Command::Speech { event, param });
             }
             State::HighlightReel => {
                 let standings = self.standings();
@@ -592,6 +608,10 @@ impl OneUpRun {
         let p = self.params.clone();
         let is = |t: Option<TimerId>| t == Some(id);
         match self.state {
+            State::Intro if is(self.ids.pres_wait) => {
+                self.ids.pres_wait = None;
+                out.push(Command::Intro);
+            }
             State::SetupRun if is(self.ids.fade_out_delay) => {
                 self.ids.fade_out_delay = None;
                 self.runner = self.in_round[self.order.min(self.in_round.len().saturating_sub(1))];
@@ -639,7 +659,8 @@ impl OneUpRun {
                 if !self.one_upped_run && !self.bailed {
                     let score = self.run_best;
                     self.refresh_ai(score, out);
-                    out.push(Command::Speech { event: if self.setting_score { 1207 } else { 1208 }, param: self.speech_param() });
+                    out.push(Command::Speech { event: if self.setting_score { 1207 } else { 1208 },
+                        param: if self.setting_score { self.speech_param() } else { 0 } });
                 }
             }
             State::EndRun if is(self.ids.show_letters) => {
@@ -647,15 +668,21 @@ impl OneUpRun {
                 let runner = self.runner;
                 self.in_round.retain(|&c| c != runner);
                 self.round_over = self.in_round.len() < 2;
+                // end_run.timerexpired@4 / 109 / 136: the wait is 1.0 s, 3.0 s after an Eliminated or OutForRound banner.
+                let mut wait = p.after_letters;
                 if self.competitors[runner].letters >= p.max_letters {
                     self.competitors[runner].eliminated = true;
                     self.non_eliminated.retain(|&c| c != runner);
                     out.push(Command::Banner(Banner::Eliminated { runner }));
+                    wait = p.after_letters_banner;
                 } else if !self.round_over {
                     out.push(Command::Banner(Banner::OutForRound { runner }));
+                    wait = p.after_letters_banner;
                 }
                 self.challenge_over = self.non_eliminated.len() <= 1;
-                self.ids.end_run = self.add(p.end_run);
+                self.ids.end_run = self.add(wait);
+                // end_run.timerexpired ShowLettersTimerID@154-158: UpdateLeaderboardHUD when the letters banner ends.
+                out.push(Command::Letters(self.letters()));
             }
             State::EndRun if is(self.ids.end_run) => {
                 self.ids.end_run = None;
