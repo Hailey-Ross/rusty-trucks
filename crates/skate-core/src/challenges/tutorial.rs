@@ -56,7 +56,8 @@ pub enum Event {
     AssetLoadComplete,
     TeleportFinished,
     AllObjectivesComplete,
-    ObjectiveFailed(usize),
+    /// objectivefailed: the objective (ObjectiveIndex) and its failure row (FailedIndex, b940).
+    ObjectiveFailed { objective: usize, row: usize },
     HudContinue,
     HudRetry,
     Abandon,
@@ -286,7 +287,9 @@ impl Tutorial {
                 self.change(State::ShowResults);
             }
             // A failed objective re-arms; the tutorial never fails as a whole.
-            (State::ChallengeRunning, Event::ObjectiveFailed(i)) if !self.not_yet => out.push(Command::ResetObjective(i)),
+            (State::ChallengeRunning, Event::ObjectiveFailed { objective, .. }) if !self.not_yet => {
+                out.push(Command::ResetObjective(objective))
+            }
             (State::PlayPresEvent, Event::PresentationFinished(Presentation::Outro)) => self.change(State::EndOptions),
             (State::EndOptions, Event::HudRetry) => {
                 out.push(Command::LockProgressionPresentation(false));
@@ -322,7 +325,7 @@ mod tests {
         assert_eq!(t.state(), State::ChallengeRunning);
         let out = t.handle(Event::TeleportFinished);
         assert!(out.contains(&Command::ActivateStartObjectives) && out.contains(&Command::Evaluation(true)));
-        assert!(t.handle(Event::ObjectiveFailed(2)).contains(&Command::ResetObjective(2)));
+        assert!(t.handle(Event::ObjectiveFailed { objective: 2, row: 0 }).contains(&Command::ResetObjective(2)));
         t.handle(Event::AllObjectivesComplete);
         assert_eq!(t.state(), State::ShowResults);
         let mut out = Vec::new();

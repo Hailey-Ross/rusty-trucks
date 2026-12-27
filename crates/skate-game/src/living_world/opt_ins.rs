@@ -20,13 +20,14 @@ pub(crate) enum OptIn {
     /// The teleporters run the retail `teleport` state graph on the graph VM instead of teleporters.rs (doc 42
     /// "Challenge state graphs as data"; a test feature).
     GraphTeleporters,
-    /// Own the spot runs the retail `ownthespot_shared_mlui` graph on the graph VM instead of the hand port (doc 42
-    /// "Own the spot on the retail graph in play"; a test feature).
-    GraphOts,
+    /// Own the spot and the tutorials run the retail `ownthespot_shared_mlui` / `tutorials` graphs on the graph VM
+    /// instead of the hand ports (doc 42 "Own the spot on the retail graph in play", "Tutorials on the retail graph";
+    /// a test feature). Was Graph Own The Spot: `SKATE_GRAPH_OTS` and the saved `graph_ots` still turn it on.
+    GraphChallenges,
 }
 
 impl OptIn {
-    pub(crate) const ALL: [OptIn; 7] = [OptIn::Zombie, OptIn::VisualizeGrabs, OptIn::VehicleFlee, OptIn::Challenges, OptIn::BaseOutfit, OptIn::GraphTeleporters, OptIn::GraphOts];
+    pub(crate) const ALL: [OptIn; 7] = [OptIn::Zombie, OptIn::VisualizeGrabs, OptIn::VehicleFlee, OptIn::Challenges, OptIn::BaseOutfit, OptIn::GraphTeleporters, OptIn::GraphChallenges];
 
     /// The variable that turns it on for a run.
     pub(crate) fn env(self) -> &'static str {
@@ -37,7 +38,7 @@ impl OptIn {
             OptIn::Challenges => "SKATE_CHALLENGES",
             OptIn::BaseOutfit => "SKATE_BASE_OUTFIT",
             OptIn::GraphTeleporters => "SKATE_GRAPH_TELEPORT",
-            OptIn::GraphOts => "SKATE_GRAPH_OTS",
+            OptIn::GraphChallenges => "SKATE_GRAPH_CHALLENGES",
         }
     }
     pub(crate) fn label(self) -> &'static str {
@@ -48,7 +49,7 @@ impl OptIn {
             OptIn::Challenges => "Career and Challenges",
             OptIn::BaseOutfit => "Base Outfit",
             OptIn::GraphTeleporters => "Graph Teleporters",
-            OptIn::GraphOts => "Graph Own The Spot",
+            OptIn::GraphChallenges => "Graph Challenges",
         }
     }
     /// The overlay's status line for the row (what it does and that it is still being tested).
@@ -60,12 +61,17 @@ impl OptIn {
             OptIn::Challenges => "Career mode, the Skate 101 tutorials and own the spot challenges: discovery, the D-pad Up sign-up, runs, their HUD and saved records (still being built).",
             OptIn::BaseOutfit => "In Create-a-Skater, removing a top or pants leaves the base sports bra or short shorts on.",
             OptIn::GraphTeleporters => "The teleporters run the retail teleport script instead of the built-in code (a test feature, still being tested).",
-            OptIn::GraphOts => "Own the spot challenges run the retail challenge script instead of the built-in code; on a script error the built-in code takes over (a test feature, still being tested).",
+            OptIn::GraphChallenges => "Own the spot challenges and the Skate 101 tutorials run the retail challenge scripts instead of the built-in code; on a script error the built-in code takes over (a test feature, still being tested).",
         }
+    }
+    /// The run's value of its variable, or of the older name it still accepts.
+    fn env_value(self) -> Option<String> {
+        let alias = (self == OptIn::GraphChallenges).then_some("SKATE_GRAPH_OTS");
+        std::env::var(self.env()).ok().or_else(|| alias.and_then(|a| std::env::var(a).ok()))
     }
     fn env_on(self) -> bool {
         let named = |v: &str| std::env::var(v).is_ok_and(|v| !v.is_empty());
-        std::env::var(self.env()).is_ok_and(|v| v == "1")
+        self.env_value().is_some_and(|v| v == "1")
             || (self == OptIn::Challenges
                 && ["SKATE_CHALLENGE", "SKATE_VERIFY_CHALLENGE", "SKATE_CONTEST", "SKATE_RACE", "SKATE_FTL", "SKATE_FILM", "SKATE_HOM"].into_iter().any(named))
     }
@@ -78,7 +84,7 @@ impl OptIn {
             OptIn::Challenges => "challenges",
             OptIn::BaseOutfit => "base_outfit",
             OptIn::GraphTeleporters => "graph_teleporters",
-            OptIn::GraphOts => "graph_ots",
+            OptIn::GraphChallenges => "graph_challenges",
         }
     }
 }
@@ -94,19 +100,20 @@ pub(crate) struct OptIns {
     pub challenges: bool,
     pub base_outfit: bool,
     pub graph_teleporters: bool,
-    pub graph_ots: bool,
+    #[serde(alias = "graph_ots")]
+    pub graph_challenges: bool,
 }
 
 impl Default for OptIns {
     fn default() -> Self {
-        Self { zombie: false, visualize_grabs: false, vehicle_flee: false, challenges: true, base_outfit: false, graph_teleporters: false, graph_ots: false }
+        Self { zombie: false, visualize_grabs: false, vehicle_flee: false, challenges: true, base_outfit: false, graph_teleporters: false, graph_challenges: false }
     }
 }
 
 impl OptIns {
     /// The `SKATE_*=1` variables of this run.
     pub(crate) fn from_env() -> Self {
-        let mut s = Self { zombie: false, visualize_grabs: false, vehicle_flee: false, challenges: false, base_outfit: false, graph_teleporters: false, graph_ots: false };
+        let mut s = Self { zombie: false, visualize_grabs: false, vehicle_flee: false, challenges: false, base_outfit: false, graph_teleporters: false, graph_challenges: false };
         for o in OptIn::ALL {
             s.set(o, o.env_on());
         }
@@ -120,7 +127,7 @@ impl OptIns {
             OptIn::Challenges => self.challenges,
             OptIn::BaseOutfit => self.base_outfit,
             OptIn::GraphTeleporters => self.graph_teleporters,
-            OptIn::GraphOts => self.graph_ots,
+            OptIn::GraphChallenges => self.graph_challenges,
         }
     }
     pub(crate) fn set(&mut self, o: OptIn, on: bool) {
@@ -131,7 +138,7 @@ impl OptIns {
             OptIn::Challenges => self.challenges = on,
             OptIn::BaseOutfit => self.base_outfit = on,
             OptIn::GraphTeleporters => self.graph_teleporters = on,
-            OptIn::GraphOts => self.graph_ots = on,
+            OptIn::GraphChallenges => self.graph_challenges = on,
         }
     }
     /// Either one on (saved choice or this run's variable).
@@ -139,7 +146,7 @@ impl OptIns {
     pub(crate) fn without_env_offs(self) -> Self {
         let mut s = self;
         for o in OptIn::ALL {
-            if std::env::var(o.env()).is_ok_and(|v| v == "0") {
+            if o.env_value().is_some_and(|v| v == "0") {
                 s.set(o, false);
             }
         }
@@ -169,7 +176,7 @@ pub(crate) fn in_effect(settings: &super::LivingWorldSettings) -> OptIns {
         // The player's own choice only (a test feature).
         graph_teleporters: settings.user_opt_ins.graph_teleporters,
         // The player's own choice only (a test feature).
-        graph_ots: settings.user_opt_ins.graph_ots,
+        graph_challenges: settings.user_opt_ins.graph_challenges,
     }
 }
 
@@ -216,8 +223,9 @@ mod tests {
     #[test]
     fn choices_round_trip_and_default_challenges_on() {
         assert_eq!(serde_json::from_str::<OptIns>("{}").unwrap(), OptIns::default());
-        assert_eq!(OptIns::default(), OptIns { zombie: false, visualize_grabs: false, vehicle_flee: false, challenges: true, base_outfit: false, graph_teleporters: false, graph_ots: false }, "challenges on by default (2026-11-20)");
+        assert_eq!(OptIns::default(), OptIns { zombie: false, visualize_grabs: false, vehicle_flee: false, challenges: true, base_outfit: false, graph_teleporters: false, graph_challenges: false }, "challenges on by default (2026-11-20)");
         assert_eq!(serde_json::from_str::<OptIns>(r#"{"npc_physics":false}"#).unwrap(), OptIns::default(), "a file from before USER-ASKS 720 still loads");
+        assert!(serde_json::from_str::<OptIns>(r#"{"graph_ots":true}"#).unwrap().graph_challenges, "a saved Graph Own The Spot choice");
         let mut s = OptIns { challenges: false, ..OptIns::default() };
         for o in OptIn::ALL {
             assert!(!s.get(o));

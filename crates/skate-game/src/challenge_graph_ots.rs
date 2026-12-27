@@ -1,5 +1,5 @@
-//! Own the spot on retail's own graph `ownthespot_shared_mlui` (opt-in Graph Own The Spot, `SKATE_GRAPH_OTS=1`; doc 42
-//! "Own the spot on the retail graph in play"). The graph's other natives are registered by name from `NATIVES`
+//! Own the spot on retail's own graph `ownthespot_shared_mlui` (opt-in Graph Challenges, `SKATE_GRAPH_CHALLENGES=1`;
+//! doc 42 "Own the spot on the retail graph in play"). The graph's other natives are registered by name from `NATIVES`
 //! (requests are recorded, queries answer from the run, offline and single player, b1169 section 2); the recorded calls
 //! translate to the hand port's `ots::Command`s, so challenges.rs carries them out the same way either way.
 use std::sync::{Arc, Mutex};
@@ -29,10 +29,12 @@ pub(crate) struct Answers {
     pub(crate) objective_group: Value,
     /// The countdown the graph last showed on the HUD timer (HUD2.StartTimer's id).
     pub(crate) hud_timer: Option<TimerId>,
+    /// AI.SkaterDistanceFromLocation: the player's distance from the row's StartLocation (tutorials).
+    pub(crate) distance: f32,
 }
 
 #[derive(Clone, Copy)]
-enum Kind {
+pub(crate) enum Kind {
     Request,
     Create,
     Answer(Answer),
@@ -46,7 +48,7 @@ enum Kind {
 
 /// Offline, single player answers (b1169 section 2).
 #[derive(Clone, Copy)]
-enum Answer {
+pub(crate) enum Answer {
     False,
     Nil,
     Zero,
@@ -56,6 +58,7 @@ enum Answer {
     Points,
     GroupHash,
     FirstArg,
+    Distance,
 }
 
 /// Every native the graph calls besides the VM's own library and the retail registry's real timer / player id.
@@ -139,7 +142,12 @@ const NATIVES: &[(&str, Kind)] = &[
 
 /// Registers every native of `NATIVES` over `registry` (a mod's own registration of the same name is replaced).
 pub(crate) fn register(registry: &mut NativeRegistry, answers: &Arc<Mutex<Answers>>) {
-    for &(name, kind) in NATIVES {
+    register_table(registry, answers, NATIVES);
+}
+
+/// Registers `table`'s natives over `registry`, answering from `answers` (shared with challenge_graph_tutorials.rs).
+pub(crate) fn register_table(registry: &mut NativeRegistry, answers: &Arc<Mutex<Answers>>, table: &[(&str, Kind)]) {
+    for &(name, kind) in table {
         let a = answers.clone();
         registry.register(name, move |ctx: &mut NativeCtx, args: &[Value], _: &mut Heap| {
             let mut a = a.lock().unwrap();
@@ -160,6 +168,7 @@ pub(crate) fn register(registry: &mut NativeRegistry, answers: &Arc<Mutex<Answer
                     Answer::Points => Value::Num(a.points),
                     Answer::GroupHash => Value::Num(GROUP_HASH),
                     Answer::FirstArg => args.first().cloned().unwrap_or_default(),
+                    Answer::Distance => Value::Num(a.distance),
                 }],
                 Kind::SetHighScore => {
                     ctx.request(args);
@@ -204,15 +213,15 @@ pub(crate) fn register(registry: &mut NativeRegistry, answers: &Arc<Mutex<Answer
     }
 }
 
-fn nums(args: &[Arg]) -> Vec<f32> {
+pub(crate) fn nums(args: &[Arg]) -> Vec<f32> {
     args.iter().filter_map(|a| if let Arg::Num(n) = a { Some(*n) } else { None }).collect()
 }
 
-fn strs(args: &[Arg]) -> Vec<&str> {
+pub(crate) fn strs(args: &[Arg]) -> Vec<&str> {
     args.iter().filter_map(|a| if let Arg::Str(s) = a { Some(s.as_str()) } else { None }).collect()
 }
 
-fn last_bool(args: &[Arg]) -> Option<bool> {
+pub(crate) fn last_bool(args: &[Arg]) -> Option<bool> {
     args.iter().rev().find_map(|a| if let Arg::Bool(b) = a { Some(*b) } else { None })
 }
 
@@ -243,7 +252,7 @@ pub(crate) struct Translated {
     pub(crate) extras: Vec<String>,
 }
 
-fn show(args: &[Arg]) -> String {
+pub(crate) fn show(args: &[Arg]) -> String {
     let parts: Vec<String> = args
         .iter()
         .map(|a| match a {

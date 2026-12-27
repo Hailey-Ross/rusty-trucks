@@ -149,10 +149,12 @@ of bounds during setup_hud, SimulPlay.
 
 ### Own the spot on the retail graph in play (2026-12-26)
 
-The opt-in Graph Own The Spot (PC overlay "Opt-In Features", `SKATE_GRAPH_OTS=1`; a test feature, off by default) runs
-each own the spot whose challenge row's `StateGraph` is `ownthespot_shared_mlui` on retail's own graph instead of
-`ots::Ots` (`crates/skate-game/src/challenge_graph_ots.rs`). The natives and the call -> `ots::Command` translation
-are the ones the diff test above checked (moved out of the test, which now uses them). r0 is the challenge's provider
+The opt-in Graph Challenges (PC overlay "Opt-In Features", `SKATE_GRAPH_CHALLENGES=1`; a test feature, off by default;
+named Graph Own The Spot until the tutorials joined it, and `SKATE_GRAPH_OTS=1` and a saved `graph_ots` choice still
+turn it on; session log key `graph_challenges`) runs each own the spot whose challenge row's `StateGraph` is
+`ownthespot_shared_mlui` on retail's own graph instead of `ots::Ots` (`crates/skate-game/src/challenge_graph_ots.rs`).
+The natives and the call -> `ots::Command` translation are the ones the diff test above checked (moved out of the test,
+which now uses them). r0 is the challenge's provider
 row from the challenge table, as for Graph Teleporters. Queries answer from the run: the saved high score (updated by
 SetHighScore), intro seen from the saved discovery status, the accumulated points of the event the host posts, the one
 local player, offline answers for Online and SimulPlay. challenges.rs carries out the commands the same way for both
@@ -169,6 +171,42 @@ presentation groups, indicators). Mods: the graph comes from the install's `priv
 gap as Graph Teleporters (mod graph folders are not wired into the runtime yet). Tests (ignored, need the install):
 the driver in graph mode against the port on four scenarios, on every disc row that runs this graph (an owned win and
 an out-of-bounds abandon), and the fallback after a missing native. In game: not checked yet.
+
+### Tutorials on the retail graph (2026-12-26)
+
+With Graph Challenges on, the Skate 101 tutorials run on retail's own graph `tutorials` (research b858, b1175 section
+1) the same way own the spot runs on `ownthespot_shared_mlui`: `crates/skate-game/src/challenge_graph_tutorials.rs`
+registers own the spot's natives table (shared from `challenge_graph_ots.rs`, now `register_table`) plus the 16 natives
+the tutorials add (AI.SkaterDistanceFromLocation answers the player's distance from StartLocation; the rest are
+recorded requests, Objectives.MakeObjectives returns the group handle), and translates the recorded calls to the hand
+port's `tutorial::Command`s. r0 is the row's provider from the challenge table; the twelve `tut_sksc_*` rows all name
+`tutorials`. `TutorialRun` (`tutorial_run.rs`) drives a `TutorialDriver`: the hand port runs alongside on the same
+events, the graph's commands are carried out, the first difference is logged once (`SKATE_GRAPH_TUTORIAL ... differs
+from the hand port`), and a VM error hands the run back to the port. The port also runs the tutorial when the graph
+data does not load, the row's StateGraph is another graph, or a mod overrides the row's values.
+
+How the messages reach the graph: hudloaded with the HUD group hash; presentationeventgroupfinished with the group
+handle (intro_pres makes the groups in the order outro, intro, restart, which the scenarios confirm); asset_load opens
+the load screen (the host answers IsChallengeAssetLoadComplete false, so ActivateChallengeAssetLoadScreen is the port's
+LoadAssets) and challengeassetloadcomplete moves on; objectivefailed carries ObjectiveIndex and FailedIndex. The
+objectivefailed handler reads FailedIndex (its print line formats it; without it the VM stops with a nil format
+argument), so the port's `Event::ObjectiveFailed` now carries the failure row (`{ objective, row }`, retail's payload
+per b940); the port's reset still uses the objective index only, as the graph does.
+
+Mismatches, pinned by name in the tests:
+- A row with no VisualIndicators: the port emits AddIndicators, the graph's per-indicator loop makes no call. Nine of
+  the twelve disc rows have none (all but tut_sksc_02, 04 and 07). No effect in play: tutorial_run.rs only logs
+  AddIndicators.
+- tut_sksc_09: the export has no intro events for it, while r0's IntroPresentationEvents has one (tut_sksc_08's NIS,
+  b858). The graph plays an intro the port skips; tutorial_run.rs answers an intro with no events at once, and both
+  meet again at the asset load. b858 calls this row probably cut content.
+
+Tests (`challenge_graph_tutorials_diff.rs`, ignored, need the install): eleven scenarios against the port step by step
+(far start with teleport, failure, results and continue; near start in place with retry; retry with restart events;
+the explicit false and true reposition flags; a failure before the arrival; the outro; the pause-menu restart; quit
+mid-run and in the results; a row without indicators), the driver on all twelve disc rows from start to continue, and
+the fallback after a missing native. A unit test covers the translation (group order, indicator fold, reset index,
+completion). In game: not checked yet.
 
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 
@@ -506,8 +544,8 @@ teleport as before. `CreateGroup`, `AddLocationIndicator` and `SetupTeleportHUD`
 and teleporters.rs already show the icon and prompt). A VM error is logged once with the graph, state and handler,
 that runner stops and its teleporter goes back to teleporters.rs. Mod teleporters, and retail ones a mod replaces,
 stay on teleporters.rs; mods have no graph folder yet, so only the install's `private/challenge_graphs` is read.
-The second graph opt-in, Graph Own The Spot (`SKATE_GRAPH_OTS=1`), is described under "Own the spot on the retail
-graph in play".
+The second graph opt-in, Graph Challenges (`SKATE_GRAPH_CHALLENGES=1`), is described under "Own the spot on the
+retail graph in play" and "Tutorials on the retail graph".
 Test: an ignored test runs every teleporter in the install's teleporters.json through enter, sign-up, no, yes and the
 no-stage path. Not covered: the graph's own popup texts (`Title`, `TeleportExitTitles`; the popup keeps teleporters.rs's
 texts), multiplayer (the runner is local-player only), snapshots of the runners.

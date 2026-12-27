@@ -226,6 +226,74 @@ fn run_is_deterministic_for_a_seed() {
     assert_eq!(run(), run());
 }
 
+fn endless() -> EmitterDef {
+    EmitterDef { emission_duration: 0.0, emission_rate: 10_000.0, max_particle_count: 10, ..dustland() }
+}
+
+fn run_density(density: Density, frames: usize) -> ParticleManager {
+    let defs = vec![endless()];
+    let c = Constants::default();
+    let mut m = ParticleManager::new(42);
+    m.density = density;
+    m.create(&defs, 0, Transform::default(), &c);
+    for _ in 0..frames {
+        m.update(&defs, &c, 1.0 / 60.0);
+    }
+    m
+}
+
+#[test]
+fn density_defaults_to_full_and_caps_by_percent_of_the_row() {
+    assert_eq!(ParticleManager::new(1).density, Density::FULL);
+    assert_eq!(ParticleManager::default().density, Density::FULL);
+    assert_eq!(Density::FULL.cap(10), None);
+    assert_eq!(Density(75).cap(10), Some(8));
+    assert_eq!(Density(50).cap(10), Some(5));
+    assert_eq!(Density(50).cap(3), Some(2));
+    assert_eq!(Density(25).cap(1), Some(1));
+    assert_eq!(Density(25).cap(0), Some(1));
+    assert_eq!(Density::OFF.cap(100), Some(0));
+}
+
+#[test]
+fn full_density_matches_the_uncapped_step_and_rng_sequence() {
+    let def = endless();
+    let c = Constants::default();
+    let t = Transform::default();
+    let dt = 1.0 / 60.0;
+    let mut rng = Lcg::new(42);
+    let mut reference = Emitter::default();
+    for _ in 0..40 {
+        reference.time += dt;
+        reference.particles.retain_mut(|p| p.update(&def, &c, dt));
+        if reference.time > reference.next_spawn {
+            reference.particles.push(spawn(&def, &c, &t, &mut rng));
+            reference.next_spawn = reference.time + 1.0 / rng.range(def.emission_rate, def.emission_rate_variance);
+        }
+    }
+    let m = run_density(Density::FULL, 40);
+    let effect = &m.lists[usize::from(def.type_id)][0];
+    assert_eq!(effect.emitter, reference);
+    assert_eq!(m.rng, rng);
+    assert!(effect.count > 10, "100% has no cap: {} live", effect.count);
+}
+
+#[test]
+fn half_density_stops_spawning_at_half_the_max_count() {
+    let counts: Vec<usize> = (1..60).map(|frames| run_density(Density(50), frames).lists[3][0].count).collect();
+    assert!(counts.iter().all(|&n| n <= 5), "{counts:?}");
+    assert_eq!(counts[4], 5);
+    assert_eq!(counts.iter().max(), Some(&5));
+    assert!(run_density(Density::FULL, 40).lists[3][0].count > 5);
+}
+
+#[test]
+fn off_density_spawns_nothing_and_draws_nothing() {
+    let m = run_density(Density::OFF, 40);
+    assert_eq!(m.lists[3][0].count, 0);
+    assert_eq!(m.rng, Lcg::new(42));
+}
+
 #[test]
 fn waypoint_culling_uses_squared_distance_and_the_removal_factor() {
     let def = dustland();

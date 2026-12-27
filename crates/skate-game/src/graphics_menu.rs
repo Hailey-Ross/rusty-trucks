@@ -57,6 +57,8 @@ struct GraphicsSettings {
     session_timer: bool,
     /// NPC draw distance multiplier (QoL, not retail): 1 = retail ranges.
     npc_draw_distance: f32,
+    /// Particle Density, percent (not retail; doc 51 "Particle density setting"): 100 = retail, no cap.
+    particle_density: u8,
     /// The opt-in living world features (`living_world::opt_ins`); all off by default.
     opt_ins: crate::living_world::opt_ins::OptIns,
     /// Extended Replays (QoL, not retail; user 2026-10-20): off = retail's 90 s instant replay window.
@@ -97,6 +99,7 @@ impl Default for GraphicsSettings {
             frame_stats_right: false,
             session_timer: true,
             npc_draw_distance: skate_core::living_world::DrawDistance::RETAIL,
+            particle_density: skate_core::particles::Density::FULL.0,
             opt_ins: Default::default(),
             extended_replays: false,
             replay_seconds: REPLAY_LENGTHS[0],
@@ -125,6 +128,9 @@ impl GraphicsSettings {
     fn validated(mut self) -> Self {
         if !skate_core::living_world::DrawDistance::MENU_STEPS.contains(&self.npc_draw_distance) {
             self.npc_draw_distance = skate_core::living_world::DrawDistance::RETAIL;
+        }
+        if !skate_core::particles::Density::MENU_STEPS.contains(&self.particle_density) {
+            self.particle_density = skate_core::particles::Density::FULL.0;
         }
         if !REPLAY_LENGTHS.contains(&self.replay_seconds) {
             self.replay_seconds = REPLAY_LENGTHS[0];
@@ -188,6 +194,10 @@ impl Menu {
             self.settings.hour = (self.settings.hour + seconds * self.settings.day_speed as f32 / 3600.).rem_euclid(24.);
         }
         self.settings.hour
+    }
+    /// Particle Density (graphics menu row, saved; not retail).
+    pub(crate) fn particle_density(&self) -> skate_core::particles::Density {
+        skate_core::particles::Density(self.settings.particle_density)
     }
     /// Whether the frame-time counter is shown (graphics menu row, saved).
     pub(crate) fn frame_stats_visible(&self) -> bool {
@@ -367,7 +377,7 @@ impl Menu {
             1 if self.difficulty == Difficulty::Custom => std::iter::once(3).chain(300..337).chain([CAMERA_ANGLE_ROW,8,10]).collect(),
             1 => vec![3, CAMERA_ANGLE_ROW, 8, 10],
             2 => [0, 1, 2, 13, 16, 17, 18].into_iter().chain(self.mod_music.then_some(SKIP_SONG_ROW))
-                .chain([FRAME_STATS_ROW, FRAME_STATS_CORNER_ROW, SESSION_TIMER_ROW, TEXTURE_PATH_ROW]).collect(),
+                .chain([FRAME_STATS_ROW, FRAME_STATS_CORNER_ROW, SESSION_TIMER_ROW, TEXTURE_PATH_ROW, PARTICLE_DENSITY_ROW]).collect(),
             // Quitting is the rail's Close Game; Refresh Game Files only while the game files are out of date.
             4 => [14, 19].into_iter().chain((!crate::setup::stale_groups().is_empty()).then_some(REFRESH_ROW)).collect(),
             // Every opt-in (off by default or not retail) in one place, in row order (user 2026-10-25, USER-ASKS 336).
@@ -649,6 +659,8 @@ impl Menu {
                 "A clock under the frame-time counter: the time since the game started, to name when something happened in a report.").reset(),
             NPC_DRAW_DISTANCE_ROW => RowView::new(pick(&skate_core::living_world::DrawDistance::MENU_STEPS, &s.npc_draw_distance), "NPC Draw Distance",
                 draw_distance_label(s.npc_draw_distance), NPC_DRAW_DISTANCE_HINT).reset(),
+            PARTICLE_DENSITY_ROW => RowView::new(pick(&skate_core::particles::Density::MENU_STEPS, &s.particle_density), "Particle Density",
+                particle_density_label(s.particle_density), PARTICLE_DENSITY_HINT).reset(),
             200..=263 => {
                 let title = self.custom_sections.get(self.section.saturating_sub(SECTIONS.len())).and_then(|(_, e)| e.get(id - 200)).map(|(_, _, t)| t.clone()).unwrap_or_default();
                 RowView::action(title, "Open this mod's menu.")
@@ -721,12 +733,13 @@ fn setup(
     .validated();
     // The session log shows what a run started with (later changes log as PC_OVERLAY).
     info!(
-        "GRAPHICS_SETTINGS {}x{} scale {}% framerate cap {} npc draw distance {:.2} frame stats {} (read from {}{})",
+        "GRAPHICS_SETTINGS {}x{} scale {}% framerate cap {} npc draw distance {:.2} particle density {}% frame stats {} (read from {}{})",
         settings.width,
         settings.height,
         settings.scale,
         if settings.fps == 0 { "unlimited".to_string() } else { settings.fps.to_string() },
         settings.npc_draw_distance,
+        settings.particle_density,
         settings.frame_stats,
         crate::user_settings::describe(&config.asset_root),
         if path.is_file() { "" } else { ", no graphics.json" }
@@ -860,6 +873,16 @@ const FLY_CAM_ROW: usize = 38;
 const NPC_DRAW_DISTANCE_HINT: &str = "NPC draw distance is a QoL option, not retail: peds, NPC skaters and cars appear farther out, with more of them to keep the density. Costs frame time. None turns off all NPC skaters, peds and cars.";
 fn draw_distance_label(multiplier: f32) -> String {
     if multiplier == skate_core::living_world::DrawDistance::NONE { "None  (no NPCs, not retail)".into() } else if multiplier == skate_core::living_world::DrawDistance::RETAIL { "Retail".into() } else { format!("{multiplier}x  (not retail)") }
+}
+/// Graphics row (header "Performance", after Texture Path): Particle Density (not retail; `particle_density`).
+const PARTICLE_DENSITY_ROW: usize = 61;
+const PARTICLE_DENSITY_HINT: &str = "Particle density is a performance option, not retail: each dust, pebble and splash emitter keeps fewer particles alive at once. Helps slower machines like the Steam Deck. Off spawns no particles.";
+fn particle_density_label(percent: u8) -> String {
+    match percent {
+        100 => "100%  (retail)".into(),
+        0 => "Off  (not retail)".into(),
+        p => format!("{p}%  (not retail)"),
+    }
 }
 fn audio_row(row: usize) -> crate::game_audio::AudioRow {
     use crate::game_audio::AudioRow;
@@ -1246,7 +1269,7 @@ pub(crate) fn interact(
         info!("PC_OVERLAY now {:?} = {:?}", now.label, now.value);
     }
     if let Some(row) = saved_row {
-        if ((row < 3 || row == FRAME_STATS_ROW || row == FRAME_STATS_CORNER_ROW || row == SESSION_TIMER_ROW || row == NPC_DRAW_DISTANCE_ROW || row == EXTENDED_REPLAYS_ROW || row == REPLAY_LENGTH_ROW || row == BETTER_MOVER_ROW || row == DEBUG_MENUS_ROW || row == FLY_CAM_ROW || row == PHYSICS_THREADS_ROW || row == TEXTURE_PATH_ROW || OPT_IN_ROWS.contains(&row)) && !menu.multiplayer && !menu.daylight && !day_action) || (day_action && row < 3) {
+        if ((row < 3 || row == FRAME_STATS_ROW || row == FRAME_STATS_CORNER_ROW || row == SESSION_TIMER_ROW || row == NPC_DRAW_DISTANCE_ROW || row == EXTENDED_REPLAYS_ROW || row == REPLAY_LENGTH_ROW || row == BETTER_MOVER_ROW || row == DEBUG_MENUS_ROW || row == FLY_CAM_ROW || row == PHYSICS_THREADS_ROW || row == PARTICLE_DENSITY_ROW || row == TEXTURE_PATH_ROW || OPT_IN_ROWS.contains(&row)) && !menu.multiplayer && !menu.daylight && !day_action) || (day_action && row < 3) {
             let save = (|| -> Result<(), String> {
                 std::fs::create_dir_all(menu.path.parent().unwrap()).map_err(|e| e.to_string())?;
                 std::fs::write(
@@ -1446,6 +1469,9 @@ fn run_row(menu: &mut Menu, row: usize, direction: i32, r: RowResources) {
                 menu.settings.npc_draw_distance = cycle(&skate_core::living_world::DrawDistance::MENU_STEPS, menu.settings.npc_draw_distance, direction);
                 living.set_user_draw_distance(menu.settings.npc_draw_distance);
             }
+            PARTICLE_DENSITY_ROW => {
+                menu.settings.particle_density = cycle(&skate_core::particles::Density::MENU_STEPS, menu.settings.particle_density, direction);
+            }
             row if OPT_IN_ROWS.contains(&row) => {
                 // Flips what is on now (a mod's value included); the player's choice is saved.
                 let o = opt_in(row);
@@ -1504,6 +1530,7 @@ fn reset_row(menu: &mut Menu, row: usize, audio: &mut crate::game_audio::AudioSe
         EXTENDED_REPLAYS_ROW => s.extended_replays = defaults.extended_replays,
         BETTER_MOVER_ROW => s.better_object_mover = defaults.better_object_mover,
         PHYSICS_THREADS_ROW => s.physics_threads_multi = defaults.physics_threads_multi,
+        PARTICLE_DENSITY_ROW => s.particle_density = defaults.particle_density,
         TEXTURE_PATH_ROW => set_texture_path(s, defaults.texture_path),
         DEBUG_MENUS_ROW => s.debug_menus = defaults.debug_menus,
         FLY_CAM_ROW => s.fly_cam = defaults.fly_cam,
@@ -1801,7 +1828,7 @@ mod tests {
     fn pages_put_headers_in_front_of_their_groups() {
         let mut m = menu();
         m.select_section(2);
-        assert_eq!(m.page(), vec![900, 0, 1, 2, 901, 13, 902, 16, 17, 18, 903, FRAME_STATS_ROW, FRAME_STATS_CORNER_ROW, SESSION_TIMER_ROW, 918, TEXTURE_PATH_ROW]);
+        assert_eq!(m.page(), vec![900, 0, 1, 2, 901, 13, 902, 16, 17, 18, 903, FRAME_STATS_ROW, FRAME_STATS_CORNER_ROW, SESSION_TIMER_ROW, 918, TEXTURE_PATH_ROW, PARTICLE_DENSITY_ROW]);
         m.select_section(5);
         assert_eq!(m.page(), vec![911, NPC_DRAW_DISTANCE_ROW, 914, BETTER_WATER_ROW, 902, MORE_AUDIBLE_ROW, 915, EXTENDED_REPLAYS_ROW,
             REPLAY_LENGTH_ROW, 916, BETTER_MOVER_ROW, 917, DEBUG_MENUS_ROW, FLY_CAM_ROW, 918, PHYSICS_THREADS_ROW, 913].into_iter().chain(OPT_IN_ROWS).collect::<Vec<_>>());
@@ -1875,7 +1902,7 @@ mod tests {
             assert!(rows.contains(&menu.selected));
             assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
             // Audio, controller identity, and frame-time rows are spawned.
-            assert!(rows.iter().all(|id| *id < 20 || *id == FRAME_STATS_ROW || *id == FRAME_STATS_CORNER_ROW || *id == SESSION_TIMER_ROW || *id == NPC_DRAW_DISTANCE_ROW || *id == MORE_AUDIBLE_ROW || *id == BETTER_WATER_ROW || *id == EXTENDED_REPLAYS_ROW || *id == REPLAY_LENGTH_ROW || *id == BETTER_MOVER_ROW || *id == DEBUG_MENUS_ROW || *id == FLY_CAM_ROW || *id == PHYSICS_THREADS_ROW || *id == TEXTURE_PATH_ROW || OPT_IN_ROWS.contains(id) || *id >= 1000));
+            assert!(rows.iter().all(|id| *id < 20 || *id == FRAME_STATS_ROW || *id == FRAME_STATS_CORNER_ROW || *id == SESSION_TIMER_ROW || *id == NPC_DRAW_DISTANCE_ROW || *id == MORE_AUDIBLE_ROW || *id == BETTER_WATER_ROW || *id == EXTENDED_REPLAYS_ROW || *id == REPLAY_LENGTH_ROW || *id == BETTER_MOVER_ROW || *id == DEBUG_MENUS_ROW || *id == FLY_CAM_ROW || *id == PHYSICS_THREADS_ROW || *id == TEXTURE_PATH_ROW || *id == PARTICLE_DENSITY_ROW || OPT_IN_ROWS.contains(id) || *id >= 1000));
         }
         menu.select_section(1);
         assert_eq!(menu.rows(),vec![3,CAMERA_ANGLE_ROW,8,10]);
@@ -1923,7 +1950,7 @@ mod tests {
         assert!(!SECTIONS.iter().any(|(name,_,_)| matches!(*name,"SESSION"|"WORLD")));
         menu.select_section(2);
         assert!(!menu.multiplayer && !menu.browser);
-        assert_eq!(menu.rows(), vec![0,1,2,13,16,17,18,FRAME_STATS_ROW,FRAME_STATS_CORNER_ROW,SESSION_TIMER_ROW,TEXTURE_PATH_ROW]);
+        assert_eq!(menu.rows(), vec![0,1,2,13,16,17,18,FRAME_STATS_ROW,FRAME_STATS_CORNER_ROW,SESSION_TIMER_ROW,TEXTURE_PATH_ROW,PARTICLE_DENSITY_ROW]);
         menu.daylight = true;
         assert_eq!(menu.rows(), vec![0,1,2,3]);
     }
@@ -1998,6 +2025,23 @@ mod tests {
         assert_eq!(draw_distance_label(1.0), "Retail");
         assert_eq!(draw_distance_label(2.0), "2x  (not retail)");
         assert_eq!(cycle(&skate_core::living_world::DrawDistance::MENU_STEPS, 3.0, 1), skate_core::living_world::DrawDistance::NONE);
+    }
+    #[test]
+    fn particle_density_defaults_to_retail_and_keeps_menu_steps_only() {
+        use skate_core::particles::Density;
+        assert_eq!(GraphicsSettings::default().particle_density, 100);
+        let old: GraphicsSettings = serde_json::from_str(r#"{"npc_draw_distance":1.0}"#).unwrap();
+        assert_eq!(old.validated().particle_density, 100);
+        let odd: GraphicsSettings = serde_json::from_str(r#"{"particle_density":60}"#).unwrap();
+        assert_eq!(odd.validated().particle_density, 100);
+        let off: GraphicsSettings = serde_json::from_str(r#"{"particle_density":0}"#).unwrap();
+        assert_eq!(off.validated().particle_density, 0);
+        assert_eq!(menu().particle_density(), Density::FULL);
+        assert_eq!(particle_density_label(100), "100%  (retail)");
+        assert_eq!(particle_density_label(50), "50%  (not retail)");
+        assert_eq!(particle_density_label(0), "Off  (not retail)");
+        assert_eq!(cycle(&Density::MENU_STEPS, 100, 1), 75);
+        assert_eq!(cycle(&Density::MENU_STEPS, 0, 1), 100);
     }
     #[test]
     fn invalid_saved_values_fall_back() {
