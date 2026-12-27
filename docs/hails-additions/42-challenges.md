@@ -312,6 +312,84 @@ list entry plus a repeat; a simultaneous trick's sequence begins then its sequen
 (accumulation 15, trick list 14, simultaneous trick 16, gap tag 57), the fallback and the online natives test on all
 four leaves. In game: not checked yet.
 
+### Films on the retail graph (2026-12-26)
+
+With Graph Challenges on, films and anywhere films run on retail's own graph `objectives_shared`, the pattern of the
+activities above: `crates/skate-game/src/challenge_graph_films.rs` registers own the spot's natives table plus the film
+natives and translates the recorded calls to the hand port's `film_run::Command`s. `ftl_host.rs` drives a `FilmDriver`
+(port alongside, the graph's commands carried out, the first difference logged once as `SKATE_GRAPH_FILM ... differs
+from the hand port`, a VM error hands the run back to the port). The port runs the film when the opt-in is off, the row
+is not a film, the graph data does not load, or a mod overrides the row's values. Follow the leader and photos stay on
+the hand port: follow the leader's AI path natives (AI.LoadPaths, AI.SpawnAIAtLocation, AI.StartPath, AI.UnspawnAI,
+FollowTheLeader.*, HUD2.SetupDistanceHUDData) are not registered, so a film that reached one would stop the graph.
+
+The split: there is no fork state. pin_player.stateenter sets V.ChallengeType = Challenge.GetChallengeType(C), and
+later states test it (make_objectives, prefilm_display, countdown, challenge_running's timerexpired / wipeout /
+linetimerexpired / triggerentercollision / objectivecomplete / usemarker, challenge_cleanup, setup, end_options,
+hudcontinue, global restartchallenge). GetChallengeType answers the row's own ChallengeType field read through the
+challenge table (Challenge.eChallengeTypes: Film 7, SpotFilm 40, AnywhereFilm 39).
+
+What the graph needs from the host, read from the exported handlers:
+- Speech: every ChallengeSpeech call passes a tSpeechInfo field of r0 (a Light userdata); the challenge table reader
+  names the field it came from (`TableReader::light_field`), which names the port's `Speech` hook, the binding
+  (Override or the plain one in end_options) telling LoseTimerExpired from EndLoseTimerExpired. A field the row leaves
+  unset reads nil: the graph's call plays nothing, as the port's host plays nothing for it (`play_row_speech`), so the
+  comparison drops port speech on unset fields (`RowTexts::audible`).
+- Central messages: the C.CentralMessageHALID* / ModifiedCentralMessageHALID* strings name the port's message. The
+  objective's failure message (objectivefailed@94-106) shows only when GetObjectiveFailureHALText answers a non-empty
+  text; the host now tells the driver the failing objective's own text (`FilmDriver::set_failure_text`), so a film
+  objective without one shows no message on the graph (the port shows the follow the leader default,
+  ID_CHALLENGE_FTL_FAILURE). There is no fallback to ObjectiveFailure for other strings any more.
+- State names: the port's states match the graph's in snake case except wait_for_assetload.
+- killed_it.stateenter@63 (C.TimeToWaitBeforeReplay) is the else branch for a result that is none of Lose, Win, Kill;
+  an owned run waits OwnedItHUDDisplayTime (@45), a killed run KilledItHUDDisplayTime (@57), as the port does.
+- restarted.stateenter calls HUD2.DPOSetParams only when V.UseDPOHUD and HUD2.ABDHUDClearList only when
+  V.IsTrackingUniqueTrick, so the port emitting neither for a non-tracking film is the graph's behavior.
+- AI.EnterAiBasedChallenge (spawn_player, first run only) and HOM.EnableHOMVisuals(false) are reached by films and have
+  no port twin; they are recorded as graph-only calls.
+
+Port changes, proven by the graph (each with a test in `film_run_tests.rs`):
+- `ftl_host::params` never set `intro_events`, so the port always skipped nis_overview; nis_overview starts the intro
+  presentation whenever C.IntroPresentationEvents.Count > 0. Now set from the row's intro list
+  (`a_film_with_intro_events_waits_for_its_presentation`).
+- make_objectives pins the local player a second time (@9) (`make_objectives_pins_the_player_again`).
+- countdown.teleporttransitionfinished turns evaluation on for both groups (@95-118)
+  (`the_teleport_turns_evaluation_on_and_scoring_low_locks_a_film_out`).
+- Scoring low (challenge_running.timerexpired NotEnoughPointsTimerID, @136-209): only the photo branch resets with
+  evaluation on and clears V.LockedOut; a film resets with evaluation off and stays locked out (same test).
+- killed_it's exits hide only the result's banner: OwnedItHUD for a win, the killed it effect and KilledItHUD for a
+  kill (effect first after the replay wait and the NIS, banner first after the central message delay)
+  (`the_reel_hides_only_the_results_banner`).
+- highlight_reel plays AudioBeginReplay before PlayHighlightReel; the port's PrepareReel now sits right before the play
+  (same test).
+
+Also from the graph, kept on the port side with a reason:
+- restarted.stateenter pins the AI only in a loop over V.NumCompetitors and hides the ABD only while tracking unique
+  tricks; the port did both always. Now the same (port change, covered by the scenarios).
+- Films with competitors (film_dwtn_05, film_dwtn_06, film_indu_02, film_indu_03, film_indu_05, film_univ_03) call
+  AI.LoadPaths in setup; they stay on the hand port with follow the leader's AI.
+
+Mismatches pinned by name:
+- A restart (end_options.hudretry, global restartchallenge) passes wait_for_assetload at once, as
+  IsChallengeAssetLoadComplete stays true, and the countdown's enter commands come in the same step; the port waits
+  for the host's AssetsLoaded, which the host answers in the same frame (pinned per scenario step on film_dwtn_01 and
+  film_anyw_01).
+- Anywhere film objectivefailed: the graph shows the objective's failure text whatever C.AllowObjectiveFailure, the
+  port shows nothing (film_anyw_01).
+- film_indu_01, film_indu_04, film_indu_06: setup@125-129 enables setting the session marker only when
+  C.AllowSessionMarkersToBeSet; the graph run makes no such call for these rows, while the port uses the family default
+  because the export does not carry the field.
+
+Speech note: the challenge table holds AudioPlayerCompleteAnObjective, AudioPlayerWonChallenge and AudioBeginReplay
+lines for rows whose exported `speech` map lacks them, so the graph asks for lines the host's `play_row_speech` cannot
+find (logged `not set on the row`). Which line retail plays there is not checked; the export would need the fields.
+
+Tests (`challenge_graph_films_diff.rs`, ignored, need the install): eleven scenarios on film_dwtn_01 and film_anyw_01
+against the port step by step (the killed it scenario only on rows with a killed it list), the live driver on every
+film disc row without competitors (27 of 33), the fallback (a missing AI.PinAI hands the run to the port at the first
+step), and the online natives the offline owned run reaches (Online.GetLocalPlayerID, SimulPlay.IsInSimulPlay,
+FrontEnd.Results_SetNumPlayers). In game: not checked yet.
+
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 
 Retail (research b842 / b843, corrected by b848 / b849): the challenge system shows a challenge's sign-up inside the

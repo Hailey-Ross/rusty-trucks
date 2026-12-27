@@ -322,6 +322,8 @@ pub(crate) fn params(d: &FtlData) -> Params {
         killed_display_time: d.killed_display_time.unwrap_or(base.killed_display_time),
         allow_player_bail: d.allow_player_bail,
         allow_objective_failure: d.allow_objective_failure,
+        // nis_overview starts the intro presentation when C.IntroPresentationEvents.Count > 0.
+        intro_events: !d.intro.is_empty(),
         ..base
     }
 }
@@ -352,7 +354,7 @@ pub(crate) fn load_groups(data: &FtlData, volumes: Vec<(String, u64)>, trick_gro
 
 pub(crate) struct FtlState {
     pub data: FtlData,
-    run: FilmRun,
+    run: crate::challenge_graph_films::FilmDriver,
     groups: Vec<FtlGroup>,
     /// The intro presentation group nis_overview waits for.
     intro_group: Option<String>,
@@ -430,6 +432,8 @@ pub(crate) struct FollowTheLeader {
     pub reopen_lot: Option<String>,
     /// Graph Challenges: each activity leaf graph's data, loaded at its first run.
     pub activity_graphs: std::collections::BTreeMap<&'static str, Option<Result<crate::challenge_graph_runtime::Loaded, String>>>,
+    /// Graph Challenges: objectives_shared's data for films, loaded at the first film run.
+    pub film_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
 }
 
 impl FollowTheLeader {
@@ -452,7 +456,7 @@ impl FollowTheLeader {
 fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map: Res<crate::map_transition::CurrentMap>,
     mut volumes: ResMut<crate::trigger_volumes::TriggerVolumes>, mut population: Option<ResMut<crate::living_world::PopulationState>>,
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>, challenges: Option<Res<crate::challenges::Challenges>>,
-    mut skater: ResMut<crate::physics::SkaterRuntime>) {
+    mut skater: ResMut<crate::physics::SkaterRuntime>, living: Option<Res<crate::living_world::LivingWorldSettings>>) {
     let mut wanted = Vec::new();
     if ftl.generation != Some(map.generation) {
         ftl.generation = Some(map.generation);
@@ -494,12 +498,16 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
     }
     if let Some(id) = wanted.first() {
         let here = skater.animated_skeleton.roots.animation_to_world;
-        start(&mut ftl, id, &config, &map, &mut volumes, here);
+        let id = id.clone();
+        let graph_assets = crate::challenges::graph_assets(living.as_deref(), &config);
+        start(&mut ftl, &id, &config, &map, &mut volumes, here, challenges.as_deref(), graph_assets);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config, map: &crate::map_transition::CurrentMap,
-    volumes: &mut crate::trigger_volumes::TriggerVolumes, here: [[f32; 4]; 4]) {
+    volumes: &mut crate::trigger_volumes::TriggerVolumes, here: [[f32; 4]; 4], challenges: Option<&crate::challenges::Challenges>,
+    graph_assets: Option<&std::path::Path>) {
     let Some(mut data) = ftl.rows.iter().find(|r| r.id == wanted).cloned() else {
         info!("SKATE_FTL {wanted} not found");
         return;
@@ -530,8 +538,14 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
         crate::contest_ai_host::ContestAi::load(&config.asset_root, &data.id, &rows, crate::race_ai_host::start_seed(map.generation))
     };
     let tracking = groups.iter().any(|g| g.objectives.tracks_unique());
-    let mut run = FilmRun::new(Params { track_unique: tracking, ..params(&data) });
-    info!("SKATE_FTL start {} at {} end={:?} max={:?} leaders={rows:?}", data.id, data.start.locator, data.end_volume.as_ref().map(|v| &v.name), data.max_follow_distance);
+    let p = Params { track_unique: tracking, ..params(&data) };
+    let port = FilmRun::new(p.clone());
+    let mut run = match film_graph_run(&mut ftl.film_graph, graph_assets, challenges, &data, &p) {
+        Some(g) => crate::challenge_graph_films::FilmDriver::with_graph(&data.id, port, g),
+        None => crate::challenge_graph_films::FilmDriver::port(&data.id, port),
+    };
+    info!("SKATE_FTL start {} at {} end={:?} max={:?} leaders={rows:?} graph={}", data.id, data.start.locator,
+        data.end_volume.as_ref().map(|v| &v.name), data.max_follow_distance, run.on_graph());
     let commands = run.start();
     info!("SKATE_FTL {wanted}: {} objective groups (killed it: {})", groups.len(), groups.iter().any(|g| g.killed));
     let mut state = FtlState { data, run, groups, evaluating: false, leader, awaiting_teleport: false, band: Some(FollowerBand::default()),
@@ -539,6 +553,29 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
     // The first commands run on the next update with the frame's resources.
     state.pending(commands);
     ftl.run = Some(state);
+}
+
+/// Graph Challenges for a film: the run on `objectives_shared`, or None (opt-in off, not a film, data missing, a mod
+/// changed the row); every reason but the opt-in and the family is logged.
+fn film_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
+    challenges: Option<&crate::challenges::Challenges>, data: &FtlData, p: &Params) -> Option<crate::challenge_graph_films::GraphFilm> {
+    let assets = graph_assets?;
+    if !crate::challenge_graph_films::on_graph(p.kind) {
+        return None;
+    }
+    let id = &data.id;
+    if p.competitors > 0 {
+        info!("SKATE_GRAPH_FILM {id}: a film with competitors needs the AI path natives, the hand port runs it");
+        return None;
+    }
+    if challenges.is_some_and(|c| c.mods.overrides.keys().any(|(_, o)| o == id)) {
+        info!("SKATE_GRAPH_FILM {id}: a mod overrides its values, the hand port runs it");
+        return None;
+    }
+    let loaded = crate::challenges::graph_data(cache, assets, crate::challenge_graph_films::GRAPH, "SKATE_GRAPH_FILM")?;
+    let start = crate::challenge_graph_films::start_for(data, p);
+    crate::challenge_graph_films::GraphFilm::for_challenge(id, loaded, start, crate::challenge_graph_films::texts(data))
+        .map_err(|e| warn!("SKATE_GRAPH_FILM {e}; the hand port runs it")).ok()
 }
 
 impl FtlState {
@@ -549,7 +586,7 @@ impl FtlState {
 
 /// The highlight reel played out: a film goes on to its end options; a photo's NIS (the objective's highlight)
 /// reaches its pick point (nischallengenotify).
-fn reel_done(run: &mut FilmRun) -> Vec<Command> {
+fn reel_done(run: &mut crate::challenge_graph_films::FilmDriver) -> Vec<Command> {
     if run.state() == State::DisplayPhoto {
         run.handle(Event::NisChallengeNotify)
     } else {
@@ -1086,6 +1123,7 @@ fn update(
                 GroupEvent::FailureCondition { objective, row } => {
                     let text = rows.get(objective).and_then(|o| o.inline_failure(row)).and_then(|f| f.text.clone());
                     info!("SKATE_FTL {id} objective {objective} (killed it group: {killed}) failure row {row} ({text:?}) distances {distances:?}");
+                    state.run.set_failure_text(text.clone());
                     state.failure_text = Some(text.unwrap_or_else(|| FAILURE_TEXT.into()));
                     commands.extend(state.run.handle(Event::ObjectiveFailed));
                 }
@@ -1724,7 +1762,7 @@ mod tests {
         })).unwrap();
         let p = params(&row);
         assert_eq!((p.kind, p.competitors, p.allow_player_bail), (Kind::Photo, 0, false));
-        let mut run = FilmRun::new(p);
+        let mut run = crate::challenge_graph_films::FilmDriver::port("photo_univ_05", FilmRun::new(p));
         run.start();
         for e in [Event::HudLoaded, Event::AssetsLoaded, Event::TeleportFinished] {
             run.handle(e);
