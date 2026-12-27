@@ -127,6 +127,26 @@ out-of-bounds time are challenge parameters, not bank fields (see the export sec
   3.1 s owned it, 3.3 s killed it); an export from before them uses the framework `default` row's values, which
   are the same.
 
+### Own the spot: retail graph vs our port (2026-12-26, research b1169 / b1170)
+
+`crates/skate-game/src/challenge_graph_ots_diff.rs` (test only, ignored, needs `SKATE3_ASSET_ROOT`) runs retail's
+`ownthespot_shared_mlui` graph from the disc export on our graph VM with 77 natives registered by name as recorders,
+translates the calls to `ots::Command`, and runs the 11 scenarios of `ots/tests.rs` on both sides. 256 port commands
+compared; all match (commands, order, state names) but one, and the VM reached no missing opcode or native [data].
+Settled on the way: SetDiscoveryStatus is guarded (the port's once-only MarkIntroSeen matches), the UpdateHud order,
+the crossed display times, the 0.5 s point freeze, out of bounds, the loop back on a same-tier win and the bail path.
+
+The mismatch: RestartChallenge after Abandon. The port drops events once finished (`ots.rs:184`); the graph's
+global restartchallenge handler still runs in `complete` and restarts (restart, wait_for_trigger, setup_hud) [data].
+NOT RETAIL YET / open: whether retail ever routes a message to a challenge after CompleteChallenge; if it never does,
+the outcome is the same. The test pins this one mismatch, so any new difference fails it.
+
+Graph-only calls with no port twin (recorded, not compared; list in b1170): ActivateChallenge, SetActiveGroup,
+CloseLoadingScreen, NotifyChallengeRunning, the session marker, cMsgEnterRealTime and UnpauseSimulation in
+end_options, the cleanup deletes, HOM.EnableHOMVisuals, SetLeaderboardScore and LockForPresentation on a win. No
+results screen call was reached with offline answers. Not exercised: terminatechallenge, exitdiscoveryvolume, out
+of bounds during setup_hud, SimulPlay.
+
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 
 Retail (research b842 / b843, corrected by b848 / b849): the challenge system shows a challenge's sign-up inside the

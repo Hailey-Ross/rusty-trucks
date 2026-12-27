@@ -71,10 +71,9 @@ override a row or a constant by id. The mod-facing API (Lua and content layer) c
 
 ### NOT RETAIL YET / open
 
-- Color base C (8232F900) has not been read. `Constants::color_base` defaults to opaque white, which is NOT RETAIL
-  YET. The color scale at 820AD264 is a draw matter (step 3).
+- Color base C (8232F900): read, (1, 1, 1, 0); see "Retail constants" below.
 - Lane order of the vec4 draw (827AD060) has not been checked; the port uses x, y, z, w.
-- The initial seed of the global LCG and the emitter's initial next-spawn time (0 in the port) have not been read.
+- The LCG seed and the emitter's next-spawn time: read; see "Retail constants" below.
 - Released effects follow the literal reading of b1157 D: their emitter steps only while bit 0x800 is set, and they
   are destroyed when the count is 0. A released effect with live particles therefore waits for the draw's
   behind-camera cull to zero its count. Check this against 82D9B508 before the draw step relies on it.
@@ -144,14 +143,16 @@ audio tuning domain). A mod API still needs these:
 
 ### NOT RETAIL YET (step 3 choices)
 
-- Blend mode: alpha blending (`AlphaMode::Blend`, unlit, double sided, no depth write). The retail technique
-  0xA02D9166 has not been decoded.
-- Corner rotation: the camera-space corners are rotated by `Quat::from_euler(XYZ, rx, ry, rz)`. The composition
-  order in 82D9AA00 has not been decoded.
+- Blend mode: alpha blending (`AlphaMode::Blend`, unlit, double sided, no depth write). The retail render state is
+  not decoded. 0xA02D9166 is a texture parameter hash, not a technique (b1171); the state comes from the object at
+  ParticleManager +0xA6C, whose setter was not found yet.
+- Corner rotation: the camera-space corners are rotated by `Quat::from_euler(XYZ, rx, ry, rz)`. Retail's matrix in
+  82D9AA00 is Rz * Ry * Rx (b1171); the port's order differs. Not changed yet: retail's third basis row is camera
+  forward and Bevy's rotation times Z is backward, so the z lane's sign must be checked first.
 - Effect rotation: wheel effects use the identity rotation (world axes) for the spawn velocity. Which transform
   8279A2D0 passes has not been checked.
-- Vertex color: used as linear rgba, and the color scale 820AD264 is not applied. Base color C stays white (step 2
-  open item).
+- Vertex color: used as linear rgba. The color scale is at 0x820BD264 (not 820AD264), value 255.0: a plain 8-bit
+  conversion with no brightness scale and no clamp, packed A, R, G, B (b1171). The port keeps floats.
 - Draw order between types: Bevy's transparent sort by entity distance. Each type's entity sits at its first visible
   effect's origin, so the order is not the retail type order 0..14.
 - One-shot end: retail's removal of a one-shot land effect has not been found. The port releases it once its
@@ -189,7 +190,7 @@ Change: `particles.rs` `SkaterInput` (was `WheelInput`) gains `skater` and `unde
 `water_splash.rs` (our footage-based stand-in) no longer spawns the skater's entry plume when effects.json has
 `splash`; its board and prop puffs stay (no retail slot for them was found in the skater controller).
 NOT RETAIL YET: the effect's orientation. Retail builds it from record +32 (recomp sub_8279A2D0, after the create):
-z = normalize(record +32) with its y negated, x = cross(z, the constant vector at 0x82139A20, value not read), y =
+z = normalize(record +32) with its y negated, x = cross(z, the constant vector at 0x82139A20 = (0, 1, 0, 0), world up, b1171), y =
 cross(x, z); rows stored at effect +32 / +48 / +64, the position at +80 [code]. Record +32 (SystemReckoning +96) is
 not mapped to an engine value yet, so the splash keeps the identity rotation.
 Verification: `particles` test `a_splash_follows_the_skater_under_water_and_is_released_when_out`.
@@ -204,3 +205,30 @@ either. Not checked: indexed stores with computed offsets and code the recomp di
 The entry layout (for a possible opt-in mod feature: position +0, row key +16, id +24, flags +28; slot A placed once
 while the entry is not airborne, slot B following the entry while bit 30 is set) is in research b1161.
 
+## Particles: retail constants (2026-12-26)
+
+Research b1171 (Ghidra dumps and the generated recomp; main checked the seed code and the color scale address).
+
+- Color base C (8232F900) = (1, 1, 1, 0) [data]. Alpha 0: the fade sets alpha on every update
+  (`skate-core/src/particles.rs`, the fade step), so it only matters for a particle drawn before its first update.
+  `Constants::color_base` now defaults to it.
+- LCG seed [code + data]: the ParticleManager constructor loads 82FCA3AC, adds 42 and stores it to 830C7240 and back
+  (recomp `sub_82D9BFE8`: `lwz r11,-23636(r10)`, `addi r11,r11,42`, `stw r11,29248(r9)`, main checked). 82FCA3AC
+  starts as 0x12345678 [data, b1171 dump], so the first manager's seed is 0x123456A2. `Constants::rng_seed` holds it
+  and the game's manager starts from it. Not checked: how many managers retail builds (each adds 42), and whether
+  827B2A3C (PresCamera spline shot) and 827B2100 (VisualIndicator) draw from the same stream during play.
+- The emitter's time and next-spawn start at [82165A10] = 0.0 (82D9A838) [code]; the port's 0 matches.
+- Splash up vector 0x82139A20 = (0, 1, 0, 0) [data].
+- Color scale 0x820BD264 = 255.0 [code + data]: the draw multiplies each lane by 255, truncates and packs A, R, G, B
+  with no clamp.
+
+### Moddability
+`color_base` and `rng_seed` are fields of the `constants` row in `effects.json` (`skate-data` `ConstantsRow`), with
+the retail values as defaults; setup does not write them yet, so a mod adds them to override.
+
+### Verification
+`skate-data` particles test `parses_rows_and_fills_retail_constant_defaults` checks both defaults; the particle tests
+in skate-core and skate-game run with the new values.
+
+### NOT RETAIL YET / open
+- Blend mode and the corner rotation order (see step 3 choices above).

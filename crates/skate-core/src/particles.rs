@@ -51,8 +51,10 @@ pub struct Constants {
     pub fluff_bounds: Vec4,
     /// Wheel surface id for no contact (material 143) and for an id missing from the surface map (8279A2D0).
     pub fallback_surface: u32,
-    /// Base color C the spawn adds `t * color_extent` to (8232F900, value not read yet).
+    /// Base color C the spawn adds `t * color_extent` to (8232F900, research b1171).
     pub color_base: Vec4,
+    /// The manager's LCG seed: 82FCA3AC (0x12345678) + 42, set by the ParticleManager constructor (b1171).
+    pub rng_seed: u32,
 }
 
 impl Default for Constants {
@@ -66,7 +68,8 @@ impl Default for Constants {
             quad_half_size: 0.5,
             fluff_bounds: [-360.0, 215.0, -1850.0, -2200.0],
             fallback_surface: 3,
-            color_base: [1.0, 1.0, 1.0, 1.0],
+            color_base: [1.0, 1.0, 1.0, 0.0],
+            rng_seed: 0x1234_56A2,
         }
     }
 }
