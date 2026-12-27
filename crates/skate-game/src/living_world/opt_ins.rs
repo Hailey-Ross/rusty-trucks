@@ -20,8 +20,9 @@ pub(crate) enum OptIn {
     /// The teleporters run the retail `teleport` state graph on the graph VM instead of teleporters.rs (doc 42
     /// "Challenge state graphs as data"; a test feature).
     GraphTeleporters,
-    /// Own the spot and the tutorials run the retail `ownthespot_shared_mlui` / `tutorials` graphs on the graph VM
-    /// instead of the hand ports (doc 42 "Own the spot on the retail graph in play", "Tutorials on the retail graph";
+    /// Own the spot, the tutorials and the gap / tag activities run the retail `ownthespot_shared_mlui` / `tutorials` /
+    /// `freeskate_ol_gap_tag` graphs on the graph VM instead of the hand ports (doc 42 "Own the spot on the retail graph
+    /// in play", "Tutorials on the retail graph", "Own the lot activities on the retail graph";
     /// a test feature). Was Graph Own The Spot: `SKATE_GRAPH_OTS` and the saved `graph_ots` still turn it on.
     GraphChallenges,
 }
@@ -61,7 +62,7 @@ impl OptIn {
             OptIn::Challenges => "Career mode, the Skate 101 tutorials and own the spot challenges: discovery, the D-pad Up sign-up, runs, their HUD and saved records (still being built).",
             OptIn::BaseOutfit => "In Create-a-Skater, removing a top or pants leaves the base sports bra or short shorts on.",
             OptIn::GraphTeleporters => "The teleporters run the retail teleport script instead of the built-in code (a test feature, still being tested).",
-            OptIn::GraphChallenges => "Own the spot challenges and the Skate 101 tutorials run the retail challenge scripts instead of the built-in code; on a script error the built-in code takes over (a test feature, still being tested).",
+            OptIn::GraphChallenges => "Own the spot challenges, the Skate 101 tutorials and the gap and tag activities of own the lots run the retail challenge scripts instead of the built-in code; on a script error the built-in code takes over (a test feature, still being tested).",
         }
     }
     /// The run's value of its variable, or of the older name it still accepts.

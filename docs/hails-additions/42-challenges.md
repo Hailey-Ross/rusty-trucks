@@ -208,6 +208,62 @@ mid-run and in the results; a row without indicators), the driver on all twelve 
 the fallback after a missing native. A unit test covers the translation (group order, indicator fold, reset index,
 completion). In game: not checked yet.
 
+### Own the lot activities on the retail graph (2026-12-26)
+
+With Graph Challenges on, the gap and tag activities of own the lots (FreeskateActivityType 1 and 2) run on retail's
+own leaf graph `freeskate_ol_gap_tag` (parent `freeskate_ol`; research b1088, b1175 section 2), the same way as the
+tutorials: `crates/skate-game/src/challenge_graph_activities.rs` registers own the spot's natives table plus the
+activity natives and translates the recorded calls to the hand port's `activity_run::Command`s. `activity_host.rs` now
+drives an `ActivityDriver` (port alongside, the graph's commands carried out, the first difference logged once as
+`SKATE_GRAPH_ACTIVITY ... differs from the hand port`, a VM error hands the run back to the port). The port runs the
+activity when the opt-in is off, the leaf is not on the graph yet, the graph data does not load, a mod overrides the
+row's values, or the row has no parent lot.
+
+What the graph needs from the host, read from the exported handlers:
+- Single player: setup_common compares Challenge.GetGameMode with Challenge.GameMode.SinglePlayer (1 in `enums.json`);
+  that answer takes every offline branch (one skater, no teams, no simul play).
+- The player id is 0, not the challenge runtime's 1: setup_common builds SkaterData[i].ID = i - 1 and
+  LocalPlayerIndex = LocalPlayerID + 1, so any other id leaves SkaterData[LocalPlayerIndex] nil.
+- OTL.GetOTLChallengeParent answers the parent lot's provider row: show_nis reads its Name, cleanup_challenge and
+  end_options its OnlineFreeSkateActivities list, and ChallengeStatus.IsChallengePassed answers per row name from the
+  save (the lot and its passed children). ChallengePresentation.ActivityHasSignupPresentationEvents answers the
+  port's `lot_intro` (false today: the host does not host the sign-up presentation).
+- ChallengeTimer.AddHUDCountdownTimer is a real countdown whose id comes back in timerexpired; GetCountdownTime
+  answers its remaining seconds (the finish time is TimeLimit minus it, as in the port).
+- The teleport message is `skaterteleportcomplete`; objectivecomplete reads Objectives.GetNumCompletedObjectivesForScoring
+  (the port's `completed`); HighlightReel.GetNumberOfHighlights counts the highlights added since the last remove.
+
+Online and team natives the offline owned run reaches (test `the_offline_run_reaches_these_online_natives`, each
+removed in turn): Challenge.GetGameMode, Online.GetSkaterName, Online.GetTeam, Online.IsOnline,
+Online.IsPlayerDisconnected (setup_common's skater loop and show_nis), Online.OnlineChallengeComplete (results; it is
+the port's Results, its score and time folded from Results_SetPlayerData / Results_SetPlayerTime, its result from
+V.ChallengeCompleteResult), Online.SetLeaderboardTime (cleanup_challenge) and SimulPlay.IsInSimulPlay. Not reached:
+ChallengeManager.GetSkaterCount, Online.IsTeamChallenge, Online.LeaveGame, Teams.GetName and the team / DPO natives
+(HUD2.ShowTeamCentralMessage, DPOSetTeamColour, DPOSetHighlight, DPOSetIcon, DPOSetStatus).
+
+Port change, proven by the graph: the pause-menu restart (global restartchallenge: RemoveAllHighlights, RepositionAI,
+ChangeState setup_challenge, Show TimerHUD false) leaves V.ClosedLoadingScreen set; only end_options.hudretry clears it.
+The port cleared it on both, so a restart mid-run closed the loading screen a second time. Now only Retry clears it
+(`activity_run.rs`, test `the_pause_menu_restart_keeps_the_loading_screen_closed`).
+
+Mismatches pinned by name: none in the scenarios or on the disc rows. Nine gap / tag rows are in no lot's children list
+in the export (otl_indu_01_gap_02, otl_indu_02_gap_02, otl_indu_02_tag_02, otl_indu_02_tag_03, otl_univ_01_gap_02,
+otl_univ_01_gap_03, otl_univ_01_gap_04, otl_univ_02_tag_01, otl_univ_03_tag_02): no parent row to answer, and
+cleanup_challenge reads the parent's list unconditionally, so they stay on the hand port. The lot list never offers
+them; what retail's GetOTLChallengeParent answers for them is not checked.
+
+Tests (`challenge_graph_activities_diff.rs`, ignored, need the install): nine gap tag scenarios on otl_bbx_01_gap_01
+against the port step by step (owned with the lot progress, owning the last activity owns the lot, a passed lot, the
+clock running out then retry and quit, leaving the area and coming back with the out-of-bounds reposition, retry after
+owning, the pause-menu restart, quit mid-run and in the countdown), the driver on the 57 listed disc rows from start to
+continue, the fallback after a missing native, and the online natives test above. In game: not checked yet.
+
+Not ported yet: `freeskate_ol_accumulation`, `_trick_list` and `_simultaneous_trick` still run on the hand port. Read
+from their handlers so far: accumulation's run_challenge.stateenter resets the objectives after HUD2.StartTimer (the
+port resets before), its objectivecomplete asks Trick.GetCompleted* per type and keeps one highlight with
+HighlightReel.RemoveHighlight / AddHighlightUsingDefinition's returned index; trick list adds
+Objectives.ForceObjectiveComplete (team only). The survival leaf stays out (never listed by the host).
+
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 
 Retail (research b842 / b843, corrected by b848 / b849): the challenge system shows a challenge's sign-up inside the

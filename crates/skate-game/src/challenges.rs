@@ -591,7 +591,7 @@ fn arm(
 }
 
 /// The install's assets while Graph Challenges is on (living_world/opt_ins.rs).
-fn graph_assets<'c>(living: Option<&crate::living_world::LivingWorldSettings>, config: &'c crate::config::Config) -> Option<&'c Path> {
+pub(crate) fn graph_assets<'c>(living: Option<&crate::living_world::LivingWorldSettings>, config: &'c crate::config::Config) -> Option<&'c Path> {
     living.is_some_and(|l| crate::living_world::opt_ins::in_effect(l).graph_challenges).then_some(config.asset_root.as_path())
 }
 
@@ -616,7 +616,7 @@ fn graph_run(challenges: &mut Challenges, graph_assets: Option<&Path>, c: &Chall
 }
 
 /// One graph's data, loaded at its first run (a failed load is logged once).
-fn graph_data<'a>(cache: &'a mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, assets: &Path,
+pub(crate) fn graph_data<'a>(cache: &'a mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, assets: &Path,
     graph: &str, tag: &str) -> Option<&'a crate::challenge_graph_runtime::Loaded> {
     cache.get_or_insert_with(|| {
         let l = crate::challenge_graph_runtime::load_graph(assets, graph);

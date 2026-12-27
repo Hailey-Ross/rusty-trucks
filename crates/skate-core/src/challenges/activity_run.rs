@@ -577,6 +577,7 @@ impl ActivityRun {
             (State::EndOptions, Event::Continue) => self.change(State::Complete),
             (State::EndOptions, Event::Retry) => {
                 out.push(Command::PresentationLock(false));
+                self.closed_loading = false;
                 self.restart(out);
             }
             _ => {}
@@ -584,10 +585,10 @@ impl ActivityRun {
     }
 
     /// restartchallenge / hudretry: back to setup_challenge at the start. The graph removes no timers here
-    /// (b1088 open item 3); ours clears the run's timers so an old clock cannot end the new run.
+    /// (b1088 open item 3); ours clears the run's timers so an old clock cannot end the new run. Only hudretry clears
+    /// ClosedLoadingScreen (doc 42 "Own the lot activities on the retail graph").
     fn restart(&mut self, out: &mut Vec<Command>) {
         self.clear_timers();
-        self.closed_loading = false;
         out.extend([Command::RemoveAllHighlights, Command::RepositionToLocation, Command::ShowHud(HudComponent::Timer, false)]);
         self.change(State::SetupChallenge);
     }
