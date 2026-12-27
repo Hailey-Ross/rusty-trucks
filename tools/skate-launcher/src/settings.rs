@@ -47,6 +47,9 @@ fn rows() -> Vec<Row> {
         row("fps_counter", "Settings", "FPS Counter", "graphics.json", "fps_counter", ["off", "simple", "verbose"].map(Value::from).to_vec(), Some(vec!["Off", "Simple", "Verbose"]), "The on-screen frame-time readout."),
         row("texture_path", "Settings", "Texture Path", "graphics.json", "texture_path", ["automatic", "compatibility"].map(Value::from).to_vec(), Some(vec!["Automatic", "Compatibility"]),
             "How the map textures reach the GPU; Compatibility always uses the older fixed path. Changing it also clears the crash guard."),
+        row("particle_density", "Settings", "Particle Density", "graphics.json", "particle_density", [100, 75, 50, 25, 0].map(Value::from).to_vec(),
+            Some(vec!["100% (retail)", "75% (not retail)", "50% (not retail)", "25% (not retail)", "Off (not retail)"]),
+            "Fewer dust, pebble and splash particles alive at once; lower helps slower machines like the Steam Deck."),
         row("master", "Settings", "Master Volume", "audio.json", "master", volumes(75), None, "Overall game volume."),
         row("ambience", "Settings", "Ambience Volume", "audio.json", "ambience", volumes(100), None, "The world's ambience beds."),
         row("effects", "Settings", "Effects Volume", "audio.json", "effects", volumes(100), None, "Skating and world sound effects."),
@@ -245,5 +248,16 @@ mod tests {
         apply(&mut o, r.field, r.values[1].clone());
         assert_eq!(o, json!({"width": 1920, "texture_path": "compatibility"}));
         assert_eq!(shown(r, index(r, &o), &o), "Compatibility");
+    }
+
+    #[test]
+    fn particle_density_defaults_to_retail_and_steps_down() {
+        let all = rows();
+        let r = all.iter().find(|r| r.key == "particle_density").unwrap();
+        let mut o = json!({"width": 1920});
+        assert_eq!(shown(r, index(r, &o), &o), "100% (retail)");
+        apply(&mut o, r.field, r.values[1].clone());
+        assert_eq!(o, json!({"width": 1920, "particle_density": 75}));
+        assert_eq!(shown(r, index(r, &o), &o), "75% (not retail)");
     }
 }

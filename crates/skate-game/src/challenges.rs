@@ -383,7 +383,7 @@ impl Objectives {
 
 pub(crate) struct Run {
     pub challenge: Challenge,
-    /// The hand port, or the retail graph with Graph Own The Spot on (challenge_graph_ots.rs).
+    /// The hand port, or the retail graph with Graph Challenges on (challenge_graph_ots.rs).
     pub ots: crate::challenge_graph_ots::OtsDriver,
     pub objectives: Objectives,
     tick_carry: f32,
@@ -501,8 +501,9 @@ pub(crate) struct Challenges {
     pub tutorial: Option<crate::tutorial_run::TutorialRun>,
     tutorial_carry: f32,
     verify_tutorial: Option<String>,
-    /// The own the spot graph data for Graph Own The Spot, loaded at its first run (a failed load is logged once).
+    /// The own the spot and tutorials graph data for Graph Challenges, loaded at their first run.
     ots_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
+    tutorial_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
 }
 
 impl Challenges {
@@ -589,13 +590,13 @@ fn arm(
     start_run(&mut challenges, &mut volumes, c, graph_assets(living.as_deref(), &config));
 }
 
-/// The install's assets while Graph Own The Spot is on (living_world/opt_ins.rs).
+/// The install's assets while Graph Challenges is on (living_world/opt_ins.rs).
 fn graph_assets<'c>(living: Option<&crate::living_world::LivingWorldSettings>, config: &'c crate::config::Config) -> Option<&'c Path> {
-    living.is_some_and(|l| crate::living_world::opt_ins::in_effect(l).graph_ots).then_some(config.asset_root.as_path())
+    living.is_some_and(|l| crate::living_world::opt_ins::in_effect(l).graph_challenges).then_some(config.asset_root.as_path())
 }
 
-/// Graph Own The Spot: the run on the retail graph, or None (opt-in off, data missing, a mod changed the values, the
-/// challenge's StateGraph is another graph); every reason but the opt-in is logged.
+/// Graph Challenges for own the spot: the run on the retail graph, or None (opt-in off, data missing, a mod changed the
+/// values, the challenge's StateGraph is another graph); every reason but the opt-in is logged.
 fn graph_run(challenges: &mut Challenges, graph_assets: Option<&Path>, c: &Challenge, best: i32, intro_seen: bool)
     -> Option<crate::challenge_graph_ots::GraphOts> {
     let assets = graph_assets?;
@@ -604,14 +605,7 @@ fn graph_run(challenges: &mut Challenges, graph_assets: Option<&Path>, c: &Chall
         info!("SKATE_GRAPH_OTS {}: a mod overrides its values, the hand port runs it", c.id);
         return None;
     }
-    let loaded = challenges.ots_graph.get_or_insert_with(|| {
-        let l = crate::challenge_graph_runtime::load_graph(assets, crate::challenge_graph_ots::GRAPH);
-        if let Err(e) = &l {
-            warn!("SKATE_GRAPH_OTS off, the graph data did not load: {e}");
-        }
-        l
-    });
-    let data = loaded.as_ref().ok()?;
+    let data = graph_data(&mut challenges.ots_graph, assets, crate::challenge_graph_ots::GRAPH, "SKATE_GRAPH_OTS")?;
     match crate::challenge_graph_ots::GraphOts::for_challenge(&c.id, data, best, intro_seen) {
         Ok(g) => Some(g),
         Err(e) => {
@@ -619,6 +613,33 @@ fn graph_run(challenges: &mut Challenges, graph_assets: Option<&Path>, c: &Chall
             None
         }
     }
+}
+
+/// One graph's data, loaded at its first run (a failed load is logged once).
+fn graph_data<'a>(cache: &'a mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, assets: &Path,
+    graph: &str, tag: &str) -> Option<&'a crate::challenge_graph_runtime::Loaded> {
+    cache.get_or_insert_with(|| {
+        let l = crate::challenge_graph_runtime::load_graph(assets, graph);
+        if let Err(e) = &l {
+            warn!("{tag} off, the graph data did not load: {e}");
+        }
+        l
+    }).as_ref().ok()
+}
+
+/// Graph Challenges for a tutorial: the run on the retail `tutorials` graph, or None (opt-in off, data missing, a mod
+/// changed the row, the row's StateGraph is another graph); every reason but the opt-in is logged.
+fn tutorial_graph_run(challenges: &mut Challenges, graph_assets: Option<&Path>, id: &str)
+    -> Option<crate::challenge_graph_tutorials::GraphTutorial> {
+    let assets = graph_assets?;
+    if challenges.mods.overrides.keys().any(|(_, o)| o == id) {
+        info!("SKATE_GRAPH_TUTORIAL {id}: a mod overrides its values, the hand port runs it");
+        return None;
+    }
+    let graph = crate::challenge_graph_tutorials::GRAPH;
+    let data = graph_data(&mut challenges.tutorial_graph, assets, graph, "SKATE_GRAPH_TUTORIAL")?;
+    crate::challenge_graph_tutorials::GraphTutorial::for_challenge(id, data)
+        .map_err(|e| warn!("SKATE_GRAPH_TUTORIAL {e}; the hand port runs it")).ok()
 }
 
 fn start_run(challenges: &mut Challenges, volumes: &mut crate::trigger_volumes::TriggerVolumes, c: Challenge, graph_assets: Option<&Path>) {
@@ -893,7 +914,12 @@ fn update(
             (None, Some(t)) if idle => {
                 info!("SKATE_TUTORIAL start {}", t.id);
                 let groups = crate::challenge_objectives::trick_groups(&config.asset_root);
-                challenges.tutorial = Some(crate::tutorial_run::TutorialRun::new(t, groups));
+                let mut run = crate::tutorial_run::TutorialRun::new(t, groups);
+                if let Some(g) = tutorial_graph_run(&mut challenges, graph_assets(living.as_deref(), &config), &run.data.id) {
+                    info!("SKATE_GRAPH_TUTORIAL {} runs on {}", run.data.id, crate::challenge_graph_tutorials::GRAPH);
+                    run = run.on_graph(g);
+                }
+                challenges.tutorial = Some(run);
             }
             _ => info!("SKATE_CHALLENGE sign-up {id}: no own the spot or tutorial here (another host may start it)"),
         }

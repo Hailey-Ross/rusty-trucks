@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 use skate_core::challenges::objectives::Event as GroupEvent;
 use skate_core::challenges::tutorial::{Command, Event, Params, Presentation, Tutorial};
+use crate::challenge_graph_tutorials::{GraphTutorial, TutorialDriver};
 use skate_core::challenges::Completion;
 use skate_core::presentation::{Group, Out, Started};
 use std::path::Path;
@@ -67,6 +68,13 @@ struct File {
 pub(crate) fn load(assets: &Path) -> Vec<TutorialData> {
     std::fs::read(assets.join("private/challenges.json")).ok()
         .and_then(|b| serde_json::from_slice::<File>(&b).ok()).map(|f| f.tutorials).unwrap_or_default()
+}
+
+/// The port's values of one row.
+pub(crate) fn params(data: &TutorialData) -> Params {
+    Params { intro: !data.presentation.intro.is_empty(), outro: !data.presentation.outro.is_empty(),
+        restart: !data.presentation.restart.is_empty(), ignore_initial_reposition: data.ignore_initial_reposition,
+        spawn_offboard: data.spawn_offboard }
 }
 
 /// What the frame brings the run.
@@ -140,7 +148,7 @@ pub(crate) enum Action {
 
 pub(crate) struct TutorialRun {
     pub data: TutorialData,
-    machine: Tutorial,
+    machine: TutorialDriver,
     objectives: Option<DataObjectives>,
     evaluating: bool,
     awaiting_teleport: bool,
@@ -170,12 +178,16 @@ impl TutorialRun {
     }
 
     pub(crate) fn new(data: TutorialData, trick_groups: crate::challenge_objectives::TrickGroups) -> Self {
-        let params = Params { intro: !data.presentation.intro.is_empty(), outro: !data.presentation.outro.is_empty(),
-            restart: !data.presentation.restart.is_empty(), ignore_initial_reposition: data.ignore_initial_reposition,
-            spawn_offboard: data.spawn_offboard };
-        Self { data, machine: Tutorial::new(params), objectives: None, evaluating: false, awaiting_teleport: false, end_open: false,
+        let machine = TutorialDriver::port(&data.id, Tutorial::new(params(&data)));
+        Self { data, machine, objectives: None, evaluating: false, awaiting_teleport: false, end_open: false,
             force_pass: std::env::var("SKATE_VERIFY_TUTORIAL_PASS").is_ok_and(|v| v == "1"), started: false,
             trick_groups, waiting: Vec::new(), tips: Vec::new(), feed: Default::default() }
+    }
+
+    /// The run on the retail graph (Graph Challenges, challenge_graph_tutorials.rs), the hand port alongside.
+    pub(crate) fn on_graph(mut self, graph: GraphTutorial) -> Self {
+        self.machine = TutorialDriver::with_graph(&self.data.id, Tutorial::new(params(&self.data)), graph);
+        self
     }
 
     /// Adds one of this tutorial's groups to the manager (owner = the tutorial id). `None` = nothing to wait for: no
@@ -207,7 +219,7 @@ impl TutorialRun {
                 GroupEvent::FailureCondition { objective, row } => {
                     info!("SKATE_TUTORIAL {} objective {objective} failure row {row}", self.data.id);
                     self.row_tip("failure", objective, row);
-                    events.push(Event::ObjectiveFailed(objective));
+                    events.push(Event::ObjectiveFailed { objective, row });
                 }
                 // A hint row plays its presentation only; no message to the tutorial graph (82C755B8, research b942).
                 GroupEvent::Hint { objective, row } => {

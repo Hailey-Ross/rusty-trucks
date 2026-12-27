@@ -199,10 +199,18 @@ impl Emitter {
     /// Emitter step (82D9A510): age the particles, then spawn at most one. Returns the live count.
     pub fn step(&mut self, def: &EmitterDef, constants: &Constants, transform: &Transform, dt: f32, emit: bool,
                 rng: &mut Lcg) -> usize {
+        self.step_capped(def, constants, transform, dt, emit, None, rng)
+    }
+
+    /// [`Emitter::step`] with our density cap (not retail): no spawn and no draw while the live count is at `cap`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_capped(&mut self, def: &EmitterDef, constants: &Constants, transform: &Transform, dt: f32, emit: bool,
+                       cap: Option<usize>, rng: &mut Lcg) -> usize {
         self.time += dt;
         self.particles.retain_mut(|p| p.update(def, constants, dt));
         let emitting = def.emission_duration == 0.0 || self.time <= def.emission_duration;
-        if emit && emitting && self.time > self.next_spawn {
+        let room = cap.is_none_or(|cap| self.particles.len() < cap);
+        if emit && emitting && room && self.time > self.next_spawn {
             self.particles.push(spawn(def, constants, transform, rng));
             self.next_spawn = self.time + 1.0 / rng.range(def.emission_rate, def.emission_rate_variance);
         }
@@ -240,6 +248,35 @@ pub struct Effect {
     pub emitter: Emitter,
 }
 
+/// Particle Density (our setting, not retail; doc 51 "Particle density setting"): a percent of each row's
+/// `max_particle_count`. 100 = no cap, retail's path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Density(pub u8);
+
+impl Density {
+    pub const FULL: Self = Self(100);
+    pub const OFF: Self = Self(0);
+    pub const MENU_STEPS: [u8; 5] = [100, 75, 50, 25, 0];
+
+    /// The live count an emitter stops spawning at: `None` = no cap, `Some(0)` = nothing spawns.
+    pub fn cap(self, max_particle_count: i16) -> Option<usize> {
+        match self.0 {
+            100.. => None,
+            0 => Some(0),
+            percent => {
+                let scaled = (f32::from(max_particle_count.max(0)) * f32::from(percent) / 100.0).round();
+                Some((scaled as usize).max(1))
+            }
+        }
+    }
+}
+
+impl Default for Density {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
 /// ParticleManager state: one list per type, a shared LCG, stable ids.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParticleManager {
@@ -248,6 +285,7 @@ pub struct ParticleManager {
     pub next_id: u32,
     /// Byte +6904: when false nothing ages, spawns or is created; effects still draw.
     pub simulate: bool,
+    pub density: Density,
 }
 
 impl ParticleManager {
@@ -291,6 +329,7 @@ impl ParticleManager {
     /// Manager update (82D9C2A8 / 82D9B508 / 82D9AA00 simulate part).
     pub fn update(&mut self, defs: &[EmitterDef], constants: &Constants, dt: f32) {
         let simulate = self.simulate;
+        let density = self.density;
         let rng = &mut self.rng;
         for list in &mut self.lists {
             for effect in list.iter_mut() {
@@ -300,8 +339,9 @@ impl ParticleManager {
                 effect.age += dt;
                 if effect.held {
                     if let Some(def) = defs.get(effect.def) {
-                        effect.count =
-                            effect.emitter.step(def, constants, &effect.transform, dt, !effect.stopped, rng);
+                        let cap = density.cap(def.max_particle_count);
+                        effect.count = effect.emitter.step_capped(def, constants, &effect.transform, dt,
+                                                                  !effect.stopped, cap, rng);
                     }
                 }
             }

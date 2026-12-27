@@ -11,7 +11,7 @@ use bevy::{
     prelude::*,
 };
 use skate_audio::player::{rolling::Landed, state::NO_MATERIAL};
-use skate_core::particles::{Constants, EffectId, EmitterDef, INVALID_TYPE, ParticleManager};
+use skate_core::particles::{Constants, Density, EffectId, EmitterDef, INVALID_TYPE, ParticleManager};
 use skate_data::particles::EffectsFile;
 
 const EFFECTS: &str = "private/particles/effects.json";
@@ -451,8 +451,10 @@ fn tick(
     library: Option<Res<crate::game_audio::Library>>,
     replay: Option<Res<crate::replay::Replay>>,
     time: Res<Time>,
+    menu: Option<Res<crate::graphics_menu::Menu>>,
 ) {
     let Some(mut particles) = particles else { return };
+    particles.manager.density = menu.map_or(Density::FULL, |m| m.particle_density());
     if let Some(library) = library.filter(|l| l.is_changed()) {
         particles.wheels.surface_ids =
             library.player_tuning().surface_table.iter().map(|row| row[SURFACE_WORD]).collect();
@@ -642,6 +644,22 @@ mod tests {
     }
     fn live(p: &Particles, type_id: u8) -> usize {
         p.manager.lists[type_id as usize].iter().filter(|e| e.held && !e.stopped).count()
+    }
+
+    #[test]
+    fn density_off_keeps_the_effects_but_spawns_no_particles() {
+        let particle_count = |p: &Particles| p.manager.lists.iter().flatten().map(|e| e.emitter.particles.len()).sum::<usize>();
+        let mut full = particles();
+        let mut off = particles();
+        off.manager.density = Density::OFF;
+        for p in [&mut full, &mut off] {
+            run(p, 10, false, 0);
+            roll(p, 1, 0, 0.0, 0.0);
+            roll(p, 3, 0, 5.0, 0.2);
+        }
+        assert_eq!(live(&off, 4), live(&full, 4));
+        assert!(particle_count(&full) > 0);
+        assert_eq!(particle_count(&off), 0);
     }
 
     #[test]

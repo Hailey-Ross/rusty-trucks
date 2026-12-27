@@ -139,7 +139,8 @@ audio tuning domain). A mod API still needs these:
 - a way for Lua to spawn and stop an effect by id at a transform (`ParticleManager::create` / `set_emitting` /
   `release`);
 - mod textures per emitter `texture` name;
-- a global particle cap setting for low-end machines.
+- a particle cap for low-end machines: done as the Particle Density setting, see
+  [Particle density setting (2026-12-26)](#particle-density-setting-2026-12-26).
 
 ### NOT RETAIL YET (step 3 choices)
 
@@ -255,5 +256,45 @@ Files: `skate-mods/src/vm.rs` (`ParticleSpawn` / `ParticleStop`, validation), `s
 Verification: `particles` test `mods_start_move_stop_and_lose_their_effects_when_they_stop`.
 
 Still open from the moddability list above: an effects.json overlay merged by emitter id, mod textures per emitter
-`texture`, a particle cap setting.
+`texture`. The particle cap is done (next section).
+
+## Particle density setting (2026-12-26)
+
+Not retail. Retail has no particle cap setting and never reads an emitter row's `MaxParticleCount` (research b1108,
+`.local/research/b1108-particle-effects.md`; the recomp particle functions have no read of row +184, main checked).
+This is our own performance option for slower machines, the Steam Deck first.
+
+What it does: Particle Density has the steps 100% (default), 75%, 50%, 25% and Off.
+- 100%: no cap. The same code path as before, so the default is retail behavior (same spawns, same LCG draws).
+- 75% / 50% / 25%: an emitter stops spawning while its live count is at or above
+  `max(1, round(max_particle_count * density))`. A blocked spawn makes no LCG draw; once a particle dies the
+  emitter spawns again at its normal rate.
+- Off: no particles spawn. Effects are still created, emit-controlled and released as before, so wheel and
+  splash controllers behave the same; they just hold no particles.
+
+Where it lives:
+- `skate-core/src/particles.rs`: `Density` (percent, `cap()`), `ParticleManager::density` (default 100%),
+  `Emitter::step_capped` (`Emitter::step` is the uncapped call).
+- `skate-game/src/graphics_menu.rs`: `GraphicsSettings::particle_density` (saved in `settings/graphics.json`,
+  serde default 100, `validated()` keeps only the menu steps), the Graphics row "Particle Density" under
+  Performance after Texture Path (row id 61; cycle, reset to default, saved at once, logged in
+  `GRAPHICS_SETTINGS`), and `Menu::particle_density()`.
+- `skate-game/src/particles.rs`: `tick` copies the menu's value into the manager every fixed step, so a change
+  applies live.
+- `tools/skate-launcher/src/settings.rs`: the same setting on the Tools > Opt-ins and settings page ("Settings"
+  group), written to `graphics.json` field `particle_density`.
+
+Mods: there is no mod path for graphics settings (resolution, render scale, framerate cap and the rest are not
+reachable from Lua), so mods cannot read or set Particle Density yet. A mod can still lower an emitter's own
+`max_particle_count` or emission rate through `sdk.particles.define`; the density cap uses the row's value.
+
+Tests:
+- `skate-core` `particles::tests`: `density_defaults_to_full_and_caps_by_percent_of_the_row`,
+  `full_density_matches_the_uncapped_step_and_rng_sequence` (100% against a copy of the old step loop: same
+  particles, same LCG seed), `half_density_stops_spawning_at_half_the_max_count`,
+  `off_density_spawns_nothing_and_draws_nothing`.
+- `skate-game` `particles::tests::density_off_keeps_the_effects_but_spawns_no_particles`;
+  `graphics_menu::tests::particle_density_defaults_to_retail_and_keeps_menu_steps_only`, plus the row list tests
+  `pages_put_headers_in_front_of_their_groups` and `sections_expose_only_real_rows_and_all_maps`.
+- `skate-launcher` `settings::tests::particle_density_defaults_to_retail_and_steps_down`.
 
