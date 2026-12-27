@@ -143,12 +143,18 @@ audio tuning domain). A mod API still needs these:
 
 ### NOT RETAIL YET (step 3 choices)
 
-- Blend mode: alpha blending (`AlphaMode::Blend`, unlit, double sided, no depth write). The retail render state is
-  not decoded. 0xA02D9166 is a texture parameter hash, not a technique (b1171); the state comes from the object at
-  ParticleManager +0xA6C, whose setter was not found yet.
-- Corner rotation: the camera-space corners are rotated by `Quat::from_euler(XYZ, rx, ry, rz)`. Retail's matrix in
-  82D9AA00 is Rz * Ry * Rx (b1171); the port's order differs. Not changed yet: retail's third basis row is camera
-  forward and Bevy's rotation times Z is backward, so the z lane's sign must be checked first.
+- Blend mode: matches retail (research b1173, 2026-12-26). The ParticleManager setup (recomp `sub_82D9BC38`) stores
+  a lionREC effect instance at +0xA6C (`bl 0x82ca6150`, `stw r3,2668(r30)`, main checked); its technique "default"
+  (`sub_82CDE0F8`) picks blend entry 19 (table 0x8307DE80 +76, main checked), depth entry 17 and rasterizer 0, and
+  every particle type draws with it. Values from the table builder 82CF5A10 [code]: color SRC_ALPHA / INV_SRC_ALPHA /
+  ADD, alpha ONE / ONE / ADD, alpha test GREATEREQUAL 1/255, depth test LESSEQUAL with no depth write, cull none. Our
+  `AlphaMode::Blend`, unlit, double sided, no depth write is the same look. Left: Bevy blends the target's alpha with
+  ONE / ONE_MINUS_SRC_ALPHA (retail ONE / ONE), which matters only if a later pass reads that alpha (not checked).
+- Corner rotation: retail's matrix in 82D9AA00 is Rz * Ry * Rx over the camera rows right, up, forward (b1171). The
+  same function culls with the dot of its third row and the effect offset, so that row is camera forward [code, main
+  read the decompile]; Bevy's camera Z points back, so the port uses Rz(rz) * Ry(-ry) * Rx(-rx) in camera space
+  (`corner_spin`, test `corners_follow_the_retail_matrix_with_forward_flipped_to_bevy`). Two of the 16 disc emitters
+  spin about x and y, so this changes how they look.
 - Effect rotation: wheel effects use the identity rotation (world axes) for the spawn velocity. Which transform
   8279A2D0 passes has not been checked.
 - Vertex color: used as linear rgba. The color scale is at 0x820BD264 (not 820AD264), value 255.0: a plain 8-bit
@@ -231,4 +237,23 @@ the retail values as defaults; setup does not write them yet, so a mod adds them
 in skate-core and skate-game run with the new values.
 
 ### NOT RETAIL YET / open
-- Blend mode and the corner rotation order (see step 3 choices above).
+- None left from b1171: the blend mode matches (b1173) and the corner order is ported (step 3 choices above).
+
+## Particles: mod API, spawn and stop (2026-12-26)
+
+Lua (API 2, capability `particles` = 1):
+- `sdk.particles.spawn(key, effect, position)` starts the retail effect whose emitter id is `effect` (an `id` in
+  effects.json, e.g. `dustland`) at a world position. The same key with the same effect moves it; another effect
+  replaces it. An unknown id or a full type list is an error for the mod.
+- `sdk.particles.stop(key)` releases it; its live particles finish.
+- Every effect a mod started is released when the mod stops (`particles::clear_owner`, the same three places as the
+  other mod state). Keys are per mod.
+
+Files: `skate-mods/src/vm.rs` (`ParticleSpawn` / `ParticleStop`, validation), `skate-mods/src/api.lua`,
+`skate-game/src/modding/mod.rs`, `skate-game/src/particles.rs` (`mod_spawn` / `mod_stop` / `mod_clear`).
+
+Verification: `particles` test `mods_start_move_stop_and_lose_their_effects_when_they_stop`.
+
+Still open from the moddability list above: an effects.json overlay merged by emitter id, mod textures per emitter
+`texture`, a particle cap setting.
+

@@ -147,6 +147,29 @@ end_options, the cleanup deletes, HOM.EnableHOMVisuals, SetLeaderboardScore and 
 results screen call was reached with offline answers. Not exercised: terminatechallenge, exitdiscoveryvolume, out
 of bounds during setup_hud, SimulPlay.
 
+### Own the spot on the retail graph in play (2026-12-26)
+
+The opt-in Graph Own The Spot (PC overlay "Opt-In Features", `SKATE_GRAPH_OTS=1`; a test feature, off by default) runs
+each own the spot whose challenge row's `StateGraph` is `ownthespot_shared_mlui` on retail's own graph instead of
+`ots::Ots` (`crates/skate-game/src/challenge_graph_ots.rs`). The natives and the call -> `ots::Command` translation
+are the ones the diff test above checked (moved out of the test, which now uses them). r0 is the challenge's provider
+row from the challenge table, as for Graph Teleporters. Queries answer from the run: the saved high score (updated by
+SetHighScore), intro seen from the saved discovery status, the accumulated points of the event the host posts, the one
+local player, offline answers for Online and SimulPlay. challenges.rs carries out the commands the same way for both
+(`Run::ots` is an `OtsDriver`); the HUD timer reads the countdown the graph started with HUD2.StartTimer.
+
+Fallback: the hand port runs alongside on the same events. While the graph drives, its commands are used; the first
+step where they differ from the port's is logged once (`SKATE_GRAPH_OTS ... differs from the hand port`). A VM error
+is logged once with the state and the graph's print lines, and the run goes on on the hand port from there. The hand
+port also runs the challenge when the graph data does not load, the row's StateGraph is another graph, or a mod
+overrides the challenge's values (`sdk.challenges`; those reach only the port, r0 is the disc row).
+
+Not ported: the graph-only calls listed above stay recorded and unused (session marker, leaderboard, results screen,
+presentation groups, indicators). Mods: the graph comes from the install's `private/challenge_graphs` only, the same
+gap as Graph Teleporters (mod graph folders are not wired into the runtime yet). Tests (ignored, need the install):
+the driver in graph mode against the port on four scenarios, on every disc row that runs this graph (an owned win and
+an out-of-bounds abandon), and the fallback after a missing native. In game: not checked yet.
+
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 
 Retail (research b842 / b843, corrected by b848 / b849): the challenge system shows a challenge's sign-up inside the
@@ -483,6 +506,8 @@ teleport as before. `CreateGroup`, `AddLocationIndicator` and `SetupTeleportHUD`
 and teleporters.rs already show the icon and prompt). A VM error is logged once with the graph, state and handler,
 that runner stops and its teleporter goes back to teleporters.rs. Mod teleporters, and retail ones a mod replaces,
 stay on teleporters.rs; mods have no graph folder yet, so only the install's `private/challenge_graphs` is read.
+The second graph opt-in, Graph Own The Spot (`SKATE_GRAPH_OTS=1`), is described under "Own the spot on the retail
+graph in play".
 Test: an ignored test runs every teleporter in the install's teleporters.json through enter, sign-up, no, yes and the
 no-stage path. Not covered: the graph's own popup texts (`Title`, `TeleportExitTitles`; the popup keeps teleporters.rs's
 texts), multiplayer (the runner is local-player only), snapshots of the runners.

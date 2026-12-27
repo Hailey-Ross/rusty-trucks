@@ -39,6 +39,11 @@ function sdk.ui.central_message(text, seconds) submit{kind="ui_central_message",
 -- Show (true) or hide (false) the alerts over peds that warn or chase the player; released when the mod stops.
 function sdk.ui.chase_alerts(enabled) submit{kind="ui_chase_alerts",enabled=enabled} end
 
+sdk.particles = { version = 1 }
+function sdk.particles.spawn(key, effect, position) submit{kind="particle_spawn",key=key,effect=effect,position=position} end
+function sdk.particles.stop(key) submit{kind="particle_stop",key=key} end
+function sdk.particles.define(effect, fields) submit{kind="particle_define",effect=effect,fields=fields or {}} end
+
 sdk.physics = {}
 function sdk.physics.spawn(key, body) submit{kind="physics_spawn",key=key,body=body} end
 function sdk.physics.remove(key) submit{kind="physics_remove",key=key} end
