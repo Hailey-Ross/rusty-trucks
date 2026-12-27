@@ -386,6 +386,8 @@ pub struct FilmRun {
     objective_fail: bool,
     out_of_bound: bool,
     line_timer_started: bool,
+    /// The photo shot picker opened (display_photo.nischallengenotify): end_options shows no dialog of its own.
+    photo_selected: bool,
 }
 
 impl FilmRun {
@@ -403,6 +405,7 @@ impl FilmRun {
             complete_result: Completion::Abandoned,
             wipe_out: false,
             film_timer_expired: false,
+            photo_selected: false,
             all_complete: false,
             completed_one: false,
             objective_fail: false,
@@ -596,7 +599,10 @@ impl FilmRun {
             State::ChallengeCleanup => {
                 let film = self.ids.film.take();
                 self.remove(film);
-                out.push(Command::Evaluation(false));
+                // photo_skate2 replaces challenge_cleanup.stateenter: no SetEvaluationStatus there.
+                if !p.kind.photo() {
+                    out.push(Command::Evaluation(false));
+                }
                 if p.kind == Kind::Follow {
                     out.push(Command::DistanceUpdates(false));
                     out.push(Command::ShowHud(HudComponent::DistanceMeter, false));
@@ -608,11 +614,13 @@ impl FilmRun {
                 out.push(Command::SessionMarkerSet(false));
                 self.change(if p.kind.photo() { State::DisplayPhoto } else { State::KilledIt });
             }
-            // photo_skate2 display_photo.stateenter: the player held, the banner time (or the failed text's delay)
-            // before the photo NIS.
+            // photo_skate2 display_photo.stateenter: the player held and AudioPlayerSucceedChallenge (@13-17, the pause
+            // menu left as it is), the banner time (or the failed text's delay) before the photo NIS.
             State::DisplayPhoto => {
-                out.push(Command::PauseMenu(false));
                 out.push(Command::PinPlayer(true));
+                if self.result != Flow::Lose {
+                    out.push(Command::Speech(Speech::Succeed));
+                }
                 match self.result {
                     Flow::Lose => self.ids.central_message_delay = self.add(p.central_message_delay),
                     Flow::Kill => self.ids.replay_wait = self.add(p.killed_display_time),
@@ -633,6 +641,8 @@ impl FilmRun {
                 out.push(Command::PrepareReel { killed: self.result == Flow::Kill });
                 out.push(Command::PlayHighlightReel);
             }
+            // end_options.stateenter@132-139: a photo's end options are the shot picker's, no speech and no dialog.
+            State::EndOptions if self.photo_selected => out.push(Command::PauseMenu(true)),
             State::EndOptions => {
                 out.push(Command::PauseMenu(true));
                 out.push(Command::Speech(match self.result {
@@ -653,6 +663,7 @@ impl FilmRun {
                 out.push(Command::RemoveAllHighlights);
                 self.restarted = true;
                 self.first_run = false;
+                self.photo_selected = false;
                 out.push(Command::PinPlayer(true));
                 // restarted.stateenter@56-107: the AI loop runs over the competitors, the ABD hides only while
                 // tracking unique tricks.
@@ -820,7 +831,12 @@ impl FilmRun {
                     self.change(State::ChallengeCleanup);
                 }
             }
-            (State::DisplayPhoto, Event::NisChallengeNotify) => out.push(Command::OpenPhotoSelection),
+            // display_photo.nischallengenotify@44-56: the picker opens and, outside SimulPlay, end_options follows at once.
+            (State::DisplayPhoto, Event::NisChallengeNotify) => {
+                out.push(Command::OpenPhotoSelection);
+                self.photo_selected = true;
+                self.change(State::EndOptions);
+            }
             (State::DisplayPhoto, Event::NisComplete) => {
                 out.push(Command::PauseSimulation(false));
                 out.push(Command::PauseMenu(true));
@@ -934,11 +950,11 @@ impl FilmRun {
                 self.hide_banners(out);
                 self.change(State::EndOptions);
             }
-            // display_photo ReplayWait: the HUD off, the world paused, the photo NIS from the objective's highlight.
+            // display_photo.timerexpired ReplayWait@11-100: the result's banner and the objective HUD off (the timer HUD
+            // only in SimulPlay), the world paused, the photo NIS from the objective's highlight.
             State::DisplayPhoto if is(self.ids.replay_wait) => {
-                self.hide_banners(out);
+                self.hide_result_banner(out, true);
                 out.push(Command::ShowHud(HudComponent::Objective, false));
-                out.push(Command::ShowHud(HudComponent::Timer, false));
                 out.push(Command::PauseSimulation(true));
                 out.push(Command::PrepareReel { killed: self.result == Flow::Kill });
                 out.push(Command::PlayHighlightReel);

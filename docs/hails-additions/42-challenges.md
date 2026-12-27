@@ -319,8 +319,8 @@ activities above: `crates/skate-game/src/challenge_graph_films.rs` registers own
 natives and translates the recorded calls to the hand port's `film_run::Command`s. `ftl_host.rs` drives a `FilmDriver`
 (port alongside, the graph's commands carried out, the first difference logged once as `SKATE_GRAPH_FILM ... differs
 from the hand port`, a VM error hands the run back to the port). The port runs the film when the opt-in is off, the row
-is not a film, the graph data does not load, or a mod overrides the row's values. Follow the leader and photos stay on
-the hand port: follow the leader's AI path natives (AI.LoadPaths, AI.SpawnAIAtLocation, AI.StartPath, AI.UnspawnAI,
+is not a film, the graph data does not load, or a mod overrides the row's values. Follow the leader stays on the hand
+port (photos: next section): follow the leader's AI path natives (AI.LoadPaths, AI.SpawnAIAtLocation, AI.StartPath, AI.UnspawnAI,
 FollowTheLeader.*, HUD2.SetupDistanceHUDData) are not registered, so a film that reached one would stop the graph.
 
 The split: there is no fork state. pin_player.stateenter sets V.ChallengeType = Challenge.GetChallengeType(C), and
@@ -389,6 +389,58 @@ against the port step by step (the killed it scenario only on rows with a killed
 film disc row without competitors (27 of 33), the fallback (a missing AI.PinAI hands the run to the port at the first
 step), and the online natives the offline owned run reaches (Online.GetLocalPlayerID, SimulPlay.IsInSimulPlay,
 FrontEnd.Results_SetNumPlayers). In game: not checked yet.
+
+### Photos on the retail graph (2026-12-26)
+
+Which graph: every photo row (22 photos, 10 anywhere photos) names `photo_skate2` as its graph in
+`private/challenges.json`; none names objectives_shared. photo_skate2's parent is objectives_shared: it brings its own
+challenge_cleanup and display_photo and takes every other state from the parent, including the photo branches of
+challenge_running (timerexpired's NotEnoughPointsTimerID re-arm, objectivefailed's ObjectiveFailedTimerID). The
+branches test V.ChallengeType (Challenge.eChallengeTypes SpotPhoto / AnywherePhoto) from the row's ChallengeType field.
+
+With Graph Challenges on, photos run on photo_skate2 through the film runner (`challenge_graph_films.rs`: `graph_of`
+picks the graph, `FilmDriver` and `GraphFilm` are shared). `ftl_host.rs` keeps the graph data in its own cache
+(`photo_graph`), and gives the driver the held photo NIS's shot count before the pick point
+(`FilmDriver::set_photo_shots`, what NIS.GetPhotoNISCount answers). New natives: FrontEnd.OpenPhotoSelection (a request,
+translated to `Command::OpenPhotoSelection`), NIS.GetPhotoNISCount, Objectives.GetObjectiveNISPlaybackDefinition (answers
+the owned group). nischallengenotify is now posted to the graph. Rows with competitors (none on the disc) or mod
+overrides stay on the hand port.
+
+Port changes, proven by the graph (tests `photo_cleanup_and_display_photo_follow_photo_skate2` and
+`a_photo_shows_its_shot_lets_the_player_pick_and_then_offers_continue` in `film_run_tests.rs`):
+- photo_skate2 challenge_cleanup.stateenter has no SetEvaluationStatus: a photo's cleanup no longer turns evaluation
+  off.
+- display_photo.stateenter@13-17: AI.PinAI(player) and AudioPlayerSucceedChallenge; it leaves the pause menu as it is
+  (the port disabled it). The port plays the line for a win or a kill; what a lose plays there is unverified (no
+  scenario reaches a photo loss).
+- display_photo.timerexpired ReplayWaitTimerID@11-100: only the result's banner goes (OwnedItHUD for a win, the killed
+  it effect then KilledItHUD for a kill) and the objective HUD; the timer HUD only in SimulPlay.
+- display_photo.nischallengenotify@44-56: OpenPhotoSelection, then (outside SimulPlay) end_options at once.
+  end_options.stateenter@132-139 skips the speech and OpenContinueRetryDialog for SpotPhoto / AnywherePhoto, so a photo's
+  end options belong to the shot picker. The picker's close (cMsgNISComplete) then finds nothing in end_options.
+
+Host side (`ftl_host.rs`, `FtlState::photo_finished`): as the run is already in end_options when the picker closes, the
+host unpauses the world and, for a normal finish (FinishMode::Normal, the end options FE 4, research b1067), opens the
+continue / retry dialog itself; Continue and Retry answer hudcontinue / hudretry as before. Without a held NIS the shot
+is taken as it is through the same path. Which retail call unpauses the world after the picker is unverified.
+
+Mismatches pinned by name (`challenge_graph_photos_diff.rs`):
+- challenge_running.leftobjectivescoringboundary@11-18 returns for SpotPhoto / AnywherePhoto; the port fails the shot
+  (FailAllObjectives, Lose) on leaving the PhotoChallengeBoundary (photo_dwtn_01, photo_anyw_01). Not changed: the host
+  sends that event for the photo boundary (b875 section 1), and what retail does instead there is unverified.
+- Anywhere photo objectivefailed: the graph shows the objective's failure text and re-arms after ObjectiveFailedTimerID
+  whatever C.AllowObjectiveFailure; the port does neither (photo_anyw_01, as for anywhere films).
+- The restart passes wait_for_assetload at once, as for films (photo_dwtn_01, photo_anyw_01).
+
+Graph only, no port twin: AudioPhotoPickAShot (display_photo.nischallengenotify@45-50, played when the NIS has more
+than one shot) has no `Speech` hook yet, so it is not carried out on either side.
+
+Tests (`challenge_graph_photos_diff.rs`, ignored, need the install): twelve scenarios on photo_dwtn_01 and photo_anyw_01
+(start, a shot that meets the goal, a killed it shot, a missed shot that re-arms, scoring too low, leaving the photo
+boundary, the time limit, a wipeout, the session marker, retry, a pause menu restart, quitting mid run and in the
+countdown, out of bounds on spot photos) step by step against the port, the live driver on all 32 disc photo rows, the
+fallback (a missing FrontEnd.OpenPhotoSelection hands the run to the port), and the online natives the offline run
+reaches (Online.GetLocalPlayerID, SimulPlay.IsInSimulPlay, FrontEnd.Results_SetNumPlayers). In game: not checked yet.
 
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 
