@@ -46,6 +46,8 @@ pub struct Params {
     pub audio_end_time: f32,
     pub solo_pause: f32,
     pub demo_pause: f32,
+    /// cleanup_round to the next setup_round: the FadeOut effect (0.3 s, stateenter@164), then FadeOutTimerID (0.2 s,
+    /// effectfinished@9).
     pub cleanup_fade: f32,
     /// The RNG seed for the SoloRun rolls (the authority's).
     pub seed: u32,
@@ -53,7 +55,7 @@ pub struct Params {
 
 impl Params {
     pub fn new(rounds: Vec<Round>, ai: usize) -> Self {
-        Self { rounds, ai, demo: false, teams: false, countdown_time: 3.0, audio_end_time: 3.0, solo_pause: 2.0, demo_pause: 2.0, cleanup_fade: 0.3, seed: 1 }
+        Self { rounds, ai, demo: false, teams: false, countdown_time: 3.0, audio_end_time: 3.0, solo_pause: 2.0, demo_pause: 2.0, cleanup_fade: 0.5, seed: 1 }
     }
 }
 
@@ -76,6 +78,11 @@ pub enum Event {
     Score { competitor: usize, points: f32 },
     /// The player reached the path end (TimedRunSingle).
     PathEnd,
+    /// Competitor `c` entered / left the round's spot volume `index` (run_round.triggerenter/exitcollision). The host
+    /// keeps the line gates ([`Gates`]); the run itself ignores it (the retail graph gates its own lines with it).
+    SpotVolume { competitor: usize, index: usize, inside: bool },
+    /// Competitor `c` began a line (run_round.sequencebegin); as SpotVolume, for the graph.
+    SequenceBegin { competitor: usize },
     /// Continue on the round results / the end options.
     Continue,
     Retry,
@@ -98,7 +105,6 @@ pub enum Command {
     Scores { round: Vec<f32>, total: Vec<u32> },
     /// The round's results (place points given): show them, then Continue.
     RoundResults { round: usize },
-    Banner(bool),
     /// The end options (Continue / Retry / Quit).
     EndOptions { won: bool },
     Complete(Completion),
@@ -227,8 +233,10 @@ impl ContestRun {
         let mut out = Vec::new();
         match event {
             Event::Score { competitor, points } if self.state == State::RunRound && competitor < self.round_scores.len() => {
-                self.update_score(competitor, points);
-                out.push(self.scores());
+                // UpdateScore sets the leaderboard only when the score changed (setup_code closure 1 @50-100, @160-210).
+                if self.update_score(competitor, points) {
+                    out.push(self.scores());
+                }
             }
             Event::PathEnd if self.state == State::RunRound && self.current().run_type == RunType::TimedRunSingle => {
                 self.enter(State::EndRound, &mut out);
@@ -264,17 +272,20 @@ impl ContestRun {
 
     /// UpdateScore (setup_code closure 1): AI scores take the round's adjustment; cumulative rounds add scores of at
     /// least the minimum, others keep the best.
-    fn update_score(&mut self, competitor: usize, points: f32) {
+    fn update_score(&mut self, competitor: usize, points: f32) -> bool {
         let round = self.current().clone();
         let points = if competitor == 0 { points } else { points * round.ai_adjustment };
         let score = &mut self.round_scores[competitor];
         if round.cumulative {
             if round.cumulative_min <= points {
                 *score += points;
+                return true;
             }
         } else if *score < points {
             *score = points;
+            return true;
         }
+        false
     }
 
     fn scores(&self) -> Command {
@@ -297,13 +308,15 @@ impl ContestRun {
                         }
                     }
                 }
-                out.push(self.scores());
+                // setup_round.stateenter: the player's RepositionAI @508, then the leaderboard @789-876.
                 out.push(Command::TeleportToStart { round: self.round });
+                out.push(self.scores());
                 self.enter(State::Countdown, out);
             }
             State::Countdown => {
-                out.push(Command::MusicTrigger(0));
+                // countdown.stateenter: HUD2.StartCountdown @102, then PlayMusic(Countdown) @187.
                 out.push(Command::StartCountdownHud { ticks: Timers::ticks(self.params.countdown_time) });
+                out.push(Command::MusicTrigger(0));
                 self.countdown = Some(self.timers.add_countdown(self.params.countdown_time));
             }
             State::RunRound => {
@@ -317,7 +330,10 @@ impl ContestRun {
             }
             State::EndRound => {
                 self.clear_round_timers();
-                out.push(Command::RoundStop);
+                // A SoloRun round's player was pinned at its last run's end (timerexpired@121).
+                if !matches!(self.current().run_type, RunType::SoloRun { .. }) {
+                    out.push(Command::RoundStop);
+                }
                 out.push(Command::MusicTrigger(7));
                 if self.params.teams {
                     if let Some(t) = self.team_leader() {
@@ -351,8 +367,8 @@ impl ContestRun {
                 } else {
                     self.totals[0] == top
                 };
+                // end_challenge.stateenter@83/94: no central message.
                 out.push(Command::MusicTrigger(if self.won { 8 } else { 9 }));
-                out.push(Command::Banner(self.won));
                 self.state = State::EndOptions;
                 out.push(Command::EndOptions { won: self.won });
             }
@@ -392,15 +408,11 @@ impl ContestRun {
             self.round_timer = None;
             let round = self.current().clone();
             match round.run_type {
-                RunType::SoloRun { runs, .. } => {
+                // timerexpired@116-127: every run, the last too, ends with the 2 s SoloRunPauseTimerID.
+                RunType::SoloRun { .. } => {
                     self.best_run = self.best_run.max(self.round_scores[0]);
                     out.push(Command::RoundStop);
-                    if self.run >= runs {
-                        self.round_scores[0] = self.best_run;
-                        self.enter(State::EndRound, out);
-                    } else {
-                        self.pause = Some(self.timers.add_countdown(self.params.solo_pause));
-                    }
+                    self.pause = Some(self.timers.add_countdown(self.params.solo_pause));
                 }
                 RunType::TimedRunSingle => {
                     self.round_scores[0] = 0.0;
@@ -414,13 +426,20 @@ impl ContestRun {
             }
         } else if Some(id) == self.pause {
             self.pause = None;
-            if matches!(self.current().run_type, RunType::SoloRun { .. }) {
-                // The next run starts at 0 (the best so far is kept).
+            if let RunType::SoloRun { runs, .. } = self.current().run_type {
+                // @360-373: past the last run the best run is the round score.
+                if self.run >= runs {
+                    self.round_scores[0] = self.best_run;
+                    self.enter(State::EndRound, out);
+                    return;
+                }
+                // The next run starts at 0 (the best so far is kept); run_round timerexpired@356-427 moves the player
+                // to the start, teleporttransitionfinished@1-10 goes back to the countdown.
                 self.run += 1;
                 self.round_scores[0] = 0.0;
                 out.push(self.scores());
                 out.push(Command::TeleportToStart { round: self.round });
-                self.enter(State::RunRound, out);
+                self.enter(State::Countdown, out);
             } else {
                 self.enter(State::EndRound, out);
             }
@@ -810,6 +829,19 @@ mod tests {
         assert_eq!(run.handle(Event::Continue), [Command::Complete(Completion::Owned)]);
     }
 
+    /// contest_shared setup_round@508 teleports before the leaderboard @789; countdown@102 starts the HUD countdown
+    /// before the Countdown music @187; end_challenge plays Win / Lose with no central message.
+    #[test]
+    fn setup_teleports_before_the_scores_the_countdown_hud_leads_the_music_and_the_end_has_no_banner() {
+        let mut run = ContestRun::new(Params::new(vec![round(RunType::Normal)], 1));
+        assert_eq!(run.start(), [Command::TeleportToStart { round: 1 }, Command::Scores { round: vec![0.0; 2], total: vec![0; 2] },
+            Command::StartCountdownHud { ticks: Timers::ticks(3.0) }, Command::MusicTrigger(0)]);
+        run_until(&mut run, State::RunRound);
+        run.handle(Event::Score { competitor: 0, points: 10.0 });
+        run_until(&mut run, State::Results);
+        assert_eq!(run.handle(Event::Continue), [Command::MusicTrigger(8), Command::EndOptions { won: true }]);
+    }
+
     #[test]
     fn solo_runs_keep_the_best_run_and_ai_roll_once() {
         let mut p = Params::new(vec![round(RunType::SoloRun { runs: 2, ai_min: 100.0, ai_max: 100.0 })], 1);
@@ -855,5 +887,73 @@ mod tests {
         run_until(&mut run, State::Results);
         let out = run.handle(Event::Continue);
         assert!(out.contains(&Command::MusicTrigger(9)) && out.contains(&Command::EndOptions { won: false }), "{out:?}");
+    }
+
+    /// A SoloRun run ends with the 2 s pause (the last too), the next run goes through the countdown again, and the
+    /// round ends with no second RoundStop.
+    #[test]
+    fn solo_runs_pause_after_every_run_and_count_down_again() {
+        let mut run = ContestRun::new(Params::new(vec![round(RunType::SoloRun { runs: 2, ai_min: 0.0, ai_max: 0.0 })], 0));
+        run.start();
+        let mut log = Vec::new();
+        for _ in 0..20_000 {
+            if run.state() == State::Results {
+                break;
+            }
+            log.extend(run.tick());
+        }
+        let kinds: Vec<&str> = log.iter().filter_map(|c| match c {
+            Command::RoundStart { .. } => Some("start"),
+            Command::RoundStop => Some("stop"),
+            Command::StartCountdownHud { .. } => Some("countdown"),
+            Command::TeleportToStart { .. } => Some("teleport"),
+            Command::RoundResults { .. } => Some("results"),
+            _ => None,
+        }).collect();
+        assert_eq!(kinds, ["start", "stop", "teleport", "countdown", "start", "stop", "results"]);
+    }
+
+    /// A line that does not raise a best-score round leaves the leaderboard alone.
+    #[test]
+    fn a_line_below_the_best_sends_no_scores() {
+        let mut run = ContestRun::new(Params::new(vec![round(RunType::Normal)], 0));
+        run.start();
+        run_until(&mut run, State::RunRound);
+        assert_eq!(run.handle(Event::Score { competitor: 0, points: 300.0 }).len(), 1);
+        assert!(run.handle(Event::Score { competitor: 0, points: 200.0 }).is_empty());
+    }
+
+    /// cleanup_round waits the FadeOut effect (0.3 s) and FadeOutTimerID (0.2 s) before the next setup_round.
+    #[test]
+    fn the_next_round_sets_up_half_a_second_after_the_results() {
+        let wait = |fade: Option<f32>| {
+            let mut p = Params::new(vec![round(RunType::Normal), round(RunType::Normal)], 0);
+            if let Some(f) = fade {
+                p.cleanup_fade = f;
+            }
+            let mut run = ContestRun::new(p);
+            run.start();
+            run_until(&mut run, State::Results);
+            run.handle(Event::Continue);
+            let mut ticks = 0;
+            while !run.tick().contains(&Command::TeleportToStart { round: 2 }) {
+                ticks += 1;
+                assert!(ticks < 1000);
+            }
+            ticks
+        };
+        assert_eq!(wait(None) - wait(Some(0.3)), Timers::ticks(0.2), "the 0.2 s timer after the 0.3 s fade");
+    }
+
+    /// Spot volumes and line starts are the host's gates (and the graph's messages): the run sends nothing for them.
+    #[test]
+    fn spot_volume_and_sequence_begin_events_leave_the_run_alone() {
+        let mut run = ContestRun::new(Params::new(vec![round(RunType::Normal)], 1));
+        run.start();
+        run_until(&mut run, State::RunRound);
+        let before = run.clone();
+        assert!(run.handle(Event::SpotVolume { competitor: 0, index: 0, inside: true }).is_empty());
+        assert!(run.handle(Event::SequenceBegin { competitor: 1 }).is_empty());
+        assert_eq!((run.state(), run.round_scores()), (before.state(), before.round_scores()));
     }
 }

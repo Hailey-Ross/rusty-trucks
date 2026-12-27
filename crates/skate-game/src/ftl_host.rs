@@ -119,6 +119,9 @@ pub(crate) struct FtlData {
     pub allow_objective_failure: bool,
     #[serde(default)]
     pub spawn_offboard: bool,
+    /// C.ResetObjectivesOnPlayerUseSessionMarker (usemarker@50); absent = the family default.
+    #[serde(default)]
+    pub reset_objectives_on_marker: Option<bool>,
     #[serde(default)]
     pub ai_paths: crate::contest_host::RoundPathsJson,
     #[serde(default)]
@@ -322,6 +325,7 @@ pub(crate) fn params(d: &FtlData) -> Params {
         killed_display_time: d.killed_display_time.unwrap_or(base.killed_display_time),
         allow_player_bail: d.allow_player_bail,
         allow_objective_failure: d.allow_objective_failure,
+        reset_objectives_on_marker: d.reset_objectives_on_marker.unwrap_or(base.reset_objectives_on_marker),
         // nis_overview starts the intro presentation when C.IntroPresentationEvents.Count > 0.
         intro_events: !d.intro.is_empty(),
         ..base
@@ -553,12 +557,16 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
     let p = Params { track_unique: tracking, ..params(&data) };
     let port = FilmRun::new(p.clone());
     let cache = if p.kind.photo() { &mut ftl.photo_graph } else { &mut ftl.film_graph };
-    let mut run = match film_graph_run(cache, graph_assets, challenges, &data, &p) {
+    // Riders that failed to load stay on the port, which abandons; the graph would poll check_ai's wait forever.
+    let riders_missing = !rows.is_empty() && leader.is_none();
+    let graph = if riders_missing { None } else { film_graph_run(cache, graph_assets, challenges, &data, &p) };
+    let mut run = match graph {
         Some(g) => crate::challenge_graph_films::FilmDriver::with_graph(&data.id, port, g),
         None => crate::challenge_graph_films::FilmDriver::port(&data.id, port),
     };
     info!("SKATE_FTL start {} at {} end={:?} max={:?} leaders={rows:?} graph={}", data.id, data.start.locator,
         data.end_volume.as_ref().map(|v| &v.name), data.max_follow_distance, run.on_graph());
+    run.set_ai_exist(leader.is_some());
     let commands = run.start();
     info!("SKATE_FTL {wanted}: {} objective groups (killed it: {})", groups.len(), groups.iter().any(|g| g.killed));
     let mut state = FtlState { data, run, groups, evaluating: false, leader, awaiting_teleport: false, band: Some(FollowerBand::default()),
@@ -568,17 +576,13 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
     ftl.run = Some(state);
 }
 
-/// Graph Challenges for a film or photo: the run on `objectives_shared` / `photo_skate2`, or None (opt-in off, follow
-/// the leader, data missing, a mod changed the row); every reason but the opt-in and the family is logged.
+/// Graph Challenges for a film, follow the leader or photo: the run on `objectives_shared` / `photo_skate2`, or None
+/// (opt-in off, data missing, a mod changed the row); every reason but the opt-in is logged.
 fn film_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
     challenges: Option<&crate::challenges::Challenges>, data: &FtlData, p: &Params) -> Option<crate::challenge_graph_films::GraphFilm> {
     let assets = graph_assets?;
     let graph = crate::challenge_graph_films::graph_of(p.kind)?;
     let id = &data.id;
-    if p.competitors > 0 {
-        info!("SKATE_GRAPH_FILM {id}: a film with competitors needs the AI path natives, the hand port runs it");
-        return None;
-    }
     if challenges.is_some_and(|c| c.mods.overrides.keys().any(|(_, o)| o == id)) {
         info!("SKATE_GRAPH_FILM {id}: a mod overrides its values, the hand port runs it");
         return None;
@@ -1022,6 +1026,7 @@ fn update(
             *slot = Some(((at[0] - player[0]).powi(2) + (at[1] - player[1]).powi(2) + (at[2] - player[2]).powi(2)).sqrt());
         }
     }
+    state.run.set_distance(distances[0].unwrap_or(0.0));
     // The leader's body entering the end volume (triggerentercollision with its competitor index, b1006 §0.6).
     let running = state.run.state() == State::ChallengeRunning;
     if let Some(end) = state.data.end_volume.as_ref().filter(|_| running) {

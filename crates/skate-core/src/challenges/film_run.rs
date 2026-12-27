@@ -631,7 +631,11 @@ impl FilmRun {
                 out.push(Command::PauseMenu(false));
                 out.push(Command::PinPlayer(true));
                 match self.result {
-                    Flow::Lose => self.ids.central_message_delay = self.add(p.central_message_delay),
+                    // killed_it.stateenter@15: a loss disables the pause menu a second time.
+                    Flow::Lose => {
+                        out.push(Command::PauseMenu(false));
+                        self.ids.central_message_delay = self.add(p.central_message_delay);
+                    }
                     Flow::Kill => self.ids.replay_wait = self.add(p.killed_display_time),
                     _ => self.ids.replay_wait = self.add(p.owned_display_time),
                 }
@@ -645,11 +649,14 @@ impl FilmRun {
             State::EndOptions if self.photo_selected => out.push(Command::PauseMenu(true)),
             State::EndOptions => {
                 out.push(Command::PauseMenu(true));
+                // end_options.stateenter@161-206: a failed objective picks first, by whether one objective completed.
                 out.push(Command::Speech(match self.result {
                     Flow::Win | Flow::Kill => Speech::Won,
+                    _ if self.objective_fail && self.completed_one => Speech::FailedAttemptOneObjective,
+                    _ if self.objective_fail => Speech::Failed,
                     _ if self.wipe_out => Speech::Bailed,
                     _ if self.film_timer_expired => Speech::EndLoseTimerExpired,
-                    _ if self.completed_one || self.objective_fail => Speech::FailedAttemptOneObjective,
+                    _ if self.completed_one => Speech::FailedAttemptOneObjective,
                     _ => Speech::Failed,
                 }));
                 out.push(Command::OpenContinueRetry);
@@ -845,7 +852,8 @@ impl FilmRun {
             (State::ChallengeRunning, Event::UseMarker) if !self.locked_out => {
                 if p.reset_ai_on_marker && p.competitors > 0 {
                     out.push(Command::RespawnAiAtStart);
-                    if p.kind.film() {
+                    // usemarker@24-48: the films skip the 1 s path restart; the others (follow the leader) take it.
+                    if !p.kind.film() {
                         self.ids.restart_ai_path = self.add(p.ai_restart_delay);
                     }
                 }

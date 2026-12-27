@@ -319,9 +319,9 @@ activities above: `crates/skate-game/src/challenge_graph_films.rs` registers own
 natives and translates the recorded calls to the hand port's `film_run::Command`s. `ftl_host.rs` drives a `FilmDriver`
 (port alongside, the graph's commands carried out, the first difference logged once as `SKATE_GRAPH_FILM ... differs
 from the hand port`, a VM error hands the run back to the port). The port runs the film when the opt-in is off, the row
-is not a film, the graph data does not load, or a mod overrides the row's values. Follow the leader stays on the hand
-port (photos: next section): follow the leader's AI path natives (AI.LoadPaths, AI.SpawnAIAtLocation, AI.StartPath, AI.UnspawnAI,
-FollowTheLeader.*, HUD2.SetupDistanceHUDData) are not registered, so a film that reached one would stop the graph.
+is not a film, the graph data does not load, or a mod overrides the row's values. Follow the leader and the films with
+competitors run on the same graph since 2026-12-27 (section "Follow the leader on the retail graph (2026-12-27)");
+photos: their own section.
 
 The split: there is no fork state. pin_player.stateenter sets V.ChallengeType = Challenge.GetChallengeType(C), and
 later states test it (make_objectives, prefilm_display, countdown, challenge_running's timerexpired / wipeout /
@@ -367,7 +367,7 @@ Also from the graph, kept on the port side with a reason:
 - restarted.stateenter pins the AI only in a loop over V.NumCompetitors and hides the ABD only while tracking unique
   tricks; the port did both always. Now the same (port change, covered by the scenarios).
 - Films with competitors (film_dwtn_05, film_dwtn_06, film_indu_02, film_indu_03, film_indu_05, film_univ_03) call
-  AI.LoadPaths in setup; they stay on the hand port with follow the leader's AI.
+  AI.LoadPaths in setup; since 2026-12-27 they run on the graph with follow the leader's AI natives.
 
 Mismatches pinned by name:
 - A restart (end_options.hudretry, global restartchallenge) passes wait_for_assetload at once, as
@@ -386,7 +386,7 @@ find (logged `not set on the row`). Which line retail plays there is not checked
 
 Tests (`challenge_graph_films_diff.rs`, ignored, need the install): eleven scenarios on film_dwtn_01 and film_anyw_01
 against the port step by step (the killed it scenario only on rows with a killed it list), the live driver on every
-film disc row without competitors (27 of 33), the fallback (a missing AI.PinAI hands the run to the port at the first
+film disc row (27 of 33 until 2026-12-27; all 33 since the films with competitors run on the graph), the fallback (a missing AI.PinAI hands the run to the port at the first
 step), and the online natives the offline owned run reaches (Online.GetLocalPlayerID, SimulPlay.IsInSimulPlay,
 FrontEnd.Results_SetNumPlayers). In game: not checked yet.
 
@@ -506,6 +506,245 @@ boundary, the time limit, a wipeout, the session marker, retry, a pause menu res
 countdown, out of bounds on spot photos) step by step against the port, the live driver on all 32 disc photo rows, the
 fallback (a missing FrontEnd.OpenPhotoSelection hands the run to the port), and the online natives the offline run
 reaches (Online.GetLocalPlayerID, SimulPlay.IsInSimulPlay, FrontEnd.Results_SetNumPlayers). In game: not checked yet.
+
+### Follow the leader on the retail graph (2026-12-27)
+
+With Graph Challenges on, the six follow the leader rows (ftl_dwtn_01, ftl_indu_01, ftl_indu_02, ftl_univ_01,
+ftl_univ_02, ftl_univ_03) and the six films with competitors run on `objectives_shared` through the same `FilmDriver`
+as the films (`challenge_graph_films::on_graph` covers Kind::Follow; `ftl_host::film_graph_run` no longer sends rows with
+competitors to the port). A mod that overrides the row's values still keeps it on the hand port. The leader's riding
+stays the host's (`contest_ai_host`, as one up keeps the contest rider code): the graph's flow decides when the
+riders spawn, pin, start and stop, the host carries that out.
+
+The follow the leader parts of the graph, split by V.ChallengeType (Follow 23): prefilm_display@25-33 adds the
+DistanceMeter to the HUD group; countdown.stateenter@140-169 FollowTheLeader.SetActorIDs(FilmAIID[1]), shows the meter,
+HUD2.SetupDistanceHUDData(name, C.FTLMaxFollowDistance, FollowTheLeader.GetDistance()) and StartDistanceUpdates;
+challenge_running.triggerentercollision@27-79 (any player, not gated by LockedOut) pins the competitor with index 1
+that entered C.FTLEndVolume, hides the meter and starts the 10 s FollowTheLeaderRemainingTimer with the timer HUD;
+its expiry (timerexpired@373-388) sets the result Abandoned and cleans up; challenge_cleanup@54-74 and global
+restartchallenge@5-17 stop the distance updates and hide the meter; complete@1-30 unspawns the competitors and unloads
+the paths. The films with competitors reach the same AI natives (setup AI.LoadPaths, spawn_player SpawnAIAtLocation,
+check_ai PinAI, countdown UnpinAI / StartPath, restarted PinAI, usemarker SpawnAIAtLocation).
+
+What the host answers (`challenge_graph_films.rs`):
+- Entity.DoesSkaterExist (check_ai): whether the host loaded the row's riders (`FilmDriver::set_ai_exist`). The graph
+  checks in the same step as the spawn; the port waits for the host's AiExist, which the host sends in the same frame,
+  so the scenarios compare AssetsLoaded and AiExist(true) as one step.
+- FollowTheLeader.GetDistance: the player's distance to the first leader (`FilmDriver::set_distance`, every update).
+- AI.LoadPaths answers 1 (setup@35-38 only adds it to NumAiPathLoaded for a print).
+- The AI calls fold to the port's one command for all competitors: the first competitor (FilmAIID[1] = LocalPlayerID + 1,
+  setup@26-31) stands for them, the others are recorded as graph-only. SpawnAIAtLocation after AI.EnterAiBasedChallenge
+  (spawn_player) is SpawnAi, every other one (usemarker, a film's wipeout) RespawnAiAtStart; PinAI of the first
+  competitor in a triggerentercollision step is PinLeader, elsewhere PinAi(true); UnpinAI / StartPath / RepositionAI
+  are PinAi(false) / StartAiPaths / RespawnAiAtStart.
+- Graph only (the host does the work itself): FollowTheLeader.SetActorIDs, HUD2.SetupDistanceHUDData (the host sets
+  the meter up on ShowHud(DistanceMeter)), AI.UnspawnAI, AI.UnloadPaths, AI.FilterReset, and the other competitors' calls.
+
+Port changes, proven by the graph (tests in `film_run_tests.rs`):
+- killed_it.stateenter@15: a loss disables the pause menu a second time (after @2)
+  (`a_loss_disables_the_pause_menu_twice_and_a_failed_objective_picks_the_end_speech`).
+- end_options.stateenter@161-206 picks the loss line ObjectiveFail first (FailedAttemptOneObj when one objective had
+  completed, else FailedChallenge), then WipeOut, FilmTimerExpired, CompletedOneObjective; the port played
+  FailedAttemptOneObj for any failed objective (same test).
+- usemarker@24-48: the 1 s RestartAIPathTimer is for the types that are not films (follow the leader); the port had it
+  backwards (`a_session_marker_restarts_follow_the_leaders_paths_after_a_second_but_not_a_films`).
+- usemarker@50 reads the row's C.ResetObjectivesOnPlayerUseSessionMarker; the export carries it
+  (`reset_objectives_on_marker`, true on every follow the leader row) and `ftl_host::params` now uses it over the
+  family default.
+- prefilm_display's HUD group: the translation now gives the DistanceMeter to follow the leader's CreateHud.
+
+Mismatches pinned by name: the restart (end_options.hudretry, global restartchallenge) passes wait_for_assetload at
+once, as for films; the restart step and the asset step of three scenarios per row
+(`challenge_graph_ftl_diff::pinned_rows`). The films with competitors film_indu_02, film_indu_03 and film_indu_05 join
+the films' session marker pin (setup@125-129, C.AllowSessionMarkersToBeSet not in the export).
+
+Not reachable in play, so not a scenario: complete@6-15 indexes V.FilmAIID, set only in setup, so abandoning during
+nis_overview (before setup) stops the graph with a VM error and the driver hands the run to the port; the pause menu
+is off there (pin_player@19 DisablePauseMenuAndBackpack until countdown@5 enables it).
+
+Tests (`challenge_graph_ftl_diff.rs`, ignored ones need the install): twelve scenarios (owned while following, the
+leader reaching the end then owned, the 10 s window running out, losing the leader (objective failed) then retry and
+quit, a bail, the player or a second leader in the end volume, leaving an area without a boundary, the session marker,
+retry after owning, a pause menu restart, quitting mid run and in the countdown) on all six rows step by step against
+the port; the live driver on all six rows (an owned run and a window run to Complete); the fallback (a missing
+FollowTheLeader.StartDistanceUpdates hands the run to the port in the countdown); the online natives the offline runs
+reach (Online.GetLocalPlayerID, SimulPlay.IsInSimulPlay, FrontEnd.Results_SetNumPlayers); and a unit test of the AI
+call folding. The films' live test now covers all 33 film rows. No film timer runs offline, so there is no time out
+besides the window.
+
+In game (2026-12-27, ftl_dwtn_01, Graph Challenges on, no input): `graph=true`, the countdown, the distance HUD and
+"Stay within 40", then the leader got away and the end screen "Didn't cut it." with Quit / Retry; 259 fps. One logged
+difference: on AssetsLoaded the graph goes check_ai -> countdown in one step (DoesSkaterExist is answered at once),
+while the port waits in CheckAi for the host's AiExist event, which the host sends in the same update (log lines
+within 1 ms). The scenarios fold the two into one step (`Step::Assets`), the live host does not, so the driver logs
+it; nothing differs on screen.
+Host guard: a row whose riders fail to load (`ContestAi::load` returns none) stays on the port, which abandons with
+the "no leader could spawn" warning; on the graph, check_ai would get false from DoesSkaterExist and poll its wait
+state forever.
+
+### Contests on the retail graph (2026-12-27)
+
+In progress: with Graph Challenges on, nine real contest rows run on the graph through `ContestDriver` (see "Live
+driver" and "Third pass" below); every other row runs on the hand port (`contest_run.rs`). In game: vert_indu_01 runs on the graph (below).
+
+`challenge_graph_contests.rs` runs retail's `contest_shared` (< contest) on the graph VM. Its NATIVES table answers
+all 132 natives missing from the shared tables (b1175) as offline single player; the AI riders' riding stays the hand
+port's contest AI (`contest_ai_host`), so AI.StartPath, AI.FilterPaths, AI.SetAIRespawnBehaviour, AI.RepositionAI and
+the other pure AI path calls are recorded, graph only. What the host answers:
+- Challenge.GetGameMode SinglePlayer, Online.GetNumOnlineSkaters 1, Online.IsTeamChallenge / IsPlayerDisconnected
+  false, Online.GetTeam 0, Online.GetSkaterName a `P<id>` tag, Online.GetLocalPlayerID 0 (competitor ids: the player
+  0, the riders 1.., setup_code@178-226).
+- AI.GetIfSkaterIsRegularStance: the player's stance; Progression.GetTeamName / Teams.GetName: the host's team name.
+- Random.GetRandomNumber(n) (setup_code@402-431, indexes TeamNames from 1): the host's pick, `pick % n + 1`, the same
+  entry as `contest_host::team_display_names`. Retail's own range is unverified.
+- Random.GetRandomNumberRange (setup_round@865, the SoloRun AI roll): the low end, recorded; the roll is the host's.
+- Trick.GetCompletedAir* / GetNumTrickType / IsInSequence and Entity.GetSpeed: from `ContestAnswers`, filled by the
+  host before it posts the event. ChallengeTimer.AddHUDCountdownTimer / GetCountdownTime: real countdowns.
+- GameMode.Contest* cheats false, ChallengePresentation.ActivityHasSignupPresentationEvents false.
+
+Translation so far (`Fold::translate`): ChallengeMusic.PlayMusic -> MusicTrigger (Win 8 / Lose 9 also set the
+end options' won), HUD2.StartCountdown -> StartCountdownHud, HUD2.StartTimer -> RoundStart (round CurRoundNum, run
+CurSoloRun), the player's AI.PinAI while a round runs -> RoundStop, the player's AI.RepositionAI -> TeleportToStart,
+any leaderboard value call -> one Scores from the graph's own Competitor[i].roundScore / totalScore,
+FrontEnd.OpenContinueRetryDialog -> RoundResults in results_screen (@835) else EndOptions (end_options @749-757),
+Challenge.CompleteChallenge -> Complete.
+
+A full one round contest (vert_ind_01, the first disc row with only normal Sequence rounds, no teams, no spot volumes;
+a win and a loss) runs to `complete` on the graph with no VM error. Its command stream against the port's on the same
+policy differs only in these points, not pinned yet (the step diff is the handoff):
+- setup_round: TeleportToStart (@508) before Scores (leaderboard @789-835); the port sends Scores first.
+- countdown.stateenter: StartCountdownHud (@102) before MusicTrigger(0) (@187); the port sends the music first.
+- end_round gives the place points (@378-438) without a leaderboard call, so no Scores with the new totals; the port
+  sends one before RoundResults.
+- No Banner: the port's Banner(won) has no twin found yet (end_challenge's central message calls not mapped).
+- A single player win with an OutroNIS (end_options.stateenter@660-733) plays the NIS and opens no Continue / Retry
+  dialog; its nischallengenotify (@1-22, which prints that a single player outro should show the Retry dialog) goes to
+  cleanup_challenge and complete with Owned. The port sends EndOptions { won: true }. How the host's own outro
+  (`play_outro`) lines up with this: not checked.
+- With spot volumes (street_dwtn_04) every line posted without entering one scores 0 (sequencecomplete@38-54), as the
+  port's `gate_line` does before its Score event; the scenario then has to post the spot volume trigger first.
+
+The graph's flow before the countdown (nis_overview, wait_for_assetload,
+nis_with_characters, setup_challenge, setup_round with its 0.5 s LoadDelay, the round intro presentation and the 1.5 s
+PostNIS timer) has no step in the port, which goes from start() straight to the countdown; the diff needs a decision
+there (the host's intro / course hold already waits in front of the port).
+
+Tests (`challenge_graph_contests_diff.rs`, need the install): every disc contest row from the start to its first
+round's run_round with the host answering each wait (intro and round intro presentations, the asset load, every
+competitor created and teleported, the round's courses); and which online natives that offline start reaches, on a
+single player row (street_dwtn_01: Online.GetLocalPlayerID, Online.GetSkaterName, Challenge.GetGameMode,
+SimulPlay.IsInSimulPlay) and a row that takes the team name path (street_dwtn_02: the same plus Online.SetTeam); and the
+full contest above (graph completes, both streams in the report). street_dtwn_01 is not in the challenge table, so 25
+rows run.
+
+Second pass (2026-12-27), decided by the graph:
+- Port changes (test `setup_teleports_before_the_scores_the_countdown_hud_leads_the_music_and_the_end_has_no_banner` in
+  `contest_run.rs`): setup_round sends TeleportToStart before Scores (setup_round.stateenter RepositionAI @508, then
+  LeaderboardHUDReset / Init @789-807 and the values @819-876; the host's TeleportToStart runs `leaderboard_setup`, so
+  the scores now land after it); the countdown sends StartCountdownHud before MusicTrigger(0) (countdown.stateenter
+  HUD2.StartCountdown @102, PlayMusic(Countdown) @187); end_challenge sends no Banner (end_challenge.stateenter has no
+  central message call, only PlayChallengeSFX(ContestEnd) @6, the Win / Lose music @83 / @94 and, for a single player
+  win, the outro presentation @156; the command is gone, contest_host only logged it).
+- end_options with an OutroNIS (@660-733): the translation turns the graph's NIS.EnterNISUsingDefinition there into
+  EndOptions { won: true }, on which contest_host plays its outro (`play_outro`) and posts Continue at the NIS's end;
+  the driver posts that Continue as nischallengenotify, which goes to cleanup_challenge and complete (Owned), the same
+  completion the port gives.
+- Pinned: end_round gives the place points (@378-438) with no leaderboard call, so the graph sends no Scores before
+  RoundResults; the port keeps it (the host's Scores sets the leader its results lines read).
+- The flow before the countdown (nis_overview, wait_for_assetload, nis_with_characters, setup_challenge, setup_round's
+  0.5 s LoadDelay, the round intro, the 1.5 s PostNIS timer) folds into the port's step that leads there
+  (`GraphContest::settle`): every wait is answered and the timers of the states between run at once, so the graph
+  reaches countdown in the same step as the port (start, Retry, the next round). Highlight and photo screens are
+  answered at once too (no host step). The states kept as steps: countdown, run_round, results_screen, cleanup_round,
+  end_options, complete.
+- Not modeled by the port, found on the way: ContestElimination (end_challenge@26-38 wins on the local competitor
+  still active; the port has no elimination) and the team row's first countdown (@1-30: the team banner and a
+  TeamIntroductionDelay timer, the HUD countdown skipped at @30 goto 103).
+
+Live driver (`ContestDriver`, contest_host.rs behind Graph Challenges): the port runs alongside on the same events
+(Deref to the port answers the host's queries), only the graph's commands reach the game, a VM error hands the run to
+the port, `SKATE_GRAPH_CONTEST` logs the first difference and why a row stays on the port; the start line has
+`graph=`. Rows on the port: mod-overridden rows, rows whose riders did not load, a graph competitor count other than
+the host's, and `port_only`: team rows, SoloRunCycle / TimedRun rounds, rounds not scored by banked lines (air, grind
+length, speed), demos (third pass). Before a line the driver fills ContestAnswers so the graph's trick type and flip
+gates pass (the host gated the line).
+
+Tests (`challenge_graph_contests_diff.rs`): `retail_contest_graph_against_the_port_step_by_step` (every hosted row,
+win, loss, quit mid run, quit in the countdown, loss then retry), `live_contest_driver_runs_every_hosted_row_on_the_graph`,
+`live_contest_driver_falls_back_to_the_port_on_a_graph_error` (HUD2.StartTimer removed).
+
+Results (second pass; the third pass below replaced the hosted rows): the hosted rows were vert_ind_01 only (every
+other row was `port_only`). Step diff on it, five policies: the
+only differences are the two pins, end_round's Scores ("tick [results_screen]") and the abandon's RoundStop
+("Abandon [complete]": abandonchallenge has no AI.PinAI of the player; the host's Complete hides the HUD and removes
+the riders as RoundStop does). The win, the loss, the retry and the end options (vert_ind_01's single player win)
+match step by step. Whether vert_ind_01 has an OutroNIS (so whether the NIS path of end_options ran) is not checked.
+
+Handoff of the second pass (spot volumes and the SoloRun roll done in the third pass): translate the messages the
+`port_only` rows need (spot volume triggers, aircompleted, grindcompleted, the SoloRun roll from the host, the path
+end volume, the team intro timer) and add those rows to the
+step diff; demo rows (no AI) are line-scored but `port_only` through their SoloRun / TimedRunSingle rounds, check each;
+ContestElimination in the port; an in-game check of vert_ind_01 with Graph Challenges on (`graph=true` on the start
+line). The contest `Event` set has no wipeout or pause menu restart, so those are not scenarios yet.
+
+In game (2026-12-27, vert_ind_01 on Industrial, Graph Challenges on): `graph=false`. The row's riders have no lines
+(`ch_vert_ind_01` is not in `living_world/challenge_paths`; the exported set is `ch_vert_indu_01..03`), so the driver
+kept it on the port as designed ("its riders did not load"). vert_ind_01 and vert_indu_01 are both contest rows on the
+disc; vert_ind_01 has no title in the export (vert_indu_01 is "Harsher Barge") and its hull name is the one
+vert_indu_01 asks for (line 74), so it is likely a leftover row of the same contest (unverified whether retail lists it).
+So no contest runs on the graph in game yet: the next pass must host the real rows (vert_indu_*, street_*), which means
+translating what makes them `port_only`. Seen in the same run, on the port (not graph related, not checked further):
+the results title shows the raw id `ID_CHALLENGE_C_2A_01_JAM_BRANDED_TITLE` and the rider's row id `alex_chalmers` in
+place of a display name.
+
+Third pass (2026-12-27): the real rows on the graph.
+- Rows (non-team, with exported rider lines) and what kept them off: spot volumes alone held demo_indu_01,
+  street_dwtn_03, street_mmcp_01, street_univ_03, vert_univ_03; SoloRun alone vert_indu_01 ("Harsher Barge"); both
+  street_univ_01, vert_mmcp_01, vert_skp5_01, vert_univ_01. Still on the port: street_dwtn_01 (run type 5 and spots),
+  vert_univ_04 (TimedRunSingle, path end volume), vert_dwtn_03 and vert_indu_03 (Air_Height / Grind_Length rounds), the
+  team rows, demo_indu_01 (below), vert_ind_01 and street_dwtn_04 (no exported lines; vert_ind_01 has no title).
+- Spot volumes: two new contest events, `SpotVolume { competitor, index, inside }` and `SequenceBegin { competitor }`,
+  sent by contest_host where it moves its own gates (`Gates::enter_spot` / `exit_spot` / `sequence_begin`). The port
+  ignores them (test `spot_volume_and_sequence_begin_events_leave_the_run_alone`); the driver posts them as
+  run_round.triggerentercollision (@90-133: inNumSpotVol + 1, hitSpotVol), triggerexitcollision (@73-112) and
+  sequencebegin (@13-29) with VolumeID = the graph's own CurRound.SpotVolumes[index + 1], so sequencecomplete's spot
+  gate (@38-54) decides on the graph. The index is the export's `spot_volume_shapes` order, which drops a volume whose
+  shape is missing, so a dropped one would shift the index (whether any disc row drops one: unverified; the start test
+  checks that each spot row's first round has CurRound.SpotVolumes[1]). The graph's
+  ChallengeManager.SetManualsAreConnectors on the first / last spot volume (@132, @111) has no port twin (extras only;
+  not modeled).
+- SoloRun roll: Random.GetRandomNumberRange (setup_round@865, riders in competitor order) answers the port's rolls
+  (`GraphContest::host_rolls` before each step; the port ran first on the same event). Retail's integer or float roll:
+  unverified.
+- Port changes, each from the graph (tests in `contest_run.rs`):
+  - cleanup_round to the next setup_round is 0.5 s: the FadeOut effect (0.3 s, cleanup_round.stateenter@164), then
+    FadeOutTimerID (0.2 s, effectfinished@9) (`the_next_round_sets_up_half_a_second_after_the_results`). The driver
+    now lets an effect with a length finish after it (it answered every effect at once before).
+  - SoloRun: every run ends with the 2 s SoloRunPauseTimerID, the last one too (run_round timerexpired@116-127); past
+    the last run the best run is the round score (@360-373); the next run moves the player (AI.RepositionAI @427) and
+    teleporttransitionfinished (@1-10) goes back to the countdown, so each run gets the 3 s countdown and its music;
+    end_round sends no second RoundStop (`solo_runs_pause_after_every_run_and_count_down_again`). The driver answers
+    teleporttransitionfinished at once after the player's TeleportToStart in run_round.
+  - A line that does not change the round score sends no Scores: UpdateScore sets the leaderboard only when the score
+    rose (setup_code closure 1 @50-100) or a cumulative line reached the minimum (@160-210)
+    (`a_line_below_the_best_sends_no_scores`).
+  - Translation: RoundStart's run is CurSoloRun only while SoloRun is set (setup_round@371-372 is its only reset).
+- demo_indu_01 is `port_only`: its graph sets up 3 competitors, the host runs a demo with the player alone, so the live
+  probe kept it on the port anyway. Who the other two are and whether they ride in retail: not checked (a gap of the
+  port).
+- Pins unchanged: end_round's Scores ("tick [results_screen]") and the abandon's RoundStop ("Abandon [complete]").
+- vert_ind_01 stays the full-contest scenario row (`a_full_contest_runs_on_the_graph_and_streams_against_the_port`):
+  no real row has its shape (one normal round, no spot volumes); vert_indu_01 has a SoloRun round. The step diff and the
+  live driver test run the hosted rows above, five policies each, and the step diff pins that list.
+- Left: street_dwtn_01's run type 5 and vert_univ_04's TimedRunSingle / PathEndVolume (triggerentercollision@195-378);
+  aircompleted / grindcompleted for the Air_* / Grind_Length rounds; the team rows (team intro countdown@1-30);
+  ContestElimination; the demo pros.
+- In game (2026-12-27, vert_indu_01 "Harsher Barge" on Industrial, Graph Challenges on, no input): `graph=true` on
+  the start line, three riders (Haslam, Drehobl, Busenitz) on 27 lines, round 1 "Jam" with a 90 s run, the riders'
+  lines scored, the leaderboard in Skate 3's HUD (Drehobl 2,268, Haslam 1,297, Busenitz 1,051, the player 0 at 48 s),
+  242 fps, no SKATE_GRAPH_CONTEST difference lines, settings restored identical. One frame logged three render
+  `InvalidViewQuery` errors right after the 600 m teleport into the contest; the film, photo, one up and follow the
+  leader runs logged none. Whether the hand port logs it too (opt-in off) is not checked.
 
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 
