@@ -77,7 +77,8 @@ pub(crate) fn params(d: &OneUpData) -> Params {
 
 pub(crate) struct OneUpState {
     pub data: OneUpData,
-    pub run: OneUpRun,
+    /// The hand port, and retail's 1up graph while Graph Challenges is on (`run.port` answers the queries).
+    pub run: crate::challenge_graph_one_up::OneUpDriver,
     ai: Option<crate::contest_ai_host::ContestAi>,
     carry: f32,
     names: Vec<String>,
@@ -154,8 +155,9 @@ fn banner_text(d: &OneUpData, b: &Banner, names: &[String]) -> (String, Option<S
     let id = |s: &str| s.to_owned();
     match b {
         Banner::IsLeading { leader, score } => (id("ID_CHALLENGE_CENTRAL_MESSAGE_1UP_ISLEADING"), Some(format!("{},{score}", name(*leader))), false),
-        Banner::Turn { runner: 0, setting: true } => (id("ID_CHALLENGE_CENTRAL_MESSAGE_1UP_SETYOURSCORE"), None, true),
-        Banner::Turn { runner: 0, setting: false } => (row("CentralMessageHALIDYourTurn", "ID_CHALLENGE_CENTRAL_MESSAGE_YOURTURN"), None, true),
+        // countdown.stateenter passes the runner's name to every turn message (1up pc 53-56, 97).
+        Banner::Turn { runner: 0, setting: true } => (id("ID_CHALLENGE_CENTRAL_MESSAGE_1UP_SETYOURSCORE"), Some(name(0)), true),
+        Banner::Turn { runner: 0, setting: false } => (row("CentralMessageHALIDYourTurn", "ID_CHALLENGE_CENTRAL_MESSAGE_YOURTURN"), Some(name(0)), true),
         Banner::Turn { runner, .. } => (id("ID_CHALLENGE_CENTRAL_MESSAGE_1UP_OTHERSTURN"), Some(name(*runner)), true),
         Banner::OneUpped { .. } => (row("ModifiedCentralMessageHALIDOneUpped", "ID_CHALLENGE_CENTRAL_MESSAGE_MODIFIED_1UP_ONEUPPED"), None, true),
         Banner::Bailed { runner: 0 } => (row("ModifiedCentralMessageHALIDBailed", "ID_CHALLENGE_CENTRAL_MESSAGE_1UP_BAILED"), None, true),
@@ -172,9 +174,11 @@ fn banner_text(d: &OneUpData, b: &Banner, names: &[String]) -> (String, Option<S
 }
 
 /// A new map drops the old run and starts `SKATE_ONEUP`; a sign-up starts its row when nothing else runs.
+#[allow(clippy::too_many_arguments)]
 fn arm(mut ftl: ResMut<crate::ftl_host::FollowTheLeader>, config: Res<crate::config::Config>, map: Res<crate::map_transition::CurrentMap>,
     mut population: Option<ResMut<crate::living_world::PopulationState>>, mut signed: MessageReader<crate::challenges::ChallengeSignUp>,
-    challenges: Option<Res<crate::challenges::Challenges>>, mut generation: Local<Option<u64>>) {
+    challenges: Option<Res<crate::challenges::Challenges>>, mut generation: Local<Option<u64>>,
+    living: Option<Res<crate::living_world::LivingWorldSettings>>) {
     let mut wanted = None;
     if *generation != Some(map.generation) {
         *generation = Some(map.generation);
@@ -217,8 +221,13 @@ fn arm(mut ftl: ResMut<crate::ftl_host::FollowTheLeader>, config: Res<crate::con
     let looks = crate::race_ai_host::looks(&config.asset_root);
     let mut names = vec![format!("#{}", crate::multiplayer::local_player_name(&config.asset_root))];
     names.extend(rows.iter().map(|c| looks.get(c).map_or_else(|| format!("#{c}"), |l| l.name_id.clone())));
-    let mut run = OneUpRun::new(params(&data));
-    info!("SKATE_ONEUP start {} pro={rows:?} time={} thresholds={:?}", data.id, data.time_limit, data.thresholds);
+    let port = OneUpRun::new(params(&data));
+    let graph_assets = crate::challenges::graph_assets(living.as_deref(), &config);
+    let mut run = match one_up_graph_run(&mut ftl.one_up_graph, graph_assets, challenges.as_deref(), &data) {
+        Some(g) => crate::challenge_graph_one_up::OneUpDriver::with_graph(&data.id, port, g),
+        None => crate::challenge_graph_one_up::OneUpDriver::port(&data.id, port),
+    };
+    info!("SKATE_ONEUP start {} pro={rows:?} time={} thresholds={:?} graph={}", data.id, data.time_limit, data.thresholds, run.on_graph());
     let queued = run.start();
     let n = rows.len() + 1;
     let voices = std::fs::read(config.asset_root.join("private/living_world/skater_profiles.json"))
@@ -226,6 +235,21 @@ fn arm(mut ftl: ResMut<crate::ftl_host::FollowTheLeader>, config: Res<crate::con
     let voice = rows.first().and_then(|r| looks.get(r)).and_then(|l| voices.get(&l.look).copied());
     ftl.one_up = Some(OneUpState { data, run, ai, carry: 0.0, names, queued, dialog_open: false, was_bailing: false, began: vec![false; n],
         player_active: false, pinned: vec![true; n], intro_group: None, watching: 0, fade: Default::default(), fade_carry: 0.0, reel: Default::default(), voice });
+}
+
+/// Graph Challenges for a one up: the run on `1up`, or None (opt-in off, data missing, a mod changed the row); every
+/// reason but the opt-in is logged.
+fn one_up_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
+    challenges: Option<&crate::challenges::Challenges>, data: &OneUpData) -> Option<crate::challenge_graph_one_up::GraphOneUp> {
+    let assets = graph_assets?;
+    let id = &data.id;
+    if challenges.is_some_and(|c| c.mods.overrides.keys().any(|(_, o)| o == id)) {
+        info!("SKATE_GRAPH_ONEUP {id}: a mod overrides its values, the hand port runs it");
+        return None;
+    }
+    let loaded = crate::challenges::graph_data(cache, assets, crate::challenge_graph_one_up::GRAPH, "SKATE_GRAPH_ONEUP")?;
+    crate::challenge_graph_one_up::GraphOneUp::for_challenge(id, loaded, data.competitors.len() as u32)
+        .map_err(|e| warn!("SKATE_GRAPH_ONEUP {e}; the hand port runs it")).ok()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -293,7 +317,7 @@ fn update(
         }
     }
     // The run's score: the runner's clean landed lines (its 1up_sequence_anywhere objective, trigger byte 1, mode 5).
-    let running = state.run.state() == State::PerformRun;
+    let running = state.run.port.state() == State::PerformRun;
     let active = skater.scoring.sequence_active();
     if running && active && !state.player_active {
         state.began[0] = true;
@@ -328,8 +352,8 @@ fn update(
                 } else if !began {
                     info!("SKATE_ONEUP {id} pro line {score} began before its run: not counted");
                 } else {
-                    let biased = *score as f32 * state.run.multiplier();
-                    info!("SKATE_ONEUP {id} pro line {score} x {} = {biased}", state.run.multiplier());
+                    let biased = *score as f32 * state.run.port.multiplier();
+                    info!("SKATE_ONEUP {id} pro line {score} x {} = {biased}", state.run.port.multiplier());
                     commands.extend(state.run.handle(Event::Sequence { competitor: c, score: biased }));
                 }
             }
@@ -426,7 +450,7 @@ fn update(
                 central.write(message);
             }
             Command::ShowLeaderboard | Command::Letters(_) => {
-                let letters = state.run.letters();
+                let letters = state.run.port.letters();
                 let rows = state.names.iter().enumerate().map(|(i, n)| {
                     let l = letters.get(i).copied().unwrap_or(0);
                     LeaderboardRow { id: i as u32, rank: i as i32 + 1, score: l as f32, score_text: l.to_string(), name: n.clone(), highlight: i == 0 }
@@ -440,7 +464,7 @@ fn update(
                     .unwrap_or_else(|| state.data.central_messages.get("CentralMessageHALIDSetScore").cloned().unwrap_or_else(|| "ID_1UP_SET_A_SCORE".into()));
                 hud.dpo[0] = DpoSlot { numerator: (score as i64).to_string(), denominator: target.map_or_else(String::new, |t| (t as i64).to_string()),
                     title, highlight: hud.dpo[0].highlight, ..Default::default() };
-                hud.show(Component::Dpo, target.is_some() || score > 0.0 || state.run.state() == State::SetupRun);
+                hud.show(Component::Dpo, target.is_some() || score > 0.0 || state.run.port.state() == State::SetupRun);
             }
             Command::StartCountdownHud { .. } => {}
             Command::RunStart { runner, ticks } => {
@@ -449,7 +473,7 @@ fn update(
                 hud.show(Component::Timer, true);
             }
             Command::RunStop { runner } => {
-                info!("SKATE_ONEUP {id} run over: competitor {runner} scored {}", state.run.run_score());
+                info!("SKATE_ONEUP {id} run over: competitor {runner} scored {}", state.run.port.run_score());
                 hud.show(Component::Timer, false);
             }
             // HUD2.ShowSkateMessage(Name, letters, false, local): the letter on hudthrowmes with its sound (b1058).
@@ -508,7 +532,7 @@ fn update(
         }
     }
     if hud.is_shown(Component::Timer) {
-        let (text, flag) = skate_core::challenges::timers::hud_text(state.run.run_ticks().unwrap_or(0));
+        let (text, flag) = skate_core::challenges::timers::hud_text(state.run.port.run_ticks().unwrap_or(0));
         if hud.timer_text != text || hud.timer_flag != flag {
             hud.timer_text = text;
             hud.timer_flag = flag;
@@ -521,7 +545,7 @@ fn update(
         if let (Some(ai), Some(pop)) = (state.ai.as_mut(), population.as_deref_mut()) {
             ai.remove(pop);
         }
-        info!("SKATE_ONEUP end {id} completion={c:?} letters={:?}", state.run.letters());
+        info!("SKATE_ONEUP end {id} completion={c:?} letters={:?}", state.run.port.letters());
         ftl.result = Some(format!("oneup={id} completion={c:?}"));
         ftl.one_up = None;
         for comp in [Component::Countdown, Component::Timer, Component::Leaderboard, Component::Dpo] {
@@ -538,8 +562,8 @@ fn update(
 fn open_end_options(state: &OneUpState, d: &mut crate::end_dialog_host::EndDialogScreen, won: bool) {
     use skate_core::challenges::end_dialog::{CONTINUE_RETRY, NONE, RETRY_QUIT};
     use skate_core::challenges::results::{contest_results, ContestScore, MENU_FINAL_RESULTS};
-    let letters = state.run.letters();
-    let order = state.run.standings();
+    let letters = state.run.port.letters();
+    let order = state.run.port.standings();
     let scores: Vec<ContestScore> = order.iter().map(|&i| ContestScore { id: i as u32, name: state.names.get(i).cloned().unwrap_or_default(),
         local: i == 0, score: letters.get(i).copied().unwrap_or(0) as f32 }).collect();
     let columns = vec!["ID_LEADERBOARD_HEADER_RANK".to_owned(), "ID_LEADERBOARD_HEADER_SKATER".to_owned(), "ID_COMMON_SCORE".to_owned()];
@@ -574,7 +598,8 @@ mod tests {
         assert_eq!((p.competitors, p.time_limit, p.thresholds, p.max_letters), (2, 22.0, [350.0, 350.0, 800.0, 800.0], 3));
         let names = ["#me".to_owned(), "#Chris Cole".to_owned()];
         let (text, args, modified) = banner_text(&d, &Banner::Turn { runner: 0, setting: true }, &names);
-        assert_eq!((text.as_str(), args, modified), ("ID_CHALLENGE_CENTRAL_MESSAGE_1UP_SETYOURSCORE", None, true));
+        assert_eq!((text.as_str(), args.as_deref(), modified), ("ID_CHALLENGE_CENTRAL_MESSAGE_1UP_SETYOURSCORE", Some("me"), true));
+        assert_eq!(crate::hud_central::format_message("{0:s}, Set Your Score!", args.as_deref()), "me, Set Your Score!");
         // The id and its arguments stay apart, so the id is looked up and the arguments fill its placeholders.
         let (text, args, _) = banner_text(&d, &Banner::Eliminated { runner: 1 }, &names);
         assert_eq!((text.as_str(), args.as_deref()), ("ID_CHALLENGE_CENTRAL_MESSAGE_1UP_ELIMINATED", Some("Chris Cole")));
