@@ -258,11 +258,59 @@ clock running out then retry and quit, leaving the area and coming back with the
 owning, the pause-menu restart, quit mid-run and in the countdown), the driver on the 57 listed disc rows from start to
 continue, the fallback after a missing native, and the online natives test above. In game: not checked yet.
 
-Not ported yet: `freeskate_ol_accumulation`, `_trick_list` and `_simultaneous_trick` still run on the hand port. Read
-from their handlers so far: accumulation's run_challenge.stateenter resets the objectives after HUD2.StartTimer (the
-port resets before), its objectivecomplete asks Trick.GetCompleted* per type and keeps one highlight with
-HighlightReel.RemoveHighlight / AddHighlightUsingDefinition's returned index; trick list adds
-Objectives.ForceObjectiveComplete (team only). The survival leaf stays out (never listed by the host).
+#### Accumulation, trick list and simultaneous trick (2026-12-26)
+
+The other three listed leaves now run on their own graphs too (`graph_for`: `freeskate_ol_accumulation`,
+`freeskate_ol_trick_list`, `freeskate_ol_simultaneous_trick`), on the same driver and fallbacks. The survival leaf
+stays out (never listed by the host). What they need beyond gap tag, read from the exported handlers and run on the VM:
+- Accumulation setup_challenge: ChallengeManager.DisableAllTrickTypes, then EnableTrickType Air, FingerFlip, Flip, Grab
+  (Air_Only) or Grind (Grind_Only), folded into the port's TrickFilter. Accumulation and trick list set the DPO with
+  DPOSetFormatType + DPOSetIcon (Accumulation 4 / List 6), folded into DpoSetup; DPOSetParams is DpoParams and
+  DPOSetStatus 1 is DpoClose (DPOSetStatus 0 and DPOSetTitle have no twin). The DPO calls translate only after an
+  accumulation / list icon, so gap tag's are untouched.
+- Accumulation objectivecomplete asks Trick.GetCompletedSequenceScore / SequenceGrindDistance / AirTime /
+  AirHorizontalDistance / AirHeight / GetHOMScore per FreeskateAccumulationType; they answer from the posted
+  `SequenceValues`. Accumulation and trick list keep one highlight: RemoveHighlight with V.HighlightIndex, then
+  AddHighlightUsingDefinition, whose return value is now an index (a running count from 0; what retail hands back is
+  not checked). Inside objectivecomplete that pair is the port's ReplaceHighlight, elsewhere AddHighlightUsingDefinition
+  stays HighlightFromDefinition.
+- Trick list objectivecomplete reaches Objectives.ForceObjectiveComplete offline (the VM run, test below): its skater
+  loop forces the entry on every skater's group, the local one included. It is a request with no port twin (the entry
+  is already complete), not team only as read earlier.
+- Simultaneous trick: setup_challenge remakes the group with Objectives.MakeObjectives(ID, 'ObjectivesSolo') (single
+  player: SimultaneousRequired is false), the port's RemakeObjectivesSolo; the `sequencebegin` message now goes to the
+  graph and its HighlightStart read (ChallengeReplay.GetLastFrameNumberWritten) is MarkHighlightStart;
+  allobjectivecomplete answers Trick.GetCompletedSequenceScore from the event. Its results state sets no
+  Results_SetPlayerData / _SetPlayerTime, so the port's Results score and time now come from V.FinalResults[1] (score,
+  time) for every leaf; gap tag's Results_SetPlayer* calls carry the same values.
+
+Port changes, each proven by the graph and each with a port test in `activity_run_tests.rs`:
+- Accumulation's run_challenge.stateenter calls HUD2.StartTimer, then Objectives.ResetObjectives; the port reset first.
+  Now it resets after StartTimerHud (`accumulation_resets_the_objectives_after_the_timer_starts`).
+- Only setup_common sets V.FinishTime = -1 in accumulation, trick list and simultaneous trick; their setup_challenge
+  leaves it, so after a retry of an owned run a time-up reports the earlier finish time in Results. The port reset it
+  on every setup; now only gap tag does (its setup_challenge resets SkaterData.Time)
+  (`accumulation_keeps_the_finish_time_across_a_retry`).
+- Trick list's setup_challenge does not reset V.ChallengeCompleteResult either (accumulation's and simultaneous trick's
+  set Abandoned), so that time-up ends Owned: the complete title and the lot progress, as on the graph. The port failed
+  it (`a_trick_list_retried_after_owning_stays_owned_when_the_clock_runs_out`).
+- Simultaneous trick's results.stateenter sets SkaterData.Score = -1 unless FinishReason is NORMAL_COMPLETION, so a
+  time-up reports score -1; the port reported 0
+  (`a_simultaneous_trick_time_up_reports_score_minus_one_and_keeps_the_finish_time`).
+These were found by a new scenario (own, retry, then let the clock run out) and the plain time-up; none shows on the
+owned disc-row runs. Where the host shows the Results score or time of a failed run is not checked.
+
+Mismatches pinned by name: none.
+
+Rows in no lot's children list stay on the hand port, as for gap tag: accumulation otl_ind_01_accu_01,
+otl_indu_01_accu_01, otl_univ_01_accu_01; trick list otl_dwtn_01_trick_01; simultaneous trick none. No disc row uses an
+air or Hall of Meat accumulation type (all are Points or Grind_Distance).
+
+Tests (`challenge_graph_activities_diff.rs`, ignored, need the install): the ten scenarios per leaf against the port
+step by step (each goal type completing: accumulation half the target, a smaller close one, a finishing one; every trick
+list entry plus a repeat; a simultaneous trick's sequence begins then its sequence), the driver on every listed disc row
+(accumulation 15, trick list 14, simultaneous trick 16, gap tag 57), the fallback and the online natives test on all
+four leaves. In game: not checked yet.
 
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 

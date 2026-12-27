@@ -165,6 +165,19 @@ fn accumulation_counts_the_rows_value_until_the_target() {
 }
 
 #[test]
+fn accumulation_resets_the_objectives_after_the_timer_starts() {
+    let mut run = ActivityRun::new(Params::retail("otl_a_accu_01", Variant::Accumulation));
+    run.start();
+    run.handle(Event::HudLoaded);
+    run.handle(Event::TeleportFinished);
+    let out = ticks(&mut run, 61 + 91 + 181);
+    assert_eq!(run.state(), State::RunChallenge);
+    let start = out.iter().position(|c| *c == Command::PinPlayer(false)).unwrap();
+    assert_eq!(out[start..], [Command::PinPlayer(false), Command::StartTimerHud { ticks: Timers::ticks(120.0) },
+        Command::ResetObjectives]);
+}
+
+#[test]
 fn air_only_accumulation_filters_the_trick_types() {
     let params = Params { accumulation: Accumulation::AirOnly, ..Params::retail("otl_a_accu_01", Variant::Accumulation) };
     let mut run = ActivityRun::new(params);
@@ -201,4 +214,47 @@ fn a_simultaneous_trick_uses_the_solo_list_and_its_own_highlight() {
     let out = ticks(&mut run, 121);
     assert!(!out.contains(&Command::HighlightFromDefinition), "the highlight is the finish's");
     assert_eq!(run.competitor().score, 1200.0);
+}
+
+/// An owned run (finish after 10 s), Retry from the end options, the new run's clock running out: its Results row.
+fn retry_after_owning_then_time_up(params: Params, finish: Event) -> (f32, Option<Command>) {
+    let mut run = running(params);
+    ticks(&mut run, 600);
+    run.handle(finish);
+    let first = run.competitor().time;
+    ticks(&mut run, 121);
+    run.handle(Event::HighlightReelComplete);
+    assert_eq!(run.state(), State::EndOptions);
+    run.handle(Event::Retry);
+    ticks(&mut run, 91 + 181);
+    assert_eq!(run.state(), State::RunChallenge);
+    let out = ticks(&mut run, 7201);
+    (first, out.into_iter().find(|c| matches!(c, Command::Results { .. })))
+}
+
+#[test]
+fn accumulation_keeps_the_finish_time_across_a_retry() {
+    // freeskate_ol_accumulation: only setup_common sets V.FinishTime = -1; setup_challenge leaves it.
+    let params = Params { required_points: 100.0, ..Params::retail("otl_a_accu_01", Variant::Accumulation) };
+    let done = Event::ObjectiveComplete { index: 0, completed: 1, sequence: Some(SequenceValues { score: 200.0, ..Default::default() }) };
+    let (first, results) = retry_after_owning_then_time_up(params, done);
+    assert!(first > 9.9);
+    assert_eq!(results, Some(Command::Results { result: Completion::Abandoned, time: first, score: 0.0 }));
+}
+
+#[test]
+fn a_trick_list_retried_after_owning_stays_owned_when_the_clock_runs_out() {
+    // freeskate_ol_trick_list setup_challenge resets neither V.ChallengeCompleteResult nor V.FinishTime.
+    let params = Params { objective_count: 1, ..Params::retail("otl_a_list_01", Variant::TrickList) };
+    let (first, results) = retry_after_owning_then_time_up(params, Event::AllObjectivesComplete { sequence_score: 0.0 });
+    assert_eq!(results, Some(Command::Results { result: Completion::Owned, time: first, score: 0.0 }));
+}
+
+#[test]
+fn a_simultaneous_trick_time_up_reports_score_minus_one_and_keeps_the_finish_time() {
+    // freeskate_ol_simultaneous_trick results.stateenter: SkaterData.Score = -1 unless FinishReason is
+    // NORMAL_COMPLETION; V.FinishTime is set only in setup_common.
+    let params = Params::retail("otl_a_simul_01", Variant::SimultaneousTrick);
+    let (first, results) = retry_after_owning_then_time_up(params, Event::AllObjectivesComplete { sequence_score: 900.0 });
+    assert_eq!(results, Some(Command::Results { result: Completion::Abandoned, time: first, score: -1.0 }));
 }

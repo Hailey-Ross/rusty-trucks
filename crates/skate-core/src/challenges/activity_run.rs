@@ -462,11 +462,12 @@ impl ActivityRun {
             }
             State::RunChallenge => {
                 out.push(Command::PinPlayer(false));
+                self.ids.challenge = self.add(self.params.time_limit);
+                out.push(Command::StartTimerHud { ticks: Timers::ticks(self.params.time_limit) });
+                // freeskate_ol_accumulation run_challenge.stateenter resets after HUD2.StartTimer.
                 if self.params.variant == Variant::Accumulation {
                     out.push(Command::ResetObjectives);
                 }
-                self.ids.challenge = self.add(self.params.time_limit);
-                out.push(Command::StartTimerHud { ticks: Timers::ticks(self.params.time_limit) });
             }
             State::Highlight => {
                 if !self.competitor.has_highlight {
@@ -493,9 +494,18 @@ impl ActivityRun {
         }
     }
 
+    /// Only gap tag's setup_challenge resets the finish time (SkaterData.Time); the other leaves keep V.FinishTime from
+    /// the last run (setup_common sets -1). Trick list's keeps V.ChallengeCompleteResult too.
     fn setup_challenge(&mut self, out: &mut Vec<Command>) {
-        self.competitor = Competitor::fresh(self.params.objective_count);
-        self.result = Completion::Abandoned;
+        let last = std::mem::replace(&mut self.competitor, Competitor::fresh(self.params.objective_count));
+        if self.params.variant != Variant::GapTag {
+            self.competitor.time = last.time;
+        }
+        if self.params.variant == Variant::TrickList {
+            self.competitor.result = last.result;
+        } else {
+            self.result = Completion::Abandoned;
+        }
         match self.params.variant {
             Variant::GapTag => {
                 out.extend([Command::ResetObjectives, Command::Evaluation(true), Command::SetupObjectiveHud,
@@ -699,6 +709,10 @@ impl ActivityRun {
             self.ids.challenge = None;
             if !self.competitor.complete {
                 self.competitor.finish = Some(Finish::TimeUp);
+                // freeskate_ol_simultaneous_trick results.stateenter: Score = -1 unless NORMAL_COMPLETION.
+                if self.params.variant == Variant::SimultaneousTrick {
+                    self.competitor.score = -1.0;
+                }
                 out.push(Command::ShowHud(HudComponent::Timer, false));
                 self.change(State::Results);
             }
