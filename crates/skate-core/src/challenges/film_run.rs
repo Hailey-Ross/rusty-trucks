@@ -516,6 +516,8 @@ impl FilmRun {
                 self.change(State::MakeObjectives);
             }
             State::MakeObjectives => {
+                // make_objectives pins the local player again (objectives_shared pc 9).
+                out.push(Command::PinPlayer(true));
                 out.push(Command::Evaluation(false));
                 self.change(State::PrefilmDisplay);
             }
@@ -627,8 +629,8 @@ impl FilmRun {
                 }
             }
             State::HighlightReel => {
-                out.push(Command::PrepareReel { killed: self.result == Flow::Kill });
                 out.push(Command::Speech(Speech::BeginReplay));
+                out.push(Command::PrepareReel { killed: self.result == Flow::Kill });
                 out.push(Command::PlayHighlightReel);
             }
             State::EndOptions => {
@@ -652,9 +654,15 @@ impl FilmRun {
                 self.restarted = true;
                 self.first_run = false;
                 out.push(Command::PinPlayer(true));
-                out.push(Command::PinAi(true));
+                // restarted.stateenter@56-107: the AI loop runs over the competitors, the ABD hides only while
+                // tracking unique tricks.
+                if p.competitors > 0 {
+                    out.push(Command::PinAi(true));
+                }
                 out.push(Command::ShowHud(HudComponent::Objective, false));
-                out.push(Command::ShowHud(HudComponent::Abd, false));
+                if p.track_unique {
+                    out.push(Command::ShowHud(HudComponent::Abd, false));
+                }
                 out.push(Command::PauseMenu(false));
                 out.push(Command::SessionMarkerUse(false));
                 self.change(State::Setup);
@@ -696,6 +704,8 @@ impl FilmRun {
                 out.push(Command::CloseLoadingScreen);
                 self.ids.countdown_delay = self.add(p.countdown_delay);
                 out.push(Command::Speech(if self.first_run { Speech::Setup } else { Speech::Restart }));
+                // teleporttransitionfinished@95-118: both groups evaluate from here.
+                out.push(Command::Evaluation(true));
             }
             (State::ChallengeRunning, Event::Wipeout) if !self.locked_out && !self.film_timer_expired => {
                 if !p.allow_player_bail {
@@ -830,7 +840,7 @@ impl FilmRun {
                 }
             }
             (State::KilledIt, Event::NisComplete) => {
-                self.hide_banners(out);
+                self.hide_result_banner(out, true);
                 self.change(State::HighlightReel);
             }
             (State::HighlightReel, Event::HighlightReelComplete) => self.change(State::EndOptions),
@@ -862,6 +872,17 @@ impl FilmRun {
                 out.push(Command::Speech(Speech::Quit));
                 self.change(State::Complete);
             }
+            _ => {}
+        }
+    }
+
+    /// killed_it's exits hide only the result's banner (timerexpired@8-36 / @49-77, niscomplete@4-32); the kill's
+    /// effect stops before its banner hides except after the central message delay.
+    fn hide_result_banner(&self, out: &mut Vec<Command>, effect_first: bool) {
+        match self.result {
+            Flow::Win => out.push(Command::ShowHud(HudComponent::OwnedIt, false)),
+            Flow::Kill if effect_first => out.extend([Command::KilledItEffect(false), Command::ShowHud(HudComponent::KilledIt, false)]),
+            Flow::Kill => out.extend([Command::ShowHud(HudComponent::KilledIt, false), Command::KilledItEffect(false)]),
             _ => {}
         }
     }
@@ -901,11 +922,11 @@ impl FilmRun {
             }
             State::ChallengeRunning => self.running_timer(id, &p, out),
             State::KilledIt if is(self.ids.central_message_delay) => {
-                self.hide_banners(out);
+                self.hide_result_banner(out, false);
                 self.change(State::EndOptions);
             }
             State::KilledIt if is(self.ids.replay_wait) => {
-                self.hide_banners(out);
+                self.hide_result_banner(out, true);
                 out.push(Command::PauseSimulation(true));
                 self.change(State::HighlightReel);
             }
@@ -960,8 +981,11 @@ impl FilmRun {
             }
             self.result = Flow::Lose;
             out.push(Command::ResetObjectives);
-            out.push(Command::Evaluation(true));
-            self.locked_out = false;
+            // objectives_shared timerexpired@136-209: only the photo branch re-evaluates and unlocks.
+            out.push(Command::Evaluation(p.kind.photo()));
+            if p.kind.photo() {
+                self.locked_out = false;
+            }
             if self.selector(out) {
                 self.change(State::ChallengeCleanup);
             }

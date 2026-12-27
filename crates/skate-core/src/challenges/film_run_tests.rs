@@ -27,6 +27,23 @@ fn every_speech_hook_names_its_own_row_field() {
         (SpeechCall::Plain, SpeechCall::Override, SpeechCall::Override));
 }
 
+#[test]
+fn make_objectives_pins_the_player_again() {
+    let out = film().start();
+    assert_eq!(out.iter().filter(|c| **c == Command::PinPlayer(true)).count(), 2, "pin_player and make_objectives: {out:?}");
+    assert_eq!(out[3..5], [Command::PinPlayer(true), Command::Evaluation(false)]);
+}
+
+#[test]
+fn a_film_with_intro_events_waits_for_its_presentation() {
+    let mut run = FilmRun::new(Params { intro_events: true, ..Params::retail(Kind::Film) });
+    run.start();
+    assert_eq!(run.handle(Event::HudLoaded), [Command::StartPresentation]);
+    assert_eq!(run.state(), State::NisOverview);
+    run.handle(Event::PresentationFinished);
+    assert_eq!(run.state(), State::WaitForAssetLoad);
+}
+
 /// Ticks until the state changes (at most `limit`), all commands on the way.
 fn tick_until(run: &mut FilmRun, state: State, limit: u32) -> Vec<Command> {
     let mut out = Vec::new();
@@ -53,6 +70,34 @@ fn to_running(run: &mut FilmRun) -> Vec<Command> {
     out.extend(run.handle(Event::TeleportFinished));
     out.extend(tick_until(run, State::ChallengeRunning, 200));
     out
+}
+
+#[test]
+fn the_teleport_turns_evaluation_on_and_scoring_low_locks_a_film_out() {
+    let mut run = film();
+    run.start();
+    run.handle(Event::HudLoaded);
+    run.handle(Event::AssetsLoaded);
+    assert_eq!(run.state(), State::Countdown);
+    assert_eq!(run.handle(Event::TeleportFinished).last(), Some(&Command::Evaluation(true)));
+    tick_until(&mut run, State::ChallengeRunning, 400);
+    run.handle(Event::NotEnoughPoints);
+    let out = run.tick();
+    assert!(out.ends_with(&[Command::ResetObjectives, Command::Evaluation(false)]), "{out:?}");
+    assert!(run.handle(Event::ObjectiveComplete { killed: false, last: true }).is_empty(), "still locked out");
+}
+
+#[test]
+fn the_reel_hides_only_the_results_banner() {
+    let mut run = film();
+    to_running(&mut run);
+    run.handle(Event::ObjectiveComplete { killed: true, last: true });
+    run.handle(Event::AllObjectivesComplete { killed: true });
+    let out = tick_until(&mut run, State::HighlightReel, 1000);
+    let at = out.iter().position(|c| *c == Command::KilledItEffect(false)).expect("effect stops");
+    assert_eq!(out[at + 1], Command::ShowHud(HudComponent::KilledIt, false));
+    assert!(!out.contains(&Command::ShowHud(HudComponent::OwnedIt, false)));
+    assert!(out.ends_with(&[Command::Speech(Speech::BeginReplay), Command::PrepareReel { killed: true }, Command::PlayHighlightReel]));
 }
 
 #[test]
@@ -103,7 +148,9 @@ fn follow_the_leader_too_far_behind_fails_the_objective_and_ends_the_run() {
     assert!(out.contains(&Command::FailAllObjectives) && out.contains(&Command::CentralMessage(Message::ObjectiveFailure)));
     assert_eq!(run.state(), State::KilledIt, "cleanup ran and went on");
     let out = tick_until(&mut run, State::EndOptions, 100);
-    assert!(out.contains(&Command::ShowHud(HudComponent::KilledIt, false)), "no reel on a loss");
+    // killed_it.timerexpired@8-36: a loss has no banner to hide, and no reel.
+    assert!(!out.iter().any(|c| matches!(c, Command::ShowHud(HudComponent::KilledIt | HudComponent::OwnedIt, false) | Command::PlayHighlightReel)),
+        "{out:?}");
     let out = run.handle(Event::Retry);
     assert_eq!(run.state(), State::WaitForAssetLoad, "restarted -> setup -> asset wait");
     assert!(out.contains(&Command::ResetObjectives));

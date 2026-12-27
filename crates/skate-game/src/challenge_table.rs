@@ -397,6 +397,14 @@ impl<'a> TableReader<'a> {
         }
     }
 
+    /// The field hash a Light userdata was read from (which r0 field a speech call passed).
+    pub(crate) fn light_field(&self, handle: u64) -> Option<u64> {
+        match self.target(handle) {
+            Ok(Target::Light { slot, .. }) => Some(slot.field),
+            _ => None,
+        }
+    }
+
     /// A `tWorldLocationID` behind a Light userdata: the world row key (u64 at +8) and the locator name (text
     /// pointer at +0x18 into the row's vault), as setup's teleporters.py reads them.
     pub(crate) fn world_location(&self, handle: u64) -> Option<(u64, Option<String>)> {
