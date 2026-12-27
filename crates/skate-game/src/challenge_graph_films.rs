@@ -1,7 +1,9 @@
 //! Films on retail's own graph `objectives_shared` (opt-in Graph Challenges; doc 42 "Films on the retail graph"). The
 //! pattern of challenge_graph_activities.rs: own the spot's natives table plus the film natives, the recorded calls
 //! translated to the hand port's `film_run::Command`s so ftl_host.rs carries them out the same way either way. Follow
-//! the leader (same graph, V.ChallengeType) stays on the hand port: its AI path natives are not registered.
+//! the leader (same graph, V.ChallengeType) stays on the hand port: its AI path natives are not registered. Photos run
+//! `photo_skate2` (objectives_shared with its own challenge_cleanup and display_photo; doc 42 "Photos on the retail
+//! graph").
 use std::sync::{Arc, Mutex};
 
 use skate_core::challenges::film_run::{Command, Event, FilmRun, HudComponent, Kind, Message, Speech, SpeechCall, State};
@@ -16,10 +18,22 @@ use crate::challenge_graph_ots::{last_bool, nums, register, register_table, show
 use crate::challenge_table::TableReader;
 
 pub(crate) const GRAPH: &str = "objectives_shared";
+pub(crate) const PHOTO_GRAPH: &str = "photo_skate2";
 
-/// Whether a row's family runs on the graph (films and anywhere films; follow the leader and photos stay on the port).
+/// Whether a row's family runs on objectives_shared (films and anywhere films; follow the leader stays on the port).
 pub(crate) fn on_graph(kind: Kind) -> bool {
     matches!(kind, Kind::Film | Kind::SpotFilm | Kind::AnywhereFilm)
+}
+
+/// The graph a row's family runs on, None for the hand port only.
+pub(crate) fn graph_of(kind: Kind) -> Option<&'static str> {
+    if on_graph(kind) {
+        Some(GRAPH)
+    } else if kind.photo() {
+        Some(PHOTO_GRAPH)
+    } else {
+        None
+    }
 }
 
 const NATIVES: &[(&str, NativeKind)] = &[
@@ -37,6 +51,7 @@ const NATIVES: &[(&str, NativeKind)] = &[
     ("Effects.StartKilledItEffect", NativeKind::Request),
     ("Effects.StopKilledItEffect", NativeKind::Request),
     ("FrontEnd.OpenContinueRetryDialog", NativeKind::Request),
+    ("FrontEnd.OpenPhotoSelection", NativeKind::Request),
     ("FrontEnd.SetEndChallengeOption", NativeKind::Request),
     ("FrontEnd.Results_SetNumPlayers", NativeKind::Request),
     ("HUD2.ABDHUDClearList", NativeKind::Request),
@@ -77,6 +92,8 @@ pub(crate) struct FilmAnswers {
     pub(crate) completing_killed: bool,
     /// The row's ChallengeType (Challenge.eChallengeTypes), what GetChallengeType answers.
     pub(crate) challenge_type: Option<f32>,
+    /// The photo NIS's shots (NIS.GetPhotoNISCount over the objective's playback definition).
+    pub(crate) photo_shots: u32,
 }
 
 fn register_film(registry: &mut NativeRegistry, film: &Arc<Mutex<FilmAnswers>>) {
@@ -97,6 +114,8 @@ fn register_film(registry: &mut NativeRegistry, film: &Arc<Mutex<FilmAnswers>>) 
     answer(registry, "Objectives.GetNumObjectivesRequiresHighlight", |f| Value::Num(f.total));
     answer(registry, "Objectives.GetObjectiveFailureHALText", |f| f.failure_text.as_deref().map_or(Value::Nil, Value::str));
     answer(registry, "HighlightReel.GetNumberOfHighlights", |f| Value::Num(f.highlights as f32));
+    answer(registry, "Objectives.GetObjectiveNISPlaybackDefinition", |f| f.owned.map_or(Value::Nil, Value::Num));
+    answer(registry, "NIS.GetPhotoNISCount", |f| Value::Num(f.photo_shots as f32));
     for name in ["Debug.DebugTextTimed", "Debug.Print", "Debug.RemoveTextPermanent"] {
         registry.register(name, |_: &mut NativeCtx, _: &[Value], _: &mut Heap| Ok(Vec::new()));
     }
@@ -282,6 +301,7 @@ pub(crate) fn translate(cmds: &[GraphCommand], fold: &Fold) -> Translated {
             "Pause.PauseSimulation" => Some(Command::PauseSimulation(true)),
             "Pause.UnpauseSimulation" => Some(Command::PauseSimulation(false)),
             "FrontEnd.OpenContinueRetryDialog" => Some(Command::OpenContinueRetry),
+            "FrontEnd.OpenPhotoSelection" => Some(Command::OpenPhotoSelection),
             "Challenge.NotifyChallengeRunning" => Some(Command::NotifyRunning),
             "Challenge.CompleteChallenge" => completion(n.last().copied()).map(Command::Complete),
             _ => None,
@@ -333,6 +353,7 @@ impl GraphFilm {
             track_unique: start.track_unique,
             failure_text: start.failure_text,
             total: start.objectives.max(1) as f32,
+            photo_shots: 1,
             ..Default::default()
         }));
         register(&mut natives, &answers);
@@ -354,7 +375,7 @@ impl GraphFilm {
     ) -> Result<GraphFilm, String> {
         let provider = data.table.provider(id).ok_or_else(|| format!("{id}: not in the challenge table"))?;
         if data.table.state_graph(provider) != Some(data.graph_key) {
-            return Err(format!("{id}: its StateGraph is not {GRAPH}"));
+            return Err(format!("{id}: its StateGraph is not the loaded graph"));
         }
         let runner = Runner::with_provider(provider).map_err(|e| format!("{id}: {e}"))?;
         let mut reader = TableReader::shared(data.table.clone());
@@ -476,7 +497,7 @@ impl GraphFilm {
                 let g = self.group(false);
                 self.post("leftobjectivescoringboundary", &[player, ("ObjectiveGroup", g)], &mut errors)
             }
-            Event::NisChallengeNotify => {}
+            Event::NisChallengeNotify => self.post("nischallengenotify", &[], &mut errors),
             Event::NisComplete => self.post("niscomplete", &[], &mut errors),
             Event::HighlightReelComplete => self.post("highlightreelcomplete", &[], &mut errors),
             Event::Continue => self.post("hudcontinue", &[], &mut errors),
@@ -526,6 +547,13 @@ impl FilmDriver {
     pub(crate) fn set_failure_text(&mut self, text: Option<String>) {
         if let Some(g) = &self.graph {
             g.film.lock().unwrap().failure_text = text;
+        }
+    }
+
+    /// The held photo NIS's shot count, what GetPhotoNISCount answers at the pick point.
+    pub(crate) fn set_photo_shots(&mut self, shots: u32) {
+        if let Some(g) = &self.graph {
+            g.film.lock().unwrap().photo_shots = shots;
         }
     }
 

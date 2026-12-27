@@ -274,11 +274,48 @@ fn a_photo_shows_its_shot_lets_the_player_pick_and_then_offers_continue() {
     }
     assert!(out.contains(&Command::PauseSimulation(true)) && out.contains(&Command::PlayHighlightReel), "the photo NIS after the banner: {out:?}");
     assert_eq!(run.state(), State::DisplayPhoto);
-    assert_eq!(run.handle(Event::NisChallengeNotify), vec![Command::OpenPhotoSelection]);
-    run.handle(Event::NisComplete);
+    // display_photo.nischallengenotify@44-56 goes on to end_options, whose enter has no speech or dialog for a photo
+    // (@132-139); the picker's close (cMsgNISComplete) finds nothing to do there.
+    assert_eq!(run.handle(Event::NisChallengeNotify), vec![Command::OpenPhotoSelection, Command::PauseMenu(true)]);
     assert_eq!(run.state(), State::EndOptions);
+    assert!(run.handle(Event::NisComplete).is_empty());
     run.handle(Event::Continue);
     assert!(run.finished());
+}
+
+#[test]
+fn photo_cleanup_and_display_photo_follow_photo_skate2() {
+    for killed in [false, true] {
+        let mut run = photo();
+        to_running(&mut run);
+        run.handle(Event::ObjectiveComplete { killed, last: true });
+        let mut out = run.handle(Event::AllObjectivesComplete { killed });
+        for _ in 0..60 {
+            if run.state() == State::DisplayPhoto {
+                break;
+            }
+            out.extend(run.tick());
+        }
+        assert_eq!(run.state(), State::DisplayPhoto);
+        // challenge_cleanup.stateenter has no SetEvaluationStatus; display_photo.stateenter@13-17 pins the player and
+        // plays AudioPlayerSucceedChallenge, the pause menu left alone.
+        assert!(!out.contains(&Command::Evaluation(false)), "{out:?}");
+        let enter = out.iter().position(|c| *c == Command::SessionMarkerSet(false)).unwrap();
+        assert_eq!(out[enter + 1..], [Command::PinPlayer(true), Command::Speech(Speech::Succeed)], "{out:?}");
+        let mut out = Vec::new();
+        for _ in 0..400 {
+            out.extend(run.tick());
+            if out.contains(&Command::PlayHighlightReel) {
+                break;
+            }
+        }
+        // display_photo.timerexpired ReplayWait@11-100: only the result's banner, no timer HUD outside SimulPlay.
+        let banner = if killed { vec![Command::KilledItEffect(false), Command::ShowHud(HudComponent::KilledIt, false)] }
+            else { vec![Command::ShowHud(HudComponent::OwnedIt, false)] };
+        let expected = [banner, vec![Command::ShowHud(HudComponent::Objective, false), Command::PauseSimulation(true),
+            Command::PrepareReel { killed }, Command::PlayHighlightReel]].concat();
+        assert_eq!(out, expected);
+    }
 }
 
 #[test]

@@ -401,6 +401,14 @@ impl FtlState {
         use skate_core::challenges::photo_select::FinishMode;
         self.photo = None;
         let mut commands = self.run.handle(Event::NisComplete);
+        // The run is in end_options already (display_photo.nischallengenotify): the picker's close lets the world go
+        // and a normal finish opens the end options (FE 4); the graph's end_options shows none for a photo.
+        if self.run.state() == State::EndOptions {
+            commands.push(Command::PauseSimulation(false));
+            if mode == FinishMode::Normal {
+                commands.push(Command::OpenContinueRetry);
+            }
+        }
         match mode {
             FinishMode::Normal => {}
             FinishMode::Continue => commands.extend(self.run.handle(Event::Continue)),
@@ -434,6 +442,8 @@ pub(crate) struct FollowTheLeader {
     pub activity_graphs: std::collections::BTreeMap<&'static str, Option<Result<crate::challenge_graph_runtime::Loaded, String>>>,
     /// Graph Challenges: objectives_shared's data for films, loaded at the first film run.
     pub film_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
+    /// Graph Challenges: photo_skate2's data for photos, loaded at the first photo run.
+    pub photo_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
 }
 
 impl FollowTheLeader {
@@ -540,7 +550,8 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
     let tracking = groups.iter().any(|g| g.objectives.tracks_unique());
     let p = Params { track_unique: tracking, ..params(&data) };
     let port = FilmRun::new(p.clone());
-    let mut run = match film_graph_run(&mut ftl.film_graph, graph_assets, challenges, &data, &p) {
+    let cache = if p.kind.photo() { &mut ftl.photo_graph } else { &mut ftl.film_graph };
+    let mut run = match film_graph_run(cache, graph_assets, challenges, &data, &p) {
         Some(g) => crate::challenge_graph_films::FilmDriver::with_graph(&data.id, port, g),
         None => crate::challenge_graph_films::FilmDriver::port(&data.id, port),
     };
@@ -555,14 +566,12 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
     ftl.run = Some(state);
 }
 
-/// Graph Challenges for a film: the run on `objectives_shared`, or None (opt-in off, not a film, data missing, a mod
-/// changed the row); every reason but the opt-in and the family is logged.
+/// Graph Challenges for a film or photo: the run on `objectives_shared` / `photo_skate2`, or None (opt-in off, follow
+/// the leader, data missing, a mod changed the row); every reason but the opt-in and the family is logged.
 fn film_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
     challenges: Option<&crate::challenges::Challenges>, data: &FtlData, p: &Params) -> Option<crate::challenge_graph_films::GraphFilm> {
     let assets = graph_assets?;
-    if !crate::challenge_graph_films::on_graph(p.kind) {
-        return None;
-    }
+    let graph = crate::challenge_graph_films::graph_of(p.kind)?;
     let id = &data.id;
     if p.competitors > 0 {
         info!("SKATE_GRAPH_FILM {id}: a film with competitors needs the AI path natives, the hand port runs it");
@@ -572,7 +581,7 @@ fn film_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Load
         info!("SKATE_GRAPH_FILM {id}: a mod overrides its values, the hand port runs it");
         return None;
     }
-    let loaded = crate::challenges::graph_data(cache, assets, crate::challenge_graph_films::GRAPH, "SKATE_GRAPH_FILM")?;
+    let loaded = crate::challenges::graph_data(cache, assets, graph, "SKATE_GRAPH_FILM")?;
     let start = crate::challenge_graph_films::start_for(data, p);
     crate::challenge_graph_films::GraphFilm::for_challenge(id, loaded, start, crate::challenge_graph_films::texts(data))
         .map_err(|e| warn!("SKATE_GRAPH_FILM {e}; the hand port runs it")).ok()
@@ -586,8 +595,9 @@ impl FtlState {
 
 /// The highlight reel played out: a film goes on to its end options; a photo's NIS (the objective's highlight)
 /// reaches its pick point (nischallengenotify).
-fn reel_done(run: &mut crate::challenge_graph_films::FilmDriver) -> Vec<Command> {
+fn reel_done(run: &mut crate::challenge_graph_films::FilmDriver, photo_shots: usize) -> Vec<Command> {
     if run.state() == State::DisplayPhoto {
+        run.set_photo_shots(photo_shots as u32);
         run.handle(Event::NisChallengeNotify)
     } else {
         run.handle(Event::HighlightReelComplete)
@@ -1085,7 +1095,7 @@ fn update(
     // A reel clip played out: the next one, after the last the reel is complete.
     if state.reel.step(replay.as_deref_mut(), pause.as_deref_mut(), &asset_root) {
         info!("SKATE_FTL {id} highlight reel complete");
-        commands.extend(reel_done(&mut state.run));
+        commands.extend(reel_done(&mut state.run, state.reel.photo_shots()));
     }
     if state.evaluating {
         let events: Vec<(bool, GroupEvent)> = fed.into_iter().map(|(i, e)| (killed_of[i], e)).collect();
@@ -1292,7 +1302,7 @@ fn update(
                         r.reel_keep_still = state.run.state() == State::DisplayPhoto;
                     }
                     if !state.reel.play_prepared(replay.as_deref_mut(), pause.as_deref_mut(), &asset_root, tuning.as_deref()) {
-                        queue.extend(reel_done(&mut state.run));
+                        queue.extend(reel_done(&mut state.run, state.reel.photo_shots()));
                     }
                 }
                 // FrontEnd.OpenPhotoSelection(NIS.GetPhotoNISCount) (photo_skate2 display_photo): the shot picker
@@ -1308,7 +1318,7 @@ fn update(
                         state.photo = Some(picker);
                         crate::photo_picker::carry_out(&id, out, replay.as_deref_mut(), None, None);
                     } else {
-                        queue.extend(state.run.handle(Event::NisComplete));
+                        state.photo_finished(skate_core::challenges::photo_select::FinishMode::Normal);
                     }
                 }
                 Command::SetSessionMarkerHere => info!("SKATE_FTL {id} session marker at the start spot {:?}", &state.data.start.matrix[3][..3]),
@@ -1779,9 +1789,10 @@ mod tests {
             played |= run.tick().contains(&Command::PlayHighlightReel);
         }
         assert!(played, "the photo NIS plays after the banner");
-        assert_eq!(reel_done(&mut run), vec![Command::OpenPhotoSelection], "the NIS's end reaches the shot pick");
-        run.handle(Event::NisComplete);
+        assert_eq!(reel_done(&mut run, 1), vec![Command::OpenPhotoSelection, Command::PauseMenu(true)],
+            "the NIS's end reaches the shot pick and end_options, which has no dialog of its own for a photo");
         assert_eq!(run.state(), State::EndOptions);
+        assert!(run.handle(Event::NisComplete).is_empty());
     }
 
     #[test]
