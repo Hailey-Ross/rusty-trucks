@@ -584,8 +584,8 @@ state forever.
 
 ### Contests on the retail graph (2026-12-27)
 
-In progress: with Graph Challenges on, nine real contest rows run on the graph through `ContestDriver` (see "Live
-driver" and "Third pass" below); every other row runs on the hand port (`contest_run.rs`). In game: vert_indu_01 runs on the graph (below).
+In progress: with Graph Challenges on, 21 real contest rows (eight of them team rows) run on the graph through
+`ContestDriver` (see "Live driver", "Third pass", "Fourth pass" and "Fifth pass" below); every other row runs on the hand port (`contest_run.rs`). In game: vert_indu_01 runs on the graph (below).
 
 `challenge_graph_contests.rs` runs retail's `contest_shared` (< contest) on the graph VM. Its NATIVES table answers
 all 132 natives missing from the shared tables (b1175) as offline single player; the AI riders' riding stays the hand
@@ -745,6 +745,177 @@ Third pass (2026-12-27): the real rows on the graph.
   242 fps, no SKATE_GRAPH_CONTEST difference lines, settings restored identical. One frame logged three render
   `InvalidViewQuery` errors right after the 600 m teleport into the contest; the film, photo, one up and follow the
   leader runs logged none. Whether the hand port logs it too (opt-in off) is not checked.
+
+Fourth pass (2026-12-27): air and grind rounds, run type 5, TimedRunSingle.
+- Air / Grind rounds: two new contest events, `Air { competitor, points, air }` and `Grind { competitor, points, length }`,
+  sent by contest_host where it scored airs and grinds as Score (the port scores them the same way, test
+  `airs_and_grinds_score_their_gated_points`). The driver posts them as run_round.aircompleted (@24-141: the variant's
+  Trick.GetCompletedAir* measure from `ContestAnswers.air`, then the boundary and spot volume gates, then UpdateScore) and
+  grindcompleted (@21-49: GrindLength, the boundary gate, UpdateScore). Both handlers compare the message's Wipedout with
+  0.0 (aircompleted@13-15, grindcompleted@10-12: EQ with a number, so a boolean false would end the handler), so the
+  driver posts Wipedout 0.0. The host gates the move first; a gated air reaches the graph as a zero air and a gated grind
+  as length 0.
+- Run type 5 (street_dwtn_01 round 3): eRunType names 1 SoloRun, 2 SoloRunCycle, 3 TimedRunSingle, 4 TimedRunMulti
+  (enums.json); 5 has no name. Every RunType test in contest_shared is an EQ with a named value (setup_code closure
+  @528-535 / @675-682, setup_round@362-369, run_round.timerexpired@9 / @50, triggerentercollision@210 / @217 / @317 /
+  @358, wipeoutover@66 / @73), so a type 5 round runs as a normal round on the graph, as the port's `params` already
+  does. No port change.
+- TimedRunSingle (vert_univ_04): the driver posts the host's PathEnd as triggerentercollision with VolumeID =
+  CurRound.PathEndVolume; @358-366 sends the local player's round to end_round (the port's PathEnd). The round timer
+  running out zeroes the player's score (timerexpired@45-55), as the port does.
+- Port change, found on vert_indu_03 (its round 2 spot volume is its RoundBoundary,
+  `vert_indu_03_round02_challengeboundary_01`, so leaving the spot volume is leaving the boundary): a competitor out of
+  the round boundary for AudioOutOfBoundsWarningTime + 3 s (run_round.triggerexitcollision@11-26 arms
+  Competitor.outOfBoundsTimerID) goes back to the round's start (timerexpired@481-500, RepositionAI(id, StartLocation,
+  id, false, 0.0)); coming back in first removes the timer (triggerentercollision@13-29). The graph sent
+  TeleportToStart in run_round where the port sent nothing. Now: `Round::out_of_bounds_reposition` (from the row's
+  AudioOutOfBoundsWarningTime + 3, a mod's row value wins), the event `Boundary { competitor, inside }` (contest_host
+  sends it where it moves its own boundary gate), the command `Reposition { competitor }` (test
+  `a_competitor_out_of_bounds_too_long_goes_back_to_the_start`). The translation maps the five-argument RepositionAI in
+  run_round to Reposition (the SoloRun next run @419-427 passes three and stays TeleportToStart). The driver posts
+  Boundary as triggerexit / entercollision with CurRound.RoundBoundary, except when that volume is one of the round's
+  spot volumes (its SpotVolume event already carries it). contest_host carries out the player's Reposition (slot 0 of the
+  round start, as setup_round). NOT RETAIL YET: a rider's Reposition is logged only (contest_ai_host has no single rider
+  reposition).
+- Step diff scenarios: the air and grind rounds score airs / grinds (a lower one, then a higher one for the player, so
+  UpdateScore runs twice); on a loss in a round with its own boundary, rider 1 leaves it for good and the player leaves
+  and comes back 2 s later; on a win the player reaches a TimedRunSingle path end.
+- `port_only` now keeps: team rows, SoloRunCycle (2) and TimedRunMulti (4) rounds (the start locator cycle and the
+  restart volumes, not translated), Speed rounds (its handler is not ported in the host) and demos.
+- Results: the step diff and the live driver test run 13 rows (street_dwtn_01, street_dwtn_03, street_mmcp_01,
+  street_univ_01, street_univ_03, vert_dwtn_03, vert_indu_01, vert_indu_03, vert_mmcp_01, vert_skp5_01, vert_univ_01,
+  vert_univ_03, vert_univ_04), five policies each, no VM error. The only differences are the pins: end_round's Scores
+  ("tick [results_screen]", and "PathEnd [results_screen]" for vert_univ_04's path end, the same missing leaderboard
+  call) and the abandon's RoundStop.
+- The player's out of bounds return happens once: the graph's Reposition (3 s into the static) waits until the static
+  is full, as in retail play (see "Out-of-bounds static").
+- Still on the port: the team rows, demo_indu_01 (demo), vert_ind_01 and street_dwtn_04 (no exported rider lines),
+  street_dtwn_01 (no StateGraph). No disc row is held back by Speed, SoloRunCycle or TimedRunMulti alone (street_dwtn_02,
+  the only TimedRunMulti row, is a team row).
+- Left: the team rows (team intro countdown@1-30); ContestElimination; the demo pros; a rider's out of bounds
+  reposition in contest_ai_host; the graph's other boundary messages (AIOutOfBoundsVolumes @398-430, wipeoutover) have
+  no host event; whether AudioOutOfBoundsWarningTime can be missing on a row (the graph adds 3 to it unguarded, @23-24):
+  not checked.
+
+Fifth pass (2026-12-27): team rows.
+- Single player teams on the graph: setup_code@38-53 sets TeamsEnabled from the row's Teams flag (offline it never asks
+  Online.IsTeamChallenge), @102-108 sets NumCompetitors = Competitors.Count * 2 (the host's joined teammates and
+  fill-ins plus the listed riders, `contest_host::rider_rows`), @432-478 puts competitors 1 .. N/2 on team 1 and the
+  rest on team 2 with Online.SetTeam (Online.GetTeam is read only on the online path @530-535). The port's `team_of`
+  is the same split. Team names (@341-431) as before.
+- Port change (test `a_team_rows_first_countdown_waits_for_the_team_banner` in `contest_run.rs`): on a team row's
+  round 1, countdown.stateenter shows HUD2.ShowTeamCentralMessage (@6-24) and starts TeamIntroductionTimerID with the
+  row's TeamIntroductionDelay (@25-29), skipping the HUD countdown (@30 goto 103); the Countdown music still plays
+  (@187); countdown.timerexpired@0-13 starts the HUD countdown when that timer ends. The port sent the HUD countdown at
+  once. Now: `Command::TeamBanner { ticks }`, then StartCountdownHud after `Params::team_intro_delay` (default 3 s, the
+  only TeamIntroductionDelay value in the challenge table, framework row D7EDBD362D7D2152 of class 46A56ADDF284C381).
+  contest_host shows the team banner and plays the round start speech on TeamBanner (the speech @110-180 runs in
+  countdown.stateenter, so on round 1 of a team row it comes with the banner, not 3 s later with the HUD countdown).
+  The translation maps the countdown's ShowTeamCentralMessage to TeamBanner, its ticks from what is left of the graph's
+  TeamIntroductionTimerID.
+- `port_only` no longer holds team rows. Eight team rows move to the graph: street_indu_01, street_indu_02,
+  street_indu_03 (Goofy vs Regular), street_univ_02, vert_dwtn_01, vert_dwtn_02, vert_indu_02, vert_univ_02. The step
+  diff and the live driver test now run 21 rows, five policies each; the only differences are the existing pins
+  (end_round's Scores, the abandon's RoundStop), the same on the team rows (the graph's end_round gives the team point
+  @142-218 with no leaderboard call). The win policy's player score is now above the other team's sum (it tied on
+  three-rider team rows, so the team win path was not reached before).
+- Still on the port: street_dwtn_02 (team row with a TimedRunMulti round), demo_indu_01, vert_ind_01, street_dwtn_04,
+  street_dtwn_01 (reasons above).
+- Left: TeamIntroductionDelay is not exported (the port's 3 s default is the disc's only value; a mod cannot change it
+  yet, `tools/asset_pipeline` not touched in this pass); the end options' and results' team calls (Results.SetWinningTeam,
+  the team leaderboard values) are graph extras, the host keeps building the team screens from the port's state (it
+  runs alongside); no in-game check of a team row on the graph yet.
+
+### Races on the retail graph (2026-12-27)
+
+With Graph Challenges on, single player races run on retail's `race_shared` (its parent `race_based` has no states)
+through `RaceDriver` (`challenge_graph_races.rs`), the contests' pattern: the port (`race_run.rs`) runs alongside on
+the same events and answers the host's queries, only the graph's commands reach the game, a VM error hands the run to
+the port, `SKATE_GRAPH_RACE` logs the first difference and why a row stays on the port, the start line logs `graph=`.
+The racers' riding stays the host's race AI (`race_ai_host`).
+
+What the host answers: the shared tables plus the contest table, Challenge.GetGameMode SinglePlayer, competitor ids
+the player 0 and the racers 1.. (setup_code@359-371), Race.GetEstimatedTimeToFinish from the tracker's ETA (race.rs,
+set every update), real count-up heat timers (ChallengeTimer.AddCountupTimer / GetCountupTime / PauseTimer /
+RemoveCountupTimer: run_heat.stateenter@71 and the finish @324 read the race time from them),
+ChallengeStatus.GetHighScore the stored best. FollowTheLeader.* answer 0 (FollowMe races only; no disc race row has
+that type). The flow before the countdown (nis_overview, wait_for_assetload, dynamic_character_nis, setup_challenge,
+setup_heat's 0.5 s fade timer, the teleports, the 0.01 s TeleportDone timer) folds into the port's start step.
+
+Translation: AI.RepositionAI of the player -> TeleportToStart, Race.ResetRaceStats / StartRaceStats / StopRaceStats ->
+RaceReset / RaceStart / RaceStop, the player's Race.SetPlayerProgress / FinishPlayer -> RaceSetProgress /
+RaceFinishPlayer, ShowCentralMessage ID_RACE_FINISHED / ID_MISSION_CHALLENGE_FAILED -> RaceFinishedMessage /
+TimeUpMessage, HUD2.StartCountdown / StartTimer, PlayMusic -> MusicTrigger, DPOSetParams -> the two DPOs, HUD2.Show of
+the leaderboard, DPO, Owned it and Killed it components, Map.AddRaceCheckPoint / AddRaceFinish -> ShowGates (one per
+leg), RemoveByType in cleanup_heat -> RemoveGates, the killed it effect, ShowChallengeFailedMessage -> Banner(Failed),
+SetHighScore -> SetBestTime, Pause.Disable / Enable -> PauseMenu(true / false), OpenContinueRetryDialog (or the outro
+NIS in outro_nis) -> Results, CompleteChallenge -> Complete. The player's split volume goes in as the graph's own
+CurrentHeatData.Legs[leg].SplitTimeTriggers[i]; an opponent's finish as its remaining splits in order.
+
+Port changes, each from the graph (test `commands_follow_the_retail_race_graph_order` in `race_run.rs`):
+- setup_heat: Leaderboard and the DPOs first (setup_heat.stateenter@386-440), then TeleportToStart (timerexpired@24)
+  and RaceReset (@50).
+- countdown: the gates (countdown.stateenter@326) before the Countdown music, which plays only with Include321
+  (@396-424; without it the state goes to run_heat at @433 with no music).
+- run_heat: RaceStart (@33) and the heat timer before the Start music (@171).
+- the finish: no RaceFinishedMessage in single player (triggerentercollision@222-224 jumps past the
+  ID_RACE_FINISHED block @225-284 when V.SinglePlayer), then RaceFinishPlayer (@357); a leg end sends
+  RaceSetProgress(next leg, 0) (@792) before the next leg's gates.
+- the time limit with AI racers: every AI racer gets a plain TimeLimit timer (run_heat.stateenter@133), the player the
+  warning timer then the HUD timer (@108, timerexpired@22), so the AI timer runs out one tick first; in single player
+  its expiry ends the heat with no ID_MISSION_CHALLENGE_FAILED (timerexpired@44-55 "ignored", @227-244). The port's
+  `ai_limit` does the same; TimeUpMessage stays for a race without AI racers (@83-92).
+- Include321: the heat's Bool (field 2A51CAADDA1E26F7, stored false on all 14 disc heats) decides the 3-2-1
+  (countdown.stateenter@396; false goes to run_heat @433 with no CountdownDelay, Countdown music or countdown speech).
+  `challenges.py` exports it as `heats[].include_321`, `race_host::params` reads it (absent: true, so older installs
+  and mods keep the countdown). Checked the table's Bool decode against a known value: the Teams Bool
+  (68341E15DD55A179) reads 01 on exactly the team rows (race_dwtn_03, race_indu_01, race_univ_02, race_univ_03,
+  race_dwtn_03_ol) and 00 on race_indu_02 / race_indu_03. Until the next Refresh Game Files the installed
+  challenges.json has no field, so the port runs the countdown and the graph does not (the driver logs the difference
+  once and plays the graph's commands).
+- end_heat: the Win / Lose music (@305 / @313; race_host no longer adds it at the results), RaceStop (@369) and the
+  pause menu off (@563), then the killed_it banners.
+- cleanup_heat.timerexpired@8-32 hides the Owned it / Killed it banner before build_results.
+- outro_nis: the pause menu back on (@2) before the dialog (@56); Continue and Abandon only complete.
+
+Stays on the port (`port_only`): race types other than 0 (FollowMe / TrickForTime paths), rows with more than one heat,
+and mod-overridden rows.
+
+Team rows (2026-12-27): race_dwtn_03, race_indu_01, race_univ_02 and race_univ_03 run on the graph. setup_code@91-102
+sets NumCompetitors = Competitors.Count * 2 on a team row (the host's joined teammates plus the listed racers; the
+step diff now takes the graph's count), the single player team split follows (@224-257). Port changes, each from the
+graph (tests in `race_run.rs`):
+- countdown.stateenter@373-405: the team banner (HUD2.ShowTeamCentralMessage, @379-393) shows only online: @376-378
+  jumps past it when SinglePlayer is true, so offline team races show no banner. With TeamsEnabled and Include321 the
+  TeamIntroductionDelay timer (@398-405) runs before the CountdownDelay (timerexpired@7-16), then the HUD countdown
+  (`Params::team_intro_delay`, 3 s, the table's only value) (`a_team_race_waits_for_the_team_intro_without_a_banner`).
+  All 14 disc heats have Include321 false, so on the disc a team heat goes straight to run_heat. The translation maps
+  ShowTeamCentralMessage (its only call in race_shared) to TeamBanner, for online play; race_host only logs it. The race
+  rows' CentralMessageHALIDTeamIndication is not exported.
+- end_heat: the Win / Lose music (@293-313) follows ChallengeResult as the player's own place sets it (PlaceHigherToWin,
+  @214-244), before the team points (@370-542); the team rank only decides killed_it later (@577-603 is the online
+  path). The port played Win when the player's team led; now a player behind a teammate gets the Lose music while the
+  team still owns or kills it (`a_team_heat_is_won_by_the_team_with_more_points`).
+- `retail_race_graph_against_the_port_step_by_step` pins the ten hosted rows.
+
+Tests: `challenge_graph_races_diff.rs` `retail_race_graph_against_the_port_step_by_step` runs the hosted rows
+race_dwtn_01, race_dwtn_02, race_indu_02, race_indu_03, race_univ_01 and race_univ_04 (since the team pass also the four
+team rows) through five policies each (a
+win, a loss behind an AI racer, a time up, a loss then a retry and a win, an abandon mid run), every step compared to
+the end (both sides reach complete), with no differences left; the port takes Include321 from the graph's
+CurrentHeatData. `live_race_driver_falls_back_to_the_port_on_a_graph_error` removes Race.StartRaceStats from the run's
+own native table (the contests' way; removing it from the loaded data did nothing, as the race table registers it
+again). Run 2026-12-27: skate-core `challenges::` 223 passed, skate-game filter (challenge_graph, challenges::,
+activity, tutorial, film, ftl, photo, one_up, contest, race, hud_challenge, living_world::opt_ins, modding::, ignored
+included) 248 passed, `test_challenges` 21 passed.
+
+Open: gates (GateVolume triggers, Time_Bonus, ID_RACE_GATES_COMPLETED), RaceTerminateVolumes, MusicPace triggers and
+KnockoutPerLeg are graph paths the port has no event for (the driver posts only split volumes); the AI racers' time
+limit timer gets their leg end and gate time bonuses in the graph (triggerentercollision@694-749 / @1411-1434), the
+port's `ai_limit` does not; no in-game check yet, and the in-game Include321 needs the next Refresh Game Files. Team
+rows: race_host fills the player's team only from joined career teammates (`race_host::rider_rows`, no fill-ins as
+contests have), so without them the host's count differs from the graph's and the row stays on the port in game
+(whether 8256D4F0's fill-ins apply to races: not checked); the team race's banner text is not exported.
 
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 
@@ -2756,9 +2927,11 @@ The band's sign (2026-12-10, recomp 8246F300) [code]: offset = player - leader, 
 
 **Retail.** Leaving the challenge area fills the screen with static that grows over 5 seconds; then the player is put back inside the area (the user's retail play). contest_shared run_round.timerexpired @233-239 starts it with Effects.StartEffect(eChallengeEffect.OOB, 5.0) when OOBTimerID runs out [code]; triggerentercollision @38-43 drops it with ResetEffect(OOB) for the local player [code]. The own-the-lot activities start it on leaving the boundary and move the player back to the Location when their 5 s out-of-bounds timer ends (`activity_run.rs`, b1088). Native side: Fade_Start mode 0 ramps cMsgOutOfBoundaryAmount 0 to 1 over the time and a full-screen post pass draws it (research b1099, agent; the pass's picture was not decoded).
 
-**Ours.** `crates/skate-game/src/oob_static.rs`: `OobStatic` ramps 0 to 1 over the given seconds and ends with the ramp, `reset` drops it at once; a full-screen layer of gray noise, redrawn every frame, at that opacity. Activities: `Command::OutOfBoundsEffect(on)` starts it with the activity's `out_of_bounds_time` or resets it (`activity_host.rs`). Contests: when OOBTimerID runs out the static starts for 5 s (`OOB_EFFECT_SECONDS`), re-entering the boundary or the round stopping resets it, and when the 5 s end with the player still out, the player goes to the round's start slot 0 (`contest_host.rs`).
+**Ours.** `crates/skate-game/src/oob_static.rs`: `OobStatic` ramps 0 to 1 over the given seconds and ends with the ramp, `reset` drops it at once; a full-screen layer of gray noise, redrawn every frame, at that opacity. Activities: `Command::OutOfBoundsEffect(on)` starts it with the activity's `out_of_bounds_time` or resets it (`activity_host.rs`). Contests: when OOBTimerID runs out the static starts for 5 s (`OOB_EFFECT_SECONDS`), re-entering the boundary or the round stopping resets it (`contest_host.rs`). Since 2026-12-27 the static's end moves nobody: the player goes back to the round's start slot 0 once, on the run's `Command::Reposition` (`contest_run.rs`, the competitor's out of bounds timer at AudioOutOfBoundsWarningTime + 3 s from the exit, armed on every RoundBoundary exit, triggerexitcollision @11-26; fired by timerexpired @481-500; removed on re-entry, triggerentercollision @13-29). With the disc rows' AudioOutOfBoundsWarningTime 1 that is 4 s after the exit, 3 s into the 5 s static (the static starts at 1 s and ends at 6 s). Test `a_competitor_out_of_bounds_too_long_goes_back_to_the_start` (one Reposition at 4 s, nothing more to past the static's end).
 
-**NOT RETAIL YET.** The look is plain gray noise at the ramp's opacity, not retail's shader (technique 0x404923F8, not decoded). Where retail puts the contest player back (checked 2026-12-23): leaving RoundBoundary (run_round.triggerexitcollision @13-44) starts two timers, the competitor's outOfBoundsTimerID at AudioOutOfBoundsWarningTime + 3 s for every competitor, and (local player, rounds with AudioOutOfBoundsWarning) OOBTimerID at AudioOutOfBoundsWarningTime. OOBTimerID (timerexpired @229-248) starts the effect (5 s) and the warning speech only; run_round has no effectfinished handler, and the native cMsgEffectFinished handler 825ED368 acts on mode 1 (FadeIn) for the sign-up screen only. The competitor timer (@478-501) calls AI.RepositionAI(id, CurRound.StartLocation, id, false, 0) for that competitor, the player included (id 0 = slot 0, as ours). So the code repositions 3 s into the 5 s static, while ours puts the player back when the static ends, as the user describes retail; RepositionAI (8284A950) calls Teleport_TeleportPlayer on the teleport manager (+0x184) with the id, the location, the slot, false and time 0, a teleport transition (the run scripts wait for TeleportTransitionFinished after it, b1003 / b1005); how long that transition takes for the player is not read. guess_Boundary_UpdateTrigger 8256A0F0 is the world boundary (a radius check, guess_Checkpoint_SelectManual, guess_Teleport_RequestA), not the contest volume. The contest timer before the static only runs on rounds that carry AudioOutOfBoundsWarning (as the script's triggerexitcollision does).
+**Put-back timing (settled 2026-12-27).** In the graph the competitor's Reposition (outOfBoundsTimerID, AudioOutOfBoundsWarningTime + 3 s, triggerexitcollision@25; timerexpired@500 AI.RepositionAI) comes 3 s into the static (OOBTimerID at the warning time, timerexpired@239 StartEffect(OOB, 5.0)); run_round has no effectfinished handler. In retail play the player is seen going back only once the static is full (the user's account), so `contest_host` keeps a Reposition that arrives during the static (`oob_put_back`) and teleports the player when the static ends; with no static running it teleports at once; coming back inside or the round's end drops it. Not checked: whether RepositionAI's teleport transition (run_round has a teleporttransitionfinished handler; 8284A950, transition length not read) is what delays the visible move in retail.
+
+**NOT RETAIL YET.** The look is plain gray noise at the ramp's opacity, not retail's shader (technique 0x404923F8, not decoded). Where retail puts the contest player back (checked 2026-12-23): leaving RoundBoundary (run_round.triggerexitcollision @13-44) starts two timers, the competitor's outOfBoundsTimerID at AudioOutOfBoundsWarningTime + 3 s for every competitor, and (local player, rounds with AudioOutOfBoundsWarning) OOBTimerID at AudioOutOfBoundsWarningTime. OOBTimerID (timerexpired @229-248) starts the effect (5 s) and the warning speech only; run_round has no effectfinished handler, and the native cMsgEffectFinished handler 825ED368 acts on mode 1 (FadeIn) for the sign-up screen only. The competitor timer (@478-501) calls AI.RepositionAI(id, CurRound.StartLocation, id, false, 0) for that competitor, the player included (id 0 = slot 0, as ours). So the code repositions 3 s into the 5 s static (until 2026-12-27 ours put the player back when the static ended, as the user describes retail; now ours follows the code, see "Open, for the user" above); RepositionAI (8284A950) calls Teleport_TeleportPlayer on the teleport manager (+0x184) with the id, the location, the slot, false and time 0, a teleport transition (the run scripts wait for TeleportTransitionFinished after it, b1003 / b1005); how long that transition takes for the player is not read. guess_Boundary_UpdateTrigger 8256A0F0 is the world boundary (a radius check, guess_Checkpoint_SelectManual, guess_Teleport_RequestA), not the contest volume. The contest timer before the static only runs on rounds that carry AudioOutOfBoundsWarning (as the script's triggerexitcollision does).
 
 **Verification.** Tests `the_static_grows_over_its_time_then_goes_away`, `a_reset_drops_the_static_at_once`, `the_noise_changes_every_frame`. On screen: not checked yet.
 

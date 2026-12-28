@@ -470,6 +470,7 @@ pub(crate) fn params(contest: &Contest, seed: u32, riders: usize) -> Params {
         cumulative_min: r.cumulative_min as f32,
         ai_adjustment: r.ai_adjustment,
         demo_target: r.demo_target.map(|t| t as f32),
+        out_of_bounds_reposition: r.speech.out_of_bounds_warning_time.map(|t| t as f32 + 3.0),
     }).collect();
     let mut p = Params::new(rounds, if contest.demo { 0 } else { riders });
     p.demo = contest.demo;
@@ -548,6 +549,8 @@ pub(crate) struct ContestState {
     out_of_bounds_timer: Option<f32>,
     /// Seconds of out-of-bounds static left before the player goes back inside the area.
     oob_static: Option<f32>,
+    /// The run's Reposition came while the static still builds: the player goes there once it is full.
+    oob_put_back: Option<[[f32; 4]; 4]>,
     /// The team intro plays: the start commands wait for its end (nis_with_characters.nischallengenotify).
     intro: Option<Vec<Command>>,
     /// The player inside the round's PathEndVolume, last tick.
@@ -691,7 +694,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     contests.run = Some(ContestState { contest, run, team_names, team_logos, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false,
         gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false,
         points_this_round: false, new_leader_timer: None, voices, leader: 0, round_winners: Vec::new(), end_warning_timer: None,
-        out_of_bounds_timer: None, oob_static: None, in_path_end: false, intro: None, held: Vec::new(), held_for: 0.0, released: false });
+        out_of_bounds_timer: None, oob_static: None, oob_put_back: None, in_path_end: false, intro: None, held: Vec::new(), held_for: 0.0, released: false });
     let regular = skater.as_deref().is_some_and(|s| s.animation.regular_stance());
     match (contests.run.as_mut(), presenter.as_deref()) {
         (Some(state), Some(p)) if play_intro(state, p, regular) => {
@@ -861,6 +864,7 @@ fn update(
                 let now_in = b.contains_point(at);
                 if now_in != was_in {
                     state.gates[c].boundary(now_in);
+                    commands.extend(state.run.handle(Event::Boundary { competitor: c, inside: now_in }));
                     if c == 0 {
                         info!("SKATE_CONTEST player {} the round boundary", if now_in { "entered" } else { "left" });
                         // triggerexitcollision @31-34: HUD2.ShowCentralMessage(CentralMessageHALIDReturnToChallengeArea).
@@ -873,6 +877,7 @@ fn update(
                         // triggerentercollision @38-43: Effects.ResetEffect(OOB) for the local player.
                         if now_in {
                             state.oob_static = None;
+                            state.oob_put_back = None;
                             if let Some(o) = oob.as_mut() {
                                 o.reset();
                             }
@@ -988,7 +993,7 @@ fn update(
             let gates = state.gates.get(c).copied().unwrap_or_default();
             let (points, gate) = grind_points(&gates, length);
             info!("SKATE_CONTEST competitor {c} grind {length} -> {points} ({gate:?})");
-            commands.extend(state.run.handle(Event::Score { competitor: c, points }));
+            commands.extend(state.run.handle(Event::Grind { competitor: c, points, length }));
         }
     }
     if air_contest(variant) {
@@ -998,7 +1003,7 @@ fn update(
             let gate = gate_line(variant, spot_count, &gates, LineFacts::default());
             let points = if gate == Gate::Scored { raw } else { 0.0 };
             info!("SKATE_CONTEST competitor {c} air {raw} -> {points} ({gate:?})");
-            commands.extend(state.run.handle(Event::Score { competitor: c, points }));
+            commands.extend(state.run.handle(Event::Air { competitor: c, points, air }));
         }
     }
     if state.run.state() == State::RunRound && !state.ai_scored && state.run.round_ticks().is_some_and(|t| t <= TICKS_PER_SECOND as i32) {
@@ -1043,8 +1048,9 @@ fn update(
             }
         }
     }
-    // run_round.timerexpired @233-239: Effects.StartEffect(OOB, 5.0); the static grows over the 5 s, then the player is
-    // put back inside the area (doc 42 "Out-of-bounds static").
+    // run_round.timerexpired @233-239: Effects.StartEffect(OOB, 5.0). The run's Reposition (outOfBoundsTimerID,
+    // timerexpired@481-500) comes 3 s into it; in retail the player is seen going back only once the static is full
+    // (user's play), so a Reposition during the static waits for its end (doc 42 "Out-of-bounds static").
     if oob_armed && state.out_of_bounds_timer.is_none() {
         info!("SKATE_CONTEST out of bounds static");
         state.oob_static = Some(OOB_EFFECT_SECONDS);
@@ -1056,10 +1062,9 @@ fn update(
         *left -= time.delta_secs();
         if *left <= 0.0 {
             state.oob_static = None;
-            let slot = state.contest.rounds.get(state.run.round().saturating_sub(1)).and_then(|r| r.start_slots.first().copied());
-            if let Some(at) = slot {
-                info!("SKATE_CONTEST out of bounds: player back to slot 0 {:?}", &at[3][..3]);
-                if let Err(e) = skater.travel_ex(at, None, true) {
+            if let Some(m) = state.oob_put_back.take() {
+                info!("SKATE_CONTEST {} static full: player back to the start {:?}", state.contest.id, &m[3][..3]);
+                if let Err(e) = skater.travel_ex(m, None, true) {
                     warn!("SKATE_CONTEST teleport {e}");
                 }
                 if let Some(a) = autopilot.as_mut() {
@@ -1172,16 +1177,20 @@ fn update(
                     }
                 }
             }
-            Command::StartCountdownHud { .. } => {
+            // countdown.stateenter: the round start speech @110-180 follows the HUD countdown @102, or on a team row's
+            // round 1 the team banner @24 (its HUD countdown starts at the TeamIntroductionDelay's end).
+            Command::StartCountdownHud { .. } if state.run.teams() && state.run.round() == 1 => {}
+            Command::StartCountdownHud { .. } | Command::TeamBanner { .. } => {
                 let n = state.run.round();
                 if n > 1 {
                     let wins = state.run.team_totals()[state.run.team_of(0)];
                     let winner = round_winner(state.run.teams(), wins, n, state.leader);
                     state.round_winners.push(winner);
                 }
-                // countdown.stateenter @0-31: with teams, round 1 shows HUD2.ShowTeamCentralMessage(
-                // CentralMessageHALIDTeamIndication, player team - 1, Normal, the player's team name) (b1093 3, b1097).
-                if n == 1 && let (Some(text), Some(names)) = (state.contest.team_indication.clone(), state.team_names.as_ref()) {
+                // HUD2.ShowTeamCentralMessage(CentralMessageHALIDTeamIndication, player team - 1, Normal, the player's
+                // team name) (b1093 3, b1097).
+                if matches!(c, Command::TeamBanner { .. })
+                    && let (Some(text), Some(names)) = (state.contest.team_indication.clone(), state.team_names.as_ref()) {
                     let team = state.run.team_of(0);
                     info!("SKATE_CONTEST team banner {text} team {team} {:?}", names.get(team));
                     central.write(crate::hud_central::CentralMessage { args: names.get(team).cloned(), localize_args: true,
@@ -1198,6 +1207,7 @@ fn update(
                 state.end_warning_timer = None;
                 state.out_of_bounds_timer = None;
                 state.oob_static = None;
+                state.oob_put_back = None;
                 if let Some(o) = oob.as_mut() {
                     o.reset();
                 }
@@ -1205,6 +1215,28 @@ fn update(
                 hud.show(Component::Leaderboard, false);
                 if let Some(ai) = state.ai.as_mut() {
                     ai.stop();
+                }
+            }
+            // timerexpired@481-500: RepositionAI(id, StartLocation, id, false, 0.0), the player on slot 0 as at the
+            // round's setup. NOT RETAIL YET: a rider out of bounds keeps riding (no single rider reposition in
+            // contest_ai_host).
+            Command::Reposition { competitor } => {
+                let r = state.contest.rounds.get(state.run.round().saturating_sub(1));
+                match r.and_then(|r| r.start_slots.first().copied().or(r.start_matrix)) {
+                    Some(m) if competitor == 0 && state.oob_static.is_some() => {
+                        info!("SKATE_CONTEST {id} player out of bounds too long: back to the start once the static is full");
+                        state.oob_put_back = Some(m);
+                    }
+                    Some(m) if competitor == 0 => {
+                        info!("SKATE_CONTEST {id} player out of bounds too long: back to the start {:?}", &m[3][..3]);
+                        if let Err(e) = skater.travel_ex(m, None, true) {
+                            warn!("SKATE_CONTEST teleport {e}");
+                        }
+                        if let Some(a) = autopilot.as_mut() {
+                            a.host_teleported = true;
+                        }
+                    }
+                    _ => info!("SKATE_CONTEST {id} competitor {competitor} out of bounds too long (rider reposition not modeled)"),
                 }
             }
             // results_screen: the round results (Next) and the contest standings (Continue / Previous) in the end

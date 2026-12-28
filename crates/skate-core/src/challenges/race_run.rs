@@ -23,6 +23,9 @@ pub struct Params {
     pub place_to_win: u32,
     pub include_321: bool,
     pub countdown_delay: f32,
+    /// TeamIntroductionDelay (3 s on the disc): with Include321, a team row waits this long before the CountdownDelay
+    /// (countdown.stateenter@398-405, timerexpired@7-16).
+    pub team_intro_delay: f32,
     pub countdown_time: f32,
     /// Seconds GO stays on the countdown HUD after the start: the countdown component (vtable 82306260, update
     /// 82664990) stops at 0 without hiding, and the movie's `intro` timeline reaches `invisible` / `nothing` 60 frames
@@ -54,6 +57,7 @@ impl Params {
             place_to_win: 1,
             include_321: true,
             countdown_delay: 1.5,
+            team_intro_delay: 3.0,
             countdown_time: 3.0,
             go_display_time: GO_DISPLAY_TIME,
             pass_refresh_time: 1.5,
@@ -108,6 +112,9 @@ pub enum Command {
     ShowGates { leg: usize },
     RemoveGates,
     StartCountdownHud { ticks: i32 },
+    /// countdown.stateenter@373-393 (TeamsEnabled, single player): the player's team banner
+    /// (HUD2.ShowTeamCentralMessage).
+    TeamBanner,
     /// The audio's mission music trigger (eSk8MissionMusicTrigger, posted by the race scripts' state entries:
     /// 0 Countdown in `countdown`, 1 Start in `run_heat`; research music-challenges §6).
     MusicTrigger(u8),
@@ -151,7 +158,10 @@ pub struct RaceRun {
     result: Flow,
     warning: Option<TimerId>,
     limit: Option<TimerId>,
+    /// The AI racers' own TimeLimit timer (run_heat.stateenter@133; single player, its expiry ends the heat @239-244).
+    ai_limit: Option<TimerId>,
     countdown: Option<TimerId>,
+    team_intro: Option<TimerId>,
     /// RacePassTimerUpdate's re-armed timer while racing.
     pass: Option<TimerId>,
     end_round: Option<TimerId>,
@@ -178,7 +188,9 @@ impl RaceRun {
             result: Flow::Lose,
             warning: None,
             limit: None,
+            ai_limit: None,
             countdown: None,
+            team_intro: None,
             pass: None,
             end_round: None,
             banner: None,
@@ -279,7 +291,9 @@ impl RaceRun {
                 (self.racing, self.countdown_hud, self.time, self.place, self.result) = (false, false, None, None, Flow::Lose);
                 (self.warning, self.limit, self.countdown, self.end_round, self.banner) = (None, None, None, None, None);
                 self.pass = None;
-                out.extend([Command::TeleportToStart, Command::RaceReset, Command::Leaderboard(true)]);
+                self.team_intro = None;
+                // setup_heat.stateenter@386-440 sets the leaderboard and DPOs up; its timers teleport (@24) and reset (@50).
+                out.push(Command::Leaderboard(true));
                 if self.params.killed_it_time > 0.0 {
                     out.push(Command::DpoKilledItTime(self.params.killed_it_time));
                 }
@@ -288,20 +302,27 @@ impl RaceRun {
                 if self.params.teams {
                     out.push(Command::DpoPosition { of: self.params.competitors, second: self.params.killed_it_time > 0.0 });
                 }
+                out.extend([Command::TeleportToStart, Command::RaceReset]);
                 self.enter(State::Countdown, out);
             }
             State::Countdown => {
-                out.push(Command::MusicTrigger(0));
+                // countdown.stateenter: the gates (@326), then the Countdown music only with Include321 (@396-424).
                 out.push(Command::ShowGates { leg: 0 });
+                // @373-393: the team banner only online (@376-378 skips it in single player); @398-405: with teams
+                // the TeamIntroductionDelay runs before the CountdownDelay (timerexpired@7-16).
                 if self.params.include_321 {
-                    self.countdown = Some(self.timers.add_countdown(self.params.countdown_delay));
+                    out.push(Command::MusicTrigger(0));
+                    if self.params.teams {
+                        self.team_intro = Some(self.timers.add_countdown(self.params.team_intro_delay));
+                    } else {
+                        self.countdown = Some(self.timers.add_countdown(self.params.countdown_delay));
+                    }
                 } else {
                     self.enter(State::RunHeat, out);
                 }
             }
             State::RunHeat => {
                 self.racing = true;
-                out.push(Command::MusicTrigger(1));
                 out.push(Command::RaceStart);
                 self.pass = Some(self.timers.add_countdown(self.params.pass_refresh_time));
                 let p = &self.params;
@@ -313,17 +334,26 @@ impl RaceRun {
                         self.limit = Some(id);
                         out.push(Command::StartTimerHud { ticks: Timers::ticks(p.time_limit) });
                     }
+                    if p.competitors > 1 {
+                        self.ai_limit = Some(self.timers.add_countdown(p.time_limit));
+                    }
                 }
+                // run_heat.stateenter: StartRaceStats @33 and the heat timers before the Start music @171.
+                out.push(Command::MusicTrigger(1));
             }
             State::KilledIt => {
-                out.push(Command::RaceStop);
+                let placed = self.place.is_some_and(|p| p <= self.params.place_to_win);
                 let won = if self.params.teams {
                     self.time.is_some() && self.team_points().1 == Some(0)
                 } else {
-                    self.place.is_some_and(|p| p <= self.params.place_to_win)
+                    placed
                 };
                 let killed = won && self.time.is_some_and(|t| t > 0.0 && t <= self.params.killed_it_time);
                 self.result = if killed { Flow::Kill } else if won { Flow::Win } else { Flow::Lose };
+                // end_heat.stateenter: the Win / Lose music (@305 / @313) follows the player's own place (ChallengeResult
+                // from PlaceHigherToWin @214-244, before the team points @370-542), StopRaceStats (@369), the pause
+                // menu off (@563).
+                out.extend([Command::MusicTrigger(if placed { 8 } else { 9 }), Command::RaceStop, Command::PauseMenu(true)]);
                 match self.result {
                     Flow::Kill => out.extend([Command::KilledItEffect(true), Command::Banner(Banner::KilledIt, true)]),
                     Flow::Win => out.push(Command::Banner(Banner::OwnedIt, true)),
@@ -349,9 +379,10 @@ impl RaceRun {
                 }
                 self.banner = Some(self.timers.add_countdown(display));
             }
+            // outro_nis.stateenter: the pause menu back on (@2), then the Continue / Retry dialog (@56).
             State::Results => {
+                out.push(Command::PauseMenu(false));
                 out.push(Command::Results { time: self.time, place: self.place });
-                out.push(Command::PauseMenu(true));
             }
             State::Complete => {}
         }
@@ -375,6 +406,8 @@ impl RaceRun {
             }
             self.leg += 1;
             self.split = 0;
+            // triggerentercollision@792: SetPlayerProgress(leg, 0), then the next leg's finish icon (@1088-1114).
+            out.push(Command::RaceSetProgress { leg: self.leg, split: 0 });
             out.push(Command::ShowGates { leg: self.leg });
             return;
         }
@@ -383,13 +416,17 @@ impl RaceRun {
         self.time = Some(time);
         self.place = Some(self.next_place);
         self.next_place += 1;
-        out.extend([Command::RaceFinishPlayer { time }, Command::RaceFinishedMessage]);
+        // triggerentercollision@222-224: single player skips ID_RACE_FINISHED (@272, online only); FinishPlayer @357.
+        out.push(Command::RaceFinishPlayer { time });
         self.drop_heat_timers();
         self.enter(State::KilledIt, out);
     }
 
     fn expired(&mut self, id: TimerId, out: &mut Vec<Command>) {
-        if Some(id) == self.countdown {
+        if Some(id) == self.team_intro {
+            self.team_intro = None;
+            self.countdown = Some(self.timers.add_countdown(self.params.countdown_delay));
+        } else if Some(id) == self.countdown {
             self.countdown = None;
             if !self.countdown_hud {
                 self.countdown_hud = true;
@@ -410,6 +447,11 @@ impl RaceRun {
             out.push(Command::TimeUpMessage);
             self.drop_heat_timers();
             self.enter(State::KilledIt, out);
+        } else if Some(id) == self.ai_limit {
+            self.ai_limit = None;
+            self.racing = false;
+            self.drop_heat_timers();
+            self.enter(State::KilledIt, out);
         } else if Some(id) == self.end_round {
             self.end_round = None;
             if self.result == Flow::Kill {
@@ -418,6 +460,12 @@ impl RaceRun {
             self.enter(State::CleanupHeat, out);
         } else if Some(id) == self.banner {
             self.banner = None;
+            // cleanup_heat.timerexpired@8-32: the Owned it / Killed it banner hides before build_results.
+            match self.result {
+                Flow::Win => out.push(Command::Banner(Banner::OwnedIt, false)),
+                Flow::Kill => out.push(Command::Banner(Banner::KilledIt, false)),
+                _ => {}
+            }
             self.enter(State::Results, out);
         } else if Some(id) == self.pass {
             self.pass = None;
@@ -461,7 +509,7 @@ impl RaceRun {
     }
 
     fn drop_heat_timers(&mut self) {
-        for id in [self.warning.take(), self.limit.take(), self.pass.take()].into_iter().flatten() {
+        for id in [self.warning.take(), self.limit.take(), self.ai_limit.take(), self.pass.take()].into_iter().flatten() {
             self.timers.remove(id);
         }
     }
@@ -473,7 +521,7 @@ impl RaceRun {
             _ => Completion::Abandoned,
         };
         self.drop_heat_timers();
-        out.extend([Command::PauseMenu(false), Command::Complete(completion)]);
+        out.push(Command::Complete(completion));
         self.state = State::Complete;
     }
 }
@@ -545,6 +593,7 @@ mod tests {
         p.killed_it_time = 0.0;
         let only = RaceRun::new(p, 0.0).start();
         assert!(only.contains(&Command::DpoPosition { of: 5, second: false }), "the only DPO, slot 0");
+        expire(&mut run, 3.0);
         expire(&mut run, 1.5);
         expire(&mut run, 3.0);
         assert_eq!(run.state(), State::RunHeat);
@@ -554,6 +603,23 @@ mod tests {
         none.killed_it_time = 0.0;
         let setup = RaceRun::new(none, 0.0).start();
         assert!(!setup.iter().any(|c| matches!(c, Command::DpoKilledItTime(_))), "no KilledItTime, no DPO 1");
+    }
+
+    /// race_shared countdown.stateenter@373-405: no team banner in single player (@376-378); with Include321 the
+    /// TeamIntroductionDelay runs first, then (timerexpired@7-16) the CountdownDelay, then the HUD countdown.
+    #[test]
+    fn a_team_race_waits_for_the_team_intro_without_a_banner() {
+        let mut p = params();
+        p.teams = true;
+        let mut run = RaceRun::new(p.clone(), 0.0);
+        let start = run.start();
+        let at = |c: &Command| start.iter().position(|x| x == c);
+        assert!(!start.contains(&Command::TeamBanner) && at(&Command::ShowGates { leg: 0 }) < at(&Command::MusicTrigger(0)), "{start:?}");
+        assert!(!expire(&mut run, 3.0).iter().any(|c| matches!(c, Command::StartCountdownHud { .. })));
+        assert!(expire(&mut run, 1.5).contains(&Command::StartCountdownHud { ticks: 180 }));
+        p.include_321 = false;
+        let start = RaceRun::new(p, 0.0).start();
+        assert!(!start.contains(&Command::TeamBanner) && start.contains(&Command::RaceStart), "no Include321: straight to run_heat: {start:?}");
     }
 
     #[test]
@@ -622,6 +688,7 @@ mod tests {
         (p.teams, p.competitors) = (true, competitors);
         let mut run = RaceRun::new(p, 0.0);
         run.start();
+        expire(&mut run, 3.0);
         expire(&mut run, 1.5);
         expire(&mut run, 3.0);
         assert_eq!(run.state(), State::RunHeat);
@@ -640,6 +707,8 @@ mod tests {
         assert_eq!(run.team_points(), ([5, 4], Some(0)));
         assert_eq!(run.heat_points(), vec![(2, 4), (1, 3), (0, 2)]);
         assert!(out.contains(&Command::Banner(Banner::KilledIt, true)), "third place still kills it with the team");
+        // end_heat@214-244 / @293-313: the music follows the player's own place, before the team points (@370-542).
+        assert!(out.contains(&Command::MusicTrigger(9)) && !out.contains(&Command::MusicTrigger(8)), "{out:?}");
         // Six riders (no bonus): 3, 4 and 5 ahead give team 1 5 + 4 + 3; the player in fourth gets 2.
         let mut run = team_racing(6);
         for c in [3, 4, 5] {
@@ -688,6 +757,26 @@ mod tests {
         assert_eq!(out.last(), Some(&Command::Complete(Completion::Abandoned)));
     }
 
+    /// race_shared single player: the AI racers' plain TimeLimit timer (run_heat.stateenter@133) runs out a tick before
+    /// the player's warning-then-HUD pair and ends the heat with no ID_MISSION_CHALLENGE_FAILED (timerexpired@227-244).
+    #[test]
+    fn with_ai_racers_their_time_limit_ends_the_heat_without_the_failed_message() {
+        let mut p = params();
+        p.competitors = 2;
+        let mut run = RaceRun::new(p, 0.0);
+        run.start();
+        expire(&mut run, 1.5);
+        expire(&mut run, 3.0);
+        let mut out = Vec::new();
+        while run.state() == State::RunHeat {
+            out.extend(run.tick());
+        }
+        assert!(out.contains(&Command::StartTimerHud { ticks: 1800 }));
+        assert!(!out.contains(&Command::TimeUpMessage), "{out:?}");
+        assert_eq!(run.state(), State::KilledIt);
+        assert!(out.contains(&Command::MusicTrigger(9)));
+    }
+
     #[test]
     fn splits_may_be_skipped_but_never_counted_backwards() {
         let mut run = RaceRun::new(Params::new(vec![vec![1, 2, 3]], 60.0, 30.0, 10.0), 0.0);
@@ -696,7 +785,7 @@ mod tests {
         expire(&mut run, 3.0);
         assert_eq!(run.handle(Event::TriggerEnter { volume: 2 }), vec![Command::RaceSetProgress { leg: 0, split: 2 }]);
         assert!(run.handle(Event::TriggerEnter { volume: 1 }).is_empty());
-        assert!(run.handle(Event::TriggerEnter { volume: 3 }).contains(&Command::RaceFinishedMessage));
+        assert!(run.handle(Event::TriggerEnter { volume: 3 }).iter().any(|c| matches!(c, Command::RaceFinishPlayer { .. })));
     }
 
     #[test]
@@ -744,6 +833,36 @@ mod tests {
         assert!(expire(&mut run, 3.0).contains(&Command::StartTimerHud { ticks: 600 }));
         assert!(run.handle(Event::TriggerEnter { volume: 1 }).contains(&Command::StartTimerHud { ticks: 900 }));
         assert_eq!(run.limit_ticks(), Some(900));
+    }
+
+    /// race_shared's order: setup_heat.stateenter@386-440 then the teleport @24 / reset @50; countdown@326 gates then
+    /// @396-424 the music only with Include321; run_heat.stateenter@33 / @171; triggerentercollision@222-224 (no ID_RACE_FINISHED in single player) / @357 / @792;
+    /// end_heat@305 / @313 / @369 / @563; cleanup_heat.timerexpired@17 / @32; outro_nis@2 / @56.
+    #[test]
+    fn commands_follow_the_retail_race_graph_order() {
+        let mut run = RaceRun::new(params(), 0.0);
+        assert_eq!(run.start(), vec![Command::Leaderboard(true), Command::DpoKilledItTime(10.0), Command::TeleportToStart, Command::RaceReset,
+            Command::ShowGates { leg: 0 }, Command::MusicTrigger(0)]);
+        expire(&mut run, 1.5);
+        assert_eq!(expire(&mut run, 3.0), vec![Command::RaceStart, Command::MusicTrigger(1)]);
+        run.handle(Event::TriggerEnter { volume: 1 });
+        let out = finish_after(&mut run, 20.0);
+        assert_eq!(out[..3], [Command::RaceSetProgress { leg: 0, split: 2 }, Command::RaceFinishPlayer { time: 20.0 }, Command::MusicTrigger(8)]);
+        assert_eq!(out[3..], [Command::RaceStop, Command::PauseMenu(true), Command::Banner(Banner::OwnedIt, true)]);
+        expire(&mut run, 3.0);
+        let out = expire(&mut run, 3.1);
+        assert_eq!(out, vec![Command::Banner(Banner::OwnedIt, false), Command::PauseMenu(false), Command::Results { time: Some(20.0), place: Some(1) }]);
+        assert_eq!(run.handle(Event::Continue), vec![Command::Complete(Completion::Owned)]);
+        let mut p = params();
+        p.include_321 = false;
+        let start = RaceRun::new(p, 0.0).start();
+        assert!(!start.contains(&Command::MusicTrigger(0)), "no Countdown music without Include321: {start:?}");
+        let mut legs = RaceRun::new(Params::new(vec![vec![1], vec![2]], 0.0, 30.0, 10.0), 0.0);
+        legs.start();
+        expire(&mut legs, 1.5);
+        expire(&mut legs, 3.0);
+        assert_eq!(legs.handle(Event::TriggerEnter { volume: 1 }), vec![Command::RaceSetProgress { leg: 0, split: 1 },
+            Command::RaceSetProgress { leg: 1, split: 0 }, Command::ShowGates { leg: 1 }]);
     }
 
     #[test]

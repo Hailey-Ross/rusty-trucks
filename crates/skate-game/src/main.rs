@@ -164,6 +164,9 @@ mod challenge_graph_one_up_diff;
 mod challenge_graph_contests;
 #[cfg(test)]
 mod challenge_graph_contests_diff;
+mod challenge_graph_races;
+#[cfg(test)]
+mod challenge_graph_races_diff;
 #[cfg_attr(not(test), allow(dead_code))]
 mod challenge_graphs;
 #[cfg_attr(not(test), allow(dead_code))]
