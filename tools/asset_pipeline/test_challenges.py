@@ -8,7 +8,7 @@ from tools.asset_pipeline.challenges import (AUTO_HIGHLIGHT, CHALLENGE, DEFINITI
                                              OUT_OF_BOUNDS_TIME, OWNED_TIME, POINTS, RETURN_MESSAGE, activity_objectives, chain,
                                              group_points, highlight_definition, objective_programs, objective_titles, parameters, photo_edits, photo_effects, photo_layout, photo_layout_two_page, photo_layout_kind,
                                              REQUIRED_HULL, required_hulls, teleport_locators, SPEECH_INFO, speech_lines,
-                                             AUDIO_CHARACTER_OVERRIDE, character_override)
+                                             AUDIO_CHARACTER_OVERRIDE, character_override, INCLUDE_321, _bool)
 from tools.asset_pipeline.retained import carry
 from tools.asset_pipeline.vlt import hash64
 
@@ -27,6 +27,13 @@ def speech(character, line):
 
 
 class ChallengeData(unittest.TestCase):
+    def test_a_heats_include321_reads_its_bool_and_stays_unset_when_absent(self):
+        self.assertEqual(INCLUDE_321, 'Hash_2A51CAADDA1E26F7')
+        heat = {INCLUDE_321: {'type': 'EA::Reflection::Bool', 'data': '00'}}
+        self.assertIs(_bool(heat.get(INCLUDE_321)), False)
+        self.assertIs(_bool({'type': 'EA::Reflection::Bool', 'data': '01'}), True)
+        self.assertIsNone(_bool({}.get(INCLUDE_321)))
+
     def test_speech_lines_name_known_fields_keep_hashes_and_let_the_row_win(self):
         quit_key, replay_key = 'Hash_%016X' % hash64('AudioPlayerQuitChallenge'), 'Hash_%016X' % hash64('AudioBeginReplay')
         local = {quit_key: speech(40, 801), replay_key: speech(40, 0), 'Hash_681DDE8CCEAC357C': speech(40, 706),

@@ -72,6 +72,10 @@ pub(crate) struct Heat {
     pub race_speech_ai_pass_code: i32,
     #[serde(default)]
     pub race_speech_ai_pass_delay: i32,
+    /// Include321 (Bool; false on every disc heat): the 3-2-1 countdown (race_shared countdown.stateenter@396).
+    /// Absent: the countdown runs.
+    #[serde(default)]
+    pub include_321: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -158,6 +162,7 @@ pub(crate) fn params(race: &Race) -> Result<Params, String> {
     // The AI competitors (kind 0, as `start` spawns them) and the player.
     p.competitors = race.competitors.iter().filter(|c| c.kind == 0).count() as u32 + 1;
     p.teams = race.teams;
+    p.include_321 = heat.include_321.unwrap_or(true);
     Ok(p)
 }
 
@@ -167,7 +172,8 @@ pub(crate) struct RaceState {
     team_names: Option<[String; 2]>,
     /// The teams' logo textures (`contest_host::team_logo_assets`).
     team_logos: [String; 2],
-    pub run: RaceRun,
+    /// The hand port, and retail's race_shared while Graph Challenges is on (the port answers the queries).
+    pub run: crate::challenge_graph_races::RaceDriver,
     pub tracker: RaceTracker,
     pub ai: Option<crate::race_ai_host::RaceAi>,
     tick_carry: f32,
@@ -219,6 +225,7 @@ pub(crate) struct Races {
     /// Mission music triggers for the audio (eSk8MissionMusicTrigger codes, `game_audio::music_zones`).
     pub music: Vec<u8>,
     pub result: Option<String>,
+    graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
     /// The fe_map_icons records (read at the first race start) and the gate icon rules (retail defaults).
     map_icons: Option<std::collections::BTreeMap<String, skate_data::challenge_map::MapIcon>>,
     gate_icons: skate_core::challenges::race::GateIcons,
@@ -256,8 +263,9 @@ fn tracker_for(heat: &Heat, tuning: RaceTuning) -> RaceTracker {
     tracker
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes, best: f32, race: Race, assets: &std::path::Path, seed: u64, teammates: &[String],
-    team_names: Option<[String; 2]>)
+    team_names: Option<[String; 2]>, graph: (Option<&std::path::Path>, Option<&crate::challenges::Challenges>))
     -> Vec<Command> {
     let names = rider_rows(&race, teammates);
     let mut p = match params(&race) {
@@ -281,7 +289,12 @@ fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes
     p.competitors = names.len() as u32 + 1;
     info!("SKATE_RACE riders teams={} {names:?}", race.teams);
     let ai = crate::race_ai_host::RaceAi::load(assets, &race.id, &names, seed, !race.teams);
-    let mut run = RaceRun::new(p, best);
+    let port = RaceRun::new(p, best);
+    let mut run = match race_graph_run(&mut races.graph, graph.0, graph.1, &race, names.len(), best) {
+        Some(g) => crate::challenge_graph_races::RaceDriver::with_graph(&race.id, port, g),
+        None => crate::challenge_graph_races::RaceDriver::port(&race.id, port),
+    };
+    info!("SKATE_RACE {} graph={}", race.id, run.on_graph());
     let commands = run.start();
     let player_name = crate::multiplayer::local_player_name(assets);
     let looks = crate::race_ai_host::looks(assets);
@@ -290,6 +303,32 @@ fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes
     let voices = std::iter::once(None).chain(names.iter().map(|r| looks.get(r).and_then(|l| profiles.get(&l.look).copied()))).collect();
     races.run = Some(RaceState { race, team_names, pass: Default::default(), pass_delay: None, speech: Vec::new(), voices, team_logos: Default::default(), run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false, intro: None, course_wait: None });
     commands
+}
+
+/// Graph Challenges for a race: the run on `race_shared`, or None (opt-in off, data missing, a mod changed the row, a
+/// row the translation does not cover, the graph setting up another competitor count than the host); every reason but
+/// the opt-in is logged.
+fn race_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
+    challenges: Option<&crate::challenges::Challenges>, race: &Race, ai: usize, best: f32) -> Option<crate::challenge_graph_races::GraphRace> {
+    use crate::challenge_graph_races::{port_only, GraphRace, GRAPH};
+    let assets = graph_assets?;
+    let id = &race.id;
+    if challenges.is_some_and(|c| c.mods.overrides.keys().any(|(_, o)| o == id)) {
+        info!("SKATE_GRAPH_RACE {id}: a mod overrides its values, the hand port runs it");
+        return None;
+    }
+    if let Some(why) = port_only(race) {
+        info!("SKATE_GRAPH_RACE {id}: {why}, the hand port runs it");
+        return None;
+    }
+    let loaded = crate::challenges::graph_data(cache, assets, GRAPH, "SKATE_GRAPH_RACE")?;
+    let mut probe = GraphRace::for_challenge(id, loaded, best).map_err(|e| warn!("SKATE_GRAPH_RACE {e}; the hand port runs it")).ok()?;
+    probe.start();
+    if probe.competitors() != ai + 1 {
+        info!("SKATE_GRAPH_RACE {id}: the graph sets up {} competitors, the host {}; the hand port runs it", probe.competitors(), ai + 1);
+        return None;
+    }
+    GraphRace::for_challenge(id, loaded, best).map_err(|e| warn!("SKATE_GRAPH_RACE {e}; the hand port runs it")).ok()
 }
 
 /// dynamic_character_nis.stateenter (b1080 section 1): a team race plays its IntroNIS with team 1 in slots 1..3 and
@@ -319,6 +358,7 @@ fn arm(
     career: Option<Res<crate::career::CareerState>>,
     presenter: Option<Res<crate::presentation_run::Presenter>>,
     courses: Option<Res<crate::course_hulls::CourseHulls>>,
+    living: Option<Res<crate::living_world::LivingWorldSettings>>,
 ) {
     let mut wanted = None;
     if races.generation != Some(map.generation) {
@@ -365,7 +405,8 @@ fn arm(
     // has no IsGVR branch.
     let team_names = race.teams.then(|| crate::contest_host::team_display_names(&crate::contest_host::TeamsRow { gvr: false, ..race.team_row.clone() },
         skater.animation.regular_stance(), career.as_deref().map(|c| c.career.team.name.as_str()), seed as usize));
-    let commands = start(&mut races, &mut volumes, best, race, &config.asset_root, seed, &teammates, team_names);
+    let graph = (crate::challenges::graph_assets(living.as_deref(), &config), Some(&*challenges));
+    let commands = start(&mut races, &mut volumes, best, race, &config.asset_root, seed, &teammates, team_names, graph);
     if let Some(r) = races.run.as_mut().filter(|r| r.race.teams) {
         r.team_logos = crate::contest_host::team_logo_assets(&r.race.team_row, career.as_deref().and_then(|c| c.career.team.logo.as_deref()),
             !skater.animation.regular_stance());
@@ -475,6 +516,7 @@ fn update(
         };
         positions.insert(PLAYER, feet);
         state.tracker.update(|id| positions.get(&id).copied(), |_| elapsed);
+        state.run.set_etas(|| state.tracker.racers.iter().map(|r| (r.id, r.eta)).collect());
         if state.run.state() == State::RunHeat {
             race_stats_dpos(state.tracker.rank(PLAYER), state.tracker.racers.len(), elapsed, state.run.params().killed_it_time, &mut hud);
         }
@@ -909,6 +951,8 @@ fn apply(
                 hud.show(Component::Dpo, false);
                 hud.two_dpos = false;
             }
+            // NOT RETAIL YET: the race rows' CentralMessageHALIDTeamIndication is not exported, so no banner shows.
+            Command::TeamBanner => info!("SKATE_RACE {id} team banner (team {})", state.run.team_of(PLAYER)),
             Command::RaceFinishedMessage => messages.push(crate::hud_central::CentralMessage::new(RACE_FINISHED)),
             Command::TimeUpMessage => messages.push(crate::hud_central::CentralMessage::new(CHALLENGE_FAILED)),
             Command::Banner(Banner::OwnedIt, shown) => hud.show(Component::OwnedIt, shown),
@@ -971,8 +1015,6 @@ fn apply(
                     let located = r.id == PLAYER || state.ai.as_ref().is_some_and(|ai| ai.racers.iter().any(|a| a.ai.id == r.id && a.npc.is_some()));
                     info!("SKATE_RACE {id} standing racer {} leg {} split {} eta {:.2} finish {:?} rank {} npc {located}", r.id, r.leg, r.split, r.eta, r.finish_time, r.rank);
                 }
-                // end_heat posts Win (8) or Lose (9) (research music-challenges §6).
-                races.music.push(if passed { 8 } else { 9 });
                 state.end_results = Some((view, passed));
                 state.first = place == Some(1) && time.is_some();
             }
@@ -1068,6 +1110,9 @@ mod tests {
         assert_eq!(race.heats[0].start.slot(3)[3], [5.0, 0.0, 0.0, 1.0], "past the slots: the locator");
         let tracker = tracker_for(&race.heats[0], RaceTuning::default());
         assert_eq!(tracker.course.legs[0].points, vec![[6.0, 0.0, 0.0], [10.0, 0.0, 0.0]]);
+        assert!(p.include_321, "no Include321 in the row: the 3-2-1 runs");
+        let off: File = serde_json::from_str(&json.replace(r#""time_limit": 180,"#, r#""time_limit": 180, "include_321": false,"#)).unwrap();
+        assert!(!params(&off.races[0]).unwrap().include_321, "the disc heats' Include321 false");
     }
 
     /// The countdown HUD shows 3, 2, 1 while the run's HUD countdown runs, GO (0) from the start for the GO display time,

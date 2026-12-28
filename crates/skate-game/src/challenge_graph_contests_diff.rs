@@ -239,25 +239,84 @@ enum Policy {
     LoseThenRetry,
 }
 
-/// The events for what the port just asked for: each competitor lands one line a second into a round (the player
-/// 9000 on a win, 100 on a loss, competitor c 1000 c), Continue on the results and the end options.
-fn respond(cmds: &[Command], p: Policy, retried: &mut bool, out: &mut Vec<(usize, Event)>, competitors: usize) {
+/// One round's ContestVariant, RunType and volumes (the row's).
+#[derive(Clone, Copy, Default)]
+struct RoundKind {
+    variant: i32,
+    run_type: i32,
+    boundary: bool,
+    /// The first spot volume is the round boundary (vert_indu_03 round 2): crossing it is a boundary crossing too.
+    spot_is_boundary: bool,
+}
+
+/// The move a competitor scores with in a round of this variant: an air (aircompleted) in the air rounds, a grind
+/// (grindcompleted) in Grind_Length, else a banked line.
+fn scoring_event(variant: i32, competitor: usize, points: f32) -> Event {
+    use skate_core::challenges::contest_run::{air_contest, variant as kind, CompletedAir};
+    if air_contest(variant) {
+        let air = CompletedAir { ticks: (points * 60.0) as u32, horizontal_distance: points, height: points, grab_time: points,
+            spin_half_turns: (points / 180.0) as i32, flips: 0 };
+        Event::Air { competitor, points: skate_core::challenges::contest_run::air_points(variant, &air).unwrap_or(0.0), air }
+    } else if variant == kind::GRIND_LENGTH {
+        Event::Grind { competitor, points, length: points }
+    } else {
+        Event::Score { competitor, points }
+    }
+}
+
+/// The events for what the port just asked for: each competitor scores one move a second into a round (the player
+/// 9000 on a win, 100 on a loss, after one worth half that; competitor c 1000 c; the air and grind rounds a hundredth
+/// of that), Continue on the results and the end options; on a win the player then reaches a TimedRunSingle round's
+/// path end (a loss runs out of time). On a loss with a round boundary of its own, rider 1 then leaves it (the out
+/// of bounds reposition; back in 5 s later) and the player leaves it and comes back 2 s later.
+fn respond(cmds: &[Command], p: Policy, retried: &mut bool, out: &mut Vec<(usize, Event)>, competitors: usize, rounds: &[RoundKind]) {
     for c in cmds {
         match c {
             Command::StartCountdownHud { .. } if p == Policy::QuitInCountdown => out.push((0, Event::Abandon)),
             Command::RoundStart { .. } if p == Policy::QuitMidRun => out.push((30, Event::Abandon)),
-            Command::RoundStart { .. } => {
+            Command::RoundStart { round, .. } => {
+                let k = rounds.get(round.saturating_sub(1)).copied().unwrap_or_default();
+                let (variant, run_type) = (k.variant, k.run_type);
+                let scale = if skate_core::challenges::contest_run::uses_sequence(variant) { 1.0 } else { 0.01 };
+                let spot = |out: &mut Vec<(usize, Event)>, wait: usize, competitor: usize, inside: bool| {
+                    if k.spot_is_boundary {
+                        out.push((wait, Event::Boundary { competitor, inside }));
+                        out.push((0, Event::SpotVolume { competitor, index: 0, inside }));
+                    } else {
+                        out.push((wait, Event::SpotVolume { competitor, index: 0, inside }));
+                    }
+                };
                 for c in 0..competitors {
-                    let points = match (c, p) {
-                        (0, Policy::Win) => 9000.0,
+                    let points = scale * match (c, p) {
+                        // Above the other team's sum on a team row (competitors 1000 c each).
+                        (0, Policy::Win) => 9000.0 + 1000.0 * (competitors * competitors) as f32,
                         (0, _) => 100.0,
                         _ => 1000.0 * c as f32,
                     };
                     // The line starts in the round's first spot volume (no message where the round has none).
-                    out.push((if c == 0 { 60 } else { 0 }, Event::SpotVolume { competitor: c, index: 0, inside: true }));
+                    spot(out, if c == 0 { 60 } else { 0 }, c, true);
+                    // The player scores a lower move first: the better second one runs UpdateScore's highlight swap.
+                    if c == 0 {
+                        out.push((0, Event::SequenceBegin { competitor: c }));
+                        out.push((0, scoring_event(variant, c, points * 0.5)));
+                    }
                     out.push((0, Event::SequenceBegin { competitor: c }));
-                    out.push((0, Event::Score { competitor: c, points }));
-                    out.push((0, Event::SpotVolume { competitor: c, index: 0, inside: false }));
+                    out.push((0, scoring_event(variant, c, points)));
+                    spot(out, 0, c, false);
+                }
+                if k.boundary && !k.spot_is_boundary && matches!(p, Policy::Lose | Policy::LoseThenRetry) {
+                    if competitors > 1 {
+                        out.push((0, Event::Boundary { competitor: 1, inside: false }));
+                    }
+                    out.push((0, Event::Boundary { competitor: 0, inside: false }));
+                    out.push((120, Event::Boundary { competitor: 0, inside: true }));
+                    // Back at the start after the reposition: in bounds again for the next SoloRun run.
+                    if competitors > 1 {
+                        out.push((180, Event::Boundary { competitor: 1, inside: true }));
+                    }
+                }
+                if run_type == 3 && p == Policy::Win {
+                    out.push((60, Event::PathEnd));
                 }
             }
             Command::RoundResults { .. } => out.push((0, Event::Continue)),
@@ -274,14 +333,14 @@ fn respond(cmds: &[Command], p: Policy, retried: &mut bool, out: &mut Vec<(usize
 /// Drives `side` (the port, the graph, or the driver against a reference port) step by step on one policy; `cmp`
 /// gets each step's port and graph commands.
 fn drive(port: &mut ContestRun, graph: &mut dyn FnMut(Option<&Event>, &ContestRun) -> (Vec<Command>, String, usize), p: Policy,
-    mut cmp: impl FnMut(&str, &[Command], &[Command], &str)) -> bool {
+    rounds: &[RoundKind], mut cmp: impl FnMut(&str, &[Command], &[Command], &str)) -> bool {
     let n = port.round_scores().len();
     let mut retried = false;
     let mut queue: Vec<(usize, Event)> = Vec::new();
     let (mut pc, mut steps) = (port.start(), 0);
     let (g, gs, _) = graph(None, port);
     cmp("start", &pc, &g, &gs);
-    respond(&pc, p, &mut retried, &mut queue, n);
+    respond(&pc, p, &mut retried, &mut queue, n, rounds);
     while port.state() != State::Complete && steps < 60 * 60 * 20 {
         steps += 1;
         let (name, event) = match queue.first_mut() {
@@ -301,13 +360,18 @@ fn drive(port: &mut ContestRun, graph: &mut dyn FnMut(Option<&Event>, &ContestRu
         };
         let (g, gs, _) = graph(event.as_ref(), port);
         cmp(&name, &pc, &g, &gs);
-        respond(&pc, p, &mut retried, &mut queue, n);
+        respond(&pc, p, &mut retried, &mut queue, n, rounds);
     }
     port.state() == State::Complete
 }
 
 const POLICIES: [(&str, Policy); 5] = [("win", Policy::Win), ("lose", Policy::Lose), ("quit_mid_run", Policy::QuitMidRun),
     ("quit_in_countdown", Policy::QuitInCountdown), ("lose_then_retry", Policy::LoseThenRetry)];
+
+fn kinds(row: &crate::contest_host::Contest) -> Vec<RoundKind> {
+    row.rounds.iter().map(|r| RoundKind { variant: r.variant, run_type: r.run_type, boundary: r.boundary_volume.is_some(),
+        spot_is_boundary: r.boundary_volume.as_ref().zip(r.spot_volume_shapes.first()).is_some_and(|(b, s)| b.id == s.id) }).collect()
+}
 
 /// The AI competitors the graph sets up for the row (NumCompetitors - 1, setup_code@100-171).
 fn ai_count(d: &Disc, row: &crate::contest_host::Contest) -> usize {
@@ -352,7 +416,7 @@ fn retail_contest_graph_against_the_port_step_by_step() {
                 (s.out.twins, g.state().to_string(), 0)
             };
             let mut local = Vec::new();
-            let done = drive(&mut port, &mut side, p, |step, pc, gc, gs| {
+            let done = drive(&mut port, &mut side, p, &kinds(row), |step, pc, gc, gs| {
                 compared += pc.len();
                 if pc != gc {
                     local.push(format!("{} {name} {step} [{gs}]", row.id));
@@ -370,11 +434,13 @@ fn retail_contest_graph_against_the_port_step_by_step() {
     }
     println!("contest rows on the graph driver: {} {:?}, port commands compared {compared}", rows.len(), rows.iter().map(|r| &r.id).collect::<Vec<_>>());
     assert_eq!(errors, 0, "{report}");
-    assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["street_dwtn_03", "street_mmcp_01", "street_univ_01",
-        "street_univ_03", "vert_indu_01", "vert_mmcp_01", "vert_skp5_01", "vert_univ_01", "vert_univ_03"]);
-    // Pinned: "tick [results_screen]" is end_round's Scores (see above); "Abandon [complete]": abandonchallenge has no
+    assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["street_dwtn_01", "street_dwtn_03", "street_indu_01",
+        "street_indu_02", "street_indu_03", "street_mmcp_01", "street_univ_01", "street_univ_02", "street_univ_03", "vert_dwtn_01",
+        "vert_dwtn_02", "vert_dwtn_03", "vert_indu_01", "vert_indu_02", "vert_indu_03", "vert_mmcp_01", "vert_skp5_01",
+        "vert_univ_01", "vert_univ_02", "vert_univ_03", "vert_univ_04"]);
+    // Pinned: "tick [results_screen]" and "PathEnd [results_screen]" (a TimedRunSingle path end) are end_round's Scores (see above); "Abandon [complete]": abandonchallenge has no
     // AI.PinAI of the player, so no RoundStop; the host's Complete hides the HUD and removes the riders as RoundStop does.
-    let unpinned: Vec<&String> = mismatches.iter().filter(|m| !m.ends_with("tick [results_screen]") && !m.ends_with("Abandon [complete]"))
+    let unpinned: Vec<&String> = mismatches.iter().filter(|m| !m.ends_with("tick [results_screen]") && !m.ends_with("PathEnd [results_screen]") && !m.ends_with("Abandon [complete]"))
         .collect();
     assert!(unpinned.is_empty(), "graph vs port parity changed: {unpinned:?}\n{report}");
 }
@@ -402,7 +468,7 @@ fn live_contest_driver_runs_every_hosted_row_on_the_graph() {
                 (out, String::new(), 0)
             };
             let mut completions = Vec::new();
-            drive(&mut reference, &mut side, p, |_, _, gc, _| {
+            drive(&mut reference, &mut side, p, &kinds(row), |_, _, gc, _| {
                 completions.extend(gc.iter().filter(|c| matches!(c, Command::Complete(_))).cloned());
             });
             assert_eq!(completions.len(), 1, "{} {name}: {completions:?}", row.id);
@@ -435,7 +501,7 @@ fn live_contest_driver_falls_back_to_the_port_on_a_graph_error() {
         stopped.set(stopped.get() || !driver.on_graph());
         (out, String::new(), 0)
     };
-    assert!(drive(&mut reference, &mut side, Policy::Win, |step, pc, gc, _| {
+    assert!(drive(&mut reference, &mut side, Policy::Win, &kinds(row), |step, pc, gc, _| {
         if stopped.get() {
             assert_eq!(pc, gc, "{step}");
             checked += pc.len();

@@ -135,6 +135,7 @@ KILLED_IT_TIME = _field('KilledItTime')
 RACE_SPEECH_AI_PASS_CODE = _field('RaceSpeechAIPassCode')
 RACE_TYPE = _field('RaceType')
 RACE_SPEECH_AI_PASS_DELAY = _field('RaceSpeechAIPassDelay')
+INCLUDE_321 = _field('Include321')  # race_shared countdown.stateenter@396: without it no 3-2-1, straight to run_heat
 AI_PATH_INDEX_OVERRIDE = 'Hash_A2D9488ABA12559C'
 AI_PATHS = 'Hash_0D46945C37C9C237'  # tRoundPaths: 200 u32 text offsets, u32 all paths (+0x320), u32 (+0x324)
 END_TIME_BONUS = 'Hash_5FB1236FD2CB7556'
@@ -644,6 +645,10 @@ def _u32(value):
     return int(value['data'][:8], 16) if value and value.get('data') else None
 
 
+def _bool(value):
+    return bool(int(value['data'][:2], 16)) if value and value.get('data') else None
+
+
 def own_the_lots(rows, rows_by_hash, origin, global_locators, text, skipped):
     """Each own the lot row (b922): its children in disc order with their activity type, title / description ids and
     the sign-up locator; DebugOnly lots are left out. The engine sorts the children by type (screen 0x1B)."""
@@ -1118,6 +1123,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 ai_path_index_override=i32(heat, AI_PATH_INDEX_OVERRIDE, -1),
                 race_speech_ai_pass_code=i32(heat, RACE_SPEECH_AI_PASS_CODE, 0),
                 race_speech_ai_pass_delay=i32(heat, RACE_SPEECH_AI_PASS_DELAY, 0),
+                include_321=_bool(heat.get(INCLUDE_321)),
                 ai_paths=dict(names=names,
                               all_paths=struct.unpack_from('>I', paths, 0x320)[0] == 1 if len(paths) >= 0x328 else True,
                               param=struct.unpack_from('>I', paths, 0x324)[0] if len(paths) >= 0x328 else 0),

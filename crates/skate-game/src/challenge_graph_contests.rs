@@ -22,7 +22,7 @@ pub(crate) const GRAPH: &str = "contest_shared";
 const SINGLE_PLAYER: f32 = 1.0;
 
 /// The contest natives missing from the shared table (b1175: 132), each answered as offline single player.
-const NATIVES: &[(&str, NativeKind)] = &[
+pub(crate) const NATIVES: &[(&str, NativeKind)] = &[
     ("AI.ClearBehavior", NativeKind::Request),
     ("AI.ClearTeleports", NativeKind::Request),
     ("AI.FilterPaths", NativeKind::Request),
@@ -152,6 +152,8 @@ pub(crate) struct ContestAnswers {
     /// The port's SoloRun rolls (riders 1.. in order), answered to setup_round@865 in call order from `next_roll`.
     pub(crate) solo_rolls: Vec<f32>,
     pub(crate) next_roll: usize,
+    /// The index AddHighlightUsingDefinition hands back next; UpdateScore@125 compares it with -1.
+    pub(crate) next_highlight: u32,
 }
 
 /// Online.GetSkaterName: a stable tag the translation reads the competitor back from.
@@ -219,6 +221,13 @@ fn register_contest(registry: &mut NativeRegistry, a: &Arc<Mutex<ContestAnswers>
         let left = args.first().and_then(Value::to_number).and_then(|n| ctx.timers.remaining(TimerId(n as u32))).unwrap_or(0);
         Ok(vec![Value::Num(left as f32 / skate_core::challenges::timers::TICKS_PER_SECOND)])
     });
+    let l = a.clone();
+    registry.register("HighlightReel.AddHighlightUsingDefinition", move |ctx: &mut NativeCtx, args: &[Value], _: &mut Heap| {
+        ctx.request(args);
+        let mut l = l.lock().unwrap();
+        l.next_highlight += 1;
+        Ok(vec![Value::Num((l.next_highlight - 1) as f32)])
+    });
     for name in ["Debug.RemoveTextPermanent", "Debug.DebugTextPermanent", "Debug.Print"] {
         registry.register(name, |_: &mut NativeCtx, _: &[Value], _: &mut Heap| Ok(Vec::new()));
     }
@@ -253,6 +262,8 @@ pub(crate) struct Fold {
     totals: Vec<u32>,
     won: bool,
     outro: bool,
+    /// What is left of TeamIntroductionTimerID (countdown.stateenter@25-29).
+    team_intro_ticks: i32,
 }
 
 impl Fold {
@@ -274,6 +285,8 @@ impl Fold {
                     Command::MusicTrigger(*m as u8)
                 }),
                 "HUD2.StartCountdown" => n.last().map(|x| Command::StartCountdownHud { ticks: *x as i32 }),
+                // countdown.stateenter@6-29: a team row's round 1, then the TeamIntroductionDelay timer.
+                "HUD2.ShowTeamCentralMessage" if state == "countdown" => Some(Command::TeamBanner { ticks: self.team_intro_ticks }),
                 "HUD2.StartTimer" => {
                     self.running = true;
                     n.last().map(|x| Command::RoundStart { round: self.round, run: self.run, ticks: *x as i32 })
@@ -282,6 +295,10 @@ impl Fold {
                     self.running = false;
                     Some(Command::RoundStop)
                 }
+                // run_round timerexpired@489-500, a competitor out of bounds too long: (id, StartLocation, id, false, 0.0);
+                // the SoloRun next run (@419-427) passes three.
+                "AI.RepositionAI" if state == "run_round" && c.args.len() == 5 =>
+                    n.first().map(|id| Command::Reposition { competitor: *id as usize }),
                 "AI.RepositionAI" if player => Some(Command::TeleportToStart { round: self.round }),
                 "HUD2.LeaderboardHUDSetInt" | "HUD2.LeaderboardHUDSetFloat" | "HUD2.LeaderboardHUDSetRank" => {
                     if scores_at.is_none() {
@@ -391,6 +408,19 @@ impl GraphContest {
         self.lookup(spots, Value::Num(index as f32 + 1.0))
     }
 
+    /// CurRound.RoundBoundary, unless it is one of CurRound.SpotVolumes.
+    pub(crate) fn round_boundary(&mut self) -> Option<Value> {
+        let round = self.var("CurRound");
+        let boundary = self.lookup(round, Value::str("RoundBoundary"))?;
+        let shared = (0..64).map_while(|i| self.spot_volume(i)).any(|s| s.lua_eq(&boundary));
+        (!shared).then_some(boundary)
+    }
+
+    pub(crate) fn path_end_volume(&mut self) -> Option<Value> {
+        let round = self.var("CurRound");
+        self.lookup(round, Value::str("PathEndVolume"))
+    }
+
     /// `v[key]` on a table or a challenge table row / list (the host's reader).
     fn lookup(&mut self, v: Value, key: Value) -> Option<Value> {
         use skate_core::challenges::graph_vm::interp::Host;
@@ -443,6 +473,8 @@ impl GraphContest {
         self.fold.run = if self.var("SoloRun").truthy() { self.num("CurSoloRun").map_or(1, |r| r.max(1.0) as u32) } else { 1 };
         self.fold.round_scores = self.competitor_field("roundScore");
         self.fold.totals = self.competitor_field("totalScore").into_iter().map(|t| t.max(0.0) as u32).collect();
+        self.fold.team_intro_ticks = self.num("TeamIntroductionTimerID")
+            .and_then(|id| self.host.timers.remaining(TimerId(id as u32))).unwrap_or(0);
         let out = self.fold.translate(&raw, state);
         Step { out, errors, log: self.host.drain_log(), presentations, effects }
     }
@@ -579,7 +611,20 @@ impl GraphContest {
             Event::Continue => self.message("hudcontinue", &[]),
             Event::Retry => self.message("hudretry", &[]),
             Event::Abandon => self.message("abandonchallenge", &[]),
-            Event::PathEnd => Step::default(),
+            // aircompleted@13-15 / grindcompleted@10-12 compare Wipedout with 0.0. The host gated the move; a gated one
+            // reaches the graph as a zero measure (the graph sees no boundary volume).
+            Event::Air { competitor, points, air } => {
+                self.contest.lock().unwrap().air = if points > 0.0 { air } else { Default::default() };
+                self.message("aircompleted", &[("PlayerID", Value::Num(competitor as f32)), ("Wipedout", Value::Num(0.0)),
+                    ("UsedSessionMarker", Value::Bool(false))])
+            }
+            Event::Grind { competitor, points, .. } => self.message("grindcompleted", &[("PlayerID", Value::Num(competitor as f32)),
+                ("Wipedout", Value::Num(0.0)), ("UsedSessionMarker", Value::Bool(false)), ("GrindLength", Value::Num(points))]),
+            // run_round.triggerentercollision@195-366: the player in CurRound.PathEndVolume ends a TimedRunSingle round.
+            Event::PathEnd => match self.path_end_volume() {
+                Some(volume) => self.message("triggerentercollision", &[("PlayerID", Value::Num(0.0)), ("VolumeID", volume)]),
+                None => Step::default(),
+            },
             // run_round.triggerenter/exitcollision @60-133 / @50-112: the graph's own spot volume gates.
             Event::SpotVolume { competitor, index, inside } => match self.spot_volume(index) {
                 Some(volume) => self.message(if inside { "triggerentercollision" } else { "triggerexitcollision" },
@@ -587,6 +632,13 @@ impl GraphContest {
                 None => Step::default(),
             },
             Event::SequenceBegin { competitor } => self.message("sequencebegin", &[("PlayerID", Value::Num(competitor as f32))]),
+            // run_round.triggerexit/entercollision@11-44 / @8-54 with CurRound.RoundBoundary. A boundary that is also one of
+            // the round's spot volumes (vert_indu_03 round 2) reaches the graph with that SpotVolume event.
+            Event::Boundary { competitor, inside } => match self.round_boundary() {
+                Some(volume) => self.message(if inside { "triggerentercollision" } else { "triggerexitcollision" },
+                    &[("PlayerID", Value::Num(competitor as f32)), ("VolumeID", volume)]),
+                None => Step::default(),
+            },
         };
         self.settle(s)
     }
@@ -595,18 +647,18 @@ impl GraphContest {
 /// The states the port has a step for; the graph's others are settled at once.
 const LIVE: &[&str] = &["countdown", "run_round", "results_screen", "cleanup_round", "end_options", "complete"];
 
-/// Why a contest stays on the hand port with Graph Challenges on: the driver posts the host's gated line scores as
-/// sequencecomplete (spot volumes and line starts as their trigger / sequencebegin messages, SoloRun rolls from the
-/// port), so rounds whose score is not a banked line (air, grind length, speed), SoloRunCycle / TimedRun rounds (the
-/// path end volume) and team rows (the team intro timer) are not translated yet.
+/// Why a contest stays on the hand port with Graph Challenges on: the driver posts the host's gated lines, airs and
+/// grinds as sequencecomplete / aircompleted / grindcompleted (spot volumes, line starts and the path end as their
+/// trigger / sequencebegin messages, SoloRun rolls from the port). Run type 5 has no eRunType name, and every RunType
+/// test of the graph is an EQ with a named value, so it runs as a normal round. Not translated yet: SoloRunCycle (2) and
+/// TimedRunMulti (4) rounds (the start locator cycle) and Speed rounds (its handler is not ported in the host). Team rows
+/// run on the graph (single player teams: setup_code@432-478, the team banner and intro timer: countdown@0-30).
 pub(crate) fn port_only(c: &crate::contest_host::Contest) -> Option<&'static str> {
-    use skate_core::challenges::contest_run::uses_sequence;
-    if c.teams.enabled {
-        Some("team row")
-    } else if c.rounds.iter().any(|r| !matches!(r.run_type, 0 | 1)) {
-        Some("SoloRunCycle / TimedRun round")
-    } else if c.rounds.iter().any(|r| !uses_sequence(r.variant)) {
-        Some("round not scored by banked lines")
+    use skate_core::challenges::contest_run::{air_contest, uses_sequence, variant};
+    if c.rounds.iter().any(|r| !matches!(r.run_type, 0 | 1 | 3 | 5)) {
+        Some("SoloRunCycle / TimedRunMulti round")
+    } else if c.rounds.iter().any(|r| !(uses_sequence(r.variant) || air_contest(r.variant) || r.variant == variant::GRIND_LENGTH)) {
+        Some("Speed (or unknown variant) round")
     } else if c.demo {
         Some("demo (the graph sets up the row's riders, the host none)")
     } else {

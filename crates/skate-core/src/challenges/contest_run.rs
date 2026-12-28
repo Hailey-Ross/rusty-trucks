@@ -30,6 +30,9 @@ pub struct Round {
     pub ai_adjustment: f32,
     /// A demo round's target (DemoTargetScore): below it the demo fails.
     pub demo_target: Option<f32>,
+    /// A competitor out of the round boundary this long goes back to the start (AudioOutOfBoundsWarningTime + 3,
+    /// run_round.triggerexitcollision@20-26, timerexpired@481-500).
+    pub out_of_bounds_reposition: Option<f32>,
 }
 
 /// One contest's values; graph constants as defaults (a mod can replace any of them).
@@ -42,6 +45,9 @@ pub struct Params {
     /// TeamsEnabled: competitors 0 .. n/2 are team 0 (the player's), the rest team 1.
     pub teams: bool,
     pub countdown_time: f32,
+    /// TeamIntroductionDelay (3 s on the disc, framework row D7EDBD362D7D2152): a team row's first countdown shows the
+    /// team banner and waits this long before the HUD countdown (countdown.stateenter@0-30, timerexpired@0-13).
+    pub team_intro_delay: f32,
     /// Seconds before the round's end when the music's AlmostOver fades it (AudioRoundEndTimerID = RoundTime - 3).
     pub audio_end_time: f32,
     pub solo_pause: f32,
@@ -55,7 +61,7 @@ pub struct Params {
 
 impl Params {
     pub fn new(rounds: Vec<Round>, ai: usize) -> Self {
-        Self { rounds, ai, demo: false, teams: false, countdown_time: 3.0, audio_end_time: 3.0, solo_pause: 2.0, demo_pause: 2.0, cleanup_fade: 0.5, seed: 1 }
+        Self { rounds, ai, demo: false, teams: false, countdown_time: 3.0, team_intro_delay: 3.0, audio_end_time: 3.0, solo_pause: 2.0, demo_pause: 2.0, cleanup_fade: 0.5, seed: 1 }
     }
 }
 
@@ -76,6 +82,11 @@ pub enum State {
 pub enum Event {
     /// A competitor's score (0 = the player, 1.. = AI) after the trick-type gates (run_round.sequencecomplete).
     Score { competitor: usize, points: f32 },
+    /// A clean air in an air round (run_round.aircompleted): `points` after the host's gates (scored as Score), `air`
+    /// the landed air the retail graph measures itself.
+    Air { competitor: usize, points: f32, air: CompletedAir },
+    /// A counted grind in a Grind_Length round (run_round.grindcompleted): `points` after the boundary gate.
+    Grind { competitor: usize, points: f32, length: f32 },
     /// The player reached the path end (TimedRunSingle).
     PathEnd,
     /// Competitor `c` entered / left the round's spot volume `index` (run_round.triggerenter/exitcollision). The host
@@ -83,6 +94,8 @@ pub enum Event {
     SpotVolume { competitor: usize, index: usize, inside: bool },
     /// Competitor `c` began a line (run_round.sequencebegin); as SpotVolume, for the graph.
     SequenceBegin { competitor: usize },
+    /// Competitor `c` left / entered the round boundary (run_round.triggerexit/entercollision with RoundBoundary).
+    Boundary { competitor: usize, inside: bool },
     /// Continue on the round results / the end options.
     Continue,
     Retry,
@@ -95,12 +108,17 @@ pub enum Command {
     /// 9 Lose, 5 Abort).
     MusicTrigger(u8),
     StartCountdownHud { ticks: i32 },
+    /// A team row's first countdown: the player's team banner (HUD2.ShowTeamCentralMessage), the HUD countdown waits
+    /// `ticks` (TeamIntroductionDelay).
+    TeamBanner { ticks: i32 },
     /// Put the player at the round's start (setup_round; SoloRun: before each run) and pin the AI there.
     TeleportToStart { round: usize },
     /// The round runs: scoring on, AI unpinned, the round timer (ticks) on the HUD; `run` counts SoloRun runs from 1.
     RoundStart { round: usize, run: u32, ticks: i32 },
     /// Scoring off, AI pinned.
     RoundStop,
+    /// Put competitor `c` back at the round's start mid-run (out of bounds too long; timerexpired@500).
+    Reposition { competitor: usize },
     /// Each competitor's round and total score after a change.
     Scores { round: Vec<f32>, total: Vec<u32> },
     /// The round's results (place points given): show them, then Continue.
@@ -127,8 +145,11 @@ pub struct ContestRun {
     round_timer: Option<TimerId>,
     audio_end: Option<TimerId>,
     countdown: Option<TimerId>,
+    team_intro: Option<TimerId>,
     pause: Option<TimerId>,
     fade: Option<TimerId>,
+    /// Per competitor, its out of bounds timer (Competitor.outOfBoundsTimerID).
+    out_of_bounds: Vec<Option<TimerId>>,
 }
 
 impl ContestRun {
@@ -150,8 +171,10 @@ impl ContestRun {
             round_timer: None,
             audio_end: None,
             countdown: None,
+            team_intro: None,
             pause: None,
             fade: None,
+            out_of_bounds: vec![None; n],
         }
     }
 
@@ -232,10 +255,21 @@ impl ContestRun {
     pub fn handle(&mut self, event: Event) -> Vec<Command> {
         let mut out = Vec::new();
         match event {
-            Event::Score { competitor, points } if self.state == State::RunRound && competitor < self.round_scores.len() => {
+            Event::Score { competitor, points } | Event::Air { competitor, points, .. } | Event::Grind { competitor, points, .. }
+                if self.state == State::RunRound && competitor < self.round_scores.len() => {
                 // UpdateScore sets the leaderboard only when the score changed (setup_code closure 1 @50-100, @160-210).
                 if self.update_score(competitor, points) {
                     out.push(self.scores());
+                }
+            }
+            // triggerexitcollision@11-26 arms the competitor's timer (a second exit replaces it), triggerentercollision@13-29
+            // removes it.
+            Event::Boundary { competitor, inside } if self.state == State::RunRound && competitor < self.out_of_bounds.len() => {
+                if let Some(id) = self.out_of_bounds[competitor].take() {
+                    self.timers.remove(id);
+                }
+                if let (false, Some(t)) = (inside, self.current().out_of_bounds_reposition) {
+                    self.out_of_bounds[competitor] = Some(self.timers.add_countdown(t));
                 }
             }
             Event::PathEnd if self.state == State::RunRound && self.current().run_type == RunType::TimedRunSingle => {
@@ -313,8 +347,16 @@ impl ContestRun {
                 out.push(self.scores());
                 self.enter(State::Countdown, out);
             }
+            // countdown.stateenter: HUD2.StartCountdown @102, then PlayMusic(Countdown) @187; a team row's round 1 shows
+            // the team banner @24 and starts TeamIntroductionTimerID @28 instead, whose end starts the HUD countdown
+            // (timerexpired@0-13).
+            State::Countdown if self.params.teams && self.round == 1 => {
+                let delay = self.params.team_intro_delay;
+                out.push(Command::TeamBanner { ticks: Timers::ticks(delay) });
+                out.push(Command::MusicTrigger(0));
+                self.team_intro = Some(self.timers.add_countdown(delay));
+            }
             State::Countdown => {
-                // countdown.stateenter: HUD2.StartCountdown @102, then PlayMusic(Countdown) @187.
                 out.push(Command::StartCountdownHud { ticks: Timers::ticks(self.params.countdown_time) });
                 out.push(Command::MusicTrigger(0));
                 self.countdown = Some(self.timers.add_countdown(self.params.countdown_time));
@@ -392,13 +434,18 @@ impl ContestRun {
     }
 
     fn clear_round_timers(&mut self) {
-        for id in [self.round_timer.take(), self.audio_end.take(), self.pause.take()].into_iter().flatten() {
+        let oob: Vec<Option<TimerId>> = self.out_of_bounds.iter_mut().map(Option::take).collect();
+        for id in [self.round_timer.take(), self.audio_end.take(), self.pause.take()].into_iter().chain(oob).flatten() {
             self.timers.remove(id);
         }
     }
 
     fn expired(&mut self, id: TimerId, out: &mut Vec<Command>) {
-        if Some(id) == self.countdown {
+        if Some(id) == self.team_intro {
+            self.team_intro = None;
+            out.push(Command::StartCountdownHud { ticks: Timers::ticks(self.params.countdown_time) });
+            self.countdown = Some(self.timers.add_countdown(self.params.countdown_time));
+        } else if Some(id) == self.countdown {
             self.countdown = None;
             self.enter(State::RunRound, out);
         } else if Some(id) == self.audio_end {
@@ -446,6 +493,9 @@ impl ContestRun {
         } else if Some(id) == self.fade {
             self.fade = None;
             self.enter(State::SetupRound, out);
+        } else if let Some(c) = self.out_of_bounds.iter().position(|t| *t == Some(id)) {
+            self.out_of_bounds[c] = None;
+            out.push(Command::Reposition { competitor: c });
         }
     }
 }
@@ -728,7 +778,7 @@ mod tests {
     }
 
     fn round(run_type: RunType) -> Round {
-        Round { round_time: 2.0, run_type, cumulative: false, cumulative_min: 0.0, ai_adjustment: 1.0, demo_target: None }
+        Round { round_time: 2.0, run_type, cumulative: false, cumulative_min: 0.0, ai_adjustment: 1.0, demo_target: None, out_of_bounds_reposition: None }
     }
 
     fn run_until(run: &mut ContestRun, state: State) -> Vec<Command> {
@@ -784,6 +834,29 @@ mod tests {
         assert_eq!(run.team_totals(), [1, 1]);
         assert_eq!(run.state(), State::EndOptions);
         assert!(matches!(run.handle(Event::Continue).last(), Some(Command::Complete(Completion::Abandoned))), "a tie loses");
+    }
+
+    /// contest_shared countdown.stateenter@0-30: a team row's round 1 shows the team banner and starts
+    /// TeamIntroductionTimerID, skipping HUD2.StartCountdown (goto 103); the Countdown music still plays @187;
+    /// timerexpired@0-13 then starts the HUD countdown. Later rounds count down at once.
+    #[test]
+    fn a_team_rows_first_countdown_waits_for_the_team_banner() {
+        let mut p = Params::new(vec![round(RunType::Normal); 2], 3);
+        p.teams = true;
+        let mut run = ContestRun::new(p);
+        let banner = Timers::ticks(3.0);
+        assert_eq!(run.start()[2..], [Command::TeamBanner { ticks: banner }, Command::MusicTrigger(0)]);
+        assert_eq!(run.countdown_hud_ticks(), None);
+        let mut out = Vec::new();
+        for _ in 0..=banner {
+            out.extend(run.tick());
+        }
+        assert_eq!(out, [Command::StartCountdownHud { ticks: Timers::ticks(3.0) }]);
+        assert_eq!(run.state(), State::Countdown);
+        play_team_round(&mut run, &[(0, 10.0)]);
+        let next = run_until(&mut run, State::Countdown);
+        assert!(next.contains(&Command::StartCountdownHud { ticks: Timers::ticks(3.0) }), "{next:?}");
+        assert!(!next.iter().any(|c| matches!(c, Command::TeamBanner { .. })));
     }
 
     #[test]
@@ -955,5 +1028,52 @@ mod tests {
         assert!(run.handle(Event::SpotVolume { competitor: 0, index: 0, inside: true }).is_empty());
         assert!(run.handle(Event::SequenceBegin { competitor: 1 }).is_empty());
         assert_eq!((run.state(), run.round_scores()), (before.state(), before.round_scores()));
+    }
+
+    /// aircompleted / grindcompleted end in UpdateScore (@141 / @49) with the gated measure: the same as a line's score,
+    /// a lower one later sends no Scores.
+    #[test]
+    fn airs_and_grinds_score_their_gated_points() {
+        let mut run = ContestRun::new(Params::new(vec![round(RunType::Normal)], 1));
+        run.start();
+        run_until(&mut run, State::RunRound);
+        let air = CompletedAir { height: 2.5, ..Default::default() };
+        assert_eq!(run.handle(Event::Air { competitor: 0, points: 2.5, air }), vec![Command::Scores { round: vec![2.5, 0.0], total: vec![0, 0] }]);
+        assert!(run.handle(Event::Air { competitor: 0, points: 1.0, air }).is_empty());
+        assert_eq!(run.handle(Event::Grind { competitor: 1, points: 4.0, length: 4.0 }), vec![Command::Scores { round: vec![2.5, 4.0], total: vec![0, 0] }]);
+    }
+
+    /// triggerexitcollision@11-26 with RoundBoundary arms Competitor.outOfBoundsTimerID (AudioOutOfBoundsWarningTime + 3);
+    /// at its end timerexpired@481-500 repositions that competitor; coming back in first removes it (@13-29). Graph
+    /// state run_round: vert_indu_03 round 2, whose spot volume is its round boundary, showed it.
+    #[test]
+    fn a_competitor_out_of_bounds_too_long_goes_back_to_the_start() {
+        let mut r = round(RunType::Normal);
+        r.round_time = 30.0;
+        r.out_of_bounds_reposition = Some(4.0);
+        let mut run = ContestRun::new(Params::new(vec![r], 1));
+        run.start();
+        run_until(&mut run, State::RunRound);
+        assert!(run.handle(Event::Boundary { competitor: 1, inside: false }).is_empty());
+        for _ in 0..Timers::ticks(2.0) {
+            assert!(run.tick().is_empty());
+        }
+        run.handle(Event::Boundary { competitor: 1, inside: true });
+        run.handle(Event::Boundary { competitor: 0, inside: false });
+        let mut ticks = 0;
+        let out = loop {
+            ticks += 1;
+            let out = run.tick();
+            if !out.is_empty() {
+                break out;
+            }
+        };
+        assert_eq!(out, vec![Command::Reposition { competitor: 0 }]);
+        assert!((Timers::ticks(4.0) - 1..=Timers::ticks(4.0) + 1).contains(&ticks), "{ticks}");
+        assert_eq!(run.state(), State::RunRound);
+        // Once: nothing more while the player stays out past the 5 s OOB static (warning time 1 s + 5 s).
+        for _ in 0..Timers::ticks(3.0) {
+            assert!(run.tick().is_empty());
+        }
     }
 }
