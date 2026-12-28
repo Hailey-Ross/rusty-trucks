@@ -31,6 +31,9 @@ pub(crate) struct ContestRound {
     pub solo_ai_max: i32,
     #[serde(default)]
     pub demo_target: Option<i32>,
+    /// UseDemoSponsorCompetitors: the demo's pros ride the round's lines (contest_shared setup_round@380-389).
+    #[serde(default)]
+    pub demo_sponsors: bool,
     #[serde(default)]
     pub start: Option<String>,
     #[serde(default)]
@@ -59,6 +62,13 @@ pub(crate) struct ContestRound {
     /// PathEndVolume: where a run ends (run_round triggerentercollision @197-378).
     #[serde(default)]
     pub path_end_volume: Option<crate::challenges::Volume>,
+    /// RestartLastChanceVolume, one per start slot (None where the shape did not resolve): any of them makes the
+    /// player restart at the start after a bail (setup_round@209-218).
+    #[serde(default)]
+    pub restart_volumes: Vec<Option<crate::challenges::Volume>>,
+    /// RestartOnWipeout: the riders respawn at the start (setup_round@192-207, @229-252; AI.SetAIRespawnBehaviour).
+    #[serde(default)]
+    pub restart_on_wipeout: bool,
 }
 
 /// `ai_paths` as exported: `{names, all_paths, param}`, or a bare name list (exports before 2026-11-11, which did not
@@ -140,6 +150,9 @@ pub(crate) struct Contest {
     /// CentralMessageHALIDTeamIndication: the round 1 countdown's team banner (countdown.stateenter @0-31).
     #[serde(default)]
     pub team_indication: Option<String>,
+    /// TeamIntroductionDelay (framework default; countdown@1-30), else the run's 3 s.
+    #[serde(default)]
+    pub team_intro_delay: Option<f32>,
     /// The challenge's announcer character (its local data row, audio system +1036, research b1095); 104 = nobody.
     #[serde(default)]
     pub announcer: Option<u32>,
@@ -412,7 +425,7 @@ pub(crate) fn rider_rows(contest: &Contest, teammates: &[String], regular: bool)
     let rows = if contest.teams.gvr && !gvr.is_empty() { gvr } else { &contest.competitors };
     let listed = rows.iter().map(|c| c.character.clone());
     if contest.demo {
-        return Vec::new();
+        return if contest.rounds.iter().any(|r| r.demo_sponsors) { listed.collect() } else { Vec::new() };
     }
     if !contest.teams.enabled {
         return listed.collect();
@@ -471,10 +484,14 @@ pub(crate) fn params(contest: &Contest, seed: u32, riders: usize) -> Params {
         ai_adjustment: r.ai_adjustment,
         demo_target: r.demo_target.map(|t| t as f32),
         out_of_bounds_reposition: r.speech.out_of_bounds_warning_time.map(|t| t as f32 + 3.0),
+        restart_on_bail: !r.restart_volumes.is_empty(),
     }).collect();
-    let mut p = Params::new(rounds, if contest.demo { 0 } else { riders });
+    let mut p = Params::new(rounds, riders);
     p.demo = contest.demo;
     p.teams = contest.teams.enabled && !contest.demo;
+    if let Some(d) = contest.team_intro_delay {
+        p.team_intro_delay = d;
+    }
     p.seed = seed;
     p
 }
@@ -555,6 +572,9 @@ pub(crate) struct ContestState {
     intro: Option<Vec<Command>>,
     /// The player inside the round's PathEndVolume, last tick.
     in_path_end: bool,
+    /// The player's bail as run_round sees it: wipeout on the fall (state 300), wipeoutover when it closes.
+    was_bailing: bool,
+    bails_seen: u32,
     /// The start teleport and what followed it, held until the round's courses are in (course_hulls.rs), with the
     /// seconds waited.
     held: Vec<Command>,
@@ -654,7 +674,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     let looks = crate::race_ai_host::looks(&config.asset_root);
     let mut names = vec![format!("#{}", crate::multiplayer::local_player_name(&config.asset_root))];
     names.extend(rows.iter().map(|c| looks.get(c).map_or_else(|| format!("#{c}"), |l| l.name_id.clone())));
-    let ai = if contest.demo { None } else {
+    let ai = if contest.demo && rows.is_empty() { None } else {
         crate::contest_ai_host::ContestAi::load_with(&config.asset_root, &contest.id, &rows, crate::race_ai_host::start_seed(map.generation),
             !contest.teams.enabled)
     };
@@ -694,7 +714,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     contests.run = Some(ContestState { contest, run, team_names, team_logos, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false,
         gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false,
         points_this_round: false, new_leader_timer: None, voices, leader: 0, round_winners: Vec::new(), end_warning_timer: None,
-        out_of_bounds_timer: None, oob_static: None, oob_put_back: None, in_path_end: false, intro: None, held: Vec::new(), held_for: 0.0, released: false });
+        out_of_bounds_timer: None, oob_static: None, oob_put_back: None, in_path_end: false, was_bailing: false, bails_seen: challenges.as_deref().map_or(0, |c| c.bails_closed), intro: None, held: Vec::new(), held_for: 0.0, released: false });
     let regular = skater.as_deref().is_some_and(|s| s.animation.regular_stance());
     match (contests.run.as_mut(), presenter.as_deref()) {
         (Some(state), Some(p)) if play_intro(state, p, regular) => {
@@ -843,6 +863,16 @@ fn update(
     if let (true, Some(round)) = (running, round) {
         let boundary = round.boundary_volume.as_ref().map(|v| v.volume.shape.oriented_box());
         let spots: Vec<_> = round.spot_volume_shapes.iter().map(|v| v.volume.shape.oriented_box()).collect();
+        // run_round.wipeout / wipeoutover: the player's bail and its end (the career host's closed bail count).
+        let bailing = skater.physical_state_id() == 300;
+        if bailing && !state.was_bailing {
+            commands.extend(state.run.handle(Event::Wipeout { competitor: 0 }));
+        }
+        state.was_bailing = bailing;
+        if challenges.bails_closed != state.bails_seen {
+            state.bails_seen = challenges.bails_closed;
+            commands.extend(state.run.handle(Event::WipeoutOver { competitor: 0 }));
+        }
         // triggerentercollision @197-264: the player entering PathEndVolume while scoring says AudioRunComplete;
         // @353-366 a TimedRunSingle round then ends (the core's PathEnd).
         if let (Some(v), Some(at)) = (round.path_end_volume.as_ref(), points.first().copied().flatten()) {
@@ -1228,7 +1258,7 @@ fn update(
                         state.oob_put_back = Some(m);
                     }
                     Some(m) if competitor == 0 => {
-                        info!("SKATE_CONTEST {id} player out of bounds too long: back to the start {:?}", &m[3][..3]);
+                        info!("SKATE_CONTEST {id} player back to the start (out of bounds too long or a bail) {:?}", &m[3][..3]);
                         if let Err(e) = skater.travel_ex(m, None, true) {
                             warn!("SKATE_CONTEST teleport {e}");
                         }
@@ -1236,7 +1266,7 @@ fn update(
                             a.host_teleported = true;
                         }
                     }
-                    _ => info!("SKATE_CONTEST {id} competitor {competitor} out of bounds too long (rider reposition not modeled)"),
+                    _ => info!("SKATE_CONTEST {id} competitor {competitor} back to the start (rider reposition not modeled)"),
                 }
             }
             // results_screen: the round results (Next) and the contest standings (Continue / Previous) in the end
@@ -1788,10 +1818,10 @@ mod tests {
     #[test]
     fn rows_become_params_with_solo_runs_and_timed_runs() {
         let row = |run_type, solo_runs| ContestRound { run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
-            solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None };
+            solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, demo_sponsors: false, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
         let c = Contest { id: "street_univ_01".into(), map: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
             music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None, intro_nis: None,
-            teams: Default::default(), announcer: Some(36), lead_messages: Default::default(), return_to_area: None, team_indication: None };
+            teams: Default::default(), announcer: Some(36), lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };
         let p = params(&c, 7, c.competitors.len());
         assert_eq!((p.ai, p.teams), (3, false));
         let mut t = c.clone();
@@ -1819,5 +1849,25 @@ mod tests {
         assert_eq!(p.rounds[0].run_type, RunType::SoloRun { runs: 1, ai_min: 3500.0, ai_max: 2000.0 });
         assert_eq!((p.rounds[1].run_type, p.rounds[2].run_type), (RunType::TimedRunSingle, RunType::Normal));
         assert_eq!((p.rounds[0].round_time, p.rounds[0].ai_adjustment, p.rounds[0].cumulative), (90.0, 0.75, true));
+    }
+
+    /// contest_shared setup_round@380-389: a demo round with UseDemoSponsorCompetitors makes the row's pros ride;
+    /// the run still scores only the player (standings skipped for a demo @844).
+    #[test]
+    fn a_demo_with_sponsor_riders_rides_its_pros() {
+        let round = |sponsors| ContestRound { run_type: 0, variant: 0, round_time: 90, ai_adjustment: 1.0, cumulative: true, cumulative_min: 0,
+            solo_runs: 1, solo_ai_min: 0, solo_ai_max: 0, demo_target: Some(5000), demo_sponsors: sponsors, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
+        let pro = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0 };
+        let mut c = Contest { id: "demo_indu_01".into(), map: None, demo: true, competitors: vec![pro("puig_contests"), pro("carroll_contests")],
+            music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![round(true)], outro_nis: None, intro_nis: None,
+            teams: Default::default(), announcer: Some(35), lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };
+        let rows = rider_rows(&c, &[], true);
+        assert_eq!(rows, ["puig_contests", "carroll_contests"]);
+        assert_eq!(crate::challenge_graph_contests::port_only(&c), None, "the graph's competitor count (Competitors.Count + 1) matches the host's");
+        let p = params(&c, 7, rows.len());
+        assert_eq!((p.ai, p.demo, p.teams), (2, true, false), "slots for the pros; the demo still judges only the player");
+        c.rounds = vec![round(false)];
+        assert!(rider_rows(&c, &[], true).is_empty());
+        assert!(crate::challenge_graph_contests::port_only(&c).is_some());
     }
 }

@@ -97,6 +97,9 @@ pub(crate) struct Race {
     /// Race.eRaceType (RaceType; 0 on every disc row, TrickForTime 4).
     #[serde(default)]
     pub race_type: i32,
+    /// TeamIntroductionDelay (framework default; race_shared countdown@398-405), else the run's 3 s.
+    #[serde(default)]
+    pub team_intro_delay: Option<f32>,
     /// The row's Teams flag (its map item's `teams`): single player TeamsEnabled (race_shared setup_code).
     #[serde(skip)]
     pub teams: bool,
@@ -163,6 +166,9 @@ pub(crate) fn params(race: &Race) -> Result<Params, String> {
     p.competitors = race.competitors.iter().filter(|c| c.kind == 0).count() as u32 + 1;
     p.teams = race.teams;
     p.include_321 = heat.include_321.unwrap_or(true);
+    if let Some(d) = race.team_intro_delay {
+        p.team_intro_delay = d;
+    }
     Ok(p)
 }
 
@@ -241,14 +247,17 @@ impl Races {
     }
 }
 
-/// The AI riders' rows: the listed kind 0 competitors; on a team row the player's team first (Count - 1 joined career
-/// teammates), as contests do (contest_host::rider_rows; doc 42 "Team contests").
+/// The AI riders' rows: the listed kind 0 competitors; on a team row the player's team first (Count - 1 slots, a joined
+/// career teammate else a fill-in), as contests do (8256D4F0 runs for every row with the Teams flag, races too;
+/// contest_host::rider_rows; doc 42 "Team contests").
 pub(crate) fn rider_rows(race: &Race, teammates: &[String]) -> Vec<String> {
     let listed: Vec<String> = race.competitors.iter().filter(|c| c.kind == 0).map(|c| c.character.clone()).collect();
     if !race.teams {
         return listed;
     }
-    teammates.iter().take(listed.len().saturating_sub(1)).cloned().chain(listed).collect()
+    let fill = crate::contest_host::FILL_INS;
+    (0..listed.len().saturating_sub(1).min(fill.len())).map(|k| teammates.get(k).cloned().unwrap_or_else(|| fill[k].to_owned()))
+        .chain(listed).collect()
 }
 
 const PLAYER: u32 = 0;
@@ -1113,6 +1122,23 @@ mod tests {
         assert!(p.include_321, "no Include321 in the row: the 3-2-1 runs");
         let off: File = serde_json::from_str(&json.replace(r#""time_limit": 180,"#, r#""time_limit": 180, "include_321": false,"#)).unwrap();
         assert!(!params(&off.races[0]).unwrap().include_321, "the disc heats' Include321 false");
+        assert_eq!(p.team_intro_delay, 3.0, "no TeamIntroductionDelay: the run's 3 s");
+        let delay: File = serde_json::from_str(&json.replace(r#""map": "university","#, r#""map": "university", "team_intro_delay": 4.5,"#)).unwrap();
+        assert_eq!(params(&delay.races[0]).unwrap().team_intro_delay, 4.5);
+    }
+
+    /// 8256D4F0 fills the player's team slots on every row with the Teams flag (races too): a joined career
+    /// teammate, else ambient_skater_01 / _02 (table 83043F2C).
+    #[test]
+    fn a_team_race_fills_empty_team_slots_with_the_ambient_skaters() {
+        let json = r#"{"races": [{"id": "race_t", "map": "university", "competitors": [{"character": "a", "kind": 0}, {"character": "b", "kind": 0},
+            {"character": "c", "kind": 0}], "heats": []}]}"#;
+        let file: File = serde_json::from_str(json).unwrap();
+        let mut race = file.races[0].clone();
+        assert_eq!(rider_rows(&race, &["teammate_01".into()]), ["a", "b", "c"], "no Teams flag: the listed riders");
+        race.teams = true;
+        assert_eq!(rider_rows(&race, &["teammate_01".into()]), ["teammate_01", "ambient_skater_02", "a", "b", "c"]);
+        assert_eq!(rider_rows(&race, &[])[..2], ["ambient_skater_01", "ambient_skater_02"]);
     }
 
     /// The countdown HUD shows 3, 2, 1 while the run's HUD countdown runs, GO (0) from the start for the GO display time,

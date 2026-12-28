@@ -792,7 +792,40 @@ Fourth pass (2026-12-27): air and grind rounds, run type 5, TimedRunSingle.
 - Still on the port: the team rows, demo_indu_01 (demo), vert_ind_01 and street_dwtn_04 (no exported rider lines),
   street_dtwn_01 (no StateGraph). No disc row is held back by Speed, SoloRunCycle or TimedRunMulti alone (street_dwtn_02,
   the only TimedRunMulti row, is a team row).
-- Left: the team rows (team intro countdown@1-30); ContestElimination; the demo pros; a rider's out of bounds
+- Settled (2026-12-27): ContestElimination is set on no disc row, not even the framework (a scan of every challenge
+  vault on the disc for its field hash 12DE530DF32DB035 finds none; Include321 shows up on the 12 race rows, so the
+  scan works), so end_challenge@26-38 never runs in retail and the port needs no elimination.
+- Demo pros (2026-12-27): demo_indu_01's one round sets UseDemoSponsorCompetitors (exported as the round's
+  `demo_sponsors`, true only there). With it setup_round@380-389 turns the AI on, so the row's pros (puig_contests,
+  carroll_contests) ride the round's 14 lines from the start locator; wait_for_assetload@4-39 spawns them for any demo.
+  The standings are skipped for a demo (setup_round@844), so the host's run still scores the player alone
+  (`params`: no AI scores) and `rider_rows` gives the pros only when a round sets the flag. The row now runs on the
+  graph (`port_only` keeps only a demo without sponsor riders). Test
+  `a_demo_with_sponsor_riders_rides_its_pros_and_scores_only_the_player`.
+- Bail restarts (2026-12-27) [code, contest_shared]: setup_round@192-218 sets each competitor's restartAtStart: a
+  rider's from RestartOnWipeout or a RestartLastChanceVolume on the round, the player's from the volume alone. A bail
+  with it set puts the competitor back at the start when the bail ends (wipeoutover@48-122: slot startLocator on
+  SoloRunCycle / TimedRunMulti rounds, else the locator). Only entering one's own last chance volume
+  (triggerentercollision@384-394, `RestartLastChanceVolume[startLocator]`) and then landing a line
+  (sequencecomplete@404-426) clears it. Retail's array read is `(int)key - 1` (82D9EF00, `value::array_key`), so the
+  player's slot 0 reads nil and never hits a volume: in a round with any last chance volume every player bail goes
+  back to the start, the whole round, and the last chance speech (AudioRestartLastChanceBail / Complete) never plays
+  for the player. On the disc no round has one: the 26 challenge vaults that carry the field hold it only on the
+  round template row (key 093FCE81F52B2FB1, parent 316A03931530B5E6) as an empty array (header 0000 0000, capacity 0;
+  a filled SpotVolumes array reads 0001 0001), so in retail a contest bail never puts the player back, and the
+  refreshed export has no round with `restart_volumes`. The path stays for mods (a round with restart volumes). Export: per round `restart_volumes` (in slot order,
+  null where a shape does not resolve), `restart_on_wipeout`, speech `restart_last_chance_complete` /
+  `restart_last_chance_bail`. Ours: contest_host feeds `Wipeout` on the fall (physical state 300) and `WipeoutOver`
+  when the career host closes the bail (`bails_closed`); the run answers `Reposition { competitor: 0 }` in a
+  restart round (`Round::restart_on_bail`), the graph driver maps the player's RepositionAI from wipeoutover to the
+  same command. Tests `a_bail_puts_the_player_back_at_the_start_only_in_restart_rounds` and the step diff (a bail on
+  the Lose policy). NOT RETAIL YET: riders' restarts (AI.SetAIRespawnBehaviour, @229-252) and Best_Line's EndLine on
+  wipeoutover (@38-43).
+- TimedRunMulti (2026-12-27): only street_dwtn_02 round 2 uses it, and only street_indu_02 and vert_univ_04 have a
+  PathEndVolume on the disc (scan), so that round never cycles start slots (triggerentercollision@195-239) and its bail
+  put back lands on slot 0: it is a normal round for the port, and `port_only` no longer holds a TimedRunMulti round
+  without a path end.
+- Left: a rider's out of bounds
   reposition in contest_ai_host; the graph's other boundary messages (AIOutOfBoundsVolumes @398-430, wipeoutover) have
   no host event; whether AudioOutOfBoundsWarningTime can be missing on a row (the graph adds 3 to it unguarded, @23-24):
   not checked.
@@ -913,9 +946,13 @@ Open: gates (GateVolume triggers, Time_Bonus, ID_RACE_GATES_COMPLETED), RaceTerm
 KnockoutPerLeg are graph paths the port has no event for (the driver posts only split volumes); the AI racers' time
 limit timer gets their leg end and gate time bonuses in the graph (triggerentercollision@694-749 / @1411-1434), the
 port's `ai_limit` does not; no in-game check yet, and the in-game Include321 needs the next Refresh Game Files. Team
-rows: race_host fills the player's team only from joined career teammates (`race_host::rider_rows`, no fill-ins as
-contests have), so without them the host's count differs from the graph's and the row stays on the port in game
-(whether 8256D4F0's fill-ins apply to races: not checked); the team race's banner text is not exported.
+rows (2026-12-27): 8256D4F0 runs for every row whose Teams flag (0x68341E15DD55A179) is set, and a scan of the disc's
+challenge bank finds it true on race_dwtn_03, race_dwtn_03_ol, race_indu_01, race_univ_02, race_univ_03 and the nine
+team contests (false on race_indu_02 / 03, street_dtwn_01), so team races fill the player's slots like contests: a
+joined career teammate, else ambient_skater_01 / _02 (`race_host::rider_rows` with `contest_host::FILL_INS`, test
+`a_team_race_fills_empty_team_slots_with_the_ambient_skaters`). The host's count now matches the graph's without
+career teammates. TeamIntroductionDelay is exported per race and contest (`team_intro_delay`, from the framework
+default when the row has none), mod-overridable, else the runs' 3 s. The team race's banner text is not exported.
 
 ## Change: the sign-up (`challenges.rs` `sign_up`)
 

@@ -264,6 +264,8 @@ pub(crate) struct Fold {
     outro: bool,
     /// What is left of TeamIntroductionTimerID (countdown.stateenter@25-29).
     team_intro_ticks: i32,
+    /// The step answers the player's wipeoutover (its RepositionAI is a mid-run put back, @105-112 / @77-88).
+    bail_over: bool,
 }
 
 impl Fold {
@@ -297,6 +299,7 @@ impl Fold {
                 }
                 // run_round timerexpired@489-500, a competitor out of bounds too long: (id, StartLocation, id, false, 0.0);
                 // the SoloRun next run (@419-427) passes three.
+                "AI.RepositionAI" if state == "run_round" && player && self.bail_over => Some(Command::Reposition { competitor: 0 }),
                 "AI.RepositionAI" if state == "run_round" && c.args.len() == 5 =>
                     n.first().map(|id| Command::Reposition { competitor: *id as usize }),
                 "AI.RepositionAI" if player => Some(Command::TeleportToStart { round: self.round }),
@@ -632,6 +635,13 @@ impl GraphContest {
                 None => Step::default(),
             },
             Event::SequenceBegin { competitor } => self.message("sequencebegin", &[("PlayerID", Value::Num(competitor as f32))]),
+            Event::Wipeout { competitor } => self.message("wipeout", &[("PlayerID", Value::Num(competitor as f32))]),
+            Event::WipeoutOver { competitor } => {
+                self.fold.bail_over = true;
+                let s = self.message("wipeoutover", &[("PlayerID", Value::Num(competitor as f32))]);
+                self.fold.bail_over = false;
+                s
+            }
             // run_round.triggerexit/entercollision@11-44 / @8-54 with CurRound.RoundBoundary. A boundary that is also one of
             // the round's spot volumes (vert_indu_03 round 2) reaches the graph with that SpotVolume event.
             Event::Boundary { competitor, inside } => match self.round_boundary() {
@@ -655,12 +665,14 @@ const LIVE: &[&str] = &["countdown", "run_round", "results_screen", "cleanup_rou
 /// run on the graph (single player teams: setup_code@432-478, the team banner and intro timer: countdown@0-30).
 pub(crate) fn port_only(c: &crate::contest_host::Contest) -> Option<&'static str> {
     use skate_core::challenges::contest_run::{air_contest, uses_sequence, variant};
-    if c.rounds.iter().any(|r| !matches!(r.run_type, 0 | 1 | 3 | 5)) {
+    // A TimedRunMulti round (4) without a PathEndVolume never cycles start slots (triggerentercollision@195), and its
+    // bail put back lands the player on slot 0 (wipeoutover@73-88): a normal round for the port (street_dwtn_02).
+    if c.rounds.iter().any(|r| !matches!(r.run_type, 0 | 1 | 3 | 5) && !(r.run_type == 4 && r.path_end_volume.is_none())) {
         Some("SoloRunCycle / TimedRunMulti round")
     } else if c.rounds.iter().any(|r| !(uses_sequence(r.variant) || air_contest(r.variant) || r.variant == variant::GRIND_LENGTH)) {
         Some("Speed (or unknown variant) round")
-    } else if c.demo {
-        Some("demo (the graph sets up the row's riders, the host none)")
+    } else if c.demo && !c.rounds.iter().any(|r| r.demo_sponsors) {
+        Some("demo without sponsor riders (the graph spawns the row's riders, the host none)")
     } else {
         None
     }
