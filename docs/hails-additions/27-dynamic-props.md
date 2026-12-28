@@ -702,8 +702,10 @@ retail's option to reset moved objects once they have been moved, which we want 
   player list (only with >= 2 players, `sub_82669090`); FE 32768 / 16384 set bytes +1669 / +1670 of the object at
   0x830CFDE4 with their own fe sounds (rows not identified). [code] That 256 is the B row comes from the row text
   order and the recomp scripted-runs note (Object Dropper = LB + B), not from the FE code table. [inferred]
-- Dropper gate `sub_826691D0`: the game-mode object at 0x830B7AE8 must have mode (+0) 4 or 5, `sub_82511168(+48)`
-  true and byte +323 clear. [code] Which modes 4 / 5 are is not decoded.
+- Dropper gate `sub_826691D0`: `sub_82511168(+48)` true, byte +323 of the game-mode object at 0x830B7AE8 clear, and
+  its mode (+0) NOT 4 or 5. [code, corrected 2026-12-27 (research b1170, checked in the recomp code: `addic r9,r11,-1`
+  / `subfe` turn mode 4 or 5 into 0, ANDed with the other two)] Which modes 4 / 5 are is not decoded. Port spec:
+  `.local/research/b1170-object-dropper.md`.
 - The dropper itself is a full editor, not a spawn list: APT movies `objectdropper/objectdropper.swf` and
   `objectdropper/objectquickmenu.swf`, screen modes FreeCam, Catalog, Manipulate, Next / Previous Category,
   SubCategory, Item, Type, SnapObject, MoveOnLockedAxis, RotateObject, GroupSelect, Hide / ShowSelection, Delete,

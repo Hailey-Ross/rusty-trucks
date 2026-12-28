@@ -154,10 +154,15 @@ SOLO_RUN_NUM = _field('SoloRunNum')
 SOLO_AI_MIN = _field('SoloRunAIScoreMin')  # Int16 (b877 read these as floats: 0)
 SOLO_AI_MAX = _field('SoloRunAIScoreMax')
 DEMO_TARGET = _field('DemoTargetScore')
+TEAM_INTRO_DELAY = _field('TeamIntroductionDelay')  # contest countdown@1-30, race_shared countdown@398-405
+DEMO_SPONSORS = _field('UseDemoSponsorCompetitors')  # contest_shared setup_round@380-389: the demo's pros ride
 WAIT_LOCATION = _field('WaitLocation')
 ROUND_BOUNDARY = _field('RoundBoundary')
 PATH_END_VOLUME = _field('PathEndVolume')
 SPOT_VOLUMES = _field('SpotVolumes')
+# run_round: a rider's last chance volume (indexed by its start slot) and the bail back to the start (setup_round@192-218).
+RESTART_VOLUMES = _field('RestartLastChanceVolume')
+RESTART_ON_WIPEOUT = _field('RestartOnWipeout')
 ROUND_PATHS = _field('Paths')
 RESULT_COLUMNS = [_field('ResultsScreenHALIDCol%d' % i) for i in (1, 2, 3)]
 MUSIC_TYPE = 'Hash_44754347A934FDCD'  # eChallengeMusicType (research music-challenges section 6)
@@ -639,6 +644,10 @@ def inherited_field(rows_by_hash, ref, name):
         parent = row.get('parent')
         ref = (ref[0], key_hash(parent)) if parent else None
     return None
+
+
+def _f32(value):
+    return round(struct.unpack_from('>f', bytes.fromhex(value['data']))[0], 6) if value and value.get('data') else None
 
 
 def _u32(value):
@@ -1153,6 +1162,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             competitors=competitors(COMPETITORS), online_competitors=competitors(ONLINE_COMPETITORS), heats=heats,
             teams=teams_of(fields, params, binary), intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
             race_type=i32(params, RACE_TYPE, 0),
+            team_intro_delay=_f32(framework_field(by_hash, params, binary, key, TEAM_INTRO_DELAY)[0]),
             gates=dict(skipable=flag(params, RACE_SKIPABLE), max_minimap_icons=i32(params, RACE_MAX_MINIMAP_ICONS),
                        grey_icon=refspec_name(params.get(RACE_GREY_ICON)), grey_ribbon=ribbon(params.get(RACE_GREY_RIBBON)),
                        final_ribbon=ribbon(params.get(RACE_FINAL_RIBBON)),
@@ -1248,7 +1258,9 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                               ('round_end', 'AudioRoundEnd'), ('round_end_warning', 'AudioRoundEndWarning'),
                               ('out_of_bounds_warning', 'AudioOutOfBoundsWarning'), ('run_complete', 'AudioRunComplete'),
                               ('results', 'AudioResultsScreen'), ('results_win', 'AudioResultsScreenWin'),
-                              ('results_lose', 'AudioResultsScreenLose'), ('eliminated', 'AudioEliminated')):
+                              ('results_lose', 'AudioResultsScreenLose'), ('eliminated', 'AudioEliminated'),
+                              ('restart_last_chance_complete', 'AudioRestartLastChanceComplete'),
+                              ('restart_last_chance_bail', 'AudioRestartLastChanceBail')):
                 raw = bytes.fromhex((f.get(_field(name)) or {}).get('data') or '')
                 if len(raw) >= 6 and struct.unpack_from('>H', raw, 4)[0]:
                     out[key] = dict(character=struct.unpack_from('>I', raw)[0], line=struct.unpack_from('>H', raw, 4)[0])
@@ -1294,18 +1306,22 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             boundary = (r.get(ROUND_BOUNDARY) or {}).get('data')
             path_end = (r.get(PATH_END_VOLUME) or {}).get('data')
             spots = ((r.get(SPOT_VOLUMES) or {}).get('array') or {}).get('items') or []
+            restarts = ((r.get(RESTART_VOLUMES) or {}).get('array') or {}).get('items') or []
             rounds.append(dict(
                 key='%016x' % ref[1], variant=num(r, CONTEST_VARIANT, 'i32', 0), run_type=num(r, RUN_TYPE, 'i32', 0),
                 round_time=num(r, ROUND_TIME, 'i16', 0), ai_adjustment=num(r, AI_SCORE_ADJUSTMENT, 'f32', 1.0),
                 cumulative=num(r, CUMULATIVE, 'bool', False), cumulative_min=num(r, CUMULATIVE_MIN, 'i32', 0),
                 solo_runs=num(r, SOLO_RUN_NUM, 'i16', 1), solo_ai_min=num(r, SOLO_AI_MIN, 'i16', 0),
                 solo_ai_max=num(r, SOLO_AI_MAX, 'i16', 0), demo_target=num(r, DEMO_TARGET, 'i32'),
+                demo_sponsors=num(r, DEMO_SPONSORS, 'bool', False),
+                restart_on_wipeout=num(r, RESTART_ON_WIPEOUT, 'bool', False),
                 start=locator(r, START), wait=locator(r, WAIT_LOCATION),
                 boundary=volume_name(bytes.fromhex(boundary)) if boundary else None,
                 spot_volumes=[n for n in (volume_name(bytes.fromhex(i)) for i in spots) if n],
                 _volume_refs=dict(boundary=volume_ref(bytes.fromhex(boundary)) if boundary else None,
                                   spots=[v for v in (volume_ref(bytes.fromhex(i)) for i in spots) if v],
-                                  path_end=volume_ref(bytes.fromhex(path_end)) if path_end else None),
+                                  path_end=volume_ref(bytes.fromhex(path_end)) if path_end else None,
+                                  restart=[volume_ref(bytes.fromhex(i)) for i in restarts]),
                 result_columns=[(r.get(c) or {}).get('data') or '' for c in RESULT_COLUMNS],
                 speech=round_speech(r),
                 hulls=required_hulls(r, binary, ROUND_HULLS),
@@ -1361,6 +1377,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             r['boundary_volume'] = shape(refs['boundary'])
             r['spot_volume_shapes'] = [v for v in (shape(x) for x in refs['spots']) if v]
             r['path_end_volume'] = shape(refs['path_end'])
+            # Kept in place (None where unresolved): run_round indexes them by the rider's start slot (@389).
+            r['restart_volumes'] = [shape(x) for x in refs['restart']]
         # The challenge's music playlist (8248B258 reads challenge attrib 874EC914B4D34708; default 614B4D4D82510720).
         playlist = (params.get(MUSIC_PLAYLIST) or fields.get(MUSIC_PLAYLIST) or {}).get('data') or ''
         title_id = (fields.get(TITLE) or {}).get('data') or None
@@ -1376,6 +1394,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             teams=dict(teams_of(fields, params, binary), competitors_regular=competitors(GVR_COMPETITORS_REGULAR),
                        competitors_goofy=competitors(GVR_COMPETITORS_GOOFY)),
             intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
+            team_intro_delay=_f32(framework_field(by_hash, params, binary, key, TEAM_INTRO_DELAY)[0]),
             lead_messages={k: v for k, v in ((k, (framework_field(by_hash, params, binary, key, _field(f))[0] or {}).get('data'))
                                              for k, f in (('you', 'CentralMessageHALIDNewLeadYou'), ('other', 'CentralMessageHALIDNewLead'))) if v},
             return_to_area=(framework_field(by_hash, params, binary, key, RETURN_MESSAGE)[0] or {}).get('data'),

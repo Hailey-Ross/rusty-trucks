@@ -33,6 +33,9 @@ pub struct Round {
     /// A competitor out of the round boundary this long goes back to the start (AudioOutOfBoundsWarningTime + 3,
     /// run_round.triggerexitcollision@20-26, timerexpired@481-500).
     pub out_of_bounds_reposition: Option<f32>,
+    /// The player goes back to the start after every bail (setup_round@209-218: restartAtStart when the round has a
+    /// RestartLastChanceVolume; the player's slot 0 reads none of them, so nothing clears it; wipeoutover@48-122).
+    pub restart_on_bail: bool,
 }
 
 /// One contest's values; graph constants as defaults (a mod can replace any of them).
@@ -96,6 +99,9 @@ pub enum Event {
     SequenceBegin { competitor: usize },
     /// Competitor `c` left / entered the round boundary (run_round.triggerexit/entercollision with RoundBoundary).
     Boundary { competitor: usize, inside: bool },
+    /// Competitor `c` bailed (run_round.wipeout) / its bail ended (run_round.wipeoutover).
+    Wipeout { competitor: usize },
+    WipeoutOver { competitor: usize },
     /// Continue on the round results / the end options.
     Continue,
     Retry,
@@ -271,6 +277,9 @@ impl ContestRun {
                 if let (false, Some(t)) = (inside, self.current().out_of_bounds_reposition) {
                     self.out_of_bounds[competitor] = Some(self.timers.add_countdown(t));
                 }
+            }
+            Event::WipeoutOver { competitor: 0 } if self.state == State::RunRound && self.current().restart_on_bail => {
+                out.push(Command::Reposition { competitor: 0 });
             }
             Event::PathEnd if self.state == State::RunRound && self.current().run_type == RunType::TimedRunSingle => {
                 self.enter(State::EndRound, &mut out);
@@ -778,7 +787,7 @@ mod tests {
     }
 
     fn round(run_type: RunType) -> Round {
-        Round { round_time: 2.0, run_type, cumulative: false, cumulative_min: 0.0, ai_adjustment: 1.0, demo_target: None, out_of_bounds_reposition: None }
+        Round { round_time: 2.0, run_type, cumulative: false, cumulative_min: 0.0, ai_adjustment: 1.0, demo_target: None, out_of_bounds_reposition: None, restart_on_bail: false }
     }
 
     fn run_until(run: &mut ContestRun, state: State) -> Vec<Command> {
@@ -1075,5 +1084,27 @@ mod tests {
         for _ in 0..Timers::ticks(3.0) {
             assert!(run.tick().is_empty());
         }
+    }
+
+    /// wipeoutover@48-122: in a round with RestartLastChanceVolume the player goes back to the start after every bail
+    /// (setup_round@209-218); elsewhere a bail leaves them where they are.
+    #[test]
+    fn a_bail_puts_the_player_back_at_the_start_only_in_restart_rounds() {
+        let mut r = round(RunType::Normal);
+        r.round_time = 30.0;
+        r.restart_on_bail = true;
+        let mut run = ContestRun::new(Params::new(vec![r.clone()], 1));
+        assert!(run.handle(Event::WipeoutOver { competitor: 0 }).is_empty(), "not while the round is not running");
+        run.start();
+        run_until(&mut run, State::RunRound);
+        assert!(run.handle(Event::Wipeout { competitor: 0 }).is_empty());
+        assert_eq!(run.handle(Event::WipeoutOver { competitor: 0 }), vec![Command::Reposition { competitor: 0 }]);
+        assert_eq!(run.handle(Event::WipeoutOver { competitor: 0 }), vec![Command::Reposition { competitor: 0 }], "every bail");
+        assert!(run.handle(Event::WipeoutOver { competitor: 1 }).is_empty(), "riders respawn through the AI");
+        r.restart_on_bail = false;
+        let mut run = ContestRun::new(Params::new(vec![r], 1));
+        run.start();
+        run_until(&mut run, State::RunRound);
+        assert!(run.handle(Event::WipeoutOver { competitor: 0 }).is_empty());
     }
 }

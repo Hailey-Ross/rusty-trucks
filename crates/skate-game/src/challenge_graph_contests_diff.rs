@@ -315,6 +315,11 @@ fn respond(cmds: &[Command], p: Policy, retried: &mut bool, out: &mut Vec<(usize
                         out.push((180, Event::Boundary { competitor: 1, inside: true }));
                     }
                 }
+                // On a loss the player bails once (wipeout, then wipeoutover: back at the start in a restart round).
+                if p == Policy::Lose {
+                    out.push((30, Event::Wipeout { competitor: 0 }));
+                    out.push((60, Event::WipeoutOver { competitor: 0 }));
+                }
                 if run_type == 3 && p == Policy::Win {
                     out.push((60, Event::PathEnd));
                 }
@@ -434,7 +439,7 @@ fn retail_contest_graph_against_the_port_step_by_step() {
     }
     println!("contest rows on the graph driver: {} {:?}, port commands compared {compared}", rows.len(), rows.iter().map(|r| &r.id).collect::<Vec<_>>());
     assert_eq!(errors, 0, "{report}");
-    assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["street_dwtn_01", "street_dwtn_03", "street_indu_01",
+    assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["demo_indu_01", "street_dwtn_01", "street_dwtn_02", "street_dwtn_03", "street_indu_01",
         "street_indu_02", "street_indu_03", "street_mmcp_01", "street_univ_01", "street_univ_02", "street_univ_03", "vert_dwtn_01",
         "vert_dwtn_02", "vert_dwtn_03", "vert_indu_01", "vert_indu_02", "vert_indu_03", "vert_mmcp_01", "vert_skp5_01",
         "vert_univ_01", "vert_univ_02", "vert_univ_03", "vert_univ_04"]);
