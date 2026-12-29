@@ -2388,6 +2388,11 @@ impl PropDynamics {
         self.template_of(id).map_or("?".to_owned(), |t| t.split_once('/').map_or(t, |x| x.1).split("_0x").next().unwrap_or(t).to_owned())
     }
 
+    /// Every body's id.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.by_id.keys().copied()
+    }
+
     /// A body's MOBJ template name (its model / prop type), for logs.
     pub(crate) fn template_of(&self, id: u32) -> Option<&str> {
         self.bodies.get(*self.by_id.get(&id)?).map(|b| b.template.as_str())

@@ -279,7 +279,23 @@ impl PreparedScene {
                     &mut self.world_materials,
                     &mut self.images,
                     &mut self.params,
-                    None,
+                    crate::skate_world::InstanceKind::Props,
+                );
+            }
+            // The Object Dropper's catalog props, hidden: drops copy their render entities (object_dropper.rs).
+            let library = crate::object_dropper::directory(asset_root).join("object-dropper.props.skate");
+            if let Some((props, objects)) = crate::skate_world::load_library_package(&library, "object_dropper") {
+                crate::skate_world::spawn_instances(
+                    &props,
+                    &objects,
+                    &tuning,
+                    &environment,
+                    &mut self.commands,
+                    &mut self.meshes,
+                    &mut self.world_materials,
+                    &mut self.images,
+                    &mut self.params,
+                    crate::skate_world::InstanceKind::Library,
                 );
             }
             // The skate.Park layout the map was loaded with (park_layout.rs): its placed pieces, fixed, each drawn with
@@ -296,7 +312,7 @@ impl PreparedScene {
                     &mut self.world_materials,
                     &mut self.images,
                     &mut self.params,
-                    Some(&draws),
+                    crate::skate_world::InstanceKind::Park(&draws),
                 );
             }
         }

@@ -253,6 +253,8 @@ pub(crate) struct CalloutHud {
     pub gestures: Vec<[String; 3]>,
     /// PlayerStance_IsRegular.
     pub regular: bool,
+    /// Tricks.IsStanceTrickGesturesFlipped (825C2D60, research b1182).
+    pub gestures_flipped: bool,
     /// The latest states, oldest first (at most 16), and the running count of every state sent.
     pub states: Vec<i32>,
     pub sent: u32,
@@ -271,6 +273,7 @@ pub(crate) fn take_callout(hud: &mut ChallengeHudState, presenter: &crate::prese
     let callout = &mut hud.callout;
     callout.text = t.text.clone();
     callout.regular = regular;
+    callout.gestures_flipped = skate_core::trick_guide::gestures_flipped(skate_core::trick_guide::Stance { alternate: c.switch, ..stance });
     callout.gestures = if t.text_only {
         Vec::new()
     } else {
@@ -568,6 +571,7 @@ impl Host for Bindings {
                 array(vm, items)
             }
             ("HUDComponents", "PlayerStance_IsRegular") => Ok(Value::Bool(s.callout.regular)),
+            ("Tricks", "IsStanceTrickGesturesFlipped") => Ok(Value::Bool(s.callout.gestures_flipped)),
             ("Mission", "GetTitle") => Ok(Value::Text(self.movie.text_assets.localize(&s.leaderboard.title))),
             // Voice chat status per row: only read in online missions.
             ("FELeaderboard", "GetVoipStatus") => {
@@ -683,7 +687,7 @@ impl Runtime {
     /// As `load`, with the movie's imports linked from `libraries` (hudtutorial's gesture / button items).
     pub fn load_linked(component: Component, json: &serde_json::Value, sounds: &[String], libraries: &crate::hud_imports::HudLibraries) -> Result<Self, String> {
         let mut vm = Vm::new();
-        for name in ["MovieClip", "FELanguage", "HUDComponents", "Math", "Audio", "Mission", "ScreenManager", "Render", "FELeaderboard"] {
+        for name in ["MovieClip", "FELanguage", "HUDComponents", "Math", "Audio", "Mission", "ScreenManager", "Render", "FELeaderboard", "Tricks"] {
             let object = vm.object(ObjectKind::Native(name.into()));
             let prototype = vm.object(ObjectKind::Plain);
             vm.set(object, "prototype", Value::Object(prototype))?;

@@ -202,7 +202,22 @@ fn read_clip(r: Reader<'_>, h: &RecordHeader) -> Result<Clip> {
             ((flags >> 8) & 31) as usize,
             flags & 0x2000_0000 != 0,
         )?,
+        // Optional data (b1179): a channel table that does not read leaves the clip without channels.
+        pose_channels: read_pose_channels(r, p, ((flags >> 13) & 31) as usize).unwrap_or_default(),
     })
+}
+/// The clip's pose channel table (p + 0x30: offset from p to `count` words, each an offset from p to a channel).
+fn read_pose_channels(r: Reader<'_>, p: usize, count: usize) -> Result<Vec<super::PoseChannel>> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let table = r.relative(p, r.u32(p + 48)?, count * 4)?.start;
+    (0..count).map(|i| {
+        let at = r.relative(p, r.u32(table + 4 * i)?, 0x34)?.start;
+        let n = r.u32(at + 0x30)? as usize;
+        let keys = (0..n).map(|k| Ok((r.u16(at + 0x34 + 4 * k)? as i16, r.u16(at + 0x36 + 4 * k)? as i16))).collect::<Result<_>>()?;
+        Ok(super::PoseChannel { key: r.name(at, 6)?, pair: r.name(at + 0x18, 6)?, keys })
+    }).collect()
 }
 fn read_parts(
     r: Reader<'_>,

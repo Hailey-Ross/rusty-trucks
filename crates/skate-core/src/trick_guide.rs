@@ -242,6 +242,11 @@ const BUTTON_X: u32 = 6;
 const BUTTON_RT: u32 = 7;
 const BUTTON_LT: u32 = 8;
 
+/// 825DE940 (Tricks.IsStanceTrickGesturesFlipped, research b1182): the gestures flip when both stance flags match.
+pub fn gestures_flipped(stance: Stance) -> bool {
+    stance.regular == stance.alternate
+}
+
 /// sub_82619FC0: when exactly one of the two stance flags is set, the triggers swap, A shows X and X shows A or B.
 pub fn remap_button(button: u32, stance: Stance) -> u32 {
     if stance.regular == stance.alternate {
@@ -587,5 +592,14 @@ mod tests {
         assert_eq!(remap_button(6, Stance { x_reads_a: true, ..on }), 3);
         let both = Stance { regular: true, alternate: true, x_reads_a: true };
         assert_eq!(remap_button(8, both), 8);
+    }
+
+    #[test]
+    fn gestures_flip_exactly_when_the_buttons_do_not_remap() {
+        for (regular, alternate) in [(false, false), (true, false), (false, true), (true, true)] {
+            let stance = Stance { regular, alternate, x_reads_a: false };
+            assert_eq!(gestures_flipped(stance), regular == alternate);
+            assert_eq!(gestures_flipped(stance), remap_button(BUTTON_LT, stance) == BUTTON_LT);
+        }
     }
 }

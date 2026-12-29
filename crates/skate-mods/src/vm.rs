@@ -559,10 +559,14 @@ pub enum Command {
     /// Upright one dynamic prop (stable map id): retail cMsgUprightDMO, the 2 s self-righting
     /// window (doc 27, Upright).
     WorldUprightProp { id: u32 },
-    /// Create a dynamic prop mid-game: a copy of map prop `from` at a pose and velocity; per mod key, removed on disable.
+    /// Create a dynamic prop mid-game: a copy of map prop `from` (or the Object Dropper catalog prop `catalog`) at a pose
+    /// and velocity; per mod key, removed on disable.
     WorldSpawnProp {
         key: String,
+        #[serde(default)]
         from: u32,
+        #[serde(default)]
+        catalog: Option<String>,
         position: [f32; 3],
         #[serde(default)]
         yaw: f32,
@@ -573,6 +577,8 @@ pub enum Command {
     },
     /// Remove a prop this mod created with `WorldSpawnProp`.
     WorldRemoveProp { key: String },
+    /// Open or close the Object Dropper (as the phone's LB + B does).
+    WorldObjectDropper { open: bool },
     /// Open the instant replay at the newest frame (doc 37).
     ReplayOpen {},
     /// A replay marker at the newest recorded frame (retail provider id 10, up to 50).
@@ -1201,11 +1207,13 @@ impl Command {
             Self::WorldPauseSimulation { .. } => true,
             Self::WorldResetProp { .. } => true,
             Self::WorldUprightProp { .. } => true,
-            Self::WorldSpawnProp { key, position, yaw, velocity, spin, .. } => crate::schema::valid_id(key)
+            Self::WorldSpawnProp { key, catalog, position, yaw, velocity, spin, .. } => crate::schema::valid_id(key)
+                && catalog.as_deref().is_none_or(|c| !c.is_empty() && c.len() <= 128 && c.chars().all(|ch| ch.is_ascii_graphic()))
                 && position.iter().all(|v| v.is_finite() && v.abs() <= 100_000.)
                 && yaw.is_finite() && yaw.abs() <= 1000.
                 && velocity.iter().chain(spin).all(|v| v.is_finite() && v.abs() <= 200.),
             Self::WorldRemoveProp { key } => crate::schema::valid_id(key),
+            Self::WorldObjectDropper { .. } => true,
             Self::ReplayOpen {} => true,
             Self::ReplayMarker { label } => !label.is_empty() && label.len() <= 64 && !label.chars().any(char::is_control),
             // 1 s to 10 min at 60 frames per second; 1 MiB to 1 GiB.
@@ -1575,6 +1583,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::WorldUprightProp { .. } => "world_upright_prop",
         Command::WorldSpawnProp { .. } => "world_spawn_prop",
         Command::WorldRemoveProp { .. } => "world_remove_prop",
+        Command::WorldObjectDropper { .. } => "world_object_dropper",
         Command::ReplayOpen { .. } => "replay_open",
         Command::ReplayMarker { .. } => "replay_marker",
         Command::ReplaySetLimits { .. } => "replay_set_limits",

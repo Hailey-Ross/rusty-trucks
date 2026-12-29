@@ -89,6 +89,41 @@ pub struct Clip {
     pub attribute_offset: usize,
     pub attribute_count: u8,
     pub parts: Vec<PartEntry>,
+    /// Keyed pose channels (LEFTHAND, RIGHTHAND, FACE; research b1179): the hand / face pose the clip shows over time.
+    pub pose_channels: Vec<PoseChannel>,
+}
+
+/// One pose channel of a clip (82D26010): keys of (time 0..8191 over the clip, pose frame of the channel's bank).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PoseChannel {
+    pub key: String,
+    /// The paired key (LEFTHAND <-> RIGHTHAND, FACE <-> FACE; use not checked).
+    pub pair: String,
+    pub keys: Vec<(i16, i16)>,
+}
+
+impl PoseChannel {
+    /// The poses at a clip phase (0..1) as `(pose, weight)` pairs: 82D26010 takes the first key at or past the time
+    /// and the key before it, weighted by where the time falls between them (b1179). Empty: no keys (retail pose 0).
+    pub fn sample(&self, phase: f32) -> Vec<(usize, f32)> {
+        sample_keys(&self.keys, phase)
+    }
+}
+
+/// `PoseChannel::sample` over bare keys.
+pub fn sample_keys(keys: &[(i16, i16)], phase: f32) -> Vec<(usize, f32)> {
+    let time = phase.clamp(0.0, 1.0) * 8191.0;
+    let pose = |p: i16| usize::try_from(p).unwrap_or(0);
+    let Some(k) = keys.iter().position(|&(t, _)| f32::from(t) >= time) else {
+        return keys.last().map(|&(_, p)| vec![(pose(p), 1.0)]).unwrap_or_default();
+    };
+    if k == 0 {
+        return vec![(pose(keys[0].1), 1.0)];
+    }
+    let ((t0, p0), (t1, p1)) = (keys[k - 1], keys[k]);
+    let span = f32::from(t1) - f32::from(t0);
+    let w = if span > 0.0 { (time - f32::from(t0)) / span } else { 1.0 };
+    if p0 == p1 { vec![(pose(p1), 1.0)] } else { vec![(pose(p0), 1.0 - w), (pose(p1), w)] }
 }
 impl Clip {
     pub fn looping(&self) -> bool {

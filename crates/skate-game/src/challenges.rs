@@ -978,6 +978,7 @@ fn update(
         // PlayerStance_IsRegular (826635A0): the player's natural stance, CAS byte +120.
         if let Ok(mut c) = presenter.callout.lock() {
             c.goofy = !skater.animation.regular_stance();
+            c.switch = skater.animation.riding_switch();
         }
         let actions = if std::mem::take(&mut challenges.mods.abort) { tutorial.abandon(&mut presenter) } else { tutorial.step(&input, &mut presenter) };
         crate::hud_challenge::take_callout(&mut hud, &presenter, guide.as_deref());

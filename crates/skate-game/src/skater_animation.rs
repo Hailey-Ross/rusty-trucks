@@ -72,6 +72,8 @@ pub(crate) struct SkaterAnimation {
     pub evaluator: Arc<PoseEvaluator>,
     pub source: Arc<AnimationSource>,
     pub pose: Vec<Sqt>,
+    /// The pose commands of the last tick, for the hand poses (doc 53).
+    pub hand_commands: Vec<PoseCommand>,
     pub packet: PhysicsPosePacket,
     pub attributes: PacketAttributes,
     pub action_controller: Controller,
@@ -193,6 +195,7 @@ impl SkaterAnimation {
             evaluator,
             source,
             pose: Vec::new(),
+            hand_commands: Vec::new(),
             attributes: PacketAttributes::default(),
             state,
             action_controller: Controller::new(graphs.action.runtime.program.topology.states.len()),
@@ -282,6 +285,7 @@ impl SkaterAnimation {
             update_history: true,
         })?;
         self.pose = self.evaluator.evaluate(&commands)?;
+        self.hand_commands = commands;
         let hierarchy = self.evaluator.hierarchy(&self.pose)?;
         let local: Vec<_> = self
             .pose

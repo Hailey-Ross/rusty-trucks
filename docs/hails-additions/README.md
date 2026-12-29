@@ -66,6 +66,7 @@ Each document stands alone. File paths are relative to the repository root.
 | 49 | [Lower-end machines](49-lower-end-machines.md) | Engine, setup, launcher | On `world/challenges`, in progress (2026-12-24): frame-time baseline (full desktop vs 8 CPUs), thread pools sized to the usable CPUs, the start-up upload burst, how retail stores assets, texture decode vs the Xbox 360, native DXT classes per map (about 90% less texture memory), modern techniques that fit our stack, the plan |
 | 51 | [Particles](51-particles.md) | Setup + engine | On `world/challenges`, in progress (2026-12-26): retail Sk8::ParticleSystem port; effects.json (16 emitter rows, wheel surface / prop / locator / fluff tables, constants) and the skate-core simulation (LCG, emitter step, particle update, per-type cap). Draw and triggers next. |
 | 52 | [Languages](52-languages.md) | Setup + engine | On `world/challenges`, in progress (2026-12-26): the disc's French, German, Italian, Spanish and Dutch text exported; picked at start (setting or `SKATE_LANGUAGE`), laid over English; GetLanguage answers it. |
+| 53 | [Hand poses](53-hand-poses.md) | Engine data | On `world/challenges`, in progress (2026-12-28): the retail finger banks read and blended; run-time pose choice and finger bones in the characters not yet. |
 
 ## Environment used for verification
 

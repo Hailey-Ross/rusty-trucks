@@ -893,6 +893,14 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
                     except CONTENT_ERRORS as error:
                         shutil.rmtree(stage/'assets/private/park-layouts',ignore_errors=True)
                         note(private/'map-status'/'park-layouts-availability.json','skate.Park layouts',error,report=report)
+                    # The Object Dropper catalog (object_dropper.py, research b1170): its tabs and the droppable props.
+                    try:
+                        from .object_dropper import export as write_object_dropper
+                        write_object_dropper(sources,park_rows,stage/'assets/private/object-dropper',report)
+                        (private/'map-status'/'object-dropper-availability.json').unlink(missing_ok=True)
+                    except (NameError,*CONTENT_ERRORS) as error:
+                        shutil.rmtree(stage/'assets/private/object-dropper',ignore_errors=True)
+                        note(private/'map-status'/'object-dropper-availability.json','Object Dropper catalog',error,report=report)
                     return named
                 # Beside the map wait below when no in-process customizer thread runs (park layouts use NumPy; two
                 # threads in NumPy crashed, gotchas 2026-10-24); joined before the map catalog (doc 08 "Export speed pass").

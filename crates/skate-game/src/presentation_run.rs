@@ -343,6 +343,15 @@ impl SpeechLines {
             let (Some(c), Some(id), Some(file)) = (l["character"].as_u64(), l["id"].as_u64(), l["file"].as_str()) else { continue };
             lines.entry((c as u32, id as u32)).or_default().push(file.to_owned());
         }
+        // post.big's stingers (audio manifest "stingers": id -> file under private/audio): SFXPost (99) lines the NIS
+        // post track plays (research b1177), taken before an nis.big line of the same id.
+        let manifest = std::fs::read_to_string(asset_root.join("private/audio/audio_manifest.json")).ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        for (id, entry) in manifest.as_ref().and_then(|m| m["stingers"].as_object()).into_iter().flatten() {
+            let (Ok(id), Some(file)) = (id.parse::<u32>(), entry["file"].as_str()) else { continue };
+            let path = asset_root.join("private/audio").join(file).with_extension("");
+            lines.insert((99, id), vec![path.to_string_lossy().into_owned()]);
+        }
         Self { speakers, lines, audio, cast, picks: BTreeMap::new(), rng: 0x9E37_79B9, playing: 0.0, started: 0 }
     }
 
@@ -788,6 +797,8 @@ pub struct CalloutHost {
     pub panel: Panel,
     /// PlayerStance_IsRegular is false (the gestures re-place on a change, state 77).
     pub goofy: bool,
+    /// Riding switch (FE+0xE0 +0x14), the second stance flag of 825DE940 (research b1182).
+    pub switch: bool,
     pub states: Vec<i32>,
 }
 
@@ -1427,6 +1438,24 @@ mod tests {
         w.extend(data.to_le_bytes());
         w.resize(w.len() + data as usize, 0);
         w
+    }
+
+    #[test]
+    fn stingers_load_as_sfx_post_lines_before_nis_lines() {
+        let root = std::env::temp_dir().join(format!("skate-stinger-test-{}", std::process::id()));
+        let stingers = root.join("private/audio/stingers");
+        std::fs::create_dir_all(&stingers).unwrap();
+        std::fs::write(stingers.join("99_9105_dom_intro.wav"), wav(0.25)).unwrap();
+        std::fs::write(root.join("private/audio/audio_manifest.json"),
+            r#"{"stingers":{"9105":{"name":"dom_intro","file":"stingers/99_9105_dom_intro.wav"},"x":{"file":"y.wav"}}}"#).unwrap();
+        std::fs::create_dir_all(root.join("private/audio/speech")).unwrap();
+        std::fs::write(root.join("private/audio/speech/nis.json"), r#"{"lines":[{"character":99,"id":9105,"file":"99_9105_old"},{"character":99,"id":6003,"file":"99_6003_x"}]}"#).unwrap();
+        let mut lines = SpeechLines::load(&root);
+        assert_eq!(lines.lines.len(), 2);
+        assert_eq!(lines.lines[&(99, 6003)], vec!["99_6003_x".to_owned()]);
+        let file = lines.pick((99, 9105)).unwrap();
+        assert!(lines.audio.join(format!("{file}.wav")).exists(), "the stinger's own file: {file}");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

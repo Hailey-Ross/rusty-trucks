@@ -472,6 +472,27 @@ pub fn freeze_points(b: &[u8], scene_hash: u32) -> Result<Vec<Vec<FreezePoint>>,
     }).collect())
 }
 
+/// One AUDIO_POST_CMD point of a take (research b1177): 8267E688 cues (1) or plays (2) the AudioSystem's SFXPost line
+/// (character 99) AUDIO_POST_ID: the stingers (99_91xx) and the story NIS posts (99_6xxx).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PostEvent {
+    /// Normalized take time, 0..1.
+    pub at: f32,
+    pub command: u32,
+    pub id: u32,
+}
+
+/// Per take, its AUDIO_POST_CMD points with a command (same point layout as [`freeze_points`]).
+pub fn post_events(b: &[u8], scene_hash: u32) -> Result<Vec<Vec<PostEvent>>, String> {
+    let ids = raw_element(b, scene_hash, "AUDIO_POST_ID")?;
+    Ok(raw_element(b, scene_hash, "AUDIO_POST_CMD")?.into_iter().zip(ids).map(|(((points, _), times, values), (_, _, id))| {
+        values.iter().enumerate().filter(|&(_, &v)| v != 0).map(|(i, &command)| {
+            let at = if i == 0 { 0.0 } else if i >= points { 1.0 } else { f32::from(times.get(i - 1).copied().unwrap_or(0)) / 65535.0 };
+            PostEvent { at, command, id: id.get(i).copied().unwrap_or(0) }
+        }).collect()
+    }).collect())
+}
+
 /// Per take, the times (seconds of a `length`-second scene) of its photo shots: the points NISMan_GetPhotoNISCount
 /// counts ([`PHOTO_FREEZE`]).
 pub fn photo_shots(b: &[u8], scene_hash: u32, length: f32) -> Result<Vec<Vec<f32>>, String> {

@@ -178,6 +178,9 @@ pub(crate) struct LivingWorldSettings {
     /// cars spawn and the live ones despawn (reason Disabled). Kept across mod resets like the
     /// draw distance; the ranges stay retail.
     pub user_npcs_off: bool,
+    /// The Object Dropper is open: no NPC skaters, peds or cars, the live ones despawn (retail 825C79E0 unspawns AI
+    /// skaters and stops their spawner, LivingWorld slot 11 removes peds and vehicles; research b1173). Not saved.
+    pub editor_off: bool,
     /// Free Play options (mode 3); `None` = career free roam (no scaling). The Free Play menu is
     /// a later milestone.
     pub free_play: Option<FreePlay>,
@@ -216,6 +219,7 @@ impl Default for LivingWorldSettings {
             user_npc_draw_distance: skate_core::living_world::DrawDistance::RETAIL,
             npc_grind_disttocog: None,
             user_npcs_off: false,
+            editor_off: false,
             skater_clips: Default::default(),
             skater_blend_seconds: Default::default(),
             skater_stance: Default::default(),
@@ -283,6 +287,7 @@ impl LivingWorldSettings {
             npc_draw_distance: self.user_npc_draw_distance,
             user_npc_draw_distance: self.user_npc_draw_distance,
             user_npcs_off: self.user_npcs_off,
+            editor_off: self.editor_off,
             user_opt_ins: self.user_opt_ins,
             ..Self::default()
         };
@@ -293,7 +298,7 @@ impl LivingWorldSettings {
     /// Write the settings into the core config (code defaults and data ranges stay).
     pub(crate) fn apply(&self, config: &mut PopulationConfig) {
         config.draw_distance = self.draw_distance().multiplier();
-        let on = self.enabled && !self.user_npcs_off;
+        let on = self.enabled && !self.user_npcs_off && !self.editor_off;
         config.skaters.enabled = on && self.skaters.enabled;
         config.skaters.desired = (self.ambient_skaters as f32 * self.skaters.density.max(0.0)).round() as u32;
         config.skaters.leave_fade = self.skater_fade;

@@ -2371,6 +2371,15 @@ course from the split centers).
   HUD side drops them from the import table.
 - Stance (2026-12-10): PlayerStance_IsRegular is the player's natural stance (`SkaterAnimation::regular_stance`, CAS
   byte +120), set on the callout host every frame before the tutorial steps, so a stance change re-places the gestures.
+- Tricks.IsStanceTrickGesturesFlipped (2026-12-28, research `b1182-tricks-menu.md`): hudtutorial turns on the gesture
+  items' `mUseInGameStance`, which mirror the gesture when `!Tricks.IsStanceTrickGesturesFlipped()` [data]. Retail
+  825C2D60 boxes 825DE940, which returns switch byte `[[FE+0xE0]+0x14]` == natural stance byte `+120` (stride 168,
+  active player) [code, checked in the recomp code]: the negation of the button remap condition (sub_82619FC0).
+  Ours: `skate_core::trick_guide::gestures_flipped`, answered on the tutorial HUD stage (`hud_challenge.rs`, `Tricks` now
+  one of its host objects). The flip takes the live riding-switch flag (`SkaterAnimation::riding_switch`, set on the callout host
+  each frame). **NOT RETAIL YET:** whether retail's callout button remap also follows the switch flag is not checked, so
+  `callout_gestures` still gets `alternate` false. The menus never reach this call (the Trick Guide
+  mirrors through PlayerStance_IsRegular). Tests: `trick_guide::tests::gestures_flip_exactly_when_the_buttons_do_not_remap`.
 - The 10000 timer is milliseconds [code, 2026-12-10]: TutorialCalloutHud_Update 82667A70 passes its time argument
   unchanged to 82667B58 (adds it to +0x34, hides past 9999). It is slot +0x10 of the callout vtable 82305D8C (slot 0 the
   deleting destructor 826599B0; the same slot as OtsHudComp_Tick in 82306170). HudManager_Update 82C0F870 calls every

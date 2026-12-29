@@ -19,6 +19,9 @@ pub struct ClipFrames {
     pub channel_animation: bool,
     pub channel_weights: Vec<u32>,
     pub frames: Vec<Vec<SampleWords>>,
+    /// LEFTHAND and RIGHTHAND pose keys of the clip record (doc 53); empty when it keys none.
+    #[serde(default)]
+    pub hand_keys: [Vec<(i16, i16)>; 2],
 }
 
 #[derive(Debug, Deserialize)]

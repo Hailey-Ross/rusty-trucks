@@ -33,6 +33,7 @@ fn decoded_clip_interpolates_across_compression_boundaries() {
                     ]
                 })
                 .collect(),
+            hand_keys: Default::default(),
         };
         for quarter in 0..=68 {
             let frame = quarter as f32 * 0.25;

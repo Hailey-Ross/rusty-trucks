@@ -104,9 +104,10 @@ def matrix(position, rotation):
 
 
 def recipe(raw):
-    """{piece id: name, RX2 arena id, cap.* values} of one recipe XML."""
+    """{piece id: name, RX2 arena id, cap.* values, comp name} of one recipe XML."""
     text = raw.decode('utf-8')
     root = ET.fromstring(text.split('?>', 1)[1] if text.lstrip().startswith('<?') else text)
+    comps = {id(mod): comp.get('n', '') for comp in root.iter('comp') for mod in comp.iter('mod')}
     result = {}
     for mod in root.iter('mod'):
         lod = mod.find('lod')
@@ -114,7 +115,7 @@ def recipe(raw):
             continue
         caps = {c.tag.removeprefix('cap.'): c.get('value', '') for c in mod.iter() if c.tag.startswith('cap.')}
         result[f"{int(mod.get('id'), 16):016X}"] = dict(name=mod.get('n', ''), arena=f"{int(lod.get('arenaid'), 16):016X}",
-                                                         caps=caps)
+                                                         caps=caps, comp=comps.get(id(mod), ''))
     return result
 
 

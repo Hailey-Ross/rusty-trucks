@@ -21,6 +21,14 @@ struct Marker {
     generation: u64,
 }
 
+impl SessionMarker {
+    /// A marker set by game code (cMsgSetSessionMarker 0x9A96B5F7, b422), e.g. the Object Dropper's close (825CB440).
+    pub(crate) fn set(&mut self, transform: AnimationPartTransform, on_board: bool, generation: u64) {
+        self.marker = Some(Marker { transform, on_board, foot_forward: false, generation });
+        info!("SESSION_MARKER set at {:?}", &transform[3][..3]);
+    }
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct SessionMarker {
     marker: Option<Marker>,
@@ -122,6 +130,7 @@ fn update(
     mut events: MessageWriter<crate::ui_audio::SessionMarkerEvent>,
     presenter: Option<Res<crate::presentation_run::Presenter>>,
     mut photographer: Option<ResMut<crate::ftl_host::AnywherePhotographer>>,
+    mut dropper: Option<ResMut<crate::object_dropper::Session>>,
 ) {
     use crate::ui_audio::{SessionMarkerAction, SessionMarkerEvent};
     if replay.active {
@@ -194,6 +203,11 @@ fn update(
             p.place_requested = true;
             session.phone_closed = true;
             info!("SESSION_MARKER phone: place photographer");
+        } else if let Some(d) = dropper.as_mut().filter(|d| !d.open) {
+            // The row's Object Dropper face (object_dropper.rs opens it on the next update).
+            d.requested = true;
+            session.phone_closed = true;
+            info!("SESSION_MARKER phone: object dropper");
         }
     }
     session.visible = modifier && !session.phone_closed;

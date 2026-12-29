@@ -454,7 +454,16 @@ function sdk.world.spawn_prop(key, from, opts)
   opts = opts or {}
   submit{kind="world_spawn_prop",key=key,from=from,position=opts.position,yaw=opts.yaw,velocity=opts.velocity,spin=opts.spin}
 end
+-- Drop an Object Dropper catalog prop (its item name, e.g. "am_DMO_Glbl_safetyBarrierLong"; the list is
+-- assets/private/object-dropper/object-dropper.json) at opts.position, turned opts.yaw; same keys and cleanup as
+-- spawn_prop. doc 27, Object Dropper catalog export.
+function sdk.world.drop_object(key, name, opts)
+  opts = opts or {}
+  submit{kind="world_spawn_prop",key=key,catalog=name,position=opts.position,yaw=opts.yaw,velocity=opts.velocity,spin=opts.spin}
+end
 function sdk.world.remove_prop(key) submit{kind="world_remove_prop",key=key} end
+-- Open (true) or close (false) the Object Dropper, as the phone's LB + B does. doc 27, Object Dropper.
+function sdk.world.object_dropper(open) submit{kind="world_object_dropper",open=open ~= false} end
 
 -- Instant replay (doc 37). Every drawn actor is recorded, mod props and anything a mod tags included.
 -- Read the state from snapshot.replay_state {active, cursor, start, end, frames, bytes, max_frames,

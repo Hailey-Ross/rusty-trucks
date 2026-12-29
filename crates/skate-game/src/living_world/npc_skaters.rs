@@ -1643,6 +1643,7 @@ pub(crate) fn present_pose(
     mut npcs: Query<(Entity, &NpcSkater, &NpcReplay, Option<&NpcPuppet>, Option<&mut NpcPuppetClip>, &mut Transform, Option<&NpcStanceTrack>, Option<&super::npc_sim::NpcSim>)>,
     mut joints: Query<&mut Transform, Without<NpcReplay>>,
     mut scratch: Local<NpcPoseScratch>,
+    hands: Option<Res<crate::animation::HandBanks>>,
 ) {
     let NpcPoseScratch { layers, layer_flags, channel, fakie_tree, grab_trees, pose, transforms, before, pose_now, pose_before } = &mut *scratch;
     let no_scores = NpcScoreClips::default();
@@ -1749,6 +1750,9 @@ pub(crate) fn present_pose(
                 return None;
             }
             bindings.pose_transforms_into(&pose.globals, transforms);
+            if let Some(banks) = hands.as_deref().and_then(crate::animation::HandBanks::get) {
+                bindings.finger_transforms_into(banks, &pose.commands, &skater.animation.evaluator, transforms);
+            }
             for &(joint, local) in transforms.iter() {
                 if let Ok(mut t) = joints.get_mut(joint) {
                     *t = local;
