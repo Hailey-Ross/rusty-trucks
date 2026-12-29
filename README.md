@@ -98,7 +98,7 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [x] No single huge texture upload in one frame at start-up
   - [ ] Check the newer texture path on unknown graphics cards before trusting it, and on the Steam Deck and Mac
   - [ ] Packed files for speech and menus, and loading character parts only when needed
-- **Further out:** the pros at their challenge spots, the Object Dropper, and multiplayer.
+- **Further out:** the pros at their challenge spots, the rest of the Object Dropper (quick menu, popups), and multiplayer.
 
 Every change and its evidence is written up in [`docs/hails-additions/`](docs/hails-additions/README.md). Anything that doesn't match Skate 3 yet is marked "NOT RETAIL YET" there, so you can see exactly what's left.
 
