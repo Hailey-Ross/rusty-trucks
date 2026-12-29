@@ -249,6 +249,8 @@ pub struct FrontEnd<'a> {
     pub team: crate::team_management_host::TeamManagementHost,
     /// FE 15 Create-a-Skater (cas_host).
     pub cas: crate::cas_host::CasHost,
+    /// FE 53 ObjectDropper's SkatePark object (object_dropper_host).
+    pub dropper: crate::object_dropper_host::DropperHost,
 }
 
 impl<'a> FrontEnd<'a> {
@@ -295,13 +297,14 @@ impl<'a> FrontEnd<'a> {
             welcome: Default::default(),
             team: Default::default(),
             cas: Default::default(),
+            dropper: Default::default(),
         }
     }
 }
 
 impl crate::apt_stage::StageNatives for FrontEnd<'_> {
     fn objects(&self) -> Vec<String> {
-        ["Game", "CoreMenu", "Audio", "FELanguage", "FETrickTutorial", "FEChallengeMap", "FEReplayMenu", "HUDComponents", "Popup", "Progression", "Stats", "SignUpPoster", "tos", "FECredits", "SkaterSpawner", "FreeSkateOption", "TipsLoader", "FERewardSummary", "Mission", "MusicPlayer", "TeamManagement", "ImportSkaters"]
+        ["Game", "CoreMenu", "Audio", "FELanguage", "FETrickTutorial", "FEChallengeMap", "FEReplayMenu", "HUDComponents", "Popup", "Progression", "Stats", "SignUpPoster", "tos", "FECredits", "SkaterSpawner", "FreeSkateOption", "TipsLoader", "FERewardSummary", "Mission", "MusicPlayer", "TeamManagement", "ImportSkaters", "SkatePark"]
             .map(String::from)
             .to_vec()
     }
@@ -324,6 +327,9 @@ impl crate::apt_stage::StageNatives for FrontEnd<'_> {
             return Ok(value);
         }
         if let Some(value) = self.cas.call(vm, object, method, &args)? {
+            return Ok(value);
+        }
+        if let Some(value) = self.dropper.call(vm, self.language, object, method, &args)? {
             return Ok(value);
         }
         if let Some(value) = self.welcome.call(vm, object, method, &args)? {

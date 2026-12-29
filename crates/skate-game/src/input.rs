@@ -206,8 +206,11 @@ pub(crate) fn publish_actions(
     skater: Option<Res<crate::physics::SkaterRuntime>>,
     mut physics: Option<ResMut<crate::physics::GamePhysics>>,
     mut pin_test: Local<PinTest>,
+    dropper: Option<Res<crate::object_dropper::Session>>,
 ) {
-    let blocked = !crate::graphics_menu::gameplay_active(menu) || debug.suppress_gameplay(&camera);
+    let blocked = !crate::graphics_menu::gameplay_active(menu)
+        || debug.suppress_gameplay(&camera)
+        || dropper.is_some_and(|d| d.open);
     if blocked {
         input.discard_gameplay();
     }

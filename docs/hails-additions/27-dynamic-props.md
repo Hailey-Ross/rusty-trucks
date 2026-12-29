@@ -785,6 +785,131 @@ lookup8 name guesser).
 4 / 5 are; where the per-object phone context comes from (nearest or held DMO); retail's reset transition; the
 "Reset All Objects" row handler; the fe sound names.
 
+### Object Dropper catalog export (2026-12-27)
+
+**Source.** Research `.local/research/b1170-object-dropper.md` section 1.2. [data]
+- Tabs: vault class `fe_park_categories` (skatercollections.vlt), 23 rows. Three top-level rows (24F106C93466A143
+  set): `dmo1` props, `terrain1` terrain, `terrain2` miscterrain. A sub-category's row parent is its tab
+  (`dmo_barriers` -> `dmo1`, `plaza` -> `terrain1`), which settles how a sub-category is tied to its tab. Fields:
+  551FA5F0841F22A9 name, 4FA8A96EDB870444 icon, E110094B3121CE36 the recipe comp, EBF090FD5D04A1C6 an Int32 that
+  orders the DMO sub-categories 100..700 in the recipe's comp order (Barriers, Bins, Misc, Boxes, Rails, Ramps, Tables)
+  and the tabs 10 / 20 / 30; read as the sort order, its reader not checked.
+- Props: the dynamic recipe's 7 comps, 119 mods (Barriers 18, Bins 22, Misc 27, Boxes 8, Rails 22, Ramps 16, Tables 6),
+  every one with a model; FPSCost 11000 on the six balls and pylons; Unlock on the T-Mobile manual pad
+  (`skatepark_unlock_tmobile_1`) and the Dr Pepper machine (`skatepark_unlock_drpepper_3`).
+
+**Change.** `tools/asset_pipeline/object_dropper.py` (maps fingerprint group) writes `assets/private/object-dropper/`:
+`object-dropper.json` (categories with key, parent, name, icon, top_level, comp, order; items with piece, name, comp,
+arena, fps_cost, unlock) and `object-dropper.props.skate` / `.props.json`, the DMO package writer's output with one
+instance per prop (sidecar `library: true`): the templates the engine copies dropped objects from. `park_layout.recipe`
+now keeps each row's comp. Setup runs it after the park layouts; a failure leaves a map-status note.
+
+**Verification.** `tools/asset_pipeline/test_object_dropper.py` (comps per row, cost and unlock, tabs by parent). A
+run on the disc: 23 categories, 119 props, 0 without a model, 5.7 s, package 17 MB plus a 23 MB sidecar. Engine:
+`object_dropper::tests` (tabs, sub-categories and items in order). In game (DownTown, a dev mod dropping four catalog
+props beside the skater 5 s in): the library loads 119 props, all four drops spawn a body and a model, no errors; the
+pylon stands on the ground in the 10 s capture.
+
+**Engine.** `crates/skate-game/src/object_dropper.rs`. With a map, `GamePhysics` loads the package as a library: its own
+collision layer and bodies, never stepped (`skate_world::load_library_layer`), keyed by prop name. The map loader spawns
+the same props hidden (`InstanceKind::Library`, a `DropperTemplate` root each). A drop copies the library body's spec
+(physics, type data, collision triangles, surface) into `spawn_runtime_prop` and clones the hidden template's meshes
+under a `PropInstance` with the new body id, so a dropped object is a normal runtime prop: it collides, simulates,
+records in the replay and is picked up like any other. `drop_object` / `remove_object` are the game-side entry points.
+Mods: `sdk.world.drop_object(key, name, {position, yaw, velocity, spin})` (the `world_spawn_prop` command with a
+`catalog` name), with the same per-mod keys, limits and cleanup on disable as `spawn_prop`.
+
+**Editor.** `object_dropper::Editor` holds the screen state retail keeps at screen +0x44 (free cam, catalog,
+manipulate) and the button handling of its handlers (research b1171, [code] 825CBB18 / 825CAC18 / 825CA178): Start or B
+leave from free cam, X opens the catalog and X / B close it, RB / RT held lock the axis / rotate (modes 13 / 14), B
+places (mode 19 RefreshFengShui), Y deletes a held object (mode 18). `SCREEN_MODES` / `QUICK_MENU_MODES` are the two
+mode tables the host registers for the movies, value = index (retail tables 0x8302C440 / 0x8302C4B8, both checked in
+the recomp: `lis r11,-31997` with `addi -15296` count 30 and `addi -15176` count 26).
+
+**Cursor and cap.** `object_dropper::Cursor` (research b1172, retail editor update 8288C310 and move 828883D8):
+left-stick moves along the camera's flat forward and side axes at the objectdropper move speed, D-pad up / down at the
+elevate speed times a ramp (0.3, +0.15 per update, up to 3.0, reset on release), clamped to a cylinder around an
+anchor (radius 9.0, height 7.0) only when the editor opens with one: the open-world dropper (825C79E0) passes the
+anchor flag 0, so its cursor is not clamped (research b1173; FE screen 53 also does not suspend gameplay, menu-tables
+`suspends_gameplay` false, while the quick menu 54 does, with blur). `Tuning` holds these and the smackable meter caps 47 / 48
+(8288EA18 / 8288EB40, matching b495): a game drop is refused once max(n/47, n/48) would pass 1.0, so 47 objects; the
+meter warns past 0.75. Checked against the export (skater-collections): move speeds 0.5 / 0.3 / 0.35 and elevate
+speeds 0.15 / 0.1 / 0.1 (default / free_cam / object_spawner), the clamp switch on and the 7.0 height
+(0B2454C666410860 = 40E00000). The radius field 893DA1B966231D76 (read in 828883D8, recomp: lis -30403 / ori
+41401 with lis 26147 / ori 7542) comes from the record's parent: through inheritance the vault gives 9.0.
+`object_dropper.py` `tuning` writes move / elevate speed, radius and height into `object-dropper.json` (`tuning`), and
+`Tuning::from_catalog` lays them over the defaults; a run on the disc's vault gives 0.35 / 0.1 / 9.0 / 7.0. Tests:
+`object_dropper::tests` (7 passed).
+
+**Open and close.** The phone's LB + B (the row's Object Dropper face, no photographer armed) or
+`sdk.world.object_dropper(open)` sets `object_dropper::Session.requested`; the next update opens it (research b1173,
+825C79E0): cursor at the skater + (0, 1, 0), no clamp anchor, the tuning from the catalog, the skater's pad input
+blocked (`input::publish_actions`, as the replay does), gameplay not suspended (FE screen record `suspends_gameplay`
+false), and NPC skaters, peds and cars despawn and stop spawning until close (`LivingWorldSettings.editor_off`, applied
+each population tick; it leaves the player's own NPC setting and mod overrides alone). An orbit camera follows the cursor (retail editor camera 828863A0 / 82886CC8), the right stick turns it. A in
+the catalog drops the item in hand at the cursor and holds it there (`GamePhysics::place_prop` each update, retail
+moves the real object with the cursor); B places it, Y deletes it. Start or B in free cam close (825CB440 / 825C8278):
+the skater is placed at the cursor facing the camera (`travel_fit`), a still-held object is removed. In game
+(DownTown, a dev mod opening it 5 s in): `SKATE_DROPPER open` at the skater, the skater is hidden while it is open (their
+roots' visibility, restored on close; physics keeps running because dropped props step in the player's solve). A
+second run closing it at 12 s: `SKATE_DROPPER close` at the cursor, the 10 s capture shows the dropper camera with no
+skater, the 16 s capture the skater back on the board with the normal camera. With the population switch (run of 2026-12-28): 18 despawns with
+reason Disabled after the open, the 10 s capture shows the square empty of the peds earlier runs had.
+
+**Catalog (research b1174, 825CAC18).** One movie (objectdropper) draws free cam, catalog and manipulate and only
+reads the host's cursor (GetCurrentSuperCategoryIndex / SubCategory / Item, IsSelectingSubCategory). Our editor keeps
+that cursor (`Editor` tab / sub / item / in_items, `Catalog::shape` / `selected`): RT / LT step tabs (modes 4 / 5)
+and focus the sub-category list, Up / Down (D-pad or stick) step the focused list (6 / 7 sub-category, 8 / 9 item), A
+opens a sub-category's items (29 GotoItems) or takes the item (Manipulate, the item spawns at the cursor), B backs
+out from the item list (28) or to free cam, X re-sizes in the item list (24). Lists with one entry do not step. Event
+numbers are the Apt key table order (menu-tables.json `keys`), so rebinding works; the 5..13 jump table was checked
+in the recomp (skate3_recomp.20.cpp ~8884). The placement cursor holds still while the catalog has focus (not checked
+against retail).
+
+A on an item first runs retail's gate (825CAC18, b1174): an item with an unlock name needs UnlockMgr kind 7
+(82882060, FNV-1 of the name; our career unlock store, kind SKATEPARK_SET, which answers unlocked while unlock_all
+is on), then the budget must take one more object (8288EE08; ours: the smackable cap). Refused, the editor stays in
+the item list. [code]
+
+With the player's DLC packages installed the catalog grows: 141 items on the dev install (2026-12-28), 4 of them
+without a model (Danny Way ConcreteElbowPipe / ConcreteFullPipe, DMO_DLC_TEST BrokenBench / ConstructionSignBase):
+the packs' recipes list them, but their RX2 is in no archive the export reads (disc plus installed packs). A on one of those is refused (reason no model); retail builds missing items with another
+creator (IsItemMissing 82882378 sets the preview's creator index, b1175), what it shows is not checked.
+
+X in the item list is a size filter, not a per-item variant (research b1175, cycle 825D1948 checked by main in the
+recomp code): it works only when the selected item's name has a size token (8287EBA8: third '_' field, sm / sml 1,
+md / med 2, lg / lrg 3), then steps the list's size 1, 2, 3, 1 (start 1, 8287FB38) and rebuilds the list, keeping
+items whose size matches or that have none (828803D8). None of the 141 exported DMO items has a size token (main
+checked the export), so X does nothing on them, as in retail. Catalog items take an optional size field (mod items set
+it directly instead of through the name). [code]
+
+Closing also sets the session marker at the respawn matrix, on board: 825CB440 posts cMsgSetSessionMarker
+(0x9A96B5F7, b422) with the spawn matrix built after the spawn ray check and the on-board byte = 1 (outside a
+challenge; inside one it uses the challenge locator, which the dropper never reaches since it refuses to open). [code]
+
+Menu movie (research b1176; template and SetScreenState checked by main). While the dropper is open the retail menu
+stage shows FE 53, template `ObjectDropper` (`objectdropper/objectdropper.swf`), registers the 30
+`FEObjectDropperScreenMode_*` names as their table index, and posts every mode the editor raises through
+`ScreenManager.SetScreenState`, which reaches the movie's `SetState`. The movie draws from the `SkatePark` natives
+(`crates/skate-game/src/object_dropper_host.rs`), answered from a view `object_dropper.rs` builds each update: the
+three cursor indices, tab ids `ID_SKATEPARK_CATEGORY_<FIELD>` (not localized), sub-category rows localized as
+`"%s (%d)"` with the unlocked item count, item ids `ID_SKATEPARK_OBJECT_<text after the last '_'>` (82881860; other
+names raw with `#`), unlocked / newly unlocked flags (UnlockMgr kind 7), `GetSize`, `GetUnlockString` (`ID_` + unlock
+name), `IsItemSelected`. Keys do not go to the movie: the dropper reads the pad itself, as retail's C++ handlers do.
+[code]
+
+**NOT RETAIL YET.** The skater is hidden, not unspawned (retail posts cMsgUnspawnPlayer 0x9A249E13 at open); NPCs leave through
+the normal despawn (reason Disabled), retail's exact removal order is not checked; the
+marker set on close keeps our default foot stance (retail's marker payload has no stance); the camera's start pitch and distance and its yaw speed are ours (editor_camera fields not traced); the
+the movie's other natives answer fixed values (IsUIEnabled / IsCursorVisible / IsSpawnerPresent true; world spawner, duplicate, fine tune, feng shui and terrain false; GetStyle "invalid"; GetColour / GetCurrentItemSizeInfo not answered); a refused pick (locked, or over the
+budget) only logs SKATE_DROPPER pick refused, without retail's popups 0xC0..0xC2 (progression locked, DLC locked, Dr Pepper locked, b1175; picked in 825CAC18 by 82881F40 -> 0xC2, 82881D90 -> no popup but 825DFAF0, 82881E68 -> 0xC1, else 0xC0 [code]; the Attrib string 82881F40 compares is not decoded) / too-many-objects; the visual
+type filter (list +0xF8) is not ported (it never changes during X); Back in the item list
+does not open the quick menu (825C9F88). The ramp, caps and warning are still code defaults (retail constants in the image); the cylinder clamp
+only matters for the skate.Park editor path; per update, not per fixed tick, is not checked. A in the catalog entering manipulate with the picked item: the catalog's event pairing (events
+6..12, 825CAC18) is not decoded yet. Not built: the SkatePark host natives for the two movies, LB + B, the placement
+cursor, the object cap and the FPS budget (b1170 sections 2 and 3, b1171 sections 3 and 4). Terrain tabs (skate.Park pieces) are listed but their items are not exported.
+Open: the total object cap, the screen-mode constant values, cursor range (b1170 section 5).
+
 ## Upright (self-righting) (2026-10-08)
 
 **Problem.** The phone's per-object Upright (cMsgUprightDMO) was decoded only as far as the flag it sets; the

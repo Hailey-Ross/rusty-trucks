@@ -24,6 +24,7 @@ pub(super) fn spawn(
     owner: &str,
     key: String,
     from: u32,
+    catalog: Option<&str>,
     position: [f32; 3],
     yaw: f32,
     velocity: [f32; 3],
@@ -35,14 +36,20 @@ pub(super) fn spawn(
         return Err("world_spawn_prop: prop limit reached".into());
     }
     let mut physics = world.get_resource_mut::<crate::physics::GamePhysics>().ok_or("world_spawn_prop: no physics")?;
-    let (mut spec, surface) = physics.runtime_copy_of(from).ok_or_else(|| format!("world_spawn_prop: unknown prop {from}"))?;
+    let (mut spec, surface) = match catalog {
+        Some(name) => physics.dropper_spec(name).ok_or_else(|| format!("world_spawn_prop: unknown catalog prop {name}"))?,
+        None => physics.runtime_copy_of(from).ok_or_else(|| format!("world_spawn_prop: unknown prop {from}"))?,
+    };
     let (s, c) = yaw.sin_cos();
     spec.origin = Vector3::new(position[0], position[1], position[2]);
     spec.basis = Basis3 { columns: [[c, 0., -s], [0., 1., 0.], [s, 0., c]] };
     spec.linear_velocity = Vector3::new(velocity[0], velocity[1], velocity[2]);
     spec.angular_velocity = Vector3::new(spin[0], spin[1], spin[2]);
     let id = physics.spawn_runtime_prop(&spec, surface).ok_or("world_spawn_prop: no body")?;
-    let entity = clone_model(world, from, id);
+    let entity = match catalog {
+        Some(name) => crate::object_dropper::clone_template(world, name, id),
+        None => clone_model(world, from, id),
+    };
     world.resource_mut::<ModProps>().props.insert((owner.to_string(), key), (id, entity));
     Ok(())
 }

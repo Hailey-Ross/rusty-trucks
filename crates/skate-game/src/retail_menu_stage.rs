@@ -170,6 +170,8 @@ const PHOTO_SELECT: (&str, &str, &str) = ("source/screens/challenge/photoselect"
 const MAGAZINE: (&str, &str, &str) = ("source/screens/mags_promo/mags_promo", "mags_promo/mags_promo.swf", "MagazinePromo");
 const LESSON: (&str, &str, &str) = ("source/screens/tutorials/skate101", "tutorials/skate101.swf", crate::lesson_card::TEMPLATE);
 /// The map tutorial video (FE 71 opens template FMV_tutorial_map; research b1076).
+/// FE 53 ObjectDropper (template 103 in the image, research b1176): draws the dropper's catalog.
+const OBJECT_DROPPER: (&str, &str, &str) = ("source/screens/objectdropper/objectdropper", "objectdropper/objectdropper.swf", "ObjectDropper");
 const MAP_TUTORIAL: (&str, &str, &str) = ("source/screens/tutorial_videos/map_tutorial", "tutorial_videos/map_tutorial.swf", crate::map_tutorial::TEMPLATE);
 /// FE 9 WelcomeFlow, the new career's difficulty / camera screen (template 9, fedynamic only; research b1007).
 const WELCOME: (&str, &str, &str) = ("source/screens/bootflow/welcomescreen", "bootflow/welcomescreen.swf", "WelcomeFlow");
@@ -311,6 +313,9 @@ pub(crate) struct MenuStage {
     lesson_open: bool,
     lesson_shown: bool,
     lesson_frames: u32,
+    /// FE 53 ObjectDropper (object_dropper::Session).
+    object_dropper_id: Option<i32>,
+    object_dropper_open: bool,
     /// The map tutorial video (FE 71, `map_tutorial::MapTutorial`).
     map_tutorial_id: Option<i32>,
     map_tutorial_open: bool,
@@ -899,6 +904,8 @@ fn setup(
                 lesson_open: false,
                 lesson_shown: false,
                 lesson_frames: 0,
+                object_dropper_id: templates.iter().position(|n| n == OBJECT_DROPPER.2).filter(|_| movies.movies.contains_key(OBJECT_DROPPER.0)).map(|i| 600 + i as i32),
+                object_dropper_open: false,
                 map_tutorial_id: templates.iter().position(|n| n == MAP_TUTORIAL.2).filter(|_| movies.movies.contains_key(MAP_TUTORIAL.0)).map(|i| 600 + i as i32),
                 map_tutorial_open: false,
                 map_tutorial_shown: false,
@@ -1069,7 +1076,7 @@ fn update(
             Option<ResMut<crate::map_tutorial::MapTutorial>>),
     ),
     // The Trick Guide's demo and the text entry's keyboard (one parameter: the system is at Bevy's 16).
-    (mut demo, mut text_entry, mut marquee): (ResMut<crate::trick_guide_scene::TrickGuideDemo>, ResMut<crate::extras_host::TextEntryView>, ResMut<crate::marquee_preview::MarqueeView>),
+    (mut demo, mut text_entry, mut marquee, mut dropper): (ResMut<crate::trick_guide_scene::TrickGuideDemo>, ResMut<crate::extras_host::TextEntryView>, ResMut<crate::marquee_preview::MarqueeView>, Option<ResMut<crate::object_dropper::Session>>),
     // Popups; the instant replay feed and whether the retail replay screen shows (one parameter: Bevy's 16).
     (mut popup_mods, replay_feed, mut replay_ui, mut look_screen, mut music_link, mut movie_chyron, movie_subtitle, mut welcome_screen, mut boot_entry, mut coach_screen, mut ftm_screen, mut logo_screen, photo, mut cas_screen, mut ims_screen): (
         ResMut<crate::popup_host::PopupMods>,
@@ -1416,6 +1423,34 @@ fn update(
                 l.close();
             }
         }
+        // FE 53 ObjectDropper: up while the dropper is open; the dropper runs the buttons (object_dropper.rs) and the
+        // movie draws from SkatePark and the posted modes (research b1176).
+        let wanted_dropper = dropper.as_ref().is_some_and(|d| d.open);
+        if let Some(id) = ms.object_dropper_id.filter(|_| wanted_dropper != ms.object_dropper_open) {
+            if wanted_dropper {
+                info!("RETAIL_MENUS open {} (FE 53)", OBJECT_DROPPER.2);
+                for (i, name) in crate::object_dropper::SCREEN_MODES.iter().enumerate() {
+                    ms.stage.call_path(
+                        "_level0._root.RegisterChallengeEnum",
+                        vec![Value::Text(format!("FEObjectDropperScreenMode_{name}")), Value::Text(i.to_string())],
+                        &mut fe,
+                    )?;
+                }
+                open_screen(&mut ms.stage, OBJECT_DROPPER.1, OBJECT_DROPPER.2, &mut fe)?;
+            } else {
+                close(&mut ms.stage, id, &mut fe)?;
+            }
+            ms.object_dropper_open = wanted_dropper;
+        }
+        fe.dropper.view = dropper.as_ref().filter(|d| d.open && ms.object_dropper_open).map(|d| d.view.clone());
+        if let Some(d) = dropper.as_mut() {
+            let posted = std::mem::take(&mut d.posted);
+            if let Some(id) = ms.object_dropper_id.filter(|_| ms.object_dropper_open) {
+                for mode in posted {
+                    ms.stage.call_path("_global.ScreenManager.SetScreenState", vec![Value::Text(id.to_string()), Value::Text(mode.to_string())], &mut fe)?;
+                }
+            }
+        }
         // The map tutorial video (FE 71): up while a ShowMapTutorial push waits; A or B closes it (map_tutorial.rs).
         let wanted_map = map_tutorial.as_ref().is_some_and(|t| t.wanted());
         if let Some(id) = ms.map_tutorial_id.filter(|_| wanted_map != ms.map_tutorial_open) {
@@ -1685,6 +1720,10 @@ fn update(
                         l.close();
                     }
                 }
+                continue;
+            }
+            // FE 53: the dropper reads the pad itself (825CAC18 and the other state handlers run in C++, b1174).
+            if ms.object_dropper_open {
                 continue;
             }
             // The map tutorial video: the movie's UpdateInput is empty; the host closes it [inferred: A or B; the template

@@ -389,6 +389,15 @@ fn spawn_lights(map: &SkateMap, commands: &mut SceneCommands) {
 
 // Dynamic props (DMO instances): docs/hails-additions/39-skatepark-layouts.md#code-reference-skate_worldrs
 
+/// What [spawn_instances] spawns: movable props, a skate.Park layout's fixed pieces (their draw inputs by piece id,
+/// park_layout::load_draws), or the Object Dropper's hidden templates (object_dropper.rs).
+#[derive(Clone, Copy)]
+pub(crate) enum InstanceKind<'a> {
+    Props,
+    Park(&'a HashMap<u32, crate::retail_render::ParkDraw>),
+    Library,
+}
+
 /// Marker on the root entity of one spawned dynamic-prop (DMO) instance.
 /// Later phases move these entities; static batches never contain them.
 #[derive(Component)]
@@ -425,6 +434,11 @@ pub(crate) fn prop_files(asset_root: &std::path::Path, map: &SkateMap) -> (std::
 pub(crate) fn load_map_prop_package(asset_root: &std::path::Path, map: &SkateMap) -> Option<(SkateMap, Vec<skate_data::skate_map::StaticObject>)> {
     let (skate, _, name) = prop_files(asset_root, map);
     load_prop_package_at(&skate, &name)
+}
+
+/// [load_prop_package] for a package outside the map (the Object Dropper's template library).
+pub(crate) fn load_library_package(path: &std::path::Path, name: &str) -> Option<(SkateMap, Vec<skate_data::skate_map::StaticObject>)> {
+    load_prop_package_at(path, name)
 }
 
 fn load_prop_package_at(path: &std::path::Path, map_name: &str) -> Option<(SkateMap, Vec<skate_data::skate_map::StaticObject>)> {
@@ -546,8 +560,7 @@ pub(crate) fn spawn_instances(
     materials: &mut impl AssetSink<WorldMaterial>,
     images: &mut impl AssetSink<Image>,
     buffers: &mut impl AssetSink<bevy::render::storage::ShaderStorageBuffer>,
-    // Some for a skate.Park layout's fixed pieces: their draw inputs by piece id (park_layout::load_draws).
-    pieces: Option<&HashMap<u32, crate::retail_render::ParkDraw>>,
+    kind: InstanceKind<'_>,
 ) -> usize {
     let _span = info_span!("spawn_prop_instances").entered();
     let mut table = MaterialTable::build(map, tuning, environment, materials, images, buffers);
@@ -563,7 +576,10 @@ pub(crate) fn spawn_instances(
             .name
             .split_once('/')
             .unwrap_or(("", object.name.as_str()));
-        let draw = pieces.and_then(|draws| draws.get(&object.id).copied()).unwrap_or_default();
+        let draw = match kind {
+            InstanceKind::Park(draws) => draws.get(&object.id).copied().unwrap_or_default(),
+            _ => Default::default(),
+        };
         let children: Vec<_> = parts
             .iter()
             .map(|(class, slab, mesh, aabb)| {
@@ -584,14 +600,24 @@ pub(crate) fn spawn_instances(
             Transform::from_matrix(prop_affine(&object.transform)),
             Visibility::default(),
         );
-        if pieces.is_some() {
+        match kind {
             // Fixed skate.Park pieces: never a PropInstance, so no prop system moves or picks them up.
-            commands.spawn_with_children((root, crate::park_layout::ParkPiece { id: object.id, template: template.to_string() }), children);
-        } else {
-            commands.spawn_with_children(
-                (root, PropInstance { id: object.id, template: template.to_string(), name: name.to_string() }),
-                children,
-            );
+            InstanceKind::Park(_) => {
+                commands.spawn_with_children((root, crate::park_layout::ParkPiece { id: object.id, template: template.to_string() }), children);
+            }
+            InstanceKind::Library => {
+                let (name_tag, transform, _) = root;
+                commands.spawn_with_children(
+                    (name_tag, transform, Visibility::Hidden, crate::object_dropper::DropperTemplate { name: name.to_string() }),
+                    children,
+                );
+            }
+            InstanceKind::Props => {
+                commands.spawn_with_children(
+                    (root, PropInstance { id: object.id, template: template.to_string(), name: name.to_string() }),
+                    children,
+                );
+            }
         }
     }
     eprintln!(
@@ -2238,6 +2264,18 @@ pub(crate) fn load_map_prop_layer(
     })
 }
 
+/// [load_prop_layer] for a package outside the map (the Object Dropper's template library).
+pub(crate) fn load_library_layer(
+    asset_root: &std::path::Path,
+    path: &std::path::Path,
+    sidecar: &std::path::Path,
+    name: &str,
+    material: RetailContactMaterial,
+    simulation: skate_core::physics::rigid_body::RetailSimulationStep,
+) -> Option<(PropCollisionLayer, crate::physics::prop_dynamics::PropDynamics)> {
+    load_prop_layer_at(asset_root, path, sidecar, name, material, simulation)
+}
+
 fn load_prop_layer_at(
     asset_root: &std::path::Path,
     path: &std::path::Path,
@@ -2605,7 +2643,7 @@ mod tests {
             &mut materials,
             &mut images,
             &mut buffers,
-            None,
+            InstanceKind::Props,
         );
         assert_eq!(spawned, 2);
         meshes.publish(&mut world);

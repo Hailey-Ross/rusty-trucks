@@ -22,7 +22,7 @@ archives readable with `tools/owned_game/big.py`.
 | `grains.big` | 14 rolling "grains", 7 surfaces × soft/hard wheels (`asphalt_smooth`, `asphalt_rough`, `concrete_smooth`, `concrete_rough`, `concrete_aggregate`, `wood_ramp`, `metal_smooth` hard only) + `x_jet_rolling` |
 | `wheels.big` | `Whls_spins_Jump_1`, `Whls_spins_Man_1` (+ `.sek` seek tables) |
 | `english/…`, `music/…` | speech and licensed music: used (world speech and the announcer, doc 15; the soundtrack, doc 46; `nis.big` presentation speech since 2026-11-10, doc 42 "Presentation speech") |
-| `post.big`, `cameramanspeech.big` | 38 stingers (character 99 SFXPost) and the filmer's lines: exported since 2026-12-24; the filmer's lines play through the Speech_Play router, the stingers are not played yet (retail trigger unknown, b1131; "Filmer speech and stingers" below) |
+| `post.big`, `cameramanspeech.big` | 38 stingers (character 99 SFXPost) and the filmer's lines: exported since 2026-12-24; the filmer's lines play through the Speech_Play router, the stingers play from the NIS post track (b1131, b1177; "Filmer speech and stingers" below) |
 | French / German speech | other languages: not exported yet (audit b1117) |
 
 ### Formats (worked out from the archives; `tools/asset_pipeline/audio_formats.py`)
@@ -5274,7 +5274,20 @@ The race control (8249E9B8, research section 8): setup exports the race tuning r
 
 **Retail [code].** Speech_Play `824A4EE8` sends character 40 with an id below 5000 to `824ACBC0`, which maps the script id through the 45-row table 0x8224F400 to a cameraman event and posts it on bank 4 (`824ACD00`); the film / photo challenge rows name those ids in their `Audio*` speech fields (for example AudioPlayerSucceedChallenge (40, 705), AudioPlayerQuitChallenge (40, 801)). Native code posts the collide, head / groin, absence / return, time warning and `1002_amb_chat` / `1014_bored` lines directly. No caller or data row requests the stinger ids (open).
 
-**NOT RETAIL YET.** No stinger poster (plan in the research file, section 5).
+**Player (2026-12-28, research `.local/research/b1177-stingers.md`).** The stingers are NIS post audio [data + code]: every
+stinger scene's camera take carries ICE group 33 (AUDIO_POST_CMD / AUDIO_POST_ID, elements 141 / 142,
+`crates/skate-data/src/ice_camera.rs`), command 2 at the take's start with the stinger id; 8267E688 reads them per
+segment and plays SFXPost (99) line id through the AudioSystem (vt+0x6C 82482D88 -> 824A6728). The same group carries
+the story scenes' posts (99_6xxx, `speech/nis`). Ours: `ice_camera::post_events` reads the points, the NIS player
+(`nis_player.rs` `post_audio`) plays each command 2 once when the take reaches it through `Presenter::play_line`
+(the presentation speech stream), and `SpeechLines::load` takes the 38 stingers from the manifest's `stingers` (by id)
+before an nis.big line of the same id. The soundtrack keeps its state: 8249C2D8 changes it only for the ids in music
+field DAAD323592F6A45D ([6046, 6059] in the export) [data].
+
+**NOT RETAIL YET.** Command 1 (cue) is not kept: command 2 plays its own id (retail plays the id cued before; in the
+exported scenes both carry the same id, not checked for every scene); the speech duck on the soundtrack and the bus are
+not checked; 9134 ots_delay and 9135 ots_poof have no scene post (their trigger is not found); which online flows
+start the race-start, billboard and OTS scenes is not ported.
 
 **Verification.** `test_stingers.py` (synthetic archives: index order, ids, a 6-channel sting downmixed to stereo, no leftovers); a scratch export of both archives on the disc (research file section 2).
 

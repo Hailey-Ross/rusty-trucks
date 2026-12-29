@@ -19,6 +19,23 @@ pub(crate) struct PoseEvaluator {
     authored: authored_clips::Replacements,
 }
 
+impl skate_core::animation::hand_mix::HandSource for PoseEvaluator {
+    /// The clip's LEFTHAND / RIGHTHAND keys at its phase (key times run 0..8191 over the clip, b1179).
+    fn hands(&self, clip: &str, time: f32) -> Option<skate_core::animation::hand_mix::HandMix> {
+        let keys = &self.frames.clip(clip).ok()?.hand_keys;
+        if keys.iter().all(Vec::is_empty) {
+            return None;
+        }
+        let length = self.clip_length(clip).ok()?;
+        let phase = if length > 0.0 { time / length } else { 0.0 };
+        let side = |keys: &[(i16, i16)]| match skate_data::abin::sample_keys(keys, phase) {
+            mix if mix.is_empty() => vec![(0, 1.0)],
+            mix => mix,
+        };
+        Some(skate_core::animation::hand_mix::HandMix { left: side(&keys[0]), right: side(&keys[1]) })
+    }
+}
+
 impl PoseEvaluator {
     #[cfg(test)]
     pub fn load(asset_root: &Path) -> Result<Self, String> {

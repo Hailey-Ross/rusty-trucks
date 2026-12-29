@@ -129,6 +129,7 @@ impl Replacements {
                     channel_animation: stock.channel_animation,
                     channel_weights: stock.channel_weights.clone(),
                     frames: baked,
+                    hand_keys: stock.hand_keys.clone(),
                 },
             );
         }

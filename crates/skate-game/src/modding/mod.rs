@@ -1280,10 +1280,11 @@ fn apply_one(
                 physics.upright_prop(id);
             }
         }
-        Command::WorldSpawnProp { key, from, position, yaw, velocity, spin } => {
-            world_props::spawn(world, id, key, from, position, yaw, velocity, spin)?
+        Command::WorldSpawnProp { key, from, catalog, position, yaw, velocity, spin } => {
+            world_props::spawn(world, id, key, from, catalog.as_deref(), position, yaw, velocity, spin)?
         }
         Command::WorldRemoveProp { key } => world_props::remove(world, id, &key),
+        Command::WorldObjectDropper { open } => crate::object_dropper::request(world, open),
         Command::ReplayOpen {} => {
             if world.get_resource::<crate::multiplayer::Multiplayer>().is_some_and(|n| n.active()) {
                 return Err("replay_open: refused in multiplayer".into());

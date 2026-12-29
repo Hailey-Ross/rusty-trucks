@@ -1,0 +1,130 @@
+//! FE 53 ObjectDropper's `SkatePark` natives (research b1176): the movie draws the dropper's catalog from these;
+//! object_dropper.rs runs the buttons and fills the view each update. Doc 27, "Object Dropper menu movie".
+use crate::apt_vm::{Value, Vm};
+use std::collections::BTreeMap;
+
+/// What the movie reads, built by object_dropper.rs from the catalog and the editor.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct DropperView {
+    /// Tab text ids (GetSuperCategories 825B4780, not localized).
+    pub tabs: Vec<String>,
+    /// Sub-category text ids and their unlocked item counts (GetSubCategories 825B4988 formats "%s (%d)").
+    pub subs: Vec<(String, usize)>,
+    /// Item text ids, unlocked and newly unlocked flags (825B4E70 / 825B5180 / 825B5320).
+    pub items: Vec<String>,
+    pub unlocked: Vec<bool>,
+    pub newly_unlocked: Vec<bool>,
+    /// Screen +0x68 / +0x70 / +0x78.
+    pub tab: usize,
+    pub sub: usize,
+    pub item: usize,
+    /// Screen +0x2CF.
+    pub selecting_sub: bool,
+    /// The selected item's size (GetSize 825B60C8) and unlock text id (GetUnlockString 825B5FA8).
+    pub size: u8,
+    pub unlock_string: String,
+    /// A held object (IsItemSelected: editor +0x1450).
+    pub item_selected: bool,
+}
+
+/// Retail's text id rule for a category row (828816D8): "ID_SKATEPARK_CATEGORY_" + field, upper-cased.
+pub(crate) fn category_id(field: Option<&str>) -> String {
+    match field.filter(|f| !f.is_empty()) {
+        Some(f) => format!("ID_SKATEPARK_CATEGORY_{}", f.to_ascii_uppercase()),
+        None => "ID_STRING_MISSING".into(),
+    }
+}
+
+/// Retail's DMO item text id (82881860): a name whose first '_' is at index 2 reads as "ID_SKATEPARK_OBJECT_" + the
+/// text after its last '_', upper-cased; other names show raw ("#").
+pub(crate) fn item_id(name: &str) -> String {
+    if name.is_empty() {
+        return "ID_STRING_MISSING".into();
+    }
+    match (name.find('_'), name.rfind('_')) {
+        (Some(2), Some(last)) => format!("ID_SKATEPARK_OBJECT_{}", name[last + 1..].to_ascii_uppercase()),
+        _ => format!("#{name}"),
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct DropperHost {
+    /// The open dropper's view; None while FE 53 is closed.
+    pub view: Option<DropperView>,
+    /// ItemSelectionReady (825B45B0) set the screen's ready byte +0x200.
+    pub selection_ready: bool,
+}
+
+impl DropperHost {
+    pub(crate) fn call(&mut self, vm: &mut Vm, language: &BTreeMap<String, String>, object: &str, method: &str, args: &[Value]) -> Result<Option<Value>, String> {
+        if object != "SkatePark" {
+            return Ok(None);
+        }
+        let Some(view) = &self.view else { return Ok(None) };
+        let index = |i: usize| Value::Number(i as f64);
+        let arg = || args.first().and_then(|v| usize::try_from(i64::from(crate::apt_vm::to_integer(v))).ok()).unwrap_or(0);
+        let texts = |vm: &mut Vm, list: Vec<String>| -> Result<Value, String> { Ok(Value::Object(vm.array(list.into_iter().map(Value::Text).collect())?)) };
+        let bools = |vm: &mut Vm, list: &[bool]| -> Result<Value, String> { Ok(Value::Object(vm.array(list.iter().map(|b| Value::Bool(*b)).collect())?)) };
+        Ok(Some(match method {
+            "GetCurrentSuperCategoryIndex" => index(view.tab),
+            "GetCurrentSubCategoryIndex" => index(view.sub),
+            "GetCurrentItemIndex" => index(view.item),
+            "GetSuperCategories" => texts(vm, view.tabs.clone())?,
+            "GetSubCategories" => {
+                let rows = view.subs.iter().map(|(id, n)| format!("{} ({n})", language.get(id).map_or(id.as_str(), String::as_str))).collect();
+                texts(vm, rows)?
+            }
+            "GetSubCategoryName" => Value::Text(view.subs.get(arg()).map_or_else(|| "ID_STRING_MISSING".into(), |(id, _)| id.clone())),
+            "GetSubCategoryDescription" => Value::Text(view.subs.get(arg()).map_or_else(
+                || "ID_STRING_MISSING".into(),
+                |(id, _)| if id == "ID_STRING_MISSING" { id.clone() } else { format!("{id}_DESCRIPTION") },
+            )),
+            "GetItems" => texts(vm, view.items.clone())?,
+            "GetItemsUnlocked" => bools(vm, &view.unlocked)?,
+            "GetItemsNewlyUnlocked" => bools(vm, &view.newly_unlocked)?,
+            "IsSelectingSubCategory" => Value::Bool(view.selecting_sub),
+            "ItemSelectionReady" => {
+                self.selection_ready = true;
+                Value::Undefined
+            }
+            "GetSize" => Value::Number(f64::from(view.size)),
+            "GetUnlockString" => Value::Text(view.unlock_string.clone()),
+            "IsItemSelected" => Value::Bool(view.item_selected),
+            // b1176 section 3: the open-world dropper shows its UI and cursor; the other modes are not ported.
+            "IsUIEnabled" | "IsCursorVisible" | "IsSpawnerPresent" => Value::Bool(true),
+            "IsWorldSpawner" | "IsDuplicateModeAllowed" | "IsDuplicateModeEnabled" | "IsFineTuneModeEnabled"
+            | "IsFengShuiShowingWarning" | "IsCurrentItemTerrain" => Value::Bool(false),
+            "GetStyle" => Value::Text("invalid".into()),
+            _ => return Ok(None),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_ids_follow_the_retail_rules() {
+        assert_eq!(item_id("bg_DMO_GLBL_DumpsterMedium"), "ID_SKATEPARK_OBJECT_DUMPSTERMEDIUM");
+        assert_eq!(item_id("Rail"), "#Rail");
+        assert_eq!(item_id(""), "ID_STRING_MISSING");
+        assert_eq!(category_id(Some("dmo_bins")), "ID_SKATEPARK_CATEGORY_DMO_BINS");
+        assert_eq!(category_id(None), "ID_STRING_MISSING");
+    }
+
+    #[test]
+    fn the_natives_answer_only_while_open() {
+        let mut vm = Vm::new();
+        let language = BTreeMap::from([("ID_SKATEPARK_CATEGORY_DMO_BINS".to_owned(), "Bins".to_owned())]);
+        let mut host = DropperHost::default();
+        assert_eq!(host.call(&mut vm, &language, "SkatePark", "GetCurrentItemIndex", &[]).unwrap(), None);
+        host.view = Some(DropperView { subs: vec![("ID_SKATEPARK_CATEGORY_DMO_BINS".into(), 3)], item: 2, ..Default::default() });
+        assert_eq!(host.call(&mut vm, &language, "SkatePark", "GetCurrentItemIndex", &[]).unwrap(), Some(Value::Number(2.0)));
+        assert_eq!(
+            host.call(&mut vm, &language, "SkatePark", "GetSubCategoryDescription", &[Value::Number(0.0)]).unwrap(),
+            Some(Value::Text("ID_SKATEPARK_CATEGORY_DMO_BINS_DESCRIPTION".into()))
+        );
+        assert!(host.call(&mut vm, &language, "Game", "GetCurrentItemIndex", &[]).unwrap().is_none());
+    }
+}

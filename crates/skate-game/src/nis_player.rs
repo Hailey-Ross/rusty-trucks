@@ -42,6 +42,9 @@ struct Running {
     focus: Vec<Option<skate_data::ice_camera::TakeFocus>>,
     /// Per take, its fisheye keys (nis_fisheye.rs).
     fisheye: Vec<Option<skate_data::ice_camera::TakeFisheye>>,
+    /// Per take, its post-audio points (research b1177) and the (take, point) pairs already played.
+    posts: Vec<Vec<skate_data::ice_camera::PostEvent>>,
+    posted: Vec<(usize, usize)>,
     /// The gameplay camera's field of view before the scene.
     fov: Option<f32>,
     /// The scene's other marquee actors, each on its own rig (despawned at the end).
@@ -107,7 +110,7 @@ fn frame_at(at: Vec3, facing: Vec3) -> Mat4 {
 
 /// The scene's camera takes and cuts from `ice_000.bin` (none: the gameplay camera stays).
 type Takes = (Vec<skate_core::camera_track::CameraTrack>, Option<(Vec<skate_data::ice_camera::Shot>, f32)>, Vec<Option<skate_data::ice_camera::TakeFocus>>,
-    Vec<Option<skate_data::ice_camera::TakeFisheye>>);
+    Vec<Option<skate_data::ice_camera::TakeFisheye>>, Vec<Vec<skate_data::ice_camera::PostEvent>>);
 
 fn cameras(root: &std::path::Path, scene: &Scene) -> Takes {
     let Ok(ice) = std::fs::read(root.join("ice_000.bin")) else { return Default::default() };
@@ -116,7 +119,8 @@ fn cameras(root: &std::path::Path, scene: &Scene) -> Takes {
     let edit = skate_data::ice_camera::scene_edit(&ice, scene.hash).ok().flatten();
     let focus = skate_data::ice_camera::take_focus(&ice, scene.hash).unwrap_or_default();
     let fisheye = skate_data::ice_camera::take_fisheye(&ice, scene.hash).unwrap_or_default();
-    (tracks, edit, focus, fisheye)
+    let posts = skate_data::ice_camera::post_events(&ice, scene.hash).unwrap_or_default();
+    (tracks, edit, focus, fisheye, posts)
 }
 
 pub(crate) struct NisPlayerPlugin;
@@ -207,7 +211,7 @@ fn drive(world: &mut World, mut player: Local<Player>) {
                 info!("NIS play {name}: {:.2} s, actor {character} ({}), clip {} frames at {} fps, hips at {at:?}, player at {:?}",
                     scene.length(), scene.actors[actor].kind, clip.frames.len(), clip.fps,
                     world.get::<GlobalTransform>(rig).map(|t| t.translation()));
-                let (tracks, edit, focus, fisheye) = cameras(&root, scene);
+                let (tracks, edit, focus, fisheye, posts) = cameras(&root, scene);
                 let (edit, end) = edit.unwrap_or_else(|| (Vec::new(), scene.length()));
                 let first = tracks.first().and_then(|t| t.sample(0.0)).map(|s| ([s.eye[1], s.eye[2], s.eye[0]], [s.look[1], s.look[2], s.look[0]]));
                 info!("NIS {name} camera: {} takes, edit {edit:?} ending at {end:.2} s, first eye / look {first:?}, actor hips in the map {:?}",
@@ -218,7 +222,7 @@ fn drive(world: &mut World, mut player: Local<Player>) {
                     info!("NIS {name} located at {at:?} facing {facing:?}");
                 }
                 let mut running = Running { scene: scene.clone(), clip, time: 0.0, saved: None, swapped: false, bindings: None,
-                    skins: 0, tracks, edit, end, source: 0.0, take: 0, focus, fisheye, fov: None, skippable: true, extras: Vec::new(), aim: None,
+                    skins: 0, tracks, edit, end, source: 0.0, take: 0, focus, fisheye, posts, posted: Vec::new(), fov: None, skippable: true, extras: Vec::new(), aim: None,
                     frame, located };
                 running.extras = spawn_extras(world, &root, scene, actor, &cast, &slot_looks);
                 // `current_player` keeps the player's own character.
@@ -274,6 +278,7 @@ fn drive(world: &mut World, mut player: Local<Player>) {
         return;
     }
     camera(world, player.running.as_mut().unwrap());
+    post_audio(world, player.running.as_mut().unwrap());
     pose_extras(world, player.running.as_mut().unwrap());
     let Some(running) = player.running.as_ref() else { return };
     let Some(globals) = crate::trick_guide_scene::pose(&running.clip, running.source.min(running.clip.duration())) else { return };
@@ -439,6 +444,21 @@ fn trace_tick(time: f32, dt: f32) -> bool {
     (time / step).floor() != ((time - dt) / step).floor()
 }
 
+/// The take's AUDIO_POST_CMD points (8267E688, research b1177): command 2 plays SFXPost (99) line AUDIO_POST_ID, a
+/// stinger or a story post, on the speech stream once the take reaches the point.
+fn post_audio(world: &mut World, running: &mut Running) {
+    let take = running.take;
+    let length = running.tracks.get(take).map_or(running.end, |t| t.length);
+    let due: Vec<(usize, u32)> = running.posts.get(take).into_iter().flatten().enumerate()
+        .filter(|(i, p)| p.command == 2 && p.at * length <= running.source && !running.posted.contains(&(take, *i)))
+        .map(|(i, p)| (i, p.id)).collect();
+    for (i, id) in due {
+        running.posted.push((take, i));
+        let played = world.get_resource::<Presenter>().is_some_and(|p| p.play_line((99, id)));
+        info!("NIS {} post {id} (take {take}) played {played}", running.scene.name);
+    }
+}
+
 fn gameplay_camera(world: &mut World) -> Option<Entity> {
     world.query_filtered::<Entity, With<crate::camera::GameplayCamera>>().iter(world).next()
 }
@@ -530,6 +550,19 @@ fn end(world: &mut World, player: &mut Player, why: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SKATE3_ASSET_ROOT=<install>\assets: the stinger scenes post their stinger at the take's start (research b1177).
+    #[test]
+    #[ignore]
+    fn the_installed_stinger_scenes_post_their_stingers() {
+        let root = PathBuf::from(std::env::var("SKATE3_ASSET_ROOT").expect("SKATE3_ASSET_ROOT")).join("private/hud/scene");
+        let scenes = load_scenes(&root).expect("scene table");
+        for (name, id) in [("dom_intro", 9105), ("Goofy_vs_Regular", 9127), ("Online_Celeb_01", 9101)] {
+            let posts = cameras(&root, &scenes[name]).4;
+            let plays: Vec<u32> = posts.iter().flatten().filter(|p| p.command == 2).map(|p| p.id).collect();
+            assert!(plays.contains(&id), "{name}: {posts:?}");
+        }
+    }
 
     #[test]
     fn marquee_actors_get_skater_looks_and_livingworld_peds_ped_looks() {

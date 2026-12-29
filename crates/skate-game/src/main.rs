@@ -211,6 +211,8 @@ mod replay;
 mod world;
 mod grind_world;
 mod park_layout;
+mod object_dropper;
+mod object_dropper_host;
 mod skate_world;
 mod map_validation;
 mod water_splash;

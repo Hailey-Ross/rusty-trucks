@@ -40,6 +40,7 @@ pub mod movie_rows;
 pub mod subtitles;
 pub mod particles;
 pub mod ped_anim;
+pub mod hand_banks;
 pub mod ped_nav;
 pub mod roads;
 pub mod trigger_volumes;

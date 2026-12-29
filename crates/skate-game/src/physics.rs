@@ -159,6 +159,8 @@ pub(crate) struct GamePhysics {
     prop_layer: Option<crate::skate_world::PropCollisionLayer>,
     /// Shared with NPC skater workers (read only there); written only outside the NPC phase.
     prop_dynamics: Option<std::sync::Arc<prop_dynamics::PropDynamics>>,
+    /// The Object Dropper's template library (object_dropper.rs), never stepped.
+    dropper: Option<std::sync::Arc<crate::object_dropper::Library>>,
     /// Offboard prop carry state (Phase 3); one held prop at a time.
     pub(crate) prop_carry: prop_carry::PropCarry,
     grind_world: std::sync::Arc<crate::grind_world::StaticProvider>,
@@ -597,6 +599,11 @@ impl GamePhysics {
         Some(id)
     }
 
+    /// A runtime spec and packed surface for the Object Dropper's prop `name` (its catalog item name).
+    pub(crate) fn dropper_spec(&self, name: &str) -> Option<(prop_dynamics::RuntimeProp, u32)> {
+        self.dropper.as_ref()?.spec(name)
+    }
+
     /// A runtime prop spec copying prop `from` (template, collision triangles, physics block,
     /// type data) plus its packed surface, for [`Self::spawn_runtime_prop`] (mods' copies).
     pub(crate) fn runtime_copy_of(&self, from: u32) -> Option<(prop_dynamics::RuntimeProp, u32)> {
@@ -624,6 +631,19 @@ impl GamePhysics {
     }
 
     /// Upright ONE object (cMsgUprightDMO -> 82C4B8C0, 2 s window); false for unknown or non-dynamic bodies.
+    /// Put prop `id` at a pose, still (the Object Dropper's held object follows its cursor this way).
+    pub(crate) fn place_prop(&mut self, id: u32, origin: Vector3, basis: skate_core::math::Basis3) -> bool {
+        let (Some(layer), Some(dynamics)) = (self.prop_layer.as_mut(), self.prop_dynamics.as_mut().map(shared_mut))
+        else {
+            return false;
+        };
+        let Some(instance) = dynamics.teleport(id, origin, basis) else { return false };
+        if let Err(error) = layer.rebake(instance, basis.columns, origin) {
+            warn!("SKATE_PROP_PLACE: rebake {id}: {error}");
+        }
+        true
+    }
+
     pub(crate) fn upright_prop(&mut self, id: u32) -> bool {
         let Some(dynamics) = self.prop_dynamics.as_mut().map(shared_mut) else { return false };
         let started = dynamics.upright(id);
@@ -836,6 +856,8 @@ impl GamePhysics {
             world: world.into(),
             prop_layer,
             prop_dynamics: prop_dynamics.map(std::sync::Arc::new),
+            dropper: map.and(crate::object_dropper::Library::load(asset_root, settings.floor_material,
+                prop_dynamics::prop_simulation(settings.step.simulation))).map(std::sync::Arc::new),
             prop_carry,
             grind_world,
             grind_materials,
@@ -879,6 +901,7 @@ impl GamePhysics {
             world: self.world.share(),
             prop_layer: self.prop_layer.as_ref().map(crate::skate_world::PropCollisionLayer::share),
             prop_dynamics: self.prop_dynamics.clone(),
+            dropper: self.dropper.clone(),
             prop_carry: parts.prop_carry,
             grind_world: std::sync::Arc::clone(&self.grind_world),
             grind_materials: self.grind_materials.clone(),

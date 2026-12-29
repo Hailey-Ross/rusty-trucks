@@ -292,6 +292,15 @@ fn living_world_npc_draw_distance_setting_scales_population_and_mods_reset_to_th
     s.set_user_draw_distance(1.0);
     s.apply(&mut cfg);
     assert!(cfg.skaters.enabled && cfg.pedestrians.enabled && cfg.vehicles.enabled);
+    // The Object Dropper's switch: every kind off while open, kept across a mod reset, the user's own choice untouched.
+    s.editor_off = true;
+    s.apply(&mut cfg);
+    assert!(!cfg.skaters.enabled && !cfg.pedestrians.enabled && !cfg.vehicles.enabled);
+    s.reset_mod_overrides();
+    assert!(s.editor_off && !s.user_npcs_off);
+    s.editor_off = false;
+    s.apply(&mut cfg);
+    assert!(cfg.skaters.enabled && cfg.pedestrians.enabled && cfg.vehicles.enabled);
     // In a running population nothing spawns.
     let mut d = app(4, 0.0);
     d.world_mut().resource_mut::<LivingWorldSettings>().set_user_draw_distance(skate_core::living_world::DrawDistance::NONE);

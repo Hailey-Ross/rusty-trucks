@@ -32,6 +32,21 @@ class Glb:
         path.write_bytes(struct.pack('<III',0x46546c67,2,28+len(text)+len(self.data))+
                         struct.pack('<I4s',len(text),b'JSON')+text+struct.pack('<I4s',len(self.data),b'BIN\0')+self.data)
 
+REPARENTED={32:'RIGHTTOEBASE_REPARENTED',33:'LEFTTOEBASE_REPARENTED',34:'LEFTHAND_REPARENTED',35:'RIGHTHAND_REPARENTED'}
+# The hand pose banks' finger rig (SkaterLeftHand / SkaterRightHand.abin, doc 53), in bank order (parents first).
+FINGERS=tuple(side+bone for side in ('LEFT','RIGHT') for bone in ('HANDTHUMB1','HANDTHUMB2','HANDTHUMB3','HANDINDEX1',
+    'HANDINDEX2','HANDINDEX3','HANDMIDDLE1','HANDMIDDLE2','HANDMIDDLE3','INHANDRING','HANDRING1','HANDRING2','HANDRING3',
+    'INHANDPINKY','HANDPINKY1','HANDPINKY2','HANDPINKY3'))
+
+def finger_rig(skeleton,body_parents):
+    """The body rig plus each finger bone the parts bind under a bone already in it; other finger bones fold into the hand."""
+    names=list(ABIN.BONE_NAMES[:len(body_parents)]);parents=list(body_parents)
+    for index,name in REPARENTED.items():names[index]=name
+    rx2=skeleton._rx2_parent_names()
+    for finger in FINGERS:
+        if finger in skeleton.bind and rx2.get(finger) in names:names.append(finger);parents.append(names.index(rx2[finger]))
+    return names,parents
+
 def convert(models,private,recipe,*,stock=None,output=None,materials=None,live_morphs=False,geometry_only=False,reference_models=None,
             source=None,reference_skeleton=None,parsed_models=None,decoded_morphs=None):
     source=source or AnimSource((stock or private/'stock')/'data/anim/OnBoard.abin')
@@ -40,17 +55,16 @@ def convert(models,private,recipe,*,stock=None,output=None,materials=None,live_m
         reference_skeleton=reference_skeleton or SkeletonSet(str(reference_models))
         skeleton.bind={**reference_skeleton.bind,**skeleton.bind}
     if skeleton.errors:raise ValueError(str(skeleton.errors))
-    mapping=skeleton.index_map(ABIN.BONE_NAMES,source.parents)
+    names,parents=finger_rig(skeleton,source.parents)
+    mapping=skeleton.index_map(names,parents)
     worlds={mapping[n]:m for n,m in skeleton.bind.items() if n in mapping}
-    names=list(ABIN.BONE_NAMES)
     reference={}
     for index,parent in enumerate(source.parents):
         sqt=source.ref_pose.get(index)
         local=quat_matrix(sqt.quat,sqt.scale) if sqt else np.eye(4)
         if sqt:local[3,:3]=sqt.trans
         reference[index]=local@reference[parent] if parent>=0 else local
-    for index,name in {32:'RIGHTTOEBASE_REPARENTED',33:'LEFTTOEBASE_REPARENTED',34:'LEFTHAND_REPARENTED',35:'RIGHTHAND_REPARENTED'}.items():
-        worlds[index]=reference[index];names[index]=name
+    for index in REPARENTED:worlds[index]=reference[index]
     # Retain the established mesh bone-local basis consumed by render_basis()
     # in the game. This algebraic change needs no editor or animation bake.
     basis_transpose=np.array([[1.,0,0,0],[0,0,-1.,0],[0,1.,0,0],[0,0,0,1.]])
@@ -60,18 +74,18 @@ def convert(models,private,recipe,*,stock=None,output=None,materials=None,live_m
     # RX2 matrices use row vectors. Their row-major bytes are glTF's
     # column-major representation of the equivalent column-vector matrix.
     for bone in indices:
-        parent=source.parents[bone]
-        while parent>=0 and parent not in worlds:parent=source.parents[parent]
+        parent=parents[bone]
+        while parent>=0 and parent not in worlds:parent=parents[parent]
         local=worlds[bone]@np.linalg.inv(worlds[parent]) if parent>=0 else worlds[bone]
         nodes.append({'name':names[bone],'matrix':local.ravel().tolist()})
         if parent<0:root_children.append(joint_index[bone])
     for bone in indices:
-        parent=source.parents[bone]
-        while parent>=0 and parent not in worlds:parent=source.parents[parent]
+        parent=parents[bone]
+        while parent>=0 and parent not in worlds:parent=parents[parent]
         if parent>=0:nodes[joint_index[parent]].setdefault('children',[]).append(joint_index[bone])
     inverse=glb.accessor([np.linalg.inv(worlds[i]).ravel() for i in indices],'MAT4')
     primitives=[];components={c['slot']:c for c in recipe['components']}
-    meshes=skeleton.renderable_meshes(ABIN.BONE_NAMES,len(source.parents),source.parents)
+    meshes=skeleton.renderable_meshes(names,len(parents),parents)
     if {m['folder'] for m in meshes}!=set(components):raise ValueError('Incomplete character mesh set')
     for mesh in meshes:
         slot=mesh['folder'];component=components[slot];path=models/slot/mesh['name']
