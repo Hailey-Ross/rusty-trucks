@@ -74,8 +74,9 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [ ] Particle effects: landing dust, sliding dust, rolling pebbles and the deep water splash play now; steam, smoke and the rest of the world effects are next.
   - [x] Contest and challenge courses: setup exports them from your disc and they appear (with collision and rails) when their challenge or contest round starts.
   - [ ] Faces that move (facial animation)
-  - [x] Menu and HUD text in French, German, Italian, Spanish and Dutch from your disc (pick one in `data/settings/language.json`, for example `{"language": "french"}`, then restart; [doc 52](docs/hails-additions/52-languages.md))
-  - [ ] French and German speech, and a language menu in the game
+  - [x] Menu and HUD text in French, German, Italian, Spanish and Dutch from your disc (pick one on the language screen at start, or in `data/settings/language.json`; [doc 52](docs/hails-additions/52-languages.md))
+  - [x] The language screen at start, like Skate 3's
+  - [ ] French and German speech
   - [ ] The filmer's lines and the music stingers: setup exports them now; the game plays them next
   - [ ] The color grading tables
 - **Check what's already there.** I'm going back over everything built so far, mine and other people's, to find the parts that only look right: values somebody picked by eye, or logic that doesn't follow the game's own code. The living world (people, other skaters, cars), the skater's physics, and scoring and challenges come first; camera, audio, graphics, menus, replay, controls and props come after.
@@ -98,7 +99,7 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [x] No single huge texture upload in one frame at start-up
   - [ ] Check the newer texture path on unknown graphics cards before trusting it, and on the Steam Deck and Mac
   - [ ] Packed files for speech and menus, and loading character parts only when needed
-- **Further out:** the pros at their challenge spots, the rest of the Object Dropper (quick menu, popups), and multiplayer.
+- **Further out:** the pros at their challenge spots, the rest of the Object Dropper (quick menu, the other popups), and multiplayer.
 
 Every change and its evidence is written up in [`docs/hails-additions/`](docs/hails-additions/README.md). Anything that doesn't match Skate 3 yet is marked "NOT RETAIL YET" there, so you can see exactly what's left.
 
@@ -120,6 +121,7 @@ This is where you can help the most. A few things I'd love a second pair of eyes
 - **New:** the challenge checklist. Do the goals appear in the same order as Skate 3's, do the ticks show up when you finish one, and do counting goals ("3/5") count up with a tick sound?
 - **New:** Hall of Meat challenges with a points total. Do your bails add up toward it, and does the challenge finish once you reach it? (Run **Refresh Game Files** in the launcher once first.)
 - **New:** people and cars placed by Hall of Meat challenges. When one of these challenges starts, do its people (a reporter and camera crew, for example) appear and stand on their spots, do its cars drive their paths, and are they all gone after it ends? (Run **Refresh Game Files** once first.)
+- **New:** the language screen when the game starts. Can you move through the languages and pick one, does the text change right away, and does it close by itself if you wait?
 - **New:** NPC skaters reacting to your tricks. Do they react when you land a big trick, rather than all through a long line?
 - **New:** Options > Music Player, and the soundtrack in Interactive Mode. Does the music feel like Skate 3's?
 - **New:** Stream-safe mode (launcher > Tools). Do the songs and their names show up, can you pick and skip songs in the Music Player and with Skip Song, and does the soundtrack stay quiet everywhere (menus, replays, contests)?
