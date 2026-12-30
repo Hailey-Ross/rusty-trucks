@@ -74,6 +74,7 @@ Playing this branch's rolling build on a second PC (couch testing): [second-pc-t
 | 51 | [Particles](51-particles.md) | Setup + engine | In `hails-additions` (from `world/challenges`), in progress (2026-12-26): retail Sk8::ParticleSystem port; effects.json (16 emitter rows, wheel surface / prop / locator / fluff tables, constants), the skate-core simulation, one mesh per type in the game and wheel landing dust. Slide, splash and water triggers next. |
 | 52 | [Languages](52-languages.md) | Setup + engine | In `hails-additions` (from `world/challenges`), in progress (2026-12-26): the disc's French, German, Italian, Spanish and Dutch text exported; picked at start (setting or `SKATE_LANGUAGE`), laid over English; GetLanguage answers it. |
 | 53 | [Hand poses](53-hand-poses.md) | Setup + engine | On `world/challenges`, in progress (2026-12-28): the 34 finger bones kept in the skater files, the retail hand pose banks and every clip's hand pose keys read, the fingers of the player and the replay NPC skaters posed each frame from the body's blends; physics NPCs, pedestrians and online skaters next. |
+| 54 | [Cloth and hair](54-cloth.md) | Engine data | On `world/challenges`, in progress (2026-12-29): the 141 ROPA cloth / hair files decoded and read (skate-data ropa2.rs); no simulation yet |
 
 ## Environment used for verification
 

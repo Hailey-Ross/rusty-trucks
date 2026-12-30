@@ -339,6 +339,28 @@ lit, their undersides no longer shaded by props; a prop in a building's shade st
 - Changing `retail_material.py` marks the maps setup step stale, so the next refresh also re-exports maps; the load
   time upgrade means that re-export is not required for this change.
 
+## D9c: the sun's cascade splits (2026-12-29)
+
+**Problem.** The sun's shadow map (characters, props and mod graphics) used Bevy's default 4 cascades over 10 / 100 m,
+values with no retail source (rendering parity audit b1118, row 2).
+
+**Evidence.** `rendering/cascade_shadowmap` holds three far splits: 0x3DA30A653B340F2E = 1.8, 0x43068E047BC3FEDF =
+7.2, 0x519DAFE05B687030 = 28.8 m, a x4 series the override branch also writes (v, 4v, 16v) [code + data, research
+`menus-m6/trick-guide-csm-fields.md` section 2]. Retail picks `cascade_shadowmap` in play (`csm_park_edit` in the
+park editor, `csm_trickguide` in the Trick Guide; 0x82800014..0x8280009C).
+
+**Change.** The setup exports the three splits as `render-parameters.json` `rendering.cascade_splits`
+(`render_parameters.py`, needs a Refresh Game Files); `retail_render::cascade_bounds` reads them (positive,
+increasing) and `retail_character::spawn_shadow_sources` gives the sun exactly those bounds. Without the row the old
+defaults stay, with a warning. A content override of the row sets any series (a mod may add a cascade).
+
+**Verification.** `test_environment` (the export), `retail_render::tests::cascade_bounds_come_from_the_split_row`,
+`retail_character::tests::the_sun_uses_the_retail_cascade_bounds`.
+
+**NOT RETAIL YET.** Per-cascade self bias (`g_CSMSelfBias` xyz, one per cascade): Bevy has one depth bias per light.
+The park editor and Trick Guide records are not switched in. The overlap between cascades is Bevy's default (retail's
+not read). Not seen in game yet.
+
 ## Contact material blocks, held and free (2026-10-08)
 
 **Problem.** The held prop's `{0.03, 0.02}` block was ported as "replace the combined contact friction with 0.03"

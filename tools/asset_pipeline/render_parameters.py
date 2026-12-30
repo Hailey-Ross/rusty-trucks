@@ -62,6 +62,12 @@ def convert(assets, converted):
             xyz + [struct.unpack('>f', bytes.fromhex(floor[:8]))[0]],
             [struct.unpack('>f', bytes.fromhex(window[:8]))[0], 0.0, 0.0, 0.0],
         ]
+    # The sun's cascade far splits (CSM field note, research menus-m6/trick-guide-csm-fields.md section 2): three
+    # increasing distances in meters, one cascade each.
+    splits = [csm.get(key_hash(name), {}).get('data', '') for name in
+              ('Hash_3DA30A653B340F2E', 'Hash_43068E047BC3FEDF', 'Hash_519DAFE05B687030')]
+    if all(len(s) >= 8 for s in splits):
+        result['rendering.cascade_splits'] = [[struct.unpack('>f', bytes.fromhex(s[:8]))[0] for s in splits] + [0.0]]
     path = assets / 'private/render-parameters.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result), encoding='utf-8')
