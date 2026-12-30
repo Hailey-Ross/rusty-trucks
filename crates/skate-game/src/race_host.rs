@@ -109,6 +109,9 @@ pub(crate) struct Race {
     /// C.IntroNIS: the scene a team race plays before setup_challenge (dynamic_character_nis, research b1080).
     #[serde(default)]
     pub intro_nis: Option<crate::challenge_objectives::SceneJson>,
+    /// C.IntroPresentationEvents: the group nis_overview plays first (b1080 section 1).
+    #[serde(default)]
+    pub intro: crate::challenge_objectives::EventList,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -214,6 +217,8 @@ pub(crate) struct RaceState {
     killed: bool,
     /// The team intro plays: the start commands wait for its end (dynamic_character_nis.nischallengenotify).
     intro: Option<Vec<Command>>,
+    /// nis_overview's intro group plays: its id and the held start commands.
+    overview: Option<(String, Vec<Command>)>,
     /// Seconds the start has waited for the race's course (None = not waiting).
     course_wait: Option<f32>,
 }
@@ -310,7 +315,7 @@ fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes
     let profiles = std::fs::read(assets.join("private/living_world/skater_profiles.json"))
         .map(|b| crate::living_world::npc_voices(&b)).unwrap_or_default();
     let voices = std::iter::once(None).chain(names.iter().map(|r| looks.get(r).and_then(|l| profiles.get(&l.look).copied()))).collect();
-    races.run = Some(RaceState { race, team_names, pass: Default::default(), pass_delay: None, speech: Vec::new(), voices, team_logos: Default::default(), run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false, intro: None, course_wait: None });
+    races.run = Some(RaceState { race, team_names, pass: Default::default(), pass_delay: None, speech: Vec::new(), voices, team_logos: Default::default(), run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false, intro: None, overview: None, course_wait: None });
     commands
 }
 
@@ -365,7 +370,7 @@ fn arm(
     mut population: Option<ResMut<crate::living_world::PopulationState>>,
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>,
     career: Option<Res<crate::career::CareerState>>,
-    presenter: Option<Res<crate::presentation_run::Presenter>>,
+    mut presenter: Option<ResMut<crate::presentation_run::Presenter>>,
     courses: Option<Res<crate::course_hulls::CourseHulls>>,
     living: Option<Res<crate::living_world::LivingWorldSettings>>,
 ) {
@@ -382,6 +387,9 @@ fn arm(
         if let Some(run) = races.run.take() {
             info!("SKATE_RACE {} dropped by the map change", run.race.id);
             crate::contest_host::stop_intro(run.intro.is_some(), presenter.as_deref());
+            if let (Some(_), Some(p)) = (run.overview.as_ref(), presenter.as_deref_mut()) {
+                p.manager.remove_owner(&run.race.id, &mut p.handlers);
+            }
             *hud = ChallengeHudState::default();
         }
         let count = races.races.iter().filter(|r| map.path.as_deref().is_some_and(|p| crate::teleport_menu::same_map(p, &r.map))).count();
@@ -419,6 +427,14 @@ fn arm(
     if let Some(r) = races.run.as_mut().filter(|r| r.race.teams) {
         r.team_logos = crate::contest_host::team_logo_assets(&r.race.team_row, career.as_deref().and_then(|c| c.career.team.logo.as_deref()),
             !skater.animation.regular_stance());
+    }
+    if let Some(state) = races.run.as_mut() {
+        let id = state.race.id.clone();
+        if let Some(group) = crate::challenge_objectives::start_presentation(presenter.as_deref_mut(), &id, "intro", &state.race.intro) {
+            info!("SKATE_RACE {id} intro presentation {group}");
+            state.overview = Some((group, commands));
+            return;
+        }
     }
     if let (Some(state), Some(p)) = (races.run.as_mut(), presenter.as_deref()) {
         if play_intro(state, p) {
@@ -458,7 +474,7 @@ fn update(
     mut minimap: Option<ResMut<crate::hud_minimap::MinimapIcons>>,
     mut ribbons: Option<ResMut<crate::visual_indicators::RaceIndicators>>,
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
-    (autopilot, presenter, courses): (Option<Res<crate::autopilot::Autopilot>>, Option<Res<crate::presentation_run::Presenter>>,
+    (autopilot, mut presenter, courses): (Option<Res<crate::autopilot::Autopilot>>, Option<ResMut<crate::presentation_run::Presenter>>,
         Option<Res<crate::course_hulls::CourseHulls>>),
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
@@ -468,6 +484,20 @@ fn update(
         hud.team_logos.clone_from(&state.team_logos);
     }
     let mut held = Vec::new();
+    // nis_overview.presentationeventgroupfinished -> wait_for_assetload -> the team intro or the course wait.
+    if let Some((group, _)) = state.overview.as_ref() {
+        if !presenter.as_deref_mut().is_none_or(|p| p.take_finished(group)) {
+            return;
+        }
+        let Some((_, commands)) = state.overview.take() else { return };
+        info!("SKATE_RACE {} intro presentation ended", state.race.id);
+        if presenter.as_deref().is_some_and(|p| play_intro(state, p)) {
+            info!("SKATE_RACE {} intro {}", state.race.id, state.race.intro_nis.as_ref().map_or("", |s| s.scene.as_str()));
+        }
+        state.intro = Some(commands);
+        state.course_wait = Some(0.0);
+        return;
+    }
     if let Some(waited) = state.course_wait {
         let ready = courses.as_deref().is_none_or(|c| c.ready_for(&state.race.id, &[]));
         if !ready && waited < crate::contest_host::COURSE_WAIT_SECONDS {

@@ -95,6 +95,7 @@ def arena(start_graph, value_key):
     struct.pack_into('>6I', raw, 88, 0x200, 0, 0x200, 0, 0, 0xEB0029)
     struct.pack_into('>IIII', raw, 0x80, 0x00010001, 2, 0x10, 0x30)
     struct.pack_into('>QQ', raw, 0x90, 0x0B921A4580006B1E, 0x2C7017070025010C)
+    struct.pack_into('>II', raw, 0x90 + 20, 0x30, 0xC0)
     struct.pack_into('>3f', raw, 0x80 + 0x30 + 0x30, -119.5, 0.25, -197.5)
     base = 0x200
     struct.pack_into('>16f', raw, base + 0x40, *[1.0 if i % 5 == 0 else 0.0 for i in range(16)])
@@ -118,12 +119,37 @@ class Places(unittest.TestCase):
         instance = found['instances']['2C7017060025041C']
         self.assertEqual(instance['name'], 'hom_x_ws_ped_01')
         self.assertEqual(instance['graphs'], {'hom_x/oncommand_start': '04F69D494C66E1F7'})
-        self.assertEqual(instance['parameters'], {'Model': {'Spline': {'value': '0B921A4580006B1E', 'flags': 0x20001}}})
+        self.assertEqual(instance['parameters'], {'Model': {'Spline': [{'value': '0B921A4580006B1E', 'flags': 0x20001}]}})
         self.assertEqual(instance['box'], [[-1, -2, -3], [1, 2, 3]])
         spline = found['splines']['0B921A4580006B1E']
         self.assertEqual(spline['guid'], '2C7017070025010C')
         self.assertEqual(len(spline['segments']), 2)
         self.assertEqual(spline['segments'][0][12:15], [-119.5, 0.25, -197.5])
+
+    def test_a_spline_container_splits_into_its_entries_and_array_items_keep_their_slots(self):
+        raw = bytearray(arena(hash64('hom_x/oncommand_start'), 0x0B921A4580006B1E))
+        struct.pack_into('>IIII', raw, 0x80, 0x00010002, 2, 0x10, 0x50)
+        struct.pack_into('>I', raw, 64 + 8, 0x170)
+        struct.pack_into('>QQ', raw, 0x90, 0xA, 0xB)
+        struct.pack_into('>II', raw, 0x90 + 20, 0x50, 0x50)
+        struct.pack_into('>QQ', raw, 0xB0, 0xC, 0xD)
+        struct.pack_into('>II', raw, 0xB0 + 20, 0xE0, 0xE0)
+        base = 0x200
+        struct.pack_into('>III', raw, base + 0xF0, 0x160, 0x100, 3)
+        struct.pack_into('>QII', raw, base + 0x100, 0xA, 0x20001, 0x170)
+        struct.pack_into('>QII', raw, base + 0x110, 0xC, 0x20002, 0x170)
+        struct.pack_into('>QII', raw, base + 0x120, 1, 0x0FFFF, 0x1A0)
+        raw[base + 0x1A0:base + 0x1A5] = b'Flag\0'
+        found = {'instances': {}, 'locators': {}, 'splines': {}}
+        places(bytes(raw), {hash64('hom_x/oncommand_start'): 'hom_x/oncommand_start'}, found)
+        self.assertEqual(sorted(found['splines']), ['000000000000000A', '000000000000000C'])
+        self.assertEqual([len(s['segments']) for s in found['splines'].values()], [1, 1])
+        params = found['instances']['2C7017060025041C']['parameters']['Model']
+        self.assertEqual(params['Spline'], [{'value': '000000000000000A', 'flags': 0x20001}, {'value': '000000000000000C', 'flags': 0x20002}])
+        self.assertEqual(params['Flag'], {'value': '0000000000000001', 'flags': 0xFFFF})
+        struct.pack_into('>II', raw, 0xB0 + 20, 0xE0, 0x170)
+        with self.assertRaises(GraphError):
+            places(bytes(raw), {hash64('hom_x/oncommand_start'): 'hom_x/oncommand_start'}, {'instances': {}, 'locators': {}, 'splines': {}})
 
     def test_instance_naming_an_unknown_graph_fails(self):
         with self.assertRaises(GraphError):

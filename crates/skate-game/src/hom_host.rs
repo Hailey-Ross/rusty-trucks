@@ -147,6 +147,7 @@ fn update(
     (mut autopilot, pad): (Option<ResMut<crate::autopilot::Autopilot>>, Option<Res<crate::input::ControllerInput>>),
     (mut replay, mut pause, tuning, config): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
         Option<Res<crate::ftl_host::ChallengeTuning>>, Res<crate::config::Config>),
+    world: Option<Res<crate::world_script_runtime::WorldScriptSnapshot>>,
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
@@ -222,6 +223,7 @@ fn update(
         bail_pose: shared.and_then(|c| c.last_bail_pose), bail_score: shared.and_then(|c| c.last_bail_score).map_or(0, |s| s.total),
         bail: shared.map(|c| c.last_bail).unwrap_or_default(),
         live: crate::challenge_objectives::live_facts(&skater, &pad.as_ref().map(|p| p.raw_input()).unwrap_or_default()),
+        world: world.as_deref().map(|w| &w.0),
         ..Default::default()
     };
     let killed_of: Vec<bool> = state.groups.iter().map(|g| g.killed).collect();

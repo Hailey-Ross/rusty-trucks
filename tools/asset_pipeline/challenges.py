@@ -1165,6 +1165,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             death_race_time=radius(fields, DEATH_RACE_TIME),
             competitors=competitors(COMPETITORS), online_competitors=competitors(ONLINE_COMPETITORS), heats=heats,
             teams=teams_of(fields, params, binary), intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
+            intro=framework_events(by_hash, params, binary, bank_binary, key, PRESENTATION['intro']),
             race_type=i32(params, RACE_TYPE, 0),
             team_intro_delay=_f32(framework_field(by_hash, params, binary, key, TEAM_INTRO_DELAY)[0]),
             gates=dict(skipable=flag(params, RACE_SKIPABLE), max_minimap_icons=i32(params, RACE_MAX_MINIMAP_ICONS),
@@ -1189,6 +1190,12 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 return own[field], framework_binary.get(parent)
             parent = key_hash(grand) if grand else None
         return None, None
+
+    def framework_events(by_hash, params, binary, bank_binary, key, field):
+        """C.IntroPresentationEvents of a contest or race (nis_overview, b1080): the local row's, else the first
+        framework parent's, decoded from the .bin it points into."""
+        value, source = framework_field(by_hash, params, binary, key, field)
+        return decoded_events(value, source, binary, bank_binary)
 
     def framework_nis(by_hash, params, binary, key, field):
         """C.OutroNIS / C.IntroNIS (b1078, b1080): the local rows', else the first framework parent's that has one (its
@@ -1398,6 +1405,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             teams=dict(teams_of(fields, params, binary), competitors_regular=competitors(GVR_COMPETITORS_REGULAR),
                        competitors_goofy=competitors(GVR_COMPETITORS_GOOFY)),
             intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
+            intro=framework_events(by_hash, params, binary, bank_binary, key, PRESENTATION['intro']),
             team_intro_delay=_f32(framework_field(by_hash, params, binary, key, TEAM_INTRO_DELAY)[0]),
             lead_messages={k: v for k, v in ((k, (framework_field(by_hash, params, binary, key, _field(f))[0] or {}).get('data'))
                                              for k, f in (('you', 'CentralMessageHALIDNewLeadYou'), ('other', 'CentralMessageHALIDNewLead'))) if v},

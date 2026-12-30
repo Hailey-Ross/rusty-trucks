@@ -37,7 +37,14 @@ struct InstanceFile {
 }
 
 #[derive(Deserialize)]
-struct ParameterFile {
+#[serde(untagged)]
+enum ParameterFile {
+    One(ParameterItem),
+    Many(Vec<ParameterItem>),
+}
+
+#[derive(Deserialize)]
+struct ParameterItem {
     value: String,
     flags: u32,
 }
@@ -126,7 +133,12 @@ impl GraphLibrary {
                 for (group, fields) in i.parameters {
                     let group = def.parameters.entry(group).or_default();
                     for (field, p) in fields {
-                        group.insert(field, (hex("parameter", &p.value)?, p.flags));
+                        let items = match p {
+                            ParameterFile::One(p) => vec![p],
+                            ParameterFile::Many(items) => items,
+                        };
+                        let items = items.iter().map(|p| Ok((hex("parameter", &p.value)?, p.flags))).collect::<Result<Vec<_>, String>>()?;
+                        group.insert(field, items);
                     }
                 }
                 instances.insert(hex("instance", &guid)?, def);
