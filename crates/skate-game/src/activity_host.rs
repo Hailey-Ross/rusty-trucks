@@ -110,6 +110,8 @@ pub(crate) struct ActivityState {
     eval_carry: f32,
     feed: ObjectiveFeed,
     queued: Vec<Command>,
+    /// Seconds waited for the course before the first commands (None: started).
+    course_wait: Option<f32>,
     dialog_open: bool,
     reel: crate::ftl_host::ReelState,
     highlight_start: f64,
@@ -284,7 +286,7 @@ fn start(ftl: &mut FollowTheLeader, id: String, config: &crate::config::Config, 
     info!("SKATE_ACTIVITY start {id} variant={variant:?} lot={:?} goals={} limit={:?} boundary={:?} graph={}", parent.as_ref().map(|l| &l.id),
         data.objectives.owned.len(), data.time_limit, data.boundary.as_ref().map(|v| &v.name), run.on_graph());
     ftl.activity = Some(ActivityState { data, run, groups, solo, lot: parent.map(|l| l.id), evaluating: false, pinned: false,
-        awaiting_teleport: false, more_activities: false, carry: 0.0, eval_carry: 0.0, feed: ObjectiveFeed::default(), queued, dialog_open: false,
+        awaiting_teleport: false, more_activities: false, carry: 0.0, eval_carry: 0.0, feed: ObjectiveFeed::default(), queued, course_wait: Some(0.0), dialog_open: false,
         reel: Default::default(), highlight_start: 0.0, in_sequence: false, line_grind: 0.0 });
 }
 
@@ -348,7 +350,7 @@ pub(crate) fn update(
     ),
     mut hud: ResMut<ChallengeHudState>,
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
-    (time, mut oob): (Res<Time>, Option<ResMut<crate::oob_static::OobStatic>>),
+    (time, mut oob, courses): (Res<Time>, Option<ResMut<crate::oob_static::OobStatic>>, Option<Res<crate::course_hulls::CourseHulls>>),
     mut challenges: Option<ResMut<crate::challenges::Challenges>>,
     (mut autopilot, pad): (Option<ResMut<crate::autopilot::Autopilot>>, Option<Res<crate::input::ControllerInput>>),
     (mut replay, mut pause, tuning, config, mut world_speech): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
@@ -360,6 +362,9 @@ pub(crate) fn update(
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
     let Some(state) = ftl.activity.as_mut() else { return };
     let id = state.data.id.clone();
+    if crate::ftl_host::hold_for_course(&mut state.course_wait, courses.as_deref(), &id, time.delta_secs()) {
+        return;
+    }
     let mut commands = std::mem::take(&mut state.queued);
     if state.dialog_open {
         use skate_core::challenges::end_dialog::Action;

@@ -822,6 +822,25 @@ fn hud_component(c: HudComponent) -> Option<Component> {
     }
 }
 
+/// Holds a run's start while its course hulls load (doc 42 "Challenge courses"): true while waiting, at most
+/// [`crate::contest_host::COURSE_WAIT_SECONDS`]; then the run starts with or without them.
+pub(crate) fn hold_for_course(wait: &mut Option<f32>, courses: Option<&crate::course_hulls::CourseHulls>, id: &str, dt: f32) -> bool {
+    let Some(waited) = *wait else { return false };
+    let ready = courses.is_none_or(|c| c.ready_for(id, &[]));
+    if !ready && waited < crate::contest_host::COURSE_WAIT_SECONDS {
+        if waited == 0.0 {
+            info!("SKATE_COURSE {id}: waiting for the course before the start");
+        }
+        *wait = Some(waited + dt);
+        return true;
+    }
+    if !ready {
+        warn!("SKATE_COURSE {id}: course not ready after {} s, starting without it", crate::contest_host::COURSE_WAIT_SECONDS);
+    }
+    *wait = None;
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update(
     mut ftl: ResMut<FollowTheLeader>,
@@ -876,19 +895,8 @@ fn update(
     };
     let id = state.data.id.clone();
     // The run's course (its own hulls) must be in before the first commands place anyone, as for the contests (doc 42).
-    if let Some(waited) = state.course_wait {
-        let ready = courses.as_deref().is_none_or(|c| c.ready_for(&id, &[]));
-        if !ready && waited < crate::contest_host::COURSE_WAIT_SECONDS {
-            if waited == 0.0 {
-                info!("SKATE_COURSE {id}: waiting for the course before the start");
-            }
-            state.course_wait = Some(waited + time.delta_secs());
-            return;
-        }
-        if !ready {
-            warn!("SKATE_COURSE {id}: course not ready after {} s, starting without it", crate::contest_host::COURSE_WAIT_SECONDS);
-        }
-        state.course_wait = None;
+    if hold_for_course(&mut state.course_wait, courses.as_deref(), &id, time.delta_secs()) {
+        return;
     }
     let asset_root = config.as_ref().map(|c| c.asset_root.clone()).unwrap_or_default();
     let mut commands = std::mem::take(&mut state.queued);

@@ -3476,8 +3476,9 @@ Change (`crates/skate-game/src/course_hulls.rs`):
 - Mods: `sdk.challenges.load_course(hull)` / `unload_course(hull)` (command `challenge_course`); requests belong to
   the mod and go when it stops. `on_event {name="course", hull, state="ready"|"failed"|"unloaded"}`.
 
-NOT RETAIL YET: the mods' physics ground (rapier) does not get the course yet. Hall of Meat, 1-up and own the lot activities do not hold
-their start for a course yet. Dynamic hulls are not loaded.
+Hall of Meat, 1-up and own the lot activity runs hold their start for their course like follow the leader, photo and
+film runs (`ftl_host::hold_for_course`, 2026-12-29; on the disc 4 Hall of Meat rows and 2 activities have a course).
+NOT RETAIL YET: the mods' physics ground (rapier) does not get the course yet. Dynamic hulls are not loaded.
 
 Verification: tests `an_appended_course_is_queried_until_truncated_and_the_world_comes_back_unchanged` (skate-core),
 `course_rails_merge_after_the_map_and_resolve_their_own_guids`, `the_catalog_reads_the_export_and_tolerates_an_old_one`,
@@ -3573,8 +3574,11 @@ scalar, else its slot in an array of the same-name items that follow; 82D00E28 b
 element at its own index and `Count`, 82D00D00 pushes the value by type (0 boolean, 1 number, 2 uint64, 3 string).
 hom_dwtn_05's `Model.Spline` is four items (slots 1..4: 2EA1A12AF084516C, 7AD59C74A660D18D, 89175E880D82FBB6,
 85FB40635F22593F). Ours: the export keeps array items as a list (`world_scripts.py`), `world_bindings::provider` builds
-the same table (test `provider_builds_arrays_at_their_slots_with_a_count_and_scalars_as_fields`). NOT RETAIL YET:
-types 1 and 3 are not decoded (no disc instance uses them).
+the same table (test `provider_builds_arrays_at_their_slots_with_a_count_and_scalars_as_fields`). 82D00D00
+reads the value's high word (big-endian `lwz 0`) for types 0, 1 and 3: a boolean is word != 0, a number the word as a
+signed int (`extsw` / `fcfid`), a string a pointer (null gives nil) [code, main read 2026-12-29]; type 2 pushes the
+whole u64. Ours ports 0, 1 and 2 (a mod's instance can carry numbers). NOT RETAIL YET: type 3 (the pointer is fixed
+up at load; no disc instance has a string, so where the file keeps it is not known).
 
 Checked (2026-12-29, data test `exported_world_scripts_load` with SKATE3_WORLD_SCRIPTS): all 23 graphs load;
 hom_dwtn_09's start runs to `complete` with no errors and asks for four `female_granny_2` peds at the reporter and
@@ -3609,7 +3613,7 @@ stands on its point facing the spawn heading, and every reaction (scatter, colli
 applies. Ours: placed peds take the stand path after reactions (`peds.rs`, `PLACED_CATEGORY`).
 
 NOT RETAIL YET / open: a displaced placed ped stays where the reaction left it (retail: speed 0.0, whether it drifts
-back is not read); MoveToLocation / Spline attach (a moving goal) are not ported; DisableGreet has no reader in the
+back is not read); Pedestrian.MoveToLocation (no disc world script calls it) is not ported, while Spline.AttachPedestrian is (below); DisableGreet has no reader in the
 graph (other readers not searched);
 when the challenge ends (`Challenges.run` or the Hall of Meat run goes away) the instances owned by "challenge" are
 dropped without a stop command and their placed peds removed (who sends stop in retail is not read);

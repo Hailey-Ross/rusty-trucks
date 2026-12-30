@@ -27,6 +27,8 @@ pub(crate) struct HomState {
     last_state: u32,
     bails_seen: u32,
     queued: Vec<Command>,
+    /// Seconds waited for the course before the first commands (None: started).
+    course_wait: Option<f32>,
     dialog_open: bool,
     /// The highlight group and its reel (the best bail, b1005).
     reel: crate::ftl_host::ReelState,
@@ -114,7 +116,7 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
         data.time_limit, data.boundary.as_ref().map(|v| &v.name));
     let bails_seen = challenges.as_deref().map_or(0, |c| c.bails_closed);
     ftl.hom = Some(HomState { data, run, groups, evaluating: false, pinned: false, awaiting_teleport: false, carry: 0.0,
-        eval_carry: 0.0, feed: ObjectiveFeed::default(), last_state: 0, bails_seen, queued, dialog_open: false,
+        eval_carry: 0.0, feed: ObjectiveFeed::default(), last_state: 0, bails_seen, queued, course_wait: Some(0.0), dialog_open: false,
         reel: Default::default(), highlight_start: 0.0 });
 }
 
@@ -147,7 +149,7 @@ fn update(
     (mut autopilot, pad): (Option<ResMut<crate::autopilot::Autopilot>>, Option<Res<crate::input::ControllerInput>>),
     (mut replay, mut pause, tuning, config): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
         Option<Res<crate::ftl_host::ChallengeTuning>>, Res<crate::config::Config>),
-    world: Option<Res<crate::world_script_runtime::WorldScriptSnapshot>>,
+    (world, courses): (Option<Res<crate::world_script_runtime::WorldScriptSnapshot>>, Option<Res<crate::course_hulls::CourseHulls>>),
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
@@ -155,6 +157,9 @@ fn update(
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
     let Some(state) = ftl.hom.as_mut() else { return };
     let id = state.data.id.clone();
+    if crate::ftl_host::hold_for_course(&mut state.course_wait, courses.as_deref(), &id, time.delta_secs()) {
+        return;
+    }
     let shared = challenges.as_deref();
     let mut commands = std::mem::take(&mut state.queued);
     // The end options dialog: its pick is Continue or Retry.

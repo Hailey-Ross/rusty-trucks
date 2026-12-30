@@ -425,15 +425,18 @@ impl Host for Bindings<'_> {
 
 /// The instance's definition provider (handler param 0) as a table, as 82D00E28 builds it (research b1206): per group,
 /// a scalar item (index 0xFFFF) as a field, and the items of one array name as a table with each element at its own
-/// index and `Count` = the element count (`p0.Model.Spline[1]`). Values by type (82D00D00): 0 a boolean, 2 a uint64
-/// handle. NOT RETAIL YET: types 1 (number) and 3 (string) are not decoded (no disc instance uses them) and are left out.
+/// index and `Count` = the element count (`p0.Model.Spline[1]`). Values by type (82D00D00, main read 2026-12-29), from the
+/// value's high word (big-endian): 0 a boolean (word != 0), 1 a number (the word as a signed int), 2 the whole value as
+/// a uint64 handle. NOT RETAIL YET: type 3 (a string through a pointer fixed up at load; no disc instance has one, so
+/// the file layout is not known) is left out.
 pub fn provider(heap: &mut Heap, parameters: &BTreeMap<String, BTreeMap<String, Vec<(u64, u32)>>>) -> Result<Value, VmError> {
     let root = heap.new_table(0, parameters.len());
     for (group, fields) in parameters {
         let g = heap.new_table(0, fields.len());
         for (field, items) in fields {
             let value = |heap: &mut Heap, value: u64, flags: u32| match flags >> 16 {
-                0 => Some(Value::Bool(value != 0)),
+                0 => Some(Value::Bool(value >> 32 != 0)),
+                1 => Some(Value::Num((value >> 32) as u32 as i32 as f32)),
                 2 => Some(heap.new_userdata(UserdataKind::UInt64, value)),
                 _ => None,
             };
@@ -468,7 +471,9 @@ mod tests {
         let mut heap = Heap::new();
         let params = BTreeMap::from([("Model".to_owned(), BTreeMap::from([
             ("Spline".to_owned(), vec![(0xA, 0x2_0001), (0xC, 0x2_0004)]),
-            ("Flag".to_owned(), vec![(1, 0xFFFF)]),
+            ("Flag".to_owned(), vec![(1 << 32, 0xFFFF)]),
+            ("Low".to_owned(), vec![(1, 0xFFFF)]),
+            ("Speed".to_owned(), vec![(u64::from(-5i32 as u32) << 32, 0x1_FFFF)]),
         ]))]);
         let Value::Table(root) = provider(&mut heap, &params).unwrap() else { panic!("a table") };
         let Value::Table(model) = heap.get(root, &Value::Str("Model".into())).unwrap() else { panic!("Model") };
@@ -478,6 +483,8 @@ mod tests {
         assert_eq!(handle(heap.get(spline, &Value::Num(4.0)).unwrap()), Some(0xC), "an element sits at its own index");
         assert_eq!(heap.get(spline, &Value::Str("Count".into())).unwrap(), Value::Num(2.0));
         assert_eq!(heap.get(model, &Value::Str("Flag".into())).unwrap(), Value::Bool(true));
+        assert_eq!(heap.get(model, &Value::Str("Low".into())).unwrap(), Value::Bool(false));
+        assert_eq!(heap.get(model, &Value::Str("Speed".into())).unwrap(), Value::Num(-5.0));
     }
 
     fn line(from: [f32; 3], to: [f32; 3]) -> [f32; SEGMENT_FLOATS] {
