@@ -131,6 +131,9 @@ pub struct Runner {
     pub challenge: Value,
     /// r2 of every handler: the per-run script state.
     pub vars: Value,
+    /// A world handler's param 2: the running graph's own table (hom_dwtn_05 keeps StartNewCarGroup / kSpawnPeriod in it
+    /// from stateenter for timerexpired), new when a command starts its graph [inferred lifetime].
+    pub graph_locals: Value,
     pub budget: u64,
 }
 
@@ -140,7 +143,7 @@ impl Runner {
         lib::install(&mut heap)?;
         let challenge = Value::Table(heap.new_table(0, 0));
         let vars = Value::Table(heap.new_table(0, 0));
-        Ok(Runner { heap, current: None, pending: None, challenge, vars, budget: DEFAULT_BUDGET })
+        Ok(Runner { heap, current: None, pending: None, challenge, vars, graph_locals: Value::Nil, budget: DEFAULT_BUDGET })
     }
 
     /// A runner whose r0 is a DataProvider userdata with the host's `handle`.
@@ -154,9 +157,12 @@ impl Runner {
     /// Enters the first state (retail's start path not read: entering `initial` with stateenter is assumed).
     pub fn start(&mut self, graph: &Graph, host: &mut dyn Host, state: &str) -> Vec<VmError> {
         self.pending = Some(state.into());
+        if graph.world {
+            self.graph_locals = Value::Table(self.heap.new_table(0, 0));
+        }
         let mut errors = Vec::new();
         self.flush(graph, host, &mut errors);
-        self.heap.collect(&[self.challenge.clone(), self.vars.clone()]);
+        self.heap.collect(&[self.challenge.clone(), self.vars.clone(), self.graph_locals.clone()]);
         errors
     }
 
@@ -171,7 +177,7 @@ impl Runner {
             }
             Err(e) => errors.push(e),
         }
-        self.heap.collect(&[self.challenge.clone(), self.vars.clone()]);
+        self.heap.collect(&[self.challenge.clone(), self.vars.clone(), self.graph_locals.clone()]);
         errors
     }
 
@@ -202,9 +208,9 @@ impl Runner {
             }
         }
         for h in order {
-            // A world handler's params 1, 2 and 4 are unused by every disc chunk and not identified (b1192).
+            // A world handler: (definition, message, the graph's own table, the shared vars, param 4 unused by the disc).
             let args = if graph.world {
-                vec![r0.clone(), Value::Nil, Value::Nil, self.vars.clone(), Value::Nil]
+                vec![r0.clone(), msg.clone(), self.graph_locals.clone(), self.vars.clone(), Value::Nil]
             } else {
                 vec![r0.clone(), msg.clone(), self.vars.clone()]
             };

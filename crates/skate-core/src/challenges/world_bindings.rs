@@ -96,6 +96,9 @@ pub struct ScriptState {
     pub events: DistanceEvents,
     /// Event id -> (instance guid, attach handle).
     pub event_owner: BTreeMap<u32, (u64, u64)>,
+    /// ChallengeTimer countdowns of every instance (hom_dwtn_05) and the instance each belongs to.
+    pub timers: super::timers::Timers,
+    pub timer_owner: BTreeMap<u32, u64>,
 }
 
 /// A follower and what it moves.
@@ -123,6 +126,8 @@ pub struct Tick {
     pub ped_goals: Vec<(u64, [f32; 3], f32)>,
     /// (instance guid, event id): the script's splinedistanceevent with `msg.EventId`.
     pub events: Vec<(u64, u32)>,
+    /// (instance guid, timer id): the script's timerexpired with `msg.TimerID`.
+    pub timers: Vec<(u64, u32)>,
 }
 
 impl ScriptState {
@@ -165,6 +170,11 @@ impl ScriptState {
                 }
             }
         }
+        for id in self.timers.tick() {
+            if let Some(&guid) = self.timer_owner.get(&id.0) {
+                out.timers.push((guid, id.0));
+            }
+        }
         out
     }
 
@@ -185,6 +195,11 @@ impl ScriptState {
         for id in gone {
             self.event_owner.remove(&id);
             self.events.entries.retain(|e| e.id != id);
+        }
+        let timers: Vec<u32> = self.timer_owner.iter().filter(|(_, g)| **g == guid).map(|(id, _)| *id).collect();
+        for id in timers {
+            self.timer_owner.remove(&id);
+            self.timers.remove(super::timers::TimerId(id));
         }
     }
 }
@@ -359,6 +374,28 @@ impl Host for Bindings<'_> {
                 let id = self.state.events.add_for(handle, d, remove, self.state.followers.contains_key(&handle));
                 self.state.event_owner.insert(id, (self.guid, handle));
                 Ok(vec![Value::Num(id as f32)])
+            }
+            "ChallengeTimer.AddCountdownTimer" => {
+                let seconds = args.first().and_then(Value::to_number).unwrap_or(0.0);
+                let id = self.state.timers.add_countdown(seconds);
+                self.state.timer_owner.insert(id.0, self.guid);
+                Ok(vec![Value::Num(id.0 as f32)])
+            }
+            "ChallengeTimer.ResetCountdownTimer" => {
+                let id = args.first().and_then(Value::to_number).unwrap_or(0.0) as u32;
+                let seconds = args.get(1).and_then(Value::to_number).unwrap_or(0.0);
+                if self.state.timer_owner.get(&id) == Some(&self.guid) {
+                    self.state.timers.reset(super::timers::TimerId(id), seconds);
+                }
+                Ok(vec![])
+            }
+            "ChallengeTimer.RemoveCountdownTimer" => {
+                let id = args.first().and_then(Value::to_number).unwrap_or(0.0) as u32;
+                if self.state.timer_owner.get(&id) == Some(&self.guid) {
+                    self.state.timer_owner.remove(&id);
+                    self.state.timers.remove(super::timers::TimerId(id));
+                }
+                Ok(vec![])
             }
             "Pedestrian.GetAvailableModel" | "Vehicle.GetAvailableModel" => {
                 let kind = if name.starts_with('P') { Kind::Pedestrian } else { Kind::Vehicle };
@@ -554,6 +591,23 @@ mod tests {
         assert!(state.tick(&places).poses.is_empty(), "stopped at the end");
         state.drop_instance(7);
         assert!(state.followers.is_empty() && state.events.entries.is_empty());
+    }
+
+    #[test]
+    fn script_countdowns_expire_to_their_instance_and_go_with_it() {
+        let places = Places::default();
+        let mut state = ScriptState::default();
+        let mut heap = Heap::new();
+        let id = Bindings::new(&places, 7, &mut state)
+            .call("ChallengeTimer.AddCountdownTimer", &[Value::Num(1.0 / 60.0)], &mut heap).unwrap()[0].to_number().unwrap() as u32;
+        Bindings::new(&places, 8, &mut state).call("ChallengeTimer.RemoveCountdownTimer", &[Value::Num(id as f32)], &mut heap).unwrap();
+        assert!(state.tick(&places).timers.is_empty());
+        assert_eq!(state.tick(&places).timers, vec![(7, id)]);
+        Bindings::new(&places, 7, &mut state)
+            .call("ChallengeTimer.ResetCountdownTimer", &[Value::Num(id as f32), Value::Num(1.0)], &mut heap).unwrap();
+        assert_eq!(state.timers.remaining(super::super::timers::TimerId(id)), Some(60));
+        state.drop_instance(7);
+        assert!(state.timer_owner.is_empty() && state.timers.remaining(super::super::timers::TimerId(id)).is_none());
     }
 
     #[test]

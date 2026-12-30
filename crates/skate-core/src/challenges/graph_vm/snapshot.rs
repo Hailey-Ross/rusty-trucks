@@ -7,7 +7,7 @@ use super::VmError;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-const MAGIC: &[u8; 6] = b"SGVM\x02\x00";
+const MAGIC: &[u8; 6] = b"SGVM\x03\x00";
 
 struct W(Vec<u8>);
 
@@ -162,6 +162,7 @@ pub fn save(r: &Runner) -> Vec<u8> {
     w.opt_str(&r.pending);
     w.value(&r.challenge);
     w.value(&r.vars);
+    w.value(&r.graph_locals);
     w.0.extend_from_slice(&r.budget.to_le_bytes());
     w.0
 }
@@ -204,9 +205,10 @@ pub fn load(bytes: &[u8]) -> Result<Runner, VmError> {
     let pending = r.opt_str()?;
     let challenge = r.value()?;
     let vars = r.value()?;
+    let graph_locals = r.value()?;
     let budget = r.u64()?;
     if r.p != bytes.len() {
         return bad("trailing bytes");
     }
-    Ok(Runner { heap, current, pending, challenge, vars, budget })
+    Ok(Runner { heap, current, pending, challenge, vars, graph_locals, budget })
 }

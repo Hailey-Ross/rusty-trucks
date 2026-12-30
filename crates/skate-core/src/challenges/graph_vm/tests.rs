@@ -789,6 +789,23 @@ fn a_failing_handler_is_reported_and_the_others_still_run() {
     assert_eq!(runner.current.as_deref(), Some("initial"));
 }
 
+#[test]
+fn a_world_handler_gets_the_message_and_a_table_kept_between_handlers() {
+    const MSG_Y: u32 = 0x9ABC_DEF0;
+    // MSG_X: r2.k = r1.v (hom_dwtn_05 stateenter stores its spawn function and period this way)
+    let store = handler(5, 7, vec![abc(GETTABLE, 5, 1, K), abc(SETTABLE, 2, K + 1, 5), abc(RETURN, 0, 1, 0)], vec![s("v"), s("k")]);
+    // MSG_Y: print(r2.k) (its timerexpired reads them back)
+    let read = handler(5, 7, vec![abx(GETGLOBAL, 5, 0), abc(GETTABLE, 6, 2, K + 1), abc(CALL, 5, 2, 1), abc(RETURN, 0, 1, 0)], vec![s("print"), s("k")]);
+    let g = build("w", None, vec![("initial", vec![(MSG_X, store), (MSG_Y, read)])]);
+    let graph = super::runner::Graph::load_world(&[(&g.def, &g.bytes)]).unwrap();
+    let mut runner = Runner::new().unwrap();
+    let mut host = TH::default();
+    runner.start(&graph, &mut host, "initial");
+    assert!(runner.post(&graph, &mut host, MSG_X, &[("v", Value::Str("kept".into()))]).is_empty());
+    assert!(runner.post(&graph, &mut host, MSG_Y, &[]).is_empty());
+    assert_eq!(host.log, vec!["kept".to_string()]);
+}
+
 type Stats = (usize, Vec<String>, std::collections::BTreeSet<String>);
 
 fn scan_chunks(bytes: &[u8], from_index: bool, stats: &mut Stats) {
