@@ -1248,8 +1248,7 @@ fn update(
                 }
             }
             // timerexpired@481-500: RepositionAI(id, StartLocation, id, false, 0.0), the player on slot 0 as at the
-            // round's setup. NOT RETAIL YET: a rider out of bounds keeps riding (no single rider reposition in
-            // contest_ai_host).
+            // round's setup, a rider on its own slot (ContestAi::reposition).
             Command::Reposition { competitor } => {
                 let r = state.contest.rounds.get(state.run.round().saturating_sub(1));
                 match r.and_then(|r| r.start_slots.first().copied().or(r.start_matrix)) {
@@ -1266,7 +1265,18 @@ fn update(
                             a.host_teleported = true;
                         }
                     }
-                    _ => info!("SKATE_CONTEST {id} competitor {competitor} back to the start (rider reposition not modeled)"),
+                    Some(m) => {
+                        let r = state.contest.rounds.get(state.run.round().saturating_sub(1));
+                        let start = r.and_then(|r| r.start_matrix).unwrap_or(m);
+                        let slots = r.map(|r| r.start_slots.clone()).unwrap_or_default();
+                        let paths = r.map(|r| r.ai_paths.paths()).unwrap_or_default();
+                        let done = match (state.ai.as_mut(), population.as_deref_mut()) {
+                            (Some(ai), Some(pop)) => ai.reposition(competitor as u32, &start, &slots, &paths, pop),
+                            _ => false,
+                        };
+                        info!("SKATE_CONTEST {id} competitor {competitor} back to its start slot: {done}");
+                    }
+                    None => info!("SKATE_CONTEST {id} competitor {competitor} back to the start: the round has no start"),
                 }
             }
             // results_screen: the round results (Next) and the contest standings (Continue / Previous) in the end

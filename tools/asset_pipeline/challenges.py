@@ -386,9 +386,8 @@ def objective_titles(row):
     objectives = row.get('objectives')
     if isinstance(objectives, list):
         # ObjectivesOwned empty: the owned side falls back to the row's own Objectives (825D3C90, b947 / b1202);
-        # killed has none. Simultaneous trick activities (type 3) may read another array (826420B8), left empty.
-        simul = (row.get('activity') or {}).get('type') == 3
-        objectives = {} if simul else dict(owned=objectives, killed=[])
+        # killed has none. Only tutorials export a flat list.
+        objectives = dict(owned=objectives, killed=[])
     elif not isinstance(objectives, dict):
         objectives = {}
     def side(name):

@@ -40,6 +40,8 @@ pub(crate) struct WorldScriptRuntime {
     dmos: BTreeMap<u64, (u32, Option<Entity>)>,
     /// The challenge ended: every script prop goes.
     dmo_clear: bool,
+    /// Commands whose graph has not reached its complete state yet (an AndWait on them holds).
+    waiting: Vec<u64>,
 }
 
 /// GetAvailableModel's lists from the exported entity tables: every row whose parent chain reaches the root, kept when
@@ -180,6 +182,20 @@ fn run(
         end_challenge(&mut rt, population.as_deref_mut());
     }
     let Some(presenter) = presenter else { return };
+    if !rt.waiting.is_empty() {
+        let complete: Vec<u64> = match rt.loaded.as_ref() {
+            Some(Ok((_, scripts, _))) => rt.waiting.iter().copied()
+                .filter(|g| scripts.state(*g) == Some(skate_core::challenges::world_scripts::COMPLETE_STATE)).collect(),
+            _ => Vec::new(),
+        };
+        if !complete.is_empty() {
+            rt.waiting.retain(|g| !complete.contains(g));
+            info!("WORLD_SCRIPT commands complete: {:016X?}", complete);
+            if let Ok(mut h) = presenter.world_script.lock() {
+                h.finished.extend(complete);
+            }
+        }
+    }
     let requests = match presenter.world_script.lock() {
         Ok(mut h) if !h.requests.is_empty() => std::mem::take(&mut h.requests),
         _ => return,
@@ -211,7 +227,12 @@ fn run(
             if !host.unported.is_empty() {
                 info!("WORLD_SCRIPT bindings not ported (returned nil): {:?}", host.unported);
             }
-            done.push(guid);
+            rt.waiting.retain(|g| *g != guid);
+            if scripts.state(guid) == Some(skate_core::challenges::world_scripts::COMPLETE_STATE) {
+                done.push(guid);
+            } else {
+                rt.waiting.push(guid);
+            }
         }
     } else {
         done.extend(requests.into_iter().map(|(g, _)| g));
@@ -356,6 +377,7 @@ fn end_challenge(rt: &mut WorldScriptRuntime, population: Option<&mut crate::liv
     if let Some(Ok((_, scripts, _))) = rt.loaded.as_mut() {
         for guid in scripts.drop_owner("challenge") {
             rt.state.drop_instance(guid);
+            rt.waiting.retain(|g| *g != guid);
             info!("WORLD_SCRIPT {guid:016X} dropped: challenge ended");
         }
     }

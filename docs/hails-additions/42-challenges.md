@@ -775,8 +775,10 @@ Fourth pass (2026-12-27): air and grind rounds, run type 5, TimedRunSingle.
   run_round to Reposition (the SoloRun next run @419-427 passes three and stays TeleportToStart). The driver posts
   Boundary as triggerexit / entercollision with CurRound.RoundBoundary, except when that volume is one of the round's
   spot volumes (its SpotVolume event already carries it). contest_host carries out the player's Reposition (slot 0 of the
-  round start, as setup_round). NOT RETAIL YET: a rider's Reposition is logged only (contest_ai_host has no single rider
-  reposition).
+  round start, as setup_round), and a rider's (`ContestAi::reposition`: back on its own slot of the round start, on the
+  line chosen from there as at setup_round, still riding if it was; logged SKATE_CONTEST ... back to its start slot).
+  NOT RETAIL YET: the call's last two arguments (false, 0.0) are not decoded, and the other riders do not count as
+  crowding for the line choice.
 - Step diff scenarios: the air and grind rounds score airs / grinds (a lower one, then a higher one for the player, so
   UpdateScore runs twice); on a loss in a round with its own boundary, rider 1 leaves it for good and the player leaves
   and comes back 2 s later; on a win the player reaches a TimedRunSingle path end.
@@ -3311,9 +3313,13 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
   table once (`crates/skate-game/src/objective_titles.rs`) and the map host answers both natives from the
   highlighted challenge (`challenge_map_host.rs`). The table is data: a mod's challenges.json rows carry their own.
 - NOT RETAIL YET: the death race time uses the race rows' duration format; the flags value 1 8264D130 passes to the
-- Tutorial rows export their objectives as one flat list, as the disc has them: none of the 21 tutorial rows (or the rows they inherit from) carries ObjectivesOwned / ObjectivesKilledIt, only `Objectives` (research b1202 [data]). Their owned titles come from that list, as the front end falls back to the row's own `Objectives` when ObjectivesOwned is empty (825D3C90 / 825D3C38, b947 [code]); killed has no fallback. NOT RETAIL YET: simultaneous trick activities (type 3) may read another array (826420B8, its condition 82743FC0 still open), so theirs stay empty; tut_school_01's two `#` titles are passed as they are (how retail shows them is not checked).
   formatter is not decoded. The owned-only fallback for activities follows the export's activity objectives; the
   online list 0xD6345DFCB23DB55E is not exported (offline only). The sign-up poster still builds its own list.
+- Tutorial rows export their objectives as one flat list, as the disc has them: none of the 21 tutorial rows (or the
+  rows they inherit from) carries ObjectivesOwned / ObjectivesKilledIt, only `Objectives` (research b1202 [data]).
+  Their owned titles come from that list, as the front end falls back to the row's own `Objectives` when
+  ObjectivesOwned is empty (825D3C90 / 825D3C38, b947 [code]); killed has no fallback. NOT RETAIL YET: tut_school_01's
+  two `#` titles are passed as they are (how retail shows them is not checked).
 - Verification: exporter test test_objective_titles_follow_the_front_end_rules; game test
   objective_titles::tests::titles_format_like_8264d130.
 
@@ -3520,9 +3526,15 @@ first locator registered).
 Commands (step 4): the presentation events WorldScriptCommand / ...AndWait (`presentation_run.rs`
 `WorldScriptHandler`: arg 1 the guid as signed decimal, arg 2 the command) queue the command;
 `world_script_runtime.rs` loads `world_scripts/` once and runs it. The exported intros send `start` to all three
-instances (hall_of_meats 4, 8, 10 to 15). NOT RETAIL YET: AndWait finishes when the command's first run returns
-(retail waits for cMsgWorldScriptCommandComplete); no exported row sends `stop`; at challenge end the instance is
-dropped without one (below; who sends stop in retail is not read).
+instances (hall_of_meats 4, 8, 10 to 15). AndWait finishes when the command's graph enters the state `complete`
+(`world_scripts::COMPLETE_STATE`; research b1203, main verified the compare in ChangeState 82D05980 against the
+hash at 830C6070 [code]): 82D03050 hands the waiter to the graph as a callback, and ChangeState calls it only on that
+state, so a command whose graph never gets there (an unknown command, or hom_dwtn_05's start, which only changes to
+`execute`) never finishes its AndWait. cMsgWorldScriptCommandComplete is a separate Lua message, not on this path.
+No exported row uses the AndWait form (all 7 are plain WorldScriptCommand), so this only reaches mods. NOT RETAIL
+YET: re-sending a command while its graph runs drops the earlier AndWait in retail (82D05250); here both finish
+together. No exported row sends `stop`; at challenge end the instance is dropped without one (below; who sends stop
+in retail is not read).
 
 Bindings (step 5, research b1194, main checked the spline math in 82D01D88 and the call strings in the chunks):
 `skate-core/src/challenges/world_bindings.rs`. Location.GetTransform looks the name up in the exported locators;
@@ -3534,8 +3546,10 @@ param 0 is a table from the instance parameters (`p0.Model.Spline[1]` = the spli
 x 0.01 (820D71E8 = 0x3C23D70A, dumped 2026-12-29; 82D01D88: width 100 / n with n = (end - begin) / 144 from 828A7988,
 index floor(d / width), t = (d - index x width) x 0.01, main read 2026-12-29 [code]), so t runs 0 to 1/n per segment even
 though the disc's segments join at t = 1; ported as read (`SPLINE_T_SCALE`); at 100 % retail's index is n (one past the
-list), ours stays on the last segment. Every disc call but hom_dwtn_05's passes d = 0. NOT RETAIL YET: a missing locator gives identity (retail: a fallback matrix, contents not
-checked); handles count up from 1 (retail: the params block pointer); hom_dwtn_05's Model.Spline (flags 0x20004, four
+list), ours stays on the last segment. Every disc call but hom_dwtn_05's passes d = 0. A missing locator gives identity at the origin, as retail: GetTransform 828A9D80 falls back to
+locsys + 0xD0E0, which the locator system's setup 829108F0 fills from the identity rows 82139A10 / 20 / 30 and a zero
+fourth row (vspltisw 0), main read 2026-12-29 [code] (ours keeps w = 1 in that row; the spawns read x, y, z only;
+whether later code rewrites the fallback is not checked). NOT RETAIL YET: handles count up from 1 (retail: the params block pointer); hom_dwtn_05's Model.Spline (flags 0x20004, four
 splines) is left out of param 0 (its key list is not decoded).
 
 Checked (2026-12-29, data test `exported_world_scripts_load` with SKATE3_WORLD_SCRIPTS): all 23 graphs load;
@@ -3620,5 +3634,13 @@ lane or drive physics), Start's speed is km/h (x 1/3.6), the step is speed x 1/6
 a ped follows the spline point as its mover goal. Its spline count note (GetTransform divides by bytes / 144, Attach
 by (bytes + 144) / 144) may explain the 0.01 scale; not checked. The follower itself is ported engine-free (`skate-core
 challenges/spline_follow.rs`: Attach / Start / step / end modes / distance events, with unit tests); wired to the bindings
-at a fixed 1/60 s step; it moves script cars and leads placed peds. NOT RETAIL YET there: the leftover past a segment end carries as t (retail adds a secant
-correction), the distance roundings are left out, the update rate (the caller of UpdateFollowers) is not read. Hall of Meat rows stay unit-test only.
+at a fixed 1/60 s step; it moves script cars and leads placed peds. StepFollower's details (research b1204; main
+re-read the not-moving / held return before the +24 store and the constants 82165A10 = 0.0, 8231A844 = 1.0 [code]):
+the step's secant runs from the stored position; past a segment end that is not the last (and after an Oscillate
+turn) t restarts at the boundary (0.0 forward, 1.0 backward) and one more secant step spends the rest,
+t = t0 + dt x (step - |old position - P(t0)|) / |P(t0 + dt) - P(t0)|, dt = t - t0 (skipped on a Looping wrap and
+StopAtEnd); held or stopped it returns before the distance window moves, so fired events stay armed. The distance's
+floor(x + 0.5) roundings act on whole numbers only (no change). UpdateFollowers runs once per world step (828A80F8 from
+82859E70 on flags bit 0, b1204 [code]); the 60 Hz rate is doc 26b's world step trace. Ours keeps a zero-length guard
+retail lacks. NOT RETAIL YET there: whether our 1/60 s accumulator stops in the pause menu and NIS as retail's bit 0 is
+masked (pause modes 5, 12, 8) is not checked. Hall of Meat rows stay unit-test only.
