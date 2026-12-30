@@ -777,8 +777,10 @@ Fourth pass (2026-12-27): air and grind rounds, run type 5, TimedRunSingle.
   spot volumes (its SpotVolume event already carries it). contest_host carries out the player's Reposition (slot 0 of the
   round start, as setup_round), and a rider's (`ContestAi::reposition`: back on its own slot of the round start, on the
   line chosen from there as at setup_round, still riding if it was; logged SKATE_CONTEST ... back to its start slot).
-  NOT RETAIL YET: the call's last two arguments (false, 0.0) are not decoded, and the other riders do not count as
-  crowding for the line choice.
+  The call's last two arguments are RepositionAI's camera-slot flag and fade time (8284A950 -> 82D54C90, b987 [code]):
+  false posts no camera slot event, and a 0.0 fade is under the queue threshold 82063A48 = 0.001 (dumped, avoid
+  research 1112), so the move is immediate, as ours. NOT RETAIL YET: the other riders do not count as crowding for
+  the line choice.
 - Step diff scenarios: the air and grind rounds score airs / grinds (a lower one, then a higher one for the player, so
   UpdateScore runs twice); on a loss in a round with its own boundary, rider 1 leaves it for good and the player leaves
   and comes back 2 s later; on a win the player reaches a TimedRunSingle path end.
@@ -826,9 +828,11 @@ Fourth pass (2026-12-27): air and grind rounds, run type 5, TimedRunSingle.
   ("Respawning AI at start locator"); every other round calls SetAIRespawnBehaviour(false) ("Respawning AI on path").
   No disc round has restart volumes, so retail always takes the path branch. Ours: a bailed rider is placed again on
   its own line's node after the respawn delay (`living_world/npc_sim.rs` NPC_SKATER_RESPAWN), the path branch
-  [inferred: that false keeps the default respawner; the native is not read]. NOT RETAIL YET: the start-locator
-  branch (mod rounds with restart volumes; riders still respawn on their path) and Best_Line's EndLine on
-  wipeoutover. run_round.wipeoutover @33-43 [data, decoded 2026-12-29]: in a Best_Line round, any competitor's
+  [inferred: that false keeps the default respawner; the native is not read]. The start-locator branch (a mod round
+  with RestartOnWipeout and restart volumes): when a rider's respawn is done (NpcSkaterEvent::Respawned), the contest
+  host puts it back on its own start slot (`ContestAi::reposition`, logged SKATE_CONTEST ... respawned at its start
+  slot) [inferred: where SetAIRespawnBehaviour(true)'s respawner places a rider, slot or locator, is not read]. NOT
+  RETAIL YET: Best_Line's EndLine on wipeoutover. run_round.wipeoutover @33-43 [data, decoded 2026-12-29]: in a Best_Line round, any competitor's
   bail end calls EndLine, which banks the line (PointsEarned = curLineScore, UpdateScore; for the local player
   HUD2.DPOSetParams with the round score and SetVolumeHighlight(1)), then resets it (curLineVol 1, curLineScore 0):
   a bail ends the line but keeps its points. No disc round uses Best_Line (the export's variants are 0, 1, 2, 7, 9,
@@ -2795,8 +2799,13 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
   cast (`teams::intro_cast`): team 1's competitors in order, -1 up to slot 3, then team 2's; a Goofy vs Regular
   contest with a regular stance player puts team 2 first (races never swap). Slots are the outro's (contest: the
   competitor index; race: the player 0, AI racer k at k + 1), each wearing its rider's look. A map change during the
-  intro ends the scene. NOT RETAIL YET: retail runs nis_overview (the intro presentation group) and
-  wait_for_assetload (the riders spawned at the first start, then 0.5 s) before this scene; ours starts it at once.
+  intro ends the scene. Before it, nis_overview (2026-12-29, b1080 section 1): setup_code fills
+  the intro presentation group from C.IntroPresentationEvents (the row's, else its framework parent's; exported as the
+  contest / race row's `intro`, `challenges.py` `framework_events`), nis_overview starts it and its
+  presentationeventgroupfinished goes on; ours plays it with `start_presentation` and holds the start commands (and
+  the team intro) until it ends (`contest_host` / `race_host` `overview`); a dropped challenge removes its groups. An
+  empty list starts nothing (retail's empty group finishes at once). NOT RETAIL YET: wait_for_assetload's wait (the
+  riders spawned at the first start, then 0.5 s) is not ported.
 - **Team races [code, race_shared]:** the single player heat ends at the player's finish (run_heat.triggerentercollision
   @378-391), so riders still racing did not finish. Place i scores N - i (read in the time-up path run_heat @205-221;
   the finish path's scoring is research b1092, not re-read); with teams and N <= 4
@@ -3135,7 +3144,7 @@ All 22 scoring tests and 33 challenge tests pass. Not checked in game yet.
 - ObjectiveInfo.NumUniqueTrickDone (2026-11-23, research b953, b1056): see "Unique tricks" below.
 - AnywherePhoto.HasUserPlacedPhotographer / GetDistanceToPhotographer (2026-11-23, research b1057): see "Anywhere photographer" below.
 - Hall of Meat calls (2026-11-23, research b1059): ObjectiveHOM.GetBoneState (82C68560: the bone's damage level, -1 none, 0..5; ours the last closed bail's `levels` [inferred: retail reads the record live]; an index outside the 25 bones reads -1), DidPushOffThisFrame / GetPushOffScore (82C68F60 / 82C68FF0: pose output +605 / +588; our port never clears +605, so a push-off is reported when it is set and the score changed since the last evaluation [inferred]). The exporter now resolves ObjectiveHOM.EBoneIndex (25), EDamageLevel (6), EWipeoutBodyTweakIndex (4) and Pedestrian.ePedestrianState (2) (`objective_lua.py` ENUMS); before, those rows' bone and body tweak checks errored. Install patched in place (backup `challenges.json.enums-backup`). 20 of the 23 Hall of Meat rows now call only ported functions (checked by unit tests only, per the Hall of Meat rule).
-- Still unported (rows stay unstartable): Pedestrian.GetState with WorldScripting.CreateGuid / GetSharedVars (hom_dwtn_09_sp, hom_indu_02: the guid tables come from the DIST world scripts, a runtime we do not have). Gesture.IsGesturing (hom_indu_03, 2026-11-24): retail reads skater record +0xBC != 37 (37 = no gesture; its writer is not found); ours answers whether a gesture plays (the gesture publication to MotionGraph +0xCE4, 8258FB30, `SkaterFacts::gesturing`) [inferred: the same gesture state], so the row starts. Its condition is a gesture while wiping out; whether ours lets a gesture play during a bail is for the user's play (Hall of Meat is never run by scripts). Test `is_gesturing_reads_the_skaters_gesture`.
+- WorldScripting.CreateGuid / GetSharedVars and Pedestrian.GetState (hom_dwtn_09_sp, hom_indu_02; research b1205, main checked the two guid strings in the export and our code claims): CreateGuid (82C64F98) parses its signed decimal string into a uint64 (the instance guids 0x2C7017060022199B / 0x2C7017060025041C); GetSharedVars (82D03FF0 / 82D03240) gives nil for an unknown guid, else a fresh copy of the instance's shared vars table (retail serializes the world script's table into the caller's state, so the objective never writes back; an instance no command ran on gives an empty table); GetState (828A9B18) gives 1 (Pedestrian.ePedestrianState KnockDown) for a world script spawned ped that is down, else 0 (Idle). Ours: `api::WorldSnapshot` (per guid the vars copied from the runner's handler param 3 table, `world_scripts::shared_vars`; per spawn handle the ped state), taken once a frame by `world_script_runtime` (`WorldScriptSnapshot`) and fed to the Hall of Meat objectives (`hom_host`); the objective language gained a handle value and keyed tables (`predicate::Value::{Handle, Record}`). The three match by full name (`api::PORTED_FULL`; DMOs.CreateGuid is another native). Tests `hom_peds_count_knocked_down_world_script_peds_from_the_shared_vars_copy`, `shared_vars_copy_handles_lists_and_fields`. [inferred: GetState's two brain bits = our knock-down running (down or getting up); param 3 = the SharedVarsTable global, b1205 did not read the handler dispatch call site; the snapshot is one frame behind the scripts.] Hall of Meat is checked by unit tests and the user's own play only. Gesture.IsGesturing (hom_indu_03, 2026-11-24): retail reads skater record +0xBC != 37 (37 = no gesture; its writer is not found); ours answers whether a gesture plays (the gesture publication to MotionGraph +0xCE4, 8258FB30, `SkaterFacts::gesturing`) [inferred: the same gesture state], so the row starts. Its condition is a gesture while wiping out; whether ours lets a gesture play during a bail is for the user's play (Hall of Meat is never run by scripts). Test `is_gesturing_reads_the_skaters_gesture`.
 
 **Verification.** Test `the_spin_stance_input_and_line_score_calls_read_the_live_facts_and_records`; skate-core challenge tests 116 passed. 2026-11-23: `the_bone_push_off_and_photographer_calls_read_their_facts`, Python `test_hall_of_meat_enums_resolve`; skate-core challenge tests 126 passed.
 
@@ -3512,9 +3521,12 @@ Places [data, b1193, main read both hulls]: a definition's hull in missions.big 
 the 0xEB0004 spline record key `0B921A4580006B1E`), the named locators the scripts place peds at (0xEB0009:
 `hom_dwtn_09_spawnpoint_*`, `hom_indu_02_ws_pedgather_01..09`) and the splines (raw 0x90-byte segments, evaluator
 82D01D88 not ported). Setup writes them into `world_scripts/index.json` (`instances`, `locators`, `splines`); the
-disc has 3 instances (hom_dwtn_05, hom_dwtn_09, hom_indu_02), 51 locators, 2 splines. Open: hom_dwtn_05's
-`Model.Spline` value `85FB40635F22593F` (flags 0x20004, hom_indu_02's are 0x20001) matches no spline key; the second
-word of each graph entry; the instance's +0xA0 word.
+disc has 3 instances (hom_dwtn_05, hom_dwtn_09, hom_indu_02), 51 locators, 2 splines. A 0xEB0004 record is a container (b1206 [data]): u16 1, u16 spline count, u32
+total segments, u32 entry table (0x10), u32 segment data; one 32-byte entry per spline (key, guid, a word, its first and
+last segment offsets, inclusive, a word), the splines back to back. hom_dwtn_05's record holds its four splines (36, 36,
+27, 27 segments), hom_indu_02's one (2); the export splits each container into its splines and fails on entries that do
+not cover the record's segments in order. Open: the second word of each graph entry; the instance's +0xA0 word; the
+code that fills the spline map at mgr+0x28.
 
 Instances (step 3): `skate-core/src/challenges/world_scripts.rs` `WorldScripts::command(guid, name)` runs the
 instance's `<definition>/oncommand_<name>` graph from `initial` on the instance's own runner, so the vars table and
@@ -3549,8 +3561,13 @@ though the disc's segments join at t = 1; ported as read (`SPLINE_T_SCALE`); at 
 list), ours stays on the last segment. Every disc call but hom_dwtn_05's passes d = 0. A missing locator gives identity at the origin, as retail: GetTransform 828A9D80 falls back to
 locsys + 0xD0E0, which the locator system's setup 829108F0 fills from the identity rows 82139A10 / 20 / 30 and a zero
 fourth row (vspltisw 0), main read 2026-12-29 [code] (ours keeps w = 1 in that row; the spawns read x, y, z only;
-whether later code rewrites the fallback is not checked). NOT RETAIL YET: handles count up from 1 (retail: the params block pointer); hom_dwtn_05's Model.Spline (flags 0x20004, four
-splines) is left out of param 0 (its key list is not decoded).
+whether later code rewrites the fallback is not checked). NOT RETAIL YET: handles count up from 1 (retail: the params block pointer). Param 0's arrays (2026-12-29, research b1206): a parameter item is (u64 value, u16 type, s16 index, name), index 0xFFFF a
+scalar, else its slot in an array of the same-name items that follow; 82D00E28 builds each array as a table with every
+element at its own index and `Count`, 82D00D00 pushes the value by type (0 boolean, 1 number, 2 uint64, 3 string).
+hom_dwtn_05's `Model.Spline` is four items (slots 1..4: 2EA1A12AF084516C, 7AD59C74A660D18D, 89175E880D82FBB6,
+85FB40635F22593F). Ours: the export keeps array items as a list (`world_scripts.py`), `world_bindings::provider` builds
+the same table (test `provider_builds_arrays_at_their_slots_with_a_count_and_scalars_as_fields`). NOT RETAIL YET:
+types 1 and 3 are not decoded (no disc instance uses them).
 
 Checked (2026-12-29, data test `exported_world_scripts_load` with SKATE3_WORLD_SCRIPTS): all 23 graphs load;
 hom_dwtn_09's start runs to `complete` with no errors and asks for four `female_granny_2` peds at the reporter and
@@ -3642,5 +3659,5 @@ t = t0 + dt x (step - |old position - P(t0)|) / |P(t0 + dt) - P(t0)|, dt = t - t
 StopAtEnd); held or stopped it returns before the distance window moves, so fired events stay armed. The distance's
 floor(x + 0.5) roundings act on whole numbers only (no change). UpdateFollowers runs once per world step (828A80F8 from
 82859E70 on flags bit 0, b1204 [code]); the 60 Hz rate is doc 26b's world step trace. Ours keeps a zero-length guard
-retail lacks. NOT RETAIL YET there: whether our 1/60 s accumulator stops in the pause menu and NIS as retail's bit 0 is
-masked (pause modes 5, 12, 8) is not checked. Hall of Meat rows stay unit-test only.
+retail lacks. Like retail's bit 0, our 1/60 s accumulator takes no time while the pause manager holds the world
+(`pause_man::world_steps`: PauseSim, NIS and the other world pause modes) or the menu pauses the clock. Hall of Meat rows stay unit-test only.

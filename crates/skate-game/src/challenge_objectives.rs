@@ -223,6 +223,7 @@ pub(crate) struct DataObjectives {
     pub follow_indicator: Vec<(u32, bool)>,
     /// Trick group key -> member trick keys (b863), and the tricks announced this frame.
     trick_groups: TrickGroups,
+    pub(crate) world: skate_core::challenges::api::WorldSnapshot,
     pub tricks_this_frame: Vec<u64>,
     /// The tricks announced this frame (BeganTrick).
     pub tricks_began: Vec<u64>,
@@ -281,6 +282,7 @@ struct Eval<'a> {
     tricks_this_frame: &'a [u64],
     tricks_began: &'a [u64],
     trick_groups: &'a std::collections::BTreeMap<u64, std::collections::BTreeSet<u64>>,
+    world: &'a skate_core::challenges::api::WorldSnapshot,
 }
 
 impl Eval<'_> {
@@ -293,7 +295,7 @@ impl Eval<'_> {
         let before = self.flow.len();
         let mut api = ObjectiveApi { names: &self.names.api, objective: o, ctx, volume: &lookup, inside: self.inside,
             statuses: &self.statuses, flow: &mut self.flow, skater: self.skater, tricks_this_frame: self.tricks_this_frame,
-            tricks_began: self.tricks_began, trick_groups: self.trick_groups, key: &trick_key };
+            tricks_began: self.tricks_began, trick_groups: self.trick_groups, key: &trick_key, world: self.world };
         let result = condition(p, &mut api, &mut self.vars[i], self.globals, default);
         // AwardSequencePointsImmediately belongs to the objective whose program called it.
         let mut kept = Vec::new();
@@ -449,7 +451,7 @@ impl DataObjectives {
             count(&failures), count(&hints), names.api);
         let start_rows = rows.iter().enumerate().filter(|(_, r)| r.activation == 1).map(|(i, _)| i).collect();
         Some(Self { group, start_rows, programs, failures, hints, names, vars, globals, volumes, inside: Vec::new(), skater: SkaterFacts::default(), counts: vec![0; rows.len()], totals: rows.iter().map(|r| r.fraction_total).collect(), follow_indicator: Vec::new(),
-            trick_groups, tricks_this_frame: Vec::new(), tricks_began: Vec::new() })
+            trick_groups, tricks_this_frame: Vec::new(), tricks_began: Vec::new(), world: Default::default() })
     }
 
     pub(crate) fn handle(&mut self, message: Message) -> Vec<Event> {
@@ -469,7 +471,7 @@ impl DataObjectives {
         let statuses = self.group.objectives.iter().map(|o| o.state).collect();
         let mut eval = Eval { programs: &self.programs, failures: &self.failures, hints: &self.hints, names: &self.names, vars: &mut self.vars, globals: &mut self.globals,
             volumes: &self.volumes, inside: &self.inside, statuses, flow: Vec::new(), awards: Vec::new(), counts: Vec::new(), skater: self.skater,
-            tricks_this_frame: &self.tricks_this_frame, tricks_began: &self.tricks_began, trick_groups: &self.trick_groups };
+            tricks_this_frame: &self.tricks_this_frame, tricks_began: &self.tricks_began, trick_groups: &self.trick_groups, world: &self.world };
         let mut events = self.group.handle_with(message, &mut eval);
         for (i, score) in std::mem::take(&mut eval.awards) {
             if let Some(o) = self.group.objectives.get_mut(i) {
@@ -631,6 +633,8 @@ impl DataObjectives {
 /// One frame of what the player did, for the objective groups of a run (tutorials, films, follow the leader).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FeedInput<'a> {
+    /// The world scripts' shared vars and ped states (WorldScripting.GetSharedVars, Pedestrian.GetState).
+    pub world: Option<&'a skate_core::challenges::api::WorldSnapshot>,
     pub entered: &'a [u64],
     pub exited: &'a [u64],
     /// Banked sequences as (score, wiped out or session marker).
@@ -847,6 +851,7 @@ impl ObjectiveFeed {
         }
         for g in groups.iter_mut() {
             g.skater = facts;
+            g.world = input.world.cloned().unwrap_or_default();
             g.tricks_this_frame = input.tricks.to_vec();
             g.tricks_began = input.began.to_vec();
         }

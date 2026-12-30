@@ -27,7 +27,24 @@ pub struct ObjectiveApi<'a> {
     pub trick_groups: &'a std::collections::BTreeMap<u64, std::collections::BTreeSet<u64>>,
     /// A trick or group name to its key (the Attrib hash the data uses).
     pub key: &'a dyn Fn(&str) -> u64,
+    /// The world scripts as the objectives see them this frame.
+    pub world: &'a WorldSnapshot,
 }
+
+/// What WorldScripting.GetSharedVars and Pedestrian.GetState read (research b1205): per instance guid a copy of its
+/// shared vars table (82D03240 serializes the world script's table into the caller's state, so every call gets a
+/// fresh copy and writes never reach the script), and per world script spawn handle its state (0 Idle, 1 KnockDown).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WorldSnapshot {
+    pub shared_vars: std::collections::BTreeMap<u64, Value>,
+    pub ped_states: std::collections::BTreeMap<u64, i32>,
+}
+
+pub static NO_WORLD: WorldSnapshot =
+    WorldSnapshot { shared_vars: std::collections::BTreeMap::new(), ped_states: std::collections::BTreeMap::new() };
+
+/// Natives matched by their full name (another table has a function of the same last name: DMOs.CreateGuid).
+pub const PORTED_FULL: &[&str] = &["WorldScripting.CreateGuid", "WorldScripting.GetSharedVars", "Pedestrian.GetState"];
 
 /// The skater flags ObjectiveLocomotion / Wipeout read this frame (b864 §2.2 / §2.3), from the engine's state, and
 /// the player's raw pad values (Input.*: 82C637B8, 82C63310 / 82C63430).
@@ -187,7 +204,7 @@ fn index(args: &[Value]) -> Result<usize, Error> {
 }
 
 pub fn ported(name: &str) -> bool {
-    PORTED.contains(&name.rsplit('.').next().unwrap_or(name))
+    PORTED_FULL.contains(&name) || PORTED.contains(&name.rsplit('.').next().unwrap_or(name))
 }
 
 fn num(n: i32) -> Value {
@@ -202,6 +219,28 @@ impl Api for ObjectiveApi<'_> {
     fn call(&mut self, func: u16, args: &[Value]) -> Result<Value, Error> {
         let name = self.names.get(func as usize).map(String::as_str).unwrap_or("");
         let short = name.rsplit('.').next().unwrap_or(name);
+        match name {
+            // CreateGuid 82C64F98: arg 1 as a signed 64-bit decimal string, as a uint64 userdata.
+            "WorldScripting.CreateGuid" => {
+                let text = match args.first() {
+                    Some(Value::Str(s)) => s.to_string(),
+                    Some(Value::Num(n)) => format!("{}", *n as i64),
+                    _ => return Err(Error::Type("CreateGuid needs a guid string")),
+                };
+                return text.trim().parse::<i64>().map(|g| Value::Handle(g as u64)).map_err(|_| Error::Type("CreateGuid: not a number"));
+            }
+            // GetSharedVars 82D03FF0: nil for an unknown instance, else a copy of its table.
+            "WorldScripting.GetSharedVars" => {
+                let Some(Value::Handle(g)) = args.first() else { return Err(Error::Type("GetSharedVars needs a guid")) };
+                return Ok(self.world.shared_vars.get(g).cloned().unwrap_or(Value::Nil));
+            }
+            // GetState 828A9B18: 1 (KnockDown) for a knocked down world script ped, else 0.
+            "Pedestrian.GetState" => {
+                let Some(Value::Handle(h)) = args.first() else { return Ok(num(0)) };
+                return Ok(num(self.world.ped_states.get(h).copied().unwrap_or(0)));
+            }
+            _ => {}
+        }
         Ok(match short {
             // EnteredVolume(world id, "DISTRICT|name"): entered while active; a per-sequence objective (mode 5)
             // reads this sequence's list (b841 §2).
@@ -419,7 +458,7 @@ impl Api for ObjectiveApi<'_> {
 mod tests {
     use super::*;
     use crate::challenges::objectives::{Definition, Records, MASK_BYTES};
-    use crate::challenges::predicate::{condition, CmpOp, Expr, Program, Stmt};
+    use crate::challenges::predicate::{condition, ArithOp, CmpOp, Expr, Program, Stmt};
 
     fn spot(entered: &[u64]) -> Objective {
         let records = Records { entered_in_sequence: entered.iter().copied().collect(), ..Default::default() };
@@ -439,7 +478,7 @@ mod tests {
         let newly = Program { locals: 0, body: vec![Stmt::Return(Expr::Api { func: 1, args: vec![] })] };
         let ctx = Context { sequence: true, newly_complete: true, group_points: 1200, requirement: 1000, unique_tricks: 0 };
         let run = |p: &Program, o: &Objective, ctx: Context| {
-            condition(p, &mut ObjectiveApi { names: &names, objective: o, ctx, volume: &volume, inside: &[], statuses: &[],
+            condition(p, &mut ObjectiveApi { world: &NO_WORLD, names: &names, objective: o, ctx, volume: &volume, inside: &[], statuses: &[],
                 flow: &mut Vec::new(), skater: SkaterFacts::default(), tricks_this_frame: &[], tricks_began: &[], trick_groups: &Default::default(),
                 key: &|_: &str| 0u64 }, &mut [], &mut [], false)
         };
@@ -460,13 +499,53 @@ mod tests {
         o.records.tricks.push_back(1);
         let call = |func: u16, arg: &str, o: &Objective, frame: &[u64]| {
             let p = Program { locals: 0, body: vec![Stmt::Return(Expr::Api { func, args: vec![Expr::Lit(Value::Str(arg.into()))] })] };
-            condition(&p, &mut ObjectiveApi { names: &names, objective: o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
+            condition(&p, &mut ObjectiveApi { world: &NO_WORLD, names: &names, objective: o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
                 statuses: &[], flow: &mut Vec::new(), skater: SkaterFacts::default(), tricks_this_frame: frame, tricks_began: &[],
                 trick_groups: &groups, key: &key }, &mut [], &mut [], false)
         };
         assert!(call(0, "kickflip", &o, &[]) && !call(0, "heelflip", &o, &[]));
         assert!(call(1, "fliptricks", &o, &[]) && !call(1, "grabs", &o, &[]));
         assert!(call(2, "grabs", &o, &[5]) && !call(2, "fliptricks", &o, &[5]));
+    }
+
+    #[test]
+    fn hom_peds_count_knocked_down_world_script_peds_from_the_shared_vars_copy() {
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+        let names = ["WorldScripting.CreateGuid".to_owned(), "WorldScripting.GetSharedVars".to_owned(), "Pedestrian.GetState".to_owned()];
+        let o = spot(&[]);
+        let s = |x: &str| Expr::Lit(Value::Str(x.into()));
+        let n = |x: f32| Expr::Lit(Value::Num(x));
+        let idx = |t: Expr, k: Expr| Expr::Index(Box::new(t), Box::new(k));
+        // hom_indu_02: for i = 1, vars.numpeds do if GetState(vars.pedHandles[i]) == 1 then count = count + 1 end end
+        let p = Program { locals: 4, body: vec![
+            Stmt::SetLocal(0, Expr::Api { func: 0, args: vec![s("3202084649600091164")] }),
+            Stmt::SetLocal(1, Expr::Api { func: 1, args: vec![Expr::Local(0)] }),
+            Stmt::SetLocal(3, n(0.0)),
+            Stmt::For { local: 2, start: n(1.0), limit: idx(Expr::Local(1), s("numpeds")), step: n(1.0), body: vec![
+                Stmt::If { arms: vec![(Expr::Cmp(CmpOp::Eq, Box::new(Expr::Api { func: 2, args: vec![idx(idx(Expr::Local(1), s("pedHandles")), Expr::Local(2))] }), Box::new(n(1.0))),
+                    vec![Stmt::SetLocal(3, Expr::Arith(ArithOp::Add, Box::new(Expr::Local(3)), Box::new(n(1.0))))])], otherwise: vec![] },
+            ] },
+            Stmt::Return(Expr::Cmp(CmpOp::Ge, Box::new(Expr::Local(3)), Box::new(n(2.0)))),
+        ] };
+        let guid = 0x2C70_1706_0025_041C_u64;
+        let vars = |handles: &[u64]| Value::Record(Arc::new(BTreeMap::from([
+            (Arc::from("numpeds"), Value::Num(handles.len() as f32)),
+            (Arc::from("pedHandles"), Value::List(handles.iter().map(|h| Value::Handle(*h)).collect::<Vec<_>>().into())),
+        ])));
+        let run = |world: &WorldSnapshot| {
+            let mut flow = Vec::new();
+            condition(&p, &mut ObjectiveApi { world, names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None,
+                inside: &[], statuses: &[], flow: &mut flow, skater: SkaterFacts::default(), tricks_this_frame: &[], tricks_began: &[],
+                trick_groups: &Default::default(), key: &|_: &str| 0u64 }, &mut [], &mut [], false)
+        };
+        let mut world = WorldSnapshot { shared_vars: BTreeMap::from([(guid, vars(&[3, 4, 5]))]), ped_states: BTreeMap::from([(3, 1), (4, 0), (5, 1)]) };
+        assert!(run(&world), "two of three peds knocked down");
+        world.ped_states.insert(5, 0);
+        assert!(!run(&world), "one is not enough");
+        world.shared_vars.clear();
+        assert!(!run(&world), "unknown instance: nil vars, the loop errors and the condition takes its default");
+        assert!(ported("WorldScripting.CreateGuid") && ported("Pedestrian.GetState") && !ported("DMOs.CreateGuid"));
     }
 
     #[test]
@@ -477,7 +556,7 @@ mod tests {
         let far = |func: u16, args: Vec<Expr>, limit: f32, d: [Option<f32>; 4], flow: &mut Vec<FlowCommand>| {
             let p = Program { locals: 0, body: vec![Stmt::Return(Expr::Cmp(CmpOp::Ge,
                 Box::new(Expr::Api { func, args }), Box::new(Expr::Lit(Value::Num(limit)))))] };
-            condition(&p, &mut ObjectiveApi { names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None,
+            condition(&p, &mut ObjectiveApi { world: &NO_WORLD, names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None,
                 inside: &[], statuses: &[], flow, skater: SkaterFacts { competitor_distances: d, ..Default::default() },
                 tricks_this_frame: &[], tricks_began: &[], trick_groups: &Default::default(), key: &|_: &str| 0u64 },
                 &mut [], &mut [], false)
@@ -490,7 +569,7 @@ mod tests {
         assert!(!far(0, vec![], 40.0, [None; 4], &mut flow), "no competitor never fails");
         let call = |func: u16, flow: &mut Vec<FlowCommand>| {
             let p = Program { locals: 0, body: vec![Stmt::Call(Expr::Api { func, args: vec![Expr::Lit(Value::Num(1.0))] }), Stmt::Return(Expr::Lit(Value::Bool(true)))] };
-            condition(&p, &mut ObjectiveApi { names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None,
+            condition(&p, &mut ObjectiveApi { world: &NO_WORLD, names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None,
                 inside: &[], statuses: &[], flow, skater: SkaterFacts::default(), tricks_this_frame: &[], tricks_began: &[],
                 trick_groups: &Default::default(), key: &|_: &str| 0u64 }, &mut [], &mut [], false)
         };
@@ -510,7 +589,7 @@ mod tests {
             Contextual { achievement: ACHIEVEMENT_AIR_OVER, group: 3, id: 8, entity: 25 },
             Contextual { achievement: ACHIEVEMENT_GRIND, group: 3, id: 9, entity: 35 }];
         let mut flow = Vec::new();
-        let mut api = ObjectiveApi { names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
+        let mut api = ObjectiveApi { world: &NO_WORLD, names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
             statuses: &[], flow: &mut flow, skater: SkaterFacts::default(), tricks_this_frame: &[], tricks_began: &[],
             trick_groups: &Default::default(), key: &|_: &str| 0u64 };
         let n = |v: f32| Value::Num(v);
@@ -534,7 +613,7 @@ mod tests {
         let skater = SkaterFacts { spin_half_turns: 2, fakie: true, bumpers: [false, true], sticks: [0.5, 0.0],
             sequence_score: 700, finished_sequence_score: 1800, ..Default::default() };
         let mut flow = Vec::new();
-        let mut api = ObjectiveApi { names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
+        let mut api = ObjectiveApi { world: &NO_WORLD, names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
             statuses: &[], flow: &mut flow, skater, tricks_this_frame: &[], tricks_began: &[], trick_groups: &Default::default(),
             key: &|_: &str| 0u64 };
         assert_eq!(api.call(0, &[]).unwrap(), Value::Num(360.0));
@@ -562,7 +641,7 @@ mod tests {
         o.records.air_body_flips = 2;
         let skater = SkaterFacts { switch: true, regular: false, ..Default::default() };
         let mut flow = Vec::new();
-        let mut api = ObjectiveApi { names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
+        let mut api = ObjectiveApi { world: &NO_WORLD, names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
             statuses: &[], flow: &mut flow, skater, tricks_this_frame: &[], tricks_began: &[], trick_groups: &Default::default(),
             key: &|_: &str| 0u64 };
         assert_eq!(api.call(0, &[]).unwrap(), Value::Num(2.0));
@@ -588,7 +667,7 @@ mod tests {
         let skater = SkaterFacts { bail, push_off: true, push_off_score: 0.55, photographer_placed: true, photographer_distance: 3.5,
             ..Default::default() };
         let mut flow = Vec::new();
-        let mut api = ObjectiveApi { names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
+        let mut api = ObjectiveApi { world: &NO_WORLD, names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
             statuses: &[], flow: &mut flow, skater, tricks_this_frame: &[], tricks_began: &[], trick_groups: &Default::default(),
             key: &|_: &str| 0u64 };
         assert_eq!(api.call(0, &[Value::Num(16.0)]).unwrap(), Value::Num(4.0), "LEFTLEG at BreakPart");
@@ -607,7 +686,7 @@ mod tests {
         let names = vec!["Gesture.IsGesturing".to_string()];
         let o = spot(&[]);
         let mut flow = Vec::new();
-        let mut api = ObjectiveApi { names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
+        let mut api = ObjectiveApi { world: &NO_WORLD, names: &names, objective: &o, ctx: Context::default(), volume: &|_: &str| None, inside: &[],
             statuses: &[], flow: &mut flow, skater: SkaterFacts::default(), tricks_this_frame: &[], tricks_began: &[],
             trick_groups: &Default::default(), key: &|_: &str| 0u64 };
         assert_eq!(api.call(0, &[]).unwrap(), Value::Bool(false));

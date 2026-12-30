@@ -99,12 +99,24 @@ def places(arena, graph_keys, found):
     for base, _, size, _, _, kind in sections(arena):
         end = base + size
         if kind == SPLINE:
-            count, start = struct.unpack_from('>I', arena, base + 4)[0], struct.unpack_from('>I', arena, base + 12)[0]
-            key, guid = struct.unpack_from('>QQ', arena, base + 16)
-            if not count or base + start + count * SEGMENT > end:
-                raise GraphError(f'spline {key:016X}: {count} segments at {start:#x} overrun {size:#x}')
-            segments = [list(struct.unpack_from('>36f', arena, base + start + i * SEGMENT)) for i in range(count)]
-            found['splines'].setdefault(f'{key:016X}', {'guid': f'{guid:016X}', 'segments': segments})
+            # A container (b1206): u16 version, u16 spline count, u32 total segments, u32 entry table, u32 segment data;
+            # each 32-byte entry: key, guid, a word, its first and last (inclusive) segment offsets, a word.
+            splines = struct.unpack_from('>H', arena, base + 2)[0]
+            total, table, start = struct.unpack_from('>III', arena, base + 4)
+            if not splines or not total or table + splines * 32 > start or base + start + total * SEGMENT > end:
+                raise GraphError(f'spline record at {base:#x}: {splines} splines, {total} segments at {start:#x} overrun {size:#x}')
+            expect, counted = start, 0
+            for e in range(splines):
+                key, guid = struct.unpack_from('>QQ', arena, base + table + e * 32)
+                first, last = struct.unpack_from('>II', arena, base + table + e * 32 + 20)
+                if first != expect or last < first or (last - first) % SEGMENT:
+                    raise GraphError(f'spline {key:016X}: segments {first:#x}..{last:#x} do not follow {expect:#x}')
+                count = (last - first) // SEGMENT + 1
+                segments = [list(struct.unpack_from('>36f', arena, base + first + i * SEGMENT)) for i in range(count)]
+                found['splines'].setdefault(f'{key:016X}', {'guid': f'{guid:016X}', 'segments': segments})
+                expect, counted = last + SEGMENT, counted + count
+            if counted != total:
+                raise GraphError(f'spline record at {base:#x}: entries cover {counted} of {total} segments')
         elif kind == INSTANCE:
             guid = struct.unpack_from('>Q', arena, base + 0xA8)[0]
             _, table, count, params, param_count, name = struct.unpack_from('>6I', arena, base + 0xB8)
@@ -121,8 +133,16 @@ def places(arena, graph_keys, found):
                 label, at, items = struct.unpack_from('>III', arena, base + params + i * 12)
                 group = values.setdefault(_cstring(arena, base + label, end), {})
                 for j in range(items):
+                    # flags = u16 type, s16 index (b1206): index 0xFFFF a scalar, else the element's slot of an array
+                    # whose items share the name (82D00E28 builds a table with Count).
                     value, flags, field = struct.unpack_from('>QII', arena, base + at + j * 16)
-                    group[_cstring(arena, base + field, end)] = {'value': f'{value:016X}', 'flags': flags}
+                    field_name, item = _cstring(arena, base + field, end), {'value': f'{value:016X}', 'flags': flags}
+                    if flags & 0xFFFF == 0xFFFF:
+                        group[field_name] = item
+                    elif isinstance(group.get(field_name), dict):
+                        raise GraphError(f'instance {guid:016X}: {field_name} is both a field and an array')
+                    else:
+                        group.setdefault(field_name, []).append(item)
             full = _cstring(arena, base + name, end)
             found['instances'][f'{guid:016X}'] = {
                 'name': full.split('_0x', 1)[0], 'transform': matrix(arena, base + 0x40).tolist(),

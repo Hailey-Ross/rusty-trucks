@@ -1064,6 +1064,7 @@ fn update(
     let banked: Vec<(i32, bool)> = shared.map(|c| c.banked_this_frame.iter().map(|s| (s.score, s.wiped_out)).collect()).unwrap_or_default();
     let raw = pad.as_ref().map(|p| p.raw_input()).unwrap_or_default();
     let feed_input = crate::challenge_objectives::FeedInput {
+        world: None,
         entered: &entered, exited: &exited, banked: &banked, awarded: shared.map_or(&[][..], |c| &c.awarded_this_frame[..]),
         ticks, state_id, in_sequence: skater.scoring.sequence_active() || crate::challenge_objectives::force_line(),
         markers: shared.map_or(&[][..], |c| &c.markers_this_frame), tricks: shared.map_or(&[][..], |c| &c.tricks_done_this_frame),

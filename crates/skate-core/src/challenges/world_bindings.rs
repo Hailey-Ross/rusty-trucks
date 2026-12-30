@@ -386,20 +386,35 @@ impl Host for Bindings<'_> {
     }
 }
 
-/// The instance's definition provider (handler param 0) as a table: `p0.Model.Spline[1]` = the spline key as a handle.
-/// Groups and fields from the instance parameters; a parameter whose flags count more than one item (hom_dwtn_05,
-/// 0x20004) holds a reference to a key list that is not decoded (b1194 main's check), so it is left out.
-pub fn provider(heap: &mut Heap, parameters: &BTreeMap<String, BTreeMap<String, (u64, u32)>>) -> Result<Value, VmError> {
+/// The instance's definition provider (handler param 0) as a table, as 82D00E28 builds it (research b1206): per group,
+/// a scalar item (index 0xFFFF) as a field, and the items of one array name as a table with each element at its own
+/// index and `Count` = the element count (`p0.Model.Spline[1]`). Values by type (82D00D00): 0 a boolean, 2 a uint64
+/// handle. NOT RETAIL YET: types 1 (number) and 3 (string) are not decoded (no disc instance uses them) and are left out.
+pub fn provider(heap: &mut Heap, parameters: &BTreeMap<String, BTreeMap<String, Vec<(u64, u32)>>>) -> Result<Value, VmError> {
     let root = heap.new_table(0, parameters.len());
     for (group, fields) in parameters {
         let g = heap.new_table(0, fields.len());
-        for (field, &(value, flags)) in fields {
-            if flags & 0xFFFF != 1 {
-                continue;
+        for (field, items) in fields {
+            let value = |heap: &mut Heap, value: u64, flags: u32| match flags >> 16 {
+                0 => Some(Value::Bool(value != 0)),
+                2 => Some(heap.new_userdata(UserdataKind::UInt64, value)),
+                _ => None,
+            };
+            if let [(v, flags)] = items.as_slice() {
+                if flags & 0xFFFF == 0xFFFF {
+                    if let Some(v) = value(heap, *v, *flags) {
+                        heap.set_field(g, field, v)?;
+                    }
+                    continue;
+                }
             }
-            let list = heap.new_table(1, 0);
-            let key = heap.new_userdata(UserdataKind::UInt64, value);
-            heap.table_mut(list)?.set_int(1, key);
+            let list = heap.new_table(0, 1);
+            for &(v, flags) in items {
+                if let Some(v) = value(heap, v, flags) {
+                    heap.set(list, &Value::Num(f32::from((flags & 0xFFFF) as i16)), v)?;
+                }
+            }
+            heap.set_field(list, "Count", Value::Num(items.len() as f32))?;
             heap.set_field(g, field, Value::Table(list))?;
         }
         heap.set_field(root, group, Value::Table(g))?;
@@ -410,6 +425,23 @@ pub fn provider(heap: &mut Heap, parameters: &BTreeMap<String, BTreeMap<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_builds_arrays_at_their_slots_with_a_count_and_scalars_as_fields() {
+        let mut heap = Heap::new();
+        let params = BTreeMap::from([("Model".to_owned(), BTreeMap::from([
+            ("Spline".to_owned(), vec![(0xA, 0x2_0001), (0xC, 0x2_0004)]),
+            ("Flag".to_owned(), vec![(1, 0xFFFF)]),
+        ]))]);
+        let Value::Table(root) = provider(&mut heap, &params).unwrap() else { panic!("a table") };
+        let Value::Table(model) = heap.get(root, &Value::Str("Model".into())).unwrap() else { panic!("Model") };
+        let Value::Table(spline) = heap.get(model, &Value::Str("Spline".into())).unwrap() else { panic!("Spline") };
+        let handle = |v: Value| match v { Value::Userdata(u) => Some(u.handle), _ => None };
+        assert_eq!(handle(heap.get(spline, &Value::Num(1.0)).unwrap()), Some(0xA));
+        assert_eq!(handle(heap.get(spline, &Value::Num(4.0)).unwrap()), Some(0xC), "an element sits at its own index");
+        assert_eq!(heap.get(spline, &Value::Str("Count".into())).unwrap(), Value::Num(2.0));
+        assert_eq!(heap.get(model, &Value::Str("Flag".into())).unwrap(), Value::Bool(true));
+    }
 
     fn line(from: [f32; 3], to: [f32; 3]) -> [f32; SEGMENT_FLOATS] {
         let mut s = [0.0; SEGMENT_FLOATS];

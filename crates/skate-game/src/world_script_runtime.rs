@@ -18,6 +18,11 @@ pub(crate) const BINDINGS: [&str; 22] = [
     "Spline.DetachVehicle", "Spline.AddDistanceEvent", "Location.GetTransform", "Dmo.Spawn", "Dmo.Unspawn",
 ];
 
+/// The world scripts as the challenge objectives read them (WorldScripting.GetSharedVars, Pedestrian.GetState), taken
+/// once a frame after the scripts ran.
+#[derive(Resource, Default)]
+pub(crate) struct WorldScriptSnapshot(pub skate_core::challenges::api::WorldSnapshot);
+
 #[derive(Resource, Default)]
 pub(crate) struct WorldScriptRuntime {
     loaded: Option<Result<(GraphLibrary, WorldScripts, Places), String>>,
@@ -117,7 +122,7 @@ pub(crate) fn places(library: &GraphLibrary) -> Result<Places, String> {
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<WorldScriptRuntime>().add_systems(Update, (run, apply_world).chain());
+    app.init_resource::<WorldScriptRuntime>().init_resource::<WorldScriptSnapshot>().add_systems(Update, (run, apply_world).chain());
 }
 
 fn load(assets: &std::path::Path) -> Result<(GraphLibrary, WorldScripts, Places), String> {
@@ -136,8 +141,9 @@ fn run(
     mut population: Option<ResMut<crate::living_world::PopulationState>>,
     challenges: Option<Res<crate::challenges::Challenges>>,
     ftl: Option<Res<crate::ftl_host::FollowTheLeader>>,
-    time: Res<Time>,
+    (time, pause): (Res<Time>, Option<Res<crate::pause_man::ThePauseMan>>),
     mut cars: Query<(&crate::living_world::vehicles::TrafficCar, &mut crate::living_world::vehicles::CarMotion), With<crate::living_world::vehicles::ScriptCar>>,
+    mut snapshot: ResMut<WorldScriptSnapshot>,
     (peds, mut goals): (Query<(&crate::living_world::peds::Pedestrian, &crate::living_world::peds::PedBody)>, Option<ResMut<crate::living_world::peds::ScriptPedGoals>>),
 ) {
     // The world step's pick table refill (828A80F8), from a generator derived from the living world's session seed.
@@ -156,7 +162,9 @@ fn run(
             a.follower.hold = (body.position.x - f[0]).hypot(body.position.z - f[2]).hypot(body.position.y - f[1]) > PED_HOLD_DISTANCE;
         }
     }
-    let (poses, ped_goals) = follow(&mut rt, time.delta_secs());
+    // UpdateFollowers runs on the world step's bit 0 only (82859E70, b1204): no steps while a pause mode holds the world.
+    let dt = if crate::pause_man::world_steps(pause.as_deref()) { time.delta_secs() } else { 0.0 };
+    let (poses, ped_goals) = follow(&mut rt, dt);
     if let Some(g) = goals.as_deref_mut() {
         let live: std::collections::BTreeSet<_> = rt.placed.values().copied().collect();
         g.0.retain(|id, _| live.contains(id));
@@ -177,6 +185,16 @@ fn run(
             motion.curr = t;
         }
     }
+    // GetState 828A9B18 (b1205): 1 for a world script ped that is knocked down (retail: brain bits 0x04 @+0xCCD and
+    // 0x40 @+0xC7C; ours: the knock-down running), 0 for anything else.
+    snapshot.0.ped_states = rt.placed.iter().map(|(handle, id)| {
+        let down = peds.iter().find(|(p, _)| p.id == *id).is_some_and(|(_, body)| body.player.knocked_down());
+        (*handle, i32::from(down))
+    }).collect();
+    snapshot.0.shared_vars = match rt.loaded.as_ref() {
+        Some(Ok((_, scripts, _))) => scripts.shared_vars(),
+        _ => Default::default(),
+    };
     let active = challenges.is_some_and(|c| c.run.is_some()) || ftl.is_some_and(|f| f.hom.is_some());
     if std::mem::replace(&mut rt.challenge_was_active, active) && !active {
         end_challenge(&mut rt, population.as_deref_mut());
@@ -242,7 +260,7 @@ fn run(
     }
 }
 
-/// The spline followers at their fixed 1/60 s step (UpdateFollowers' own rate is not read, b1196) and their distance
+/// The spline followers at their fixed 1/60 s step (once per world step, b1204) and their distance
 /// events to the owning instance. NOT RETAIL YET: the poses are logged; script cars and the ped mover goal are not
 /// placed by them yet.
 /// UpdateFollowers holds a ped's point while the ped is farther than this behind it (8223869C, b1196).

@@ -13,6 +13,10 @@ pub enum Value {
     Str(Arc<str>),
     /// A table constructor's array part (tutorial rows pass lists to the API).
     List(Arc<[Value]>),
+    /// A `uint64_tMetaTable` userdata (WorldScripting.CreateGuid, a world script's spawn handles); `==` by value.
+    Handle(u64),
+    /// A table with keys (WorldScripting.GetSharedVars' copy): string keys, integer keys as their decimal text.
+    Record(Arc<std::collections::BTreeMap<Arc<str>, Value>>),
 }
 
 impl Value {
@@ -215,6 +219,9 @@ impl Frame<'_> {
             Expr::Index(t, i) => match (self.expr(t)?, self.expr(i)?) {
                 (Value::List(list), Value::Num(i)) if i.fract() == 0. && i >= 1. => list.get(i as usize - 1).cloned().unwrap_or(Value::Nil),
                 (Value::List(_), _) => Value::Nil,
+                (Value::Record(r), Value::Str(k)) => r.get(&k).cloned().unwrap_or(Value::Nil),
+                (Value::Record(r), Value::Num(i)) if i.fract() == 0. => r.get(format!("{}", i as i64).as_str()).cloned().unwrap_or(Value::Nil),
+                (Value::Record(_), _) => Value::Nil,
                 _ => return Err(Error::Type("index on a non-table")),
             },
             Expr::Table(items) => Value::List(items.iter().map(|a| self.expr(a)).collect::<Result<Vec<_>, _>>()?.into()),

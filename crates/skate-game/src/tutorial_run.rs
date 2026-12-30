@@ -241,6 +241,7 @@ impl TutorialRun {
             commands.extend(self.machine.start());
         }
         let feed_input = crate::challenge_objectives::FeedInput {
+            world: None,
             entered: input.entered, exited: input.exited, banked: input.banked, awarded: input.awarded, ticks: input.ticks,
             state_id: input.state_id, in_sequence: input.in_sequence, markers: input.markers, tricks: input.tricks,
             began: input.began, right_stick_y: input.right_stick_y, triggers: input.triggers, manual: input.manual,

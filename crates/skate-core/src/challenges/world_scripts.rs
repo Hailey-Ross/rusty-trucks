@@ -22,8 +22,9 @@ pub struct InstanceDef {
     pub bounds: [[f32; 3]; 2],
     /// Graph name -> the second word of its retail entry (meaning not identified, b1193).
     pub graphs: BTreeMap<String, u64>,
-    /// Parameter group -> field -> (value, flags) (hom_indu_02: `Model.Spline` = the spline record key, flags 0x20001).
-    pub parameters: BTreeMap<String, BTreeMap<String, (u64, u32)>>,
+    /// Parameter group -> field -> its items as (value, flags = type << 16 | index): one item with index 0xFFFF for a
+    /// scalar, else an array's elements (hom_indu_02: `Model.Spline` = [(spline key, 0x20001)]; research b1206).
+    pub parameters: BTreeMap<String, BTreeMap<String, Vec<(u64, u32)>>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -93,6 +94,16 @@ impl WorldScripts {
         Ok(live.runner.start(&live.graph, host, "initial"))
     }
 
+    /// WorldScripting.GetSharedVars' copies (82D03240, research b1205): every known instance's vars table (handler
+    /// param 3) as the objectives see it; an instance no command has run on gives an empty table.
+    pub fn shared_vars(&self) -> BTreeMap<u64, super::predicate::Value> {
+        let empty = || super::predicate::Value::Record(Default::default());
+        self.instances.keys().map(|g| {
+            let v = self.live.get(g).map_or_else(empty, |l| to_objective(&l.runner.heap, &l.runner.vars, 0).unwrap_or_else(empty));
+            (*g, v)
+        }).collect()
+    }
+
     /// Posts a message to every live instance's graph (timers, distance events).
     pub fn post(&mut self, host: &mut dyn Host, message_id: u32) -> Vec<VmError> {
         let mut errors = Vec::new();
@@ -129,6 +140,48 @@ impl WorldScripts {
     }
 }
 
+/// A world script value as an objective value: numbers, strings, booleans, uint64 handles and tables (a table with
+/// only its 1..n array part as a list, any other as a record with integer keys as text); functions and other
+/// userdata are left out, as retail's serializer does not carry them [inferred].
+fn to_objective(heap: &super::graph_vm::value::Heap, v: &Value, depth: u32) -> Option<super::predicate::Value> {
+    use super::graph_vm::value::{Key, UserdataKind};
+    use super::predicate::Value as P;
+    Some(match v {
+        Value::Nil => P::Nil,
+        Value::Bool(b) => P::Bool(*b),
+        Value::Num(n) => P::Num(*n),
+        Value::Str(s) => P::Str(s.clone()),
+        Value::Userdata(u) if u.kind == UserdataKind::UInt64 => P::Handle(u.handle),
+        Value::Table(id) if depth < 8 => {
+            let t = heap.table(*id).ok()?;
+            let array: Vec<P> = t.array.iter().map(|x| to_objective(heap, x, depth + 1).unwrap_or(P::Nil)).collect();
+            let hash: Vec<(&Key, &Value)> = t.hash.iter().filter(|(_, x)| !matches!(x, Value::Nil)).collect();
+            if hash.is_empty() && array.iter().all(|x| *x != P::Nil) {
+                return Some(P::List(array.into()));
+            }
+            let mut map = BTreeMap::new();
+            for (i, x) in array.into_iter().enumerate().filter(|(_, x)| *x != P::Nil) {
+                map.insert(std::sync::Arc::from(format!("{}", i + 1).as_str()), x);
+            }
+            for (k, x) in hash {
+                let key: std::sync::Arc<str> = match k {
+                    Key::Str(s) => s.clone(),
+                    Key::Num(bits) => {
+                        let n = f32::from_bits(*bits);
+                        if n.fract() == 0.0 { format!("{}", n as i64).into() } else { continue }
+                    }
+                    _ => continue,
+                };
+                if let Some(x) = to_objective(heap, x, depth + 1) {
+                    map.insert(key, x);
+                }
+            }
+            P::Record(std::sync::Arc::new(map))
+        }
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +191,30 @@ mod tests {
         def.graphs.insert("hom_x/oncommand_start".into(), 1);
         def.graphs.insert("hom_x/oncommand_stop".into(), 2);
         WorldScripts::new(BTreeMap::from([(0x2C70, def)]))
+    }
+
+    #[test]
+    fn shared_vars_copy_handles_lists_and_fields() {
+        use super::super::graph_vm::value::{Heap, UserdataKind};
+        use super::super::predicate::Value as P;
+        let mut heap = Heap::new();
+        let vars = heap.new_table(0, 0);
+        let reporter = heap.new_userdata(UserdataKind::UInt64, 7);
+        heap.set_field(vars, "spawnReporter", reporter).unwrap();
+        heap.set_field(vars, "numpeds", Value::Num(2.0)).unwrap();
+        let list = heap.new_table(0, 0);
+        for (i, h) in [3u64, 4].into_iter().enumerate() {
+            let u = heap.new_userdata(UserdataKind::UInt64, h);
+            heap.set(list, &Value::Num(i as f32 + 1.0), u).unwrap();
+        }
+        heap.set_field(vars, "pedHandles", Value::Table(list)).unwrap();
+        let Some(P::Record(r)) = to_objective(&heap, &Value::Table(vars), 0) else { panic!("a record") };
+        assert_eq!(r.get("spawnReporter"), Some(&P::Handle(7)));
+        assert_eq!(r.get("numpeds"), Some(&P::Num(2.0)));
+        assert_eq!(r.get("pedHandles"), Some(&P::List(vec![P::Handle(3), P::Handle(4)].into())));
+        let s = scripts();
+        assert_eq!(s.shared_vars().get(&0x2C70), Some(&P::Record(Default::default())), "no command run yet: an empty table");
+        assert_eq!(s.shared_vars().get(&9), None, "unknown guid: nil");
     }
 
     #[test]

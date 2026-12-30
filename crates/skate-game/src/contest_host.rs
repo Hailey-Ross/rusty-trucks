@@ -139,6 +139,9 @@ pub(crate) struct Contest {
     /// C.IntroNIS: the scene a team contest plays before setup_challenge (nis_with_characters, research b1080).
     #[serde(default)]
     pub intro_nis: Option<crate::challenge_objectives::SceneJson>,
+    /// C.IntroPresentationEvents: the group nis_overview plays first (b1080 section 1).
+    #[serde(default)]
+    pub intro: crate::challenge_objectives::EventList,
     #[serde(default)]
     pub teams: TeamsRow,
     /// CentralMessageHALIDNewLeadYou / CentralMessageHALIDNewLead (UpdateScore@611-631).
@@ -570,6 +573,8 @@ pub(crate) struct ContestState {
     oob_put_back: Option<[[f32; 4]; 4]>,
     /// The team intro plays: the start commands wait for its end (nis_with_characters.nischallengenotify).
     intro: Option<Vec<Command>>,
+    /// nis_overview's intro group plays: its id, the held start commands and the player's stance for the team intro.
+    overview: Option<(String, Vec<Command>, bool)>,
     /// The player inside the round's PathEndVolume, last tick.
     in_path_end: bool,
     /// The player's bail as run_round sees it: wipeout on the fall (state 300), wipeoutover when it closes.
@@ -628,7 +633,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     mut population: Option<ResMut<crate::living_world::PopulationState>>,
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>, challenges: Option<Res<crate::challenges::Challenges>>,
     career: Option<Res<crate::career::CareerState>>, skater: Option<Res<crate::physics::SkaterRuntime>>,
-    presenter: Option<Res<crate::presentation_run::Presenter>>, living: Option<Res<crate::living_world::LivingWorldSettings>>) {
+    mut presenter: Option<ResMut<crate::presentation_run::Presenter>>, living: Option<Res<crate::living_world::LivingWorldSettings>>) {
     let mut wanted = None;
     if contests.generation != Some(map.generation) {
         contests.generation = Some(map.generation);
@@ -642,6 +647,9 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
         if let Some(mut run) = contests.run.take() {
             info!("SKATE_CONTEST {} dropped by the map change", run.contest.id);
             stop_intro(run.intro.is_some(), presenter.as_deref());
+            if let (Some(_), Some(p)) = (run.overview.as_ref(), presenter.as_deref_mut()) {
+                p.manager.remove_owner(&run.contest.id, &mut p.handlers);
+            }
             if let (Some(ai), Some(pop)) = (run.ai.as_mut(), population.as_deref_mut()) {
                 ai.remove(pop);
             }
@@ -714,8 +722,16 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     contests.run = Some(ContestState { contest, run, team_names, team_logos, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false,
         gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false,
         points_this_round: false, new_leader_timer: None, voices, leader: 0, round_winners: Vec::new(), end_warning_timer: None,
-        out_of_bounds_timer: None, oob_static: None, oob_put_back: None, in_path_end: false, was_bailing: false, bails_seen: challenges.as_deref().map_or(0, |c| c.bails_closed), intro: None, held: Vec::new(), held_for: 0.0, released: false });
+        out_of_bounds_timer: None, oob_static: None, oob_put_back: None, in_path_end: false, was_bailing: false, bails_seen: challenges.as_deref().map_or(0, |c| c.bails_closed), intro: None, overview: None, held: Vec::new(), held_for: 0.0, released: false });
     let regular = skater.as_deref().is_some_and(|s| s.animation.regular_stance());
+    if let Some(state) = contests.run.as_mut() {
+        let id = state.contest.id.clone();
+        if let Some(group) = crate::challenge_objectives::start_presentation(presenter.as_deref_mut(), &id, "intro", &state.contest.intro) {
+            info!("SKATE_CONTEST {id} intro presentation {group}");
+            state.overview = Some((group, commands, regular));
+            return;
+        }
+    }
     match (contests.run.as_mut(), presenter.as_deref()) {
         (Some(state), Some(p)) if play_intro(state, p, regular) => {
             info!("SKATE_CONTEST {} intro {}", state.contest.id, state.contest.intro_nis.as_ref().map_or("", |s| s.scene.as_str()));
@@ -783,7 +799,7 @@ fn update(
         Query<&mut crate::living_world::npc_skaters::NpcRaceClock>,
         Commands,
     ),
-    (mut career, presenter, mut announce): (MessageWriter<crate::career::ChallengeResult>, Option<Res<crate::presentation_run::Presenter>>,
+    (mut career, mut presenter, mut announce): (MessageWriter<crate::career::ChallengeResult>, Option<ResMut<crate::presentation_run::Presenter>>,
         MessageWriter<crate::world_audio::AnnouncerSpeechEvent>),
 ) {
     let mut commands = contests.take_pending();
@@ -802,6 +818,19 @@ fn update(
                 commands.extend(state.run.handle(Event::Continue));
             }
         }
+    }
+    // nis_overview.presentationeventgroupfinished -> wait_for_assetload -> the team intro or setup_challenge.
+    if let Some((group, _, _)) = state.overview.as_ref() {
+        if !presenter.as_deref_mut().is_none_or(|p| p.take_finished(group)) {
+            return;
+        }
+        let Some((_, held, regular)) = state.overview.take() else { return };
+        info!("SKATE_CONTEST {} intro presentation ended", state.contest.id);
+        if presenter.as_deref().is_some_and(|p| play_intro(state, p, regular)) {
+            state.intro = Some(held);
+            return;
+        }
+        commands.extend(held);
     }
     if state.intro.is_some() {
         if presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| h.finished)) == Some(false) {
@@ -956,6 +985,19 @@ fn update(
         {
             state.gates[c].sequence_begin(variant);
             commands.extend(state.run.handle(Event::SequenceBegin { competitor: c }));
+        }
+    }
+    // setup_round @228-252: SetAIRespawnBehaviour(true, StartLocation) in a RestartOnWipeout round with restart volumes
+    // (mods only; no disc round has them): a bailed rider comes back on its own start slot, not on its path.
+    if running && round.is_some_and(|r| r.restart_on_wipeout && !r.restart_volumes.is_empty()) {
+        for e in &npc_list {
+            let NpcSkaterEvent::Respawned { id, .. } = e else { continue };
+            let (Some(c), Some(r)) = (rider_of(state, *id), round) else { continue };
+            let Some(start) = r.start_matrix.or_else(|| r.start_slots.first().copied()) else { continue };
+            if let (Some(ai), Some(pop)) = (state.ai.as_mut(), population.as_deref_mut()) {
+                let done = ai.reposition(c as u32, &start, &r.start_slots, &r.ai_paths.paths(), pop);
+                info!("SKATE_CONTEST competitor {c} respawned at its start slot: {done}");
+            }
         }
     }
     let lines = frame_lines(&challenges.banked_this_frame, &npc_list, |id| rider_of(state, id));
@@ -1830,7 +1872,7 @@ mod tests {
         let row = |run_type, solo_runs| ContestRound { run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
             solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, demo_sponsors: false, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
         let c = Contest { id: "street_univ_01".into(), map: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
-            music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None, intro_nis: None,
+            music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None, intro_nis: None, intro: Default::default(),
             teams: Default::default(), announcer: Some(36), lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };
         let p = params(&c, 7, c.competitors.len());
         assert_eq!((p.ai, p.teams), (3, false));
@@ -1869,7 +1911,7 @@ mod tests {
             solo_runs: 1, solo_ai_min: 0, solo_ai_max: 0, demo_target: Some(5000), demo_sponsors: sponsors, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
         let pro = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0 };
         let mut c = Contest { id: "demo_indu_01".into(), map: None, demo: true, competitors: vec![pro("puig_contests"), pro("carroll_contests")],
-            music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![round(true)], outro_nis: None, intro_nis: None,
+            music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![round(true)], outro_nis: None, intro_nis: None, intro: Default::default(),
             teams: Default::default(), announcer: Some(35), lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };
         let rows = rider_rows(&c, &[], true);
         assert_eq!(rows, ["puig_contests", "carroll_contests"]);
