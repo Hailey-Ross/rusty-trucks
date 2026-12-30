@@ -165,6 +165,25 @@ fn run(h: P, args: Vec<Value>) -> Result<Vec<Value>, VmError> {
     it.call(&f, args)
 }
 
+#[test]
+fn table_foreach_visits_pairs_and_stops_at_a_result() {
+    let prog = Program::default();
+    let mut heap = setup_heap();
+    let t = heap.new_table(2, 1);
+    heap.table_mut(t).unwrap().set_int(1, num(10.0));
+    heap.table_mut(t).unwrap().set_int(2, num(20.0));
+    heap.set_field(t, "x", st("y")).unwrap();
+    let foreach = Value::Native(heap.native_id("table.foreach").unwrap());
+    let print = Value::Native(heap.native_id("print").unwrap());
+    let echo = Value::Native(heap.native_id("Echo").unwrap());
+    let mut host = TH::default();
+    let mut it = Interp::new(&prog, &mut heap, &mut host, 100_000);
+    assert_eq!(it.call(&foreach, vec![Value::Table(t), print]).unwrap(), Vec::<Value>::new());
+    assert_eq!(it.call(&foreach, vec![Value::Table(t), echo]).unwrap(), vec![num(1.0)], "stops at the first non-nil");
+    drop(it);
+    assert_eq!(host.log, ["1\t10", "2\t20", "x\ty"]);
+}
+
 fn num(x: f32) -> Value {
     Value::Num(x)
 }

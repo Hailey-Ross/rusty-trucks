@@ -58,11 +58,25 @@ pub struct Graph {
     pub name: String,
     pub states: Vec<State>,
     pub program: Program,
+    /// A world script graph (b1192): handlers take 5 arguments and chunks may define helper globals.
+    pub world: bool,
+    /// Helper closures the chunks' main functions define, set as globals before every handler call.
+    pub globals: Vec<(Arc<str>, FuncRef)>,
 }
 
 impl Graph {
     /// `chain` is the graph first, then each parent up to the root, each with its `.chunks` bytes.
     pub fn load(chain: &[(&GraphDef, &[u8])]) -> Result<Graph, VmError> {
+        Self::load_kind(chain, false)
+    }
+
+    /// A world script graph (`<definition>/<event>` over `default`, research b1192).
+    pub fn load_world(chain: &[(&GraphDef, &[u8])]) -> Result<Graph, VmError> {
+        Self::load_kind(chain, true)
+    }
+
+    fn load_kind(chain: &[(&GraphDef, &[u8])], world: bool) -> Result<Graph, VmError> {
+        let mut globals = Vec::new();
         let name = chain.first().map(|(g, _)| g.name.clone()).ok_or_else(|| VmError::Load("empty chain".into()))?;
         let mut program = Program::default();
         let mut states: Vec<State> = Vec::new();
@@ -79,8 +93,15 @@ impl Graph {
                     if c.len != h.size {
                         return Err(at(VmError::Load(format!("chunk is {} bytes, row says {}", c.len, h.size))));
                     }
-                    let (proto, _) = c.handler().map_err(at)?;
-                    let func = FuncRef { chunk: program.chunks.len() as u32, proto };
+                    let chunk = program.chunks.len() as u32;
+                    let proto = if world {
+                        let (proto, _, others) = c.handler_and_globals().map_err(at)?;
+                        globals.extend(others.into_iter().map(|(n, p)| (n, FuncRef { chunk, proto: p })));
+                        proto
+                    } else {
+                        c.handler().map_err(at)?.0
+                    };
+                    let func = FuncRef { chunk, proto };
                     program.chunks.push(c);
                     handlers.push(Handler { message_id: h.message_id, name: h.name.clone(), func });
                 }
@@ -91,7 +112,7 @@ impl Graph {
                 }
             }
         }
-        Ok(Graph { name, states, program })
+        Ok(Graph { name, states, program, world, globals })
     }
 
     pub fn state_index(&self, name: &str) -> Option<usize> {
@@ -175,8 +196,18 @@ impl Runner {
             }
             ref v => v.clone(),
         };
+        for (name, func) in &graph.globals {
+            if let Err(e) = self.heap.set_global(name, Value::Func(*func)) {
+                errors.push(e);
+            }
+        }
         for h in order {
-            let args = vec![r0.clone(), msg.clone(), self.vars.clone()];
+            // A world handler's params 1, 2 and 4 are unused by every disc chunk and not identified (b1192).
+            let args = if graph.world {
+                vec![r0.clone(), Value::Nil, Value::Nil, self.vars.clone(), Value::Nil]
+            } else {
+                vec![r0.clone(), msg.clone(), self.vars.clone()]
+            };
             let mut it = Interp::new(&graph.program, &mut self.heap, host, self.budget);
             let r = it.call(&Value::Func(h.func), args);
             if let Some(next) = it.change_state.take() {

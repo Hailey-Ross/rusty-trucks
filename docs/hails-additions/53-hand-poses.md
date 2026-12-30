@@ -1,8 +1,9 @@
 # 53. Hand poses (finger banks)
 
-Status 2026-12-28, world/challenges: the banks are read and blended (`crates/skate-data/src/hand_banks.rs`); nothing
-poses fingers in game yet. Research `.local/research/b1178-hand-banks.md` (banks, loader, engine touch points) and
-`b1179-hand-pose-selection.md` (run-time selection, in progress).
+Status 2026-12-29, world/challenges: the banks are read and blended (`crates/skate-data/src/hand_banks.rs`); the
+player, the replay-puppet NPC skaters and the pedestrians pose their fingers each frame; physics NPC skaters and
+online skaters do not yet. Research `.local/research/b1178-hand-banks.md` (banks, loader, engine touch points),
+`b1179-hand-pose-selection.md` (run-time selection) and `b1183-ped-hand-poses.md` (pedestrians).
 
 ## The banks [data]
 
@@ -60,13 +61,86 @@ skin basis like the body bones. Missing banks leave the fingers in their bind po
 2026-12-28: DownTown close-up (dev mod hand-cam), fingers curled in a relaxed pose, 350 body bones as before, no
 errors. NPC skaters (E4, replay puppets): `for_scene` keeps their finger joints and `present_pose` adds
 `AnimationStatus::finger_transforms_into` from the puppet's own pose commands (`PoseScratch::commands`), with the
-same banks (`HandBanks`, loaded by the player's system). Tests pass (85 animation / NPC / custom model). Not checked:
-an NPC skater close-up, a side-by-side with retail hands; physics-simulated NPCs (`NpcSim`), pedestrians and online
-skaters still use the bind pose.
+same banks (`HandBanks`, loaded by the player's system). Physics-simulated NPC skaters (`NpcSim`) run the player's
+`SkaterAnimation` step, which keeps its pose commands in `hand_commands`; `present_pose` adds their fingers the same
+way after the body bones (`NpcSim::animation`), not blended with the previous tick like the body. Tests pass (85
+animation / NPC / custom model). Not checked: an NPC skater close-up, a side-by-side with retail hands. Online skaters
+still use the bind pose; pedestrians: below.
 
 **NOT RETAIL YET.** Nothing samples the channels at run time yet; retail's own blend of the pose table is not checked (ours is a normalized linear mix); our character export
 folds the Arm rx2 finger bones into the hand bone (`tools/asset_pipeline/character_glb.py`, `retail_character.py`),
 and `animation.rs` `bind` rejects skin joints the 36-bone rig lacks, so fingers stay rigid until both change.
+
+### Pedestrians
+
+- [data] 444 of the 462 clips in `PedestrianSkeletonPres` key LEFTHAND / RIGHTHAND pose channels, the same way the
+  skater clips do. The ped models already carry the bank's finger bones on both hands (LeftHandIndex1-2,
+  LeftHandRing1-2, LeftHandThumb and the Right ones; 39 skin joints). They are not animated by the clips and followed
+  their hand rigidly until now.
+- [data] `PedestrianLeftHandRegular` (5 bones, 13 poses): pose 0 equals the ped rig's left finger rest locals
+  (`PEDESTRIAN_RIG_TPOSE`). The right finger bones sit in mirrored frames, in the rig and in the ped models' skin binds
+  alike: hand-relative, Index1 / Ring1 / Thumb have z flipped and Index2 / Ring2 are fully negated (the second joints'
+  frames are also turned 180 degrees). The rig's mirror table (`pose_mirror::mirror`) does not map pose 0 onto them
+  (tried, the test failed).
+- Retail [code] (research `b1183-ped-hand-poses.md`): record 83011650 (`PedestrianHandACS4BoneHands6BoneFace`)
+  names PedestrianLeftHandRegular for both hands; 827BDEC8 loads it twice. Per ped, 827BF090 reads the body's
+  "LeftHand" / "RightHand" / "Face" channel programs (entry at ped+0x470); 827BE0D0 replays each hand's program over the
+  POSE frames (827BEC80, rejected by 827BED98 when a pose index or weight is out of range) and copies the result with
+  CopyFrameData 828C8E00 into the ped's pose buffer at the sqt_offset of the hierarchy part "LeftHand" / "RightHand".
+  That copy is a plain memcpy; no mirror or fix-up was found between the replay and the copy. At most 10 peds per call.
+  Record 83011678 (`PedestrianHandACS17BoneHands48BoneFace`, the skater banks) goes with the marquee skeleton.
+- Ours: `PedAnimPlayer::hand_commands` writes the steps `PedAnimPlayer::pose` takes (the previous layer blended into
+  the current one, mirrored layers mirrored, the channel clip over it) as pose commands; `hand_mix::evaluate` runs
+  them over each clip's hand keys (`PedClip::hand_keys`); `living_world/ped_hands.rs` blends the bank poses and sets
+  the finger globals after the body in `present_ped_pose`. The right hand: the left result mirrored across the hand's
+  z plane, then a per-finger frame fix computed once from the two rest poses, so pose 0 lands exactly on the right
+  rest pose and a mod rig gets its own fix. The bank name is `ped_hands::PED_HAND_BANK`; a missing bank leaves the
+  fingers following the hand, with one warning. Tests `ped_anim::tests::ped_hand_bank_fits_the_ped_rig` (skate-data),
+  `ped_hands::tests::the_ped_hand_bank_poses_both_hands_at_rest`, `peds::tests::hand_commands_follow_the_pose_layers`.
+- **NOT RETAIL YET:** the right hand. A verbatim copy, as retail's path reads, would put the right knuckles on the
+  wrong side of the hand in our rig, so retail must compensate somewhere not found yet (CopyFrameData's deferred copy
+  executor, the 4-vs-5-bone count in the record name, a mirrored clip swapping the hand channels: all not checked). Also
+  not checked: the channel clip takes both hands at its channel weight; the 10-peds-per-call cap is not ported (every
+  drawn ped gets hands).
+- Checked 2026-12-29: offline renders (`render_glb.py --focus-joint LeftHand|RightHand` on `male_adult_1` from the
+  ped pose dump, which now poses the fingers) at rest, mid-walk and mid-idle: both hands curl naturally, the right hand
+  mirrors the left with the knuckles on the right side, walk and idle differ. A DownTown game run: `PED_HANDS
+  bank=PedestrianLeftHandRegular bones=5 poses=13`, no errors, frame time as before (4.66 ms). No ped was near the
+  camera, so a ped close-up in game is not checked yet.
+
+### Pedestrian faces
+
+- Data [data, 2026-12-29]: 390 of the 462 ped clips key a `FACE` pose channel (same key format as the hands).
+  `PedestrianFaceRegular.abin` holds the face rig (HEADEND, JAW, EYEBROW, EYELIDS, MOUTH), a mouth cycle
+  `NPC_FACE_MOUTH_N_0_CYC` (151 frames) as its first clip and the pose library `POSE` (13 poses). The five bones are
+  ped rig bones 37 to 41, and pose 0 matches their rest locals. The ped models weight vertices to Jaw (about 100 to 400
+  per model), Eyelids and Eyebrow (a few to 80); none to HeadEnd or Mouth (`big_black_lw`, `female_adult_1..3`
+  checked).
+- Retail [code, b1109 / b1183]: record 83011650 (`PedestrianHandACS4BoneHands6BoneFace`) carries the ped's face
+  program next to the hands (`Face` key, entry +8), replayed by 827BE6D8 with the gum-flapping struct (talking peds
+  blend the mouth cycle over it, b1109).
+- Ours: `living_world/ped_face.rs` loads the bank's `POSE` clip (`HandBank::load_clip`), mixes the clips' face keys with
+  the same pose commands as the hands (`PedClip::face_keys`, `hand_mix::evaluate`) and sets each face bone's local
+  under its rig parent in `present_ped_pose`, before the fingers. Mod reach: the face keys come from the clips, so a
+  modded ped clip brings its own face poses; the bank name is a constant (`PED_FACE_BANK`).
+- Talking (gum flapping) [code, research b1184; main checked the 830CFDDC / +0x426 reads and the 48-byte jaw copy
+  in the recomp code]: `827BE6D8` (PedHandFace_ReplayFaceAndGumFlap) takes at most two talking peds, the speakers of
+  the speech system's living-world streams while that stream's playing byte is set (set when a line's take starts,
+  82C5DC80; cleared when it ends or stops). While there is one, one shared mouth cycle (`NPC_FACE_MOUTH_N_0_CYC`,
+  regular peds) advances by dt clamped to [0, 0.8]. `827BEB78` (PedHandFace_ApplyGumFlapJaw) then copies the cycle's
+  Jaw over each talker's Jaw, weight 1, no ramp; every other face bone keeps its face pose. Ours:
+  `SpeechPlayer::talking` (streams with an open voice), `WorldSpeech::talking(2)`, `PedFace::step_mouth` / `talk` in
+  `present_ped_pose` (the speaker id is the ped entity). Constants `PED_MOUTH_CLIP`, `PED_MOUTH_BONE`,
+  `MOUTH_STEP_MAX`, `MAX_TALKERS` in `ped_face.rs`.
+- NOT RETAIL YET / not checked: whether the mouth clip wraps in retail (ours wraps); full-face peds
+  (`SkaterRig_FACE_MOUTH_N_0_CYC` in `PedestrianFaceFull`) are not used by our peds.
+- Blinks: none for peds [data, b1109 Blinking]: both mouth cycles keep the eyelids still and no blink code was found, so a
+  ped's eyelids move only where its clips key the face. Not checked: a gameplay blink for skaters (the reader of the
+  30-pose face table).
+- Checked: tests (`the_ped_face_bank_rests_on_the_ped_rig` with the data, `the_mouth_cycle_drives_the_jaw_of_a_talker`, ped core / game tests). The ped pose dump
+  (now with each capture's face mix and the clip's face keys) shows the wander walk / idle / turn clips key pose 0 or no
+  face at all, so wandering peds keep the rest face; the face changes in action clips (for example the bum attacks key
+  poses 3 and 4). Not looked at in game yet.
 
 ### Finger bones in the characters (plan, research `b1180-finger-bone-export.md`)
 

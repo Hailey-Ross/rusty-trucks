@@ -59,6 +59,8 @@ pub fn publish_board_input(
         contacts.parts[BodyId::FrontTruck.index()].in_contact
             || contacts.parts[BodyId::BackTruck.index()].in_contact,
     );
+    out.collision.flag_3473 = u8::from(contacts.parts[BodyId::FrontTruck.index()].in_contact);
+    out.collision.flag_3474 = u8::from(contacts.parts[BodyId::BackTruck.index()].in_contact);
     out.collision.flag_3475 = u8::from(contacts.parts[BodyId::Deck.index()].in_contact);
     out.collision.flag_3477 = u8::from(
         out.collision.wheel_count_0 > 0

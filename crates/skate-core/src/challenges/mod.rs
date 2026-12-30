@@ -30,6 +30,9 @@ pub mod results;
 pub mod tutorial;
 pub mod ots;
 pub mod timers;
+pub mod spline_follow;
+pub mod world_bindings;
+pub mod world_scripts;
 
 /// Retail `EActivityCompletionType` (research b831): the value `CompleteChallenge` records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

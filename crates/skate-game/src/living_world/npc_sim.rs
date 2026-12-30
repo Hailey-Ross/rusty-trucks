@@ -504,6 +504,11 @@ impl NpcSim {
         &self.body.runtime.render_pose
     }
 
+    /// The simulated skater's animation (its last pose commands pick the hand poses).
+    pub(crate) fn animation(&self) -> &crate::skater_animation::SkaterAnimation {
+        &self.body.runtime.animation
+    }
+
     /// The skater's animation root in the world (the frame its render pose is relative to).
     /// The deck's world position (the simulated board).
     /// Bailed and waiting for its respawn.

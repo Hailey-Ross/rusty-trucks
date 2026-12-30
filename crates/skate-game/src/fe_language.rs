@@ -15,7 +15,34 @@ impl Default for NumberFormat {
     }
 }
 
+/// The string id of a language's number pattern and retail's built-in pattern (8290E680).
+pub const NUMBER_FORMAT_ID: &str = "ID_COMMON_NUMBER_FORMAT";
+pub const DEFAULT_NUMBER_PATTERN: &str = "XXX,XXX.XX";
+
 impl NumberFormat {
+    /// Reads a number pattern like retail's 8290E680: '.', ',', space and no-break space are separators; the first
+    /// one is the group separator and its position the group size, a later one the decimal point ('-' while unset).
+    pub fn from_pattern(pattern: &str) -> Self {
+        let (mut decimal, mut group, mut group_size) = ('-', '-', None);
+        for (i, c) in pattern.chars().enumerate() {
+            if matches!(c, '.' | ',' | ' ' | '\u{a0}') {
+                group_size.get_or_insert(i);
+                if group == '-' {
+                    group = c;
+                } else {
+                    decimal = c;
+                }
+            }
+        }
+        Self { decimal, group, group_size: group_size.unwrap_or(0) }
+    }
+
+    /// The chosen language's format (its `ID_COMMON_NUMBER_FORMAT`, a mod's text over it), else the built-in one.
+    pub fn current() -> Self {
+        let pattern = crate::language::string(NUMBER_FORMAT_ID).filter(|p| !p.is_empty());
+        Self::from_pattern(pattern.as_deref().unwrap_or(DEFAULT_NUMBER_PATTERN))
+    }
+
     pub fn int(&self, n: i64) -> String {
         let digits = n.unsigned_abs().to_string();
         let mut out = String::new();
@@ -30,7 +57,7 @@ impl NumberFormat {
         }
         out
     }
-    /// Exactly `decimals` digits, rounded half up with carry (retail: 9.999 at 2 gives 10.00).
+    /// Grouped integer digits, then exactly `decimals` digits, rounded half up with carry (8290E370: 9.999 at 2 gives 10.00).
     pub fn float(&self, x: f64, decimals: usize) -> String {
         if !x.is_finite() {
             return String::new();
@@ -43,7 +70,7 @@ impl NumberFormat {
         if x < 0.0 && scaled > 0.0 {
             out.push('-');
         }
-        out.push_str(&(whole as u64).to_string());
+        out.push_str(&self.int(whole as i64));
         if decimals > 0 {
             out.push(self.decimal);
             out.push_str(&format!("{:0width$}", frac as u64, width = decimals.min(9)));
@@ -230,6 +257,18 @@ mod tests {
         assert_eq!(number_string(&f, &Arg::Number(1.5), Some(2)), "1.50");
         assert_eq!(f.float(9.999, 2), "10.00");
         assert_eq!(number_string(&f, &Arg::Undefined, None), "");
+    }
+
+    #[test]
+    fn number_patterns_parse_like_8290e680() {
+        assert_eq!(NumberFormat::from_pattern(DEFAULT_NUMBER_PATTERN), NumberFormat::default());
+        let german = NumberFormat::from_pattern("XXX.XXX,XX");
+        assert_eq!((german.group, german.decimal, german.group_size), ('.', ',', 3));
+        assert_eq!(number_string(&german, &Arg::Number(1234567.5), Some(2)), "1.234.567,50");
+        let french = NumberFormat::from_pattern("XXX\u{a0}XXX,XX");
+        assert_eq!(french.int(25000), "25\u{a0}000");
+        let one = NumberFormat::from_pattern("XXXX");
+        assert_eq!((one.group, one.decimal, one.group_size), ('-', '-', 0), "no separator leaves retail's '-' marks");
     }
 
     #[test]

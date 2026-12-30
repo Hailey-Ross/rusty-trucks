@@ -134,7 +134,7 @@ fn sqt(t: [f32; 3], yaw: f32) -> Sqt {
 /// hips bent by `bend` so poses differ.
 fn clip(name: &str, frames: usize, speed: f32, turn: f32, looping: bool, bend: f32, windows: Vec<ClipWindow>) -> PedClip {
     let len = (frames - 1) as f32 / FPS;
-    PedClip { channel_weights: None,
+    PedClip { channel_weights: None, hand_keys: Default::default(), face_keys: Vec::new(),
         name: name.into(),
         fps: FPS,
         frames: (0..frames)
@@ -284,6 +284,27 @@ fn idle_cycles_swap_between_list_clips() {
 }
 
 #[test]
+fn hand_commands_follow_the_pose_layers() {
+    use crate::animation::playback_tree::PoseCommand;
+    let (_, set, clips) = fixture();
+    let mut p = PedAnimPlayer::new(&set, 9).unwrap();
+    let first = p.hand_commands(&clips, 0.0);
+    assert!(matches!(first.as_slice(), [PoseCommand::Clip { name, .. }] | [PoseCommand::Clip { name, .. }, PoseCommand::Mirror { .. }] if name == p.current_clip()), "{first:?}");
+    let mut path = TestPath::new(9);
+    let mut blended = false;
+    for _ in 0..(10 * 30) {
+        p.intent = path.intent(1.0 / 30.0, p.state);
+        p.step(1.0 / 30.0, &set, &clips);
+        let c = p.hand_commands(&clips, 0.0);
+        if let Some(PoseCommand::Blend { weight }) = c.last() {
+            blended = true;
+            assert!((weight - p.blend_weight()).abs() < 1e-6 && c.iter().filter(|c| matches!(c, PoseCommand::Clip { .. })).count() == 2, "{c:?}");
+        }
+    }
+    assert!(blended, "a locomotion change blends two layers");
+}
+
+#[test]
 fn test_path_walks_turns_and_repeats() {
     let (_, set, clips) = fixture();
     let mut p = PedAnimPlayer::new(&set, 9).unwrap();
@@ -311,7 +332,7 @@ fn mirror_fixture() -> (PedRig, PedAnimSet, BTreeMap<String, PedClip>) {
         animated: vec![true, true, true, true],
     };
     let bend = |a: f32| Sqt { scale: [1.0; 4], rotation: [(a * 0.5).sin(), 0.0, 0.0, (a * 0.5).cos()], translation: [0.0, 0.0, 0.0, 1.0] };
-    let still = |name: &str, frames: usize, turn: f32, looping: bool| PedClip { channel_weights: None,
+    let still = |name: &str, frames: usize, turn: f32, looping: bool| PedClip { channel_weights: None, hand_keys: Default::default(), face_keys: Vec::new(),
         name: name.into(),
         fps: FPS,
         frames: (0..frames)

@@ -17,6 +17,10 @@ mod display;
 #[path = "scoring_runtime/rotation.rs"]
 mod rotation;
 
+/// ScoreRecordList capacity (82DB0118: four 200-byte records).
+const LOGGED_RECORDS: usize = 4;
+const COFFIN: &str = "coffin";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Collector {
     None,
@@ -162,6 +166,8 @@ pub(crate) struct Runtime {
     /// message 0x92CC9BBD, b865 §1: DidSpecificTrick and the ThisFrame variants). Bailed and unannounced ones are
     /// not in it. Capped like `announced`.
     done: Vec<u64>,
+    /// This step's logged trick records (Scoring2 +0x10A8, up to 4): docs/hails-additions/23-input-controllers.md#gameplay-rumble-sources
+    logged: Vec<usize>,
     seq_tricks: [u16; SEQUENCE_CATEGORIES],
     seq_flipped: bool,
     /// The manual held now: (tail, seconds held).
@@ -251,6 +257,7 @@ impl Runtime {
             banked: Vec::new(),
             announced: Vec::new(),
             done: Vec::new(),
+            logged: Vec::new(),
             seq_tricks: [0; SEQUENCE_CATEGORIES],
             seq_flipped: false,
             manual: None,
@@ -299,6 +306,17 @@ impl Runtime {
     /// Grind_Length rounds).
     pub(crate) fn take_completed_grinds(&mut self) -> Vec<f32> {
         std::mem::take(&mut self.completed_grinds)
+    }
+    /// IsInCoffin (82C67010): a logged record this step is the catalog's coffin.
+    pub(crate) fn in_coffin(&self) -> bool {
+        self.logged.iter().any(|&id| skate_core::scoring::catalog::IDENTIFIERS.get(id).is_some_and(|t| t.0 == COFFIN))
+    }
+    /// Scoring2 +14635 / +14636: the Ground / Air collector's PublishOutput slot (82DAB5E8 / 82DA9A18, b1190).
+    pub(crate) fn collector_latches(&self) -> [bool; 2] {
+        [self.collector == Collector::Ground, self.collector == Collector::Air]
+    }
+    pub(crate) fn logged(&self) -> &[usize] {
+        &self.logged
     }
     pub(crate) fn manual(&self) -> Option<(bool, f32)> {
         self.manual
@@ -585,6 +603,7 @@ impl Runtime {
             self.stat_events.clear();
         }
         self.step_start = self.session.holder.step_start();
+        self.logged.clear();
         let bailing = f.category == FilteredCategory::Wipeout;
         if bailing && !self.was_bailing {
             self.bail_seq = self.bail_seq.saturating_add(1);
@@ -774,6 +793,11 @@ impl Runtime {
         }
         for (slot, id) in ids.into_iter().enumerate() {
             self.carrier(slot, id, &f)?;
+        }
+        // 82DA5EF0, called by the collectors every update: each open, valid, not completed record, unless suppressed.
+        if !self.session.holder.suppressed() {
+            let open = self.carriers.iter().flatten().filter(|c| c.scorable.valid() && !c.completed);
+            self.logged.extend(open.map(|c| c.scorable.id).take(LOGGED_RECORDS));
         }
         if self.collector == Collector::Air && !f.suspend_air {
             if self.collector_ticks > 5 || f.flags & 0x01000000 != 0 {

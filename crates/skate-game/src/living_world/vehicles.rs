@@ -382,11 +382,54 @@ pub(crate) struct TrafficState {
     pub(crate) loaded_for: Option<(String, u64)>,
     /// The population's roads revision the cars were placed on.
     pub(crate) roads_revision: u64,
+    /// Serial -> entity of the cars world scripts placed ([`ScriptCar`]).
+    pub script_cars: BTreeMap<u32, Entity>,
+}
+
+/// A car a world script placed (Vehicle.Spawn, doc 42 "World scripts"): drawn, heard and hit like traffic, never in
+/// the lane follower; only its spline follower moves it (world_script_runtime).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScriptCar;
+
+/// A placed car's looks from the catalog entity (the first chassis / secondary color; retail's pick for script cars is
+/// not read). None when the entity is unknown.
+pub(crate) fn script_car(data: &VehicleData, overrides: &VehicleOverrides, catalog: &skate_core::living_world::VehicleCatalog, record: &skate_core::living_world::SpawnRecord) -> Option<(TrafficCar, TrafficAudio)> {
+    let SpawnChoice::Placed { entity, .. } = &record.choice else { return None };
+    let e = catalog.entities.get(entity)?;
+    let model_key = overrides.models.get(entity).unwrap_or(&e.model);
+    let m = data.models.get(model_key).cloned().unwrap_or_default();
+    let pick = |ids: &[String], colours: &[[f32; 4]], base: [f32; 4]| -> (String, [f32; 4]) {
+        let id = ids.first().cloned().unwrap_or_else(|| format!("{model_key}/0"));
+        (id.clone(), overrides.colours.get(&id).copied().or_else(|| colours.first().copied()).unwrap_or(base))
+    };
+    let (chassis_id, chassis) = pick(&m.chassis_ids, &m.chassis, [0.0, 0.0, 1.0, 1.0]);
+    let (secondary_id, secondary) = pick(&m.secondary_ids, &m.secondary, [1.0, 0.0, 0.0, 1.0]);
+    let base = overrides.bases.get(entity).unwrap_or(entity);
+    let engine = data.specs.get(entity).or_else(|| data.specs.get(base)).map_or_else(|| "default".to_string(), |s| s.engine.clone());
+    let audio = TrafficAudio { engine: engine.clone(), speed: Some(0.0), load: Some(0.0), ..TrafficAudio::new(engine.clone()) };
+    Some((
+        TrafficCar {
+            id: record.id,
+            entity: entity.clone(),
+            model: model_key.clone(),
+            glb: car_glb(data, overrides, entity, &e.model),
+            chassis_id,
+            secondary_id,
+            chassis,
+            secondary,
+            engine,
+            paint_gain: overrides.paint_gain.filter(|g| g.is_finite() && *g > 0.0).unwrap_or(PAINT_GAIN),
+            wheel_radius: m.wheel_radius.max(0.05),
+            bounds: m.bounds,
+            spawn_tick: record.tick,
+        },
+        audio,
+    ))
 }
 
 impl Default for TrafficState {
     fn default() -> Self {
-        Self { cars: Vec::new(), index: BTreeMap::new(), clock: None, last_tick: None, rng: Rng::new(0x5452_4146), data: VehicleData::default(), loaded_for: None, roads_revision: 0 }
+        Self { cars: Vec::new(), index: BTreeMap::new(), clock: None, last_tick: None, rng: Rng::new(0x5452_4146), data: VehicleData::default(), loaded_for: None, roads_revision: 0, script_cars: BTreeMap::new() }
     }
 }
 
@@ -428,6 +471,9 @@ pub(crate) fn load_traffic_data(
     }
     // A new world: cars of the old one go (the population's reset records normally did this).
     for (_, (e, _)) in std::mem::take(&mut traffic.index) {
+        commands.entity(e).despawn();
+    }
+    for (_, e) in std::mem::take(&mut traffic.script_cars) {
         commands.entity(e).despawn();
     }
     traffic.cars.clear();
@@ -550,13 +596,40 @@ pub(crate) fn apply_vehicle_records(
             traffic.cars.retain(|c| c.key != r.id.serial);
             events.write(TrafficEvent::Despawned { id: r.id, reason: r.reason });
         }
+        if let Some(e) = traffic.script_cars.remove(&r.id.serial) {
+            crate::replay::retire(&mut commands, e);
+            events.write(TrafficEvent::Despawned { id: r.id, reason: r.reason });
+        }
     }
-    let Some(net) = state.roads.as_ref() else {
-        spawns.clear();
-        return;
-    };
-    for LivingWorldSpawn(s) in spawns.read() {
-        if s.id.kind != Kind::Vehicle || traffic.index.contains_key(&s.id.serial) {
+    let records: Vec<_> = spawns.read().map(|LivingWorldSpawn(s)| s.clone()).collect();
+    for s in records.iter().filter(|s| s.id.kind == Kind::Vehicle && matches!(s.choice, SpawnChoice::Placed { .. })) {
+        if traffic.script_cars.contains_key(&s.id.serial) {
+            continue;
+        }
+        let Some((meta, audio)) = state.vehicles.as_ref().and_then(|c| script_car(&traffic.data, &overrides, c, s)) else {
+            warn!("LIVING_WORLD traffic: script car #{} {:?} is not a known vehicle entity", s.id.serial, s.choice);
+            continue;
+        };
+        let t = Transform::from_translation(Vec3::from_array(s.position)).with_rotation(car_rotation([s.heading.sin(), 0.0, s.heading.cos()]));
+        events.write(TrafficEvent::Spawned { id: s.id, entity: meta.entity.clone(), model: meta.model.clone(), chassis: meta.chassis_id.clone() });
+        info!("TRAFFIC_SCRIPT_SPAWN #{} {} model {} at {:?}", s.id.serial, meta.entity, meta.model, s.position);
+        let e = commands
+            .spawn((
+                Name::new(format!("Script car {} ({})", s.id.serial, meta.entity)),
+                t,
+                Visibility::Inherited,
+                CarMotion { drawn_prev: t, prev: t, curr: t, wheel_drawn_prev: 0.0, wheel_prev: 0.0, wheel: 0.0, velocity: Vec3::ZERO },
+                audio,
+                AudioVelocity(Vec3::ZERO),
+                meta,
+                ScriptCar,
+            ))
+            .id();
+        traffic.script_cars.insert(s.id.serial, e);
+    }
+    let Some(net) = state.roads.as_ref() else { return };
+    for s in &records {
+        if s.id.kind != Kind::Vehicle || traffic.index.contains_key(&s.id.serial) || matches!(s.choice, SpawnChoice::Placed { .. }) {
             continue;
         }
         let length = state.world.live(Kind::Vehicle).find(|l| l.id == s.id).and_then(|l| l.lane).map_or(0.0, |l| l.length);

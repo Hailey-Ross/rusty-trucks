@@ -74,6 +74,9 @@ def _refs(field, cls, where):
     if field is None:
         return []
     out = []
+    if (field.get('type') or '').startswith('Attrib::Gen::ClassRefSpec_'):
+        # The class is the type's: each item is (key u64, 0).
+        return [struct.unpack_from('>Q', bytes.fromhex(item), 0)[0] for item in (field.get('array') or {}).get('items') or []]
     for item in (field.get('array') or {}).get('items') or []:
         item_cls, key = struct.unpack_from('>QQ', bytes.fromhex(item), 0)
         if item_cls != _key_hash(cls):
@@ -82,9 +85,12 @@ def _refs(field, cls, where):
     return out
 
 
-def graph(name, rows, binary):
-    """(graph json, chunks bytes) of graph `name` from its vault's converted rows and the raw .bin bytes."""
-    by_hash = {(r['class'], _key_hash(r['key'])): r for r in rows}
+def graph(name, rows, binary, classes=(GRAPH_CLASS, STATE_CLASS, HANDLER_CLASS, STATE_HANDLERS), by_hash=None):
+    """(graph json, chunks bytes) of graph `name` from its vault's converted rows and the raw .bin bytes. `classes` =
+    (graph, state, handler class names, the state's handler list field); world_scripts.py passes the worldscripting ones."""
+    GRAPH_CLASS, STATE_CLASS, HANDLER_CLASS, STATE_HANDLERS = classes
+    if by_hash is None:
+        by_hash = {(r['class'], _key_hash(r['key'])): r for r in rows}
     own = by_hash.get((GRAPH_CLASS, hash64(name)))
     if own is None:
         raise GraphError(f'{name}: no graph row')

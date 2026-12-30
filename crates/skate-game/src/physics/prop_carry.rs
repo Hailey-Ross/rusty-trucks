@@ -435,6 +435,8 @@ pub(crate) struct PropCarry {
     held_steps: Option<u32>,
     /// Last command, for HELD_PROP.
     last: MoveObjectCommand,
+    /// The held body's mass and record +272, for `rumble_frame`.
+    rumble_body: Option<(f32, bool)>,
     last_input: [f32; 3],
 }
 
@@ -493,6 +495,22 @@ impl Default for Mode {
 impl PropCarry {
     pub fn held(&self) -> Option<u32> {
         self.held
+    }
+
+    /// OffBoard +0 / +4 / +16 / +24 / +332 as OffBoardPushing_WriteOutputs 82D46FD0 publishes them (b1191), for the
+    /// move_object rumble; `None` while nothing is held.
+    pub fn rumble_frame(&self) -> Option<skate_core::rumble::sources::MoveObjectFrame> {
+        self.held?;
+        let (follow, frame, body) = (self.follow.as_ref()?, self.frame.as_ref()?, self.rumble_body?);
+        let into = [frame.forward.x, frame.forward.y, frame.forward.z];
+        let side = skate_core::player::offboard::move_object::side_of(into);
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        Some(skate_core::rumble::sources::MoveObjectFrame {
+            velocity_axes: [dot(follow.velocity, into), -dot(follow.velocity, side)],
+            yaw_rate: self.last.yaw_rate.abs(),
+            mass: body.0,
+            heavy: body.1,
+        })
     }
 
     pub(crate) fn buttons(&self) -> CarryButtons {
@@ -1005,6 +1023,7 @@ impl PropCarry {
             yaw_rate: command.yaw_rate,
         }));
         self.last = command;
+        self.rumble_body = Some((input.mass, input.record_272));
         self.last_input = tick.object_move;
         self.frame = Some(frame);
     }

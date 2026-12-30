@@ -142,6 +142,8 @@ impl PedBank {
             loop_rotation: clip.loop_rotation_words.map(f32::from_bits),
             loop_translation: [f32::from_bits(clip.loop_translation_words[0]), f32::from_bits(clip.loop_translation_words[1]), f32::from_bits(clip.loop_translation_words[2])],
             windows,
+            hand_keys: ["LEFTHAND", "RIGHTHAND"].map(|k| clip.pose_channels.iter().find(|c| c.key == k).map(|c| c.keys.clone()).unwrap_or_default()),
+            face_keys: clip.pose_channels.iter().find(|c| c.key == "FACE").map(|c| c.keys.clone()).unwrap_or_default(),
         })
     }
 }
@@ -372,6 +374,36 @@ mod tests {
         for name in ["NPC_THROW_LIGHTRH_N_0_N", "NPC_ATCK_THROWRH_N_0_N", "NPC_ATCK_THROWRH_L_90_N", "SG_TAZR_TAZR_F_0_CYC"] {
             let w = bank.clip(name).unwrap().channel_weights;
             eprintln!("{name}: {:?} weighted bones", w.map(|w| w.iter().filter(|v| **v > 0.0).count()));
+        }
+    }
+
+    /// Data-gated: the ped clips key hand pose channels, the ped hand bank's pose 0 is the rig's left finger rest pose and
+    /// both hands have every bank bone (doc 53, Pedestrians; the right hand is checked in skate-game living_world::ped_hands).
+    #[test]
+    fn ped_hand_bank_fits_the_ped_rig() {
+        let Some(root) = std::env::var_os("SKATE3_ASSET_ROOT").map(std::path::PathBuf::from).filter(|r| r.join(PED_BANK).exists()) else {
+            eprintln!("skipped: set SKATE3_ASSET_ROOT to the converted assets");
+            return;
+        };
+        let bank = PedBank::load(&root).expect("ped bank");
+        let names = bank.clip_names();
+        let with = names.iter().filter(|n| !bank.bank.clip(n).unwrap().1.pose_channels.is_empty()).count();
+        eprintln!("ped clips with hand channels: {with} of {}", names.len());
+        assert!(with * 2 > names.len());
+        assert!(bank.clip("NPC_WNDR_WLK_N_0_CYC").unwrap().hand_keys.iter().any(|k| !k.is_empty()));
+        let hands = crate::hand_banks::HandBank::load(&root, "PedestrianLeftHandRegular").expect("ped hand bank");
+        assert_eq!((hands.names.len(), hands.poses.len()), (5, 13));
+        let rig = &bank.rig;
+        let find = |n: &str| rig.names.iter().position(|r| r.eq_ignore_ascii_case(n)).unwrap_or_else(|| panic!("{n} not in the ped rig"));
+        let close = |a: Sqt, b: Sqt| {
+            let dot: f32 = a.rotation.iter().zip(b.rotation).map(|(x, y)| x * y).sum();
+            let dt = (0..3).map(|k| (a.translation[k] - b.translation[k]).abs()).fold(0.0, f32::max);
+            dot.abs() > 0.999 && dt < 5e-4
+        };
+        for (k, n) in hands.names.iter().enumerate() {
+            let l = find(n);
+            assert!(close(hands.poses[0][k], rig.reference[l]), "{n}: pose 0 {:?} vs rest {:?}", hands.poses[0][k], rig.reference[l]);
+            find(&n.replacen("LEFT", "RIGHT", 1));
         }
     }
 

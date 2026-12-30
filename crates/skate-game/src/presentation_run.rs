@@ -41,6 +41,8 @@ pub struct Presenter {
     pub trick_display: Arc<Mutex<TrickDisplayParts>>,
     /// ShowMapTutorial requests not yet taken by the map tutorial screen (`map_tutorial`).
     pub map_tutorial: Arc<Mutex<u32>>,
+    /// WorldScriptCommand requests for `world_script_runtime`.
+    pub world_script: Arc<Mutex<WorldScriptRequests>>,
     /// Groups that finished or were removed (`presentationeventgroupfinished`), for owners that wait on a group
     /// (the career's Execute); the newest 64 kept.
     finished: Vec<String>,
@@ -95,8 +97,12 @@ impl Default for Presenter {
         }
         let map_tutorial = Arc::new(Mutex::new(0));
         handlers.set_engine("ShowMapTutorial", Box::new(MapTutorialHandler { requests: map_tutorial.clone() }));
+        let world_script = Arc::new(Mutex::new(WorldScriptRequests::default()));
+        for (kind, wait) in [("WorldScriptCommand", false), ("WorldScriptCommandAndWait", true)] {
+            handlers.set_engine(kind, Box::new(WorldScriptHandler { host: world_script.clone(), wait, guid: None }));
+        }
         Self { manager: Manager::default(), handlers, fade, callout, sim, grants, speech, speech_out, cast_out, nis, sfx, teleport,
-            player, replay, trick_display, map_tutorial, finished: Vec::new(), driven: false }
+            player, replay, trick_display, map_tutorial, world_script, finished: Vec::new(), driven: false }
     }
 }
 
@@ -1100,6 +1106,43 @@ pub(crate) fn apply_sim_control(
     }
 }
 
+/// WorldScriptCommand requests (guid, command) and the guids whose command graph finished.
+#[derive(Default)]
+pub struct WorldScriptRequests {
+    pub requests: Vec<(u64, String)>,
+    pub finished: Vec<u64>,
+}
+
+/// WorldScriptCommand / ...AndWait (828A9E98, research b1192): arg1 the instance guid as signed decimal (82AE8F78),
+/// arg2 the command. The plain one is done at once; AndWait holds the group until the runtime reports the command
+/// finished. NOT RETAIL YET: AndWait finishes when the graph returns from its first run (retail waits for
+/// cMsgWorldScriptCommandComplete, poster not read).
+pub struct WorldScriptHandler {
+    host: Arc<Mutex<WorldScriptRequests>>,
+    wait: bool,
+    guid: Option<u64>,
+}
+
+impl Handler for WorldScriptHandler {
+    fn start(&mut self, event: &Event) {
+        let guid = event.args[0].as_deref().and_then(|g| g.trim().parse::<i64>().ok()).map(|g| g as u64);
+        let command = event.args[1].clone().unwrap_or_default();
+        info!("PRESENTATION {} {:?} {command:?}", event.kind, guid.map(|g| format!("{g:016X}")));
+        self.guid = guid.filter(|_| self.wait);
+        if let (Some(g), Ok(mut h)) = (guid, self.host.lock()) {
+            h.finished.retain(|f| *f != g);
+            h.requests.push((g, command));
+        }
+    }
+    fn is_done(&mut self, _event: &Event) -> bool {
+        let Some(g) = self.guid else { return true };
+        self.host.lock().map(|h| h.finished.contains(&g)).unwrap_or(true)
+    }
+    fn stop(&mut self, _event: &Event) {
+        self.guid = None;
+    }
+}
+
 /// A type whose host is not ported yet: logged, done at once (NOT RETAIL YET for the waiting types such as NIS, FMV,
 /// Speech, which retail holds until their end message).
 pub struct Stub;
@@ -1554,6 +1597,24 @@ mod tests {
 #[cfg(test)]
 mod minimal_scoring_tests {
     use super::*;
+
+    #[test]
+    fn world_script_commands_parse_the_signed_guid_and_and_wait_holds_until_finished() {
+        let host = Arc::new(Mutex::new(WorldScriptRequests::default()));
+        let event = Event { kind: "WorldScriptCommandAndWait".into(), args: [Some("3202084649600091164".into()), Some("start".into())], mask: 0 };
+        let mut plain = WorldScriptHandler { host: host.clone(), wait: false, guid: None };
+        plain.start(&event);
+        assert!(plain.is_done(&event));
+        let mut wait = WorldScriptHandler { host: host.clone(), wait: true, guid: None };
+        wait.start(&event);
+        assert_eq!(host.lock().unwrap().requests, vec![(0x2C70_1706_0025_041C, "start".to_string()); 2]);
+        assert!(!wait.is_done(&event));
+        host.lock().unwrap().finished.push(0x2C70_1706_0025_041C);
+        assert!(wait.is_done(&event));
+        let negative = Event { kind: "WorldScriptCommand".into(), args: [Some("-1".into()), Some("stop".into())], mask: 0 };
+        plain.start(&negative);
+        assert_eq!(host.lock().unwrap().requests[2], (u64::MAX, "stop".to_string()));
+    }
 
     #[test]
     fn minimal_scoring_hides_the_trick_display_parts_and_undo_and_stop_show_them() {

@@ -857,6 +857,14 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
                     except CONTENT_ERRORS as error:
                         shutil.rmtree(stage/'assets/private/challenge_graphs',ignore_errors=True)
                         note(private/'map-status'/'challenge-graphs-availability.json','Challenge graphs',error,report=report)
+                    # World scripts (world_scripts.py, doc 42 "World scripts", research b1192): skatercollections' worldscripting graphs.
+                    try:
+                        from .world_scripts import export as write_world_scripts
+                        write_world_scripts(game_root,bigs,work/'world-scripts',stage/'assets/private/world_scripts',report)
+                        (private/'map-status'/'world-scripts-availability.json').unlink(missing_ok=True)
+                    except CONTENT_ERRORS as error:
+                        shutil.rmtree(stage/'assets/private/world_scripts',ignore_errors=True)
+                        note(private/'map-status'/'world-scripts-availability.json','World scripts',error,report=report)
                     # The graphs' r0 rows (challenge_table.py, research b1115): written into challenge_graphs/ after the graphs.
                     try:
                         from .challenge_table import export as write_challenge_table, DATA as TABLE_DATA, BINS as TABLE_BINS

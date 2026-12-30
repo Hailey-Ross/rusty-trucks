@@ -168,8 +168,8 @@ function Invoke-Run([string]$map, [string]$shape, [int]$rep, [bool]$gpu) {
         if (-not (Select-String -Path $err -Pattern 'GAME_VERIFY_OK' -Quiet)) { Stop-Suite "$label ended without GAME_VERIFY_OK (exit $($p.ExitCode))" }
         $gs = @(Select-String -CaseSensitive -Path $err -Pattern 'GRAPHICS_SETTINGS .*' | ForEach-Object { $_.Matches[0].Value })
         if (-not $gs.Count) { Stop-Suite "$label log has no GRAPHICS_SETTINGS line" }
-        # Defaults: 1280x800, 100 %, no cap, draw distance 1.00, frame stats off (graphics_menu.rs:83-90, 713-721).
-        if ($Settings -eq 'defaults' -and $gs[0] -notlike "GRAPHICS_SETTINGS 1280x800 scale 100% framerate cap $(if ($Cap -gt 0) { $Cap } else { 'unlimited' }) npc draw distance 1.00 frame stats false*") {
+        # Defaults: 1280x800, 100 %, no cap, draw distance 1.00, particle density 100 %, frame stats off (graphics_menu.rs:83-90, 713-721).
+        if ($Settings -eq 'defaults' -and $gs[0] -notlike "GRAPHICS_SETTINGS 1280x800 scale 100% framerate cap $(if ($Cap -gt 0) { $Cap } else { 'unlimited' }) npc draw distance 1.00 particle density 100% frame stats false*") {
             Stop-Suite "$label did not start with the defaults: $($gs[0])"
         }
         $cap = Test-Capture $png

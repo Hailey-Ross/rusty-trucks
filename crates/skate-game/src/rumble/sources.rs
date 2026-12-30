@@ -22,6 +22,17 @@ pub(crate) struct GameplayRumble {
     overrides: BTreeMap<Source, (String, RowOverride)>,
     last_tick: Option<u64>,
     live: BTreeSet<Source>,
+    /// PhysOut_Audio +0x24's 4-tick ring (82772748).
+    deck_ring: [f32; 4],
+    deck_at: usize,
+    /// OffBoard +306 / +307 last tick (827729B8's +741 / +743).
+    feet_before: [u8; 2],
+    /// PhysOut_Audio +0x5C's 4-tick ring of the Collision +0x50 region words (82773298).
+    regions: [[f32; 8]; 4],
+    /// AudioSurfaceMap entry +16 per entry, from the audio library (mods can override it there).
+    grind_classes: Vec<i32>,
+    rolling_classes: Vec<i32>,
+    touchdowns: skate_core::rumble::sources::WheelTouchdowns,
 }
 
 fn curve(c: &Collections, key: &str, field: &str) -> Result<skate_core::point_graph::PointGraph<8>, String> {
@@ -45,6 +56,10 @@ pub(crate) fn load_row(c: &Collections, key: &str) -> Result<SourceRow, String> 
         high: curve(c, key, "Hash_D647B1613B2C1516")?,
         low: curve(c, key, "Hash_933D7106FD055ADA")?,
         extras: EXTRAS.iter().filter_map(|k| f(k).ok().map(|v| ((*k).to_owned(), v))).collect(),
+        mass_curve: c.words::<16>(CLASS, key, "Hash_BB393AC554168CDB").ok().map(|w| skate_core::point_graph::PointGraph {
+            x: std::array::from_fn(|i| f32::from_bits(w[i])),
+            y: std::array::from_fn(|i| f32::from_bits(w[8 + i])),
+        }),
     })
 }
 
@@ -65,12 +80,22 @@ pub(crate) fn load_surfaces(c: &Collections) -> SurfaceTables {
             Err(e) => warn!("RUMBLE surface grind class {class}: {e}"),
         }
     }
+    for (class, key) in skate_core::rumble::sources::ROLLING_CLASS_KEYS.into_iter().enumerate() {
+        match vector("audio", key) {
+            Ok(v) => drop(t.rolling.insert(class as u32, v)),
+            Err(e) => warn!("RUMBLE surface rolling class {class}: {e}"),
+        }
+    }
     t
 }
 
 impl GameplayRumble {
     pub(crate) fn from_collections(c: &Collections) -> Self {
         let mut out = Self { surfaces: load_surfaces(c), ..Self::default() };
+        match c.float("aud_contacts", "default", "Hash_3D399FE04952B425") {
+            Ok(d) => out.tuning.landing_divisor = d,
+            Err(e) => warn!("RUMBLE landing divisor: {e}"),
+        }
         for source in Source::ALL {
             match load_row(c, source.name()) {
                 Ok(row) => drop(out.rows.insert(source, row)),
@@ -155,17 +180,36 @@ pub(crate) fn load(config:Option<Res<crate::config::Config>>, mut commands: Comm
     }
 }
 
-fn frame(skater: &crate::physics::SkaterRuntime) -> Frame {
+fn frame(skater: &crate::physics::SkaterRuntime, deck_impact: f32, foot_edges: [bool; 2], skeleton: f32) -> Frame {
     let p = &skater.player_input.physical;
     let v = p.off_board.vector_64.map(f32::from_bits);
+    let feet = p.skeleton.flag_600 != 0 || p.skeleton.flag_601 != 0;
     Frame {
         board_speed: p.skateboard.scalar_164,
         state_54: skater.player_state.state_flags[54 - 52],
         offboard_320: p.off_board.flag_320 != 0,
         offboard_32: p.off_board.scalar_32,
         offboard_64: [v[0], v[1], v[2]],
+        wheels_down: p.collision.wheel_count_0 > 0,
+        on_board: feet || skater.scoring.in_coffin(),
+        state_59: skater.player_state.state_flags[59 - 52],
+        deck_impact,
+        offboard_304: p.off_board.flag_304 != 0,
+        foot_edges,
+        reckoning_20: f32::from_bits(p.reckoning.vector_16[1]),
+        skeleton,
+        filtered_state_0: p.filtered_state_0,
+        state_65: skater.player_state.state_flags[65 - 52],
+        state_52: skater.player_state.state_flags[52 - 52],
+        pushing: skater.player_input.processed.flags_2468 & 0x0200_0000 != 0,
+        motion_128_length: {
+            let v = p.skateboard.vector_128.map(f32::from_bits);
+            (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+        },
+        ..Frame::default()
     }
 }
+
 
 /// 825973D8 -> 8259E3D0 once per sim tick for the local player, on the player's pad.
 pub(crate) fn update(
@@ -173,6 +217,7 @@ pub(crate) fn update(
     skater: Option<Res<crate::physics::SkaterRuntime>>,
     controllers: Res<crate::input::ControllerInput>,
     gameplay: Option<ResMut<GameplayRumble>>,
+    library: Option<Res<crate::game_audio::Library>>,
     mut out: ResMut<super::RumbleOutput>,
 ) {
     let (Some(physics), Some(skater), Some(mut gameplay)) = (physics, skater, gameplay) else { return };
@@ -180,8 +225,46 @@ pub(crate) fn update(
         return;
     }
     gameplay.last_tick = Some(physics.ticks);
+    if let Some(library) = library.filter(|l| l.is_changed() || gameplay.grind_classes.is_empty()) {
+        gameplay.grind_classes = library.surface_classes(4, 4);
+        gameplay.rolling_classes = library.surface_classes(1, 0);
+    }
+    let at = gameplay.deck_at;
+    gameplay.deck_ring[at % 4] = crate::game_audio::skate_events::deck_contact_impact(&physics, &skater);
+    gameplay.deck_at = (at + 1) % 4;
+    let deck_impact = gameplay.deck_ring.iter().copied().fold(0.0f32, f32::max);
+    let feet = skater.player_input.physical.off_board.flags_306_307;
+    let foot_edges = [feet[0] != 0 && gameplay.feet_before[0] == 0, feet[1] != 0 && gameplay.feet_before[1] == 0];
+    gameplay.feet_before = feet;
+    gameplay.regions[at % 4] = skater.player_input.physical.collision.contact_region_response_80;
+    let skeleton = (0..8).map(|k| gameplay.regions.iter().map(|r| r[k]).fold(0.0f32, f32::max)).sum::<f32>();
+    let parts = &physics.riding.ground.parts;
+    let bodies = physics.board.bodies();
+    let xyz = |v: skate_core::math::Vector3| [v.x, v.y, v.z];
+    let divisor = gameplay.tuning.landing_divisor;
+    gameplay.touchdowns.update(
+        std::array::from_fn(|i| parts[i].in_contact),
+        std::array::from_fn(|i| if parts[i].in_contact { xyz(parts[i].normal) } else { [0.0; 3] }),
+        std::array::from_fn(|i| xyz(bodies[i].rates.linear_velocity)),
+        divisor,
+    );
     let Some(pad) = controllers.active_slot() else { return };
-    for (source, rumble) in gameplay.posts(&frame(&skater)) {
+    let p = &skater.player_input.physical;
+    let v = p.skateboard.vector_80.map(f32::from_bits);
+    let frame = Frame {
+        deck_x: physics.board.part_transforms()[skate_core::physics::board::BodyId::Deck.index()].basis.columns[0],
+        motion_80: [v[0], v[1], v[2]],
+        physics_surface: gameplay.surfaces.physics_mode(p.collision.surface_type_16),
+        trucks: [p.collision.flag_3473 != 0, p.collision.flag_3474 != 0],
+        deck: p.collision.flag_3475 != 0,
+        grind_surface: gameplay.surfaces.grind_tag(p.grinds.audio_surface_216, &gameplay.grind_classes),
+        rolling_surface: gameplay.surfaces.rolling_tag(physics.riding.wheel_lines.audio_surfaces[0], &gameplay.rolling_classes),
+        move_object: physics.prop_carry.rumble_frame(),
+        collector_latches: skater.scoring.collector_latches(),
+        touchdowns: gameplay.touchdowns,
+        ..frame(&skater, deck_impact, foot_edges, skeleton)
+    };
+    for (source, rumble) in gameplay.posts(&frame) {
         out.start(pad, source.channel(), rumble);
     }
 }

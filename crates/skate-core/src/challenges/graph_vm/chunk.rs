@@ -128,28 +128,44 @@ pub struct Chunk {
 impl Chunk {
     /// The handler: the closure the main function assigns to its one `h_<hex>` global, and that global's name.
     pub fn handler(&self) -> Result<(u32, Arc<str>), VmError> {
+        let (proto, name, others) = self.handler_and_globals()?;
+        if !others.is_empty() {
+            return Err(VmError::Load("main does more than define one h_ closure".into()));
+        }
+        Ok((proto, name))
+    }
+
+    /// [`Self::handler`], plus the other closures main assigns to globals (a world script's helpers, b1192: the
+    /// hom_dwtn_05 stop chunk also defines `DetachVehicle` / `UnspawnVehicle`).
+    pub fn handler_and_globals(&self) -> Result<(u32, Arc<str>, Vec<(Arc<str>, u32)>), VmError> {
         let main = &self.protos[0];
         let mut found = None;
+        let mut others = Vec::new();
         for (pc, ins) in main.code.iter().enumerate() {
             match ins.op {
                 Op::Closure | Op::Return => {}
                 Op::SetGlobal => {
                     let name = match &main.consts[ins.bx as usize] {
-                        Const::Str(s) if s.starts_with("h_") => s.clone(),
-                        _ => return Err(VmError::Load("main assigns a global other than h_<hex>".into())),
+                        Const::Str(s) => s.clone(),
+                        _ => return Err(VmError::Load("main assigns a global with a non-string name".into())),
                     };
-                    let src = main.code[..pc].iter().rev().find(|p| p.a == ins.a);
-                    match src {
-                        Some(p) if p.op == Op::Closure && found.is_none() => {
-                            found = Some((main.children[p.bx as usize], name))
-                        }
-                        _ => return Err(VmError::Load("main does more than define one h_ closure".into())),
+                    let proto = match main.code[..pc].iter().rev().find(|p| p.a == ins.a) {
+                        Some(p) if p.op == Op::Closure => main.children[p.bx as usize],
+                        _ => return Err(VmError::Load("main assigns a global that is not a closure".into())),
+                    };
+                    if !name.starts_with("h_") {
+                        others.push((name, proto));
+                    } else if found.is_none() {
+                        found = Some((proto, name));
+                    } else {
+                        return Err(VmError::Load("main defines more than one h_ closure".into()));
                     }
                 }
                 _ => return Err(VmError::Load("main does more than define one h_ closure".into())),
             }
         }
-        found.ok_or_else(|| VmError::Load("main defines no h_ closure".into()))
+        let (proto, name) = found.ok_or_else(|| VmError::Load("main defines no h_ closure".into()))?;
+        Ok((proto, name, others))
     }
 }
 

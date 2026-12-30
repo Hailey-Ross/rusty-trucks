@@ -24,6 +24,8 @@ pub(crate) mod ped_graph;
 pub(crate) mod ped_mood;
 pub(crate) mod ped_alerts;
 pub(crate) mod ped_hand_props;
+pub(crate) mod ped_face;
+pub(crate) mod ped_hands;
 pub(crate) mod ped_material;
 pub(crate) mod ped_plugins;
 pub(crate) mod peds;
@@ -340,6 +342,8 @@ pub(crate) enum WireChoice {
     },
     /// Census car (milestone V2): stable names plus the lane (retail segment id, lane, distance).
     Vehicle { record: String, category: String, entity: String, model: String, chassis: u32, secondary: u32, segment: u64, lane: u8, distance: f32 },
+    /// A world script's ped or vehicle: the entity row and the owning instance's guid (hex).
+    Placed { entity: String, owner: String },
 }
 
 fn reason_name(r: DespawnReason) -> &'static str {
@@ -379,6 +383,7 @@ impl WireRecord {
                     SpawnChoice::Skater { line, character, slot, profile } => {
                         WireChoice::Skater { line: line.iter().map(|b| format!("{b:02x}")).collect(), character: character.clone(), slot: *slot, profile: profile.clone() }
                     }
+                    SpawnChoice::Placed { entity, owner } => WireChoice::Placed { entity: entity.clone(), owner: format!("{owner:016X}") },
                 },
             },
             Decision::Despawn(r) => WireRecord::Despawn { kind: r.id.kind.name().into(), id: r.id.to_u64(), tick: r.tick, reason: reason_name(r.reason).into() },
@@ -414,6 +419,7 @@ impl WireRecord {
                         }
                         SpawnChoice::Skater { line: id, character: character.clone(), slot: *slot, profile: profile.clone() }
                     }
+                    WireChoice::Placed { entity, owner } => SpawnChoice::Placed { entity: entity.clone(), owner: u64::from_str_radix(owner, 16).ok()? },
                 },
             }),
             WireRecord::Despawn { id, tick, reason, .. } => Decision::Despawn(DespawnRecord {
@@ -524,6 +530,22 @@ impl PopulationState {
         };
         self.pending.push(d);
         id
+    }
+
+    /// A world script's ped or vehicle (Pedestrian.Spawn / Vehicle.Spawn), through the next step's records.
+    pub(crate) fn spawn_placed(&mut self, kind: Kind, entity: &str, owner: u64, position: [f32; 3], heading: f32) -> LivingWorldId {
+        let d = self.world.spawn_placed(kind, entity, owner, position, heading);
+        let Decision::Spawn(s) = &d else { unreachable!("spawn_placed returns a spawn") };
+        let id = s.id;
+        self.pending.push(d);
+        id
+    }
+
+    /// Pedestrian.Unspawn / Vehicle.Unspawn.
+    pub(crate) fn despawn_placed(&mut self, id: LivingWorldId) {
+        if let Some(d) = self.world.despawn_placed(id) {
+            self.pending.push(d);
+        }
     }
 
     /// AI.UnspawnAI.

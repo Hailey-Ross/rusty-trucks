@@ -47,6 +47,10 @@ pub struct PedClip {
     /// over when it plays on the ped's channel (`ACSChannelBlend`: coefficient = channel weight x bone weight).
     /// `None` for plain clips.
     pub channel_weights: Option<Vec<f32>>,
+    /// The clip's LEFTHAND / RIGHTHAND pose channel keys (time 0..8191 over the clip, hand bank pose); empty = pose 0.
+    pub hand_keys: [Vec<(i16, i16)>; 2],
+    /// The clip's FACE pose channel keys (face bank pose); empty = pose 0.
+    pub face_keys: Vec<(i16, i16)>,
 }
 
 impl PedClip {
@@ -1203,6 +1207,40 @@ impl PedAnimPlayer {
             *root = IDENTITY;
         }
         Some(pose)
+    }
+
+    /// The pose steps of [`Self::pose`] for the hand channels (`hand_mix::evaluate`): the previous layer blended into
+    /// the current one, each mirrored layer mirrored, the channel clip over it.
+    pub fn hand_commands(&self, clips: &dyn PedClips, ahead: f32) -> Vec<crate::animation::playback_tree::PoseCommand> {
+        use crate::animation::playback_tree::PoseCommand;
+        let mut out = Vec::new();
+        let layer = |out: &mut Vec<PoseCommand>, layer: &Layer| {
+            let mut t = layer.time + ahead;
+            if let Some(clip) = clips.clip(&layer.clip)
+                && clip.looping
+                && clip.length() > 0.0
+            {
+                t %= clip.length();
+            }
+            out.push(PoseCommand::Clip { name: layer.clip.clone(), previous_time: t, time: t, loops: 0 });
+            if layer.mirror {
+                out.push(PoseCommand::Mirror { trajectory_mode: 1 });
+            }
+        };
+        if let Some(prev) = &self.previous {
+            layer(&mut out, prev);
+            layer(&mut out, &self.current);
+            out.push(PoseCommand::Blend { weight: self.blend_weight() });
+        } else {
+            layer(&mut out, &self.current);
+        }
+        if let Some(c) = &self.channel
+            && clips.clip(&c.clip).is_some_and(|clip| clip.channel_weights.is_some())
+        {
+            out.push(PoseCommand::Clip { name: c.clip.clone(), previous_time: c.time, time: c.time, loops: 0 });
+            out.push(PoseCommand::ChannelBlend { weight: c.weight, use_channels_from_weights: true });
+        }
+        out
     }
 }
 

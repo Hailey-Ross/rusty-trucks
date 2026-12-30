@@ -243,9 +243,10 @@ impl SkeletonCollisionFeedback {
         physical: &SkeletonPhysicalRecord,
         weights: &[f32; 24],
     ) -> [f32; 8] {
-        let velocities: &[[f32; 4]; 24] = physical.velocities[..24]
+        // The region loop reads SkeletonState +4048 + part x 16 (the velocity changes), not +3632.
+        let velocities: &[[f32; 4]; 24] = physical.velocity_changes[..24]
             .try_into()
-            .expect("native24 velocities");
+            .expect("native24 velocity changes");
         collision_response(
             self.settings.response,
             &mut self.wipeout_times,

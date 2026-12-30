@@ -869,6 +869,7 @@ fn setup(
                 challenge_map_id: as_id(CHALLENGE_MAP),
                 challenge_map: crate::challenge_map_host::ChallengeMapHost {
                     titles: crate::objective_titles::load(&config.asset_root),
+                    numbers: crate::fe_language::NumberFormat::current(),
                     ..Default::default()
                 },
                 offline_profile_id: as_id(OFFLINE_PROFILE),
@@ -2323,7 +2324,7 @@ fn update(
                     // The Stats panel's rows (offline fetch sub_82607840); none = no Stats panel.
                     let mut seed = fe.tips_loader.seed;
                     fe.tips_loader.stats = career.as_ref().map_or_else(Vec::new, |c| {
-                        c.panel_rows(&ms.language, &crate::fe_language::NumberFormat::default(), imperial, &mut || crate::tips_loader_host::lcg(&mut seed))
+                        c.panel_rows(&ms.language, &crate::fe_language::NumberFormat::current(), imperial, &mut || crate::tips_loader_host::lcg(&mut seed))
                     });
                     fe.tips_loader.stats.extend(loading_mods.stat_rows());
                     fe.tips_loader.seed = seed;

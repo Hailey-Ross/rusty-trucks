@@ -108,6 +108,9 @@ impl ScoreHolder {
     pub fn set_suppressed(&mut self, suppressed: bool) {
         self.suppressed = suppressed;
     }
+    pub fn suppressed(&self) -> bool {
+        self.suppressed
+    }
     pub fn repetition_count(&self, scorable: Scorable) -> Option<i8> {
         scorable.valid().then(|| self.repetitions[scorable.id])
     }

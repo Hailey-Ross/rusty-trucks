@@ -124,6 +124,9 @@ pub struct CollisionOutputFields {
     pub flag_216: u8,
     pub wheel_contact_3296_3299: [u8; 4],
     pub flag_3472: u8,
+    /// Front / back truck contact (Skateboard_FillPhysOut 82C02A80 from CollisionInfo +784 / +785, b1187).
+    pub flag_3473: u8,
+    pub flag_3474: u8,
     pub flag_3475: u8,
     pub flag_3477: u8,
     pub flag_3478: u8,

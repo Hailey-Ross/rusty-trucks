@@ -15,6 +15,8 @@ pub(crate) struct Active {
 }
 
 static ACTIVE: OnceLock<Active> = OnceLock::new();
+/// The running mods' strings (modding/text.rs), laid over the language and the engine strings.
+static MOD_TEXT: std::sync::RwLock<BTreeMap<String, String>> = std::sync::RwLock::new(BTreeMap::new());
 static ENGLISH: OnceLock<Active> = OnceLock::new();
 
 #[derive(serde::Deserialize)]
@@ -22,8 +24,12 @@ struct Setting {
     language: String,
 }
 
-/// `SKATE_LANGUAGE`, else `settings/language.json` (`{"language": "french"}`), else English; an unknown name is English.
-pub(crate) fn choose(env: Option<&str>, setting: Option<&str>) -> &'static str {
+/// `SKATE_LANGUAGE`, else `settings/language.json` (`{"language": "french"}`), else the system language
+/// ([`from_locale`]), else English; an unknown name is English.
+pub(crate) fn choose(env: Option<&str>, setting: Option<&str>, system: Option<&'static str>) -> &'static str {
+    if env.is_none() && setting.is_none() {
+        return system.unwrap_or("english");
+    }
     let wanted = env.or(setting).map(|s| s.trim().to_ascii_lowercase());
     match wanted {
         Some(w) => LANGUAGES.iter().copied().find(|l| *l == w).unwrap_or_else(|| {
@@ -31,6 +37,37 @@ pub(crate) fn choose(env: Option<&str>, setting: Option<&str>) -> &'static str {
             "english"
         }),
         None => "english",
+    }
+}
+
+/// The disc language for a system locale's language code, like retail's console language map (82D08010: de, fr, es,
+/// it, nl; anything else English).
+pub(crate) fn from_locale(code: &str) -> &'static str {
+    match code.get(..2).map(|c| c.to_ascii_lowercase()).as_deref() {
+        Some("fr") => "french",
+        Some("de") => "german",
+        Some("it") => "italian",
+        Some("es") => "spanish",
+        Some("nl") => "dutch",
+        _ => "english",
+    }
+}
+
+/// The first preferred locale of the system (SDL), as a disc language; None when SDL reports none.
+fn system_language() -> Option<&'static str> {
+    use sdl3::sys::{locale::SDL_GetPreferredLocales, stdinc::SDL_free};
+    let mut count = 0;
+    // SAFETY: SDL returns a NULL-terminated array of locale pointers (or NULL) that the caller frees with SDL_free;
+    // the strings live inside that allocation and are read before it is freed.
+    unsafe {
+        let list = SDL_GetPreferredLocales(&mut count);
+        if list.is_null() {
+            return None;
+        }
+        let first = *list;
+        let code = (count > 0 && !first.is_null() && !(*first).language.is_null()).then(|| std::ffi::CStr::from_ptr((*first).language).to_string_lossy().into_owned());
+        SDL_free(list.cast());
+        code.map(|c| from_locale(&c))
     }
 }
 
@@ -56,7 +93,9 @@ pub(crate) fn init(asset_root: &Path) {
         .ok()
         .and_then(|d| serde_json::from_slice::<Setting>(&d).ok())
         .map(|s| s.language);
-    let name = choose(std::env::var("SKATE_LANGUAGE").ok().as_deref(), setting.as_deref());
+    let env = std::env::var("SKATE_LANGUAGE").ok();
+    let system = (env.is_none() && setting.is_none()).then(system_language).flatten();
+    let name = choose(env.as_deref(), setting.as_deref(), system);
     let active = load(asset_root, name);
     bevy::log::info!("language {} ({} strings)", active.name, active.strings.len());
     if ACTIVE.set(active).is_err() {
@@ -69,10 +108,40 @@ fn active() -> &'static Active {
     ACTIVE.get().unwrap_or_else(|| ENGLISH.get_or_init(Active::default))
 }
 
+/// The chosen language's file name (`english`, `french`...).
+pub(crate) fn id() -> &'static str {
+    LANGUAGES.iter().copied().find(|l| *l == active().name).unwrap_or("english")
+}
+
+pub(crate) fn set_mod_text(strings: BTreeMap<String, String>) {
+    *MOD_TEXT.write().unwrap_or_else(|e| e.into_inner()) = strings;
+}
+
+/// The running mods' strings over a movie's text map (movies loaded after a mod change pick it up).
+pub(crate) fn overlay_mods(map: &mut BTreeMap<String, String>) {
+    for (id, text) in MOD_TEXT.read().unwrap_or_else(|e| e.into_inner()).iter() {
+        map.insert(id.clone(), text.clone());
+    }
+}
+
+/// A string of the chosen language (a mod's text over it); None when neither has it (the caller's English applies).
+pub(crate) fn string(id: &str) -> Option<String> {
+    MOD_TEXT.read().unwrap_or_else(|e| e.into_inner()).get(id).cloned().or_else(|| active().strings.get(id).cloned())
+}
+
 /// The language's name as FELanguage.GetLanguage gives it (825AA7F0: the table entry's name, capitalized).
 pub(crate) fn name() -> &'static str {
     const NAMES: [&str; 6] = ["English", "French", "German", "Italian", "Spanish", "Dutch"];
     LANGUAGES.iter().position(|l| *l == active().name).map_or("English", |i| NAMES[i])
+}
+
+/// The movie audio track for the language (retail ships EN / FR / GE tracks; other languages hear English).
+pub(crate) fn movie_track() -> [u8; 2] {
+    match active().name.as_str() {
+        "french" => *b"FR",
+        "german" => *b"GE",
+        _ => *b"EN",
+    }
 }
 
 /// A movie's text map with the language's strings over it (an id the language leaves empty keeps its English text).
@@ -92,10 +161,18 @@ mod tests {
 
     #[test]
     fn the_language_comes_from_the_env_then_the_setting_and_falls_back_to_english() {
-        assert_eq!(choose(None, None), "english");
-        assert_eq!(choose(None, Some("French")), "french");
-        assert_eq!(choose(Some("german"), Some("french")), "german");
-        assert_eq!(choose(Some("japanese"), None), "english", "an empty stub is not a choice");
+        assert_eq!(choose(None, None, None), "english");
+        assert_eq!(choose(None, Some("French"), Some("german")), "french", "the setting beats the system language");
+        assert_eq!(choose(Some("german"), Some("french"), None), "german");
+        assert_eq!(choose(Some("japanese"), None, None), "english", "an empty stub is not a choice");
+        assert_eq!(choose(None, None, Some("dutch")), "dutch");
+    }
+
+    #[test]
+    fn a_system_locale_maps_like_the_console_language() {
+        for (code, want) in [("de", "german"), ("fr", "french"), ("fr_CA", "french"), ("es", "spanish"), ("it", "italian"), ("nl", "dutch"), ("en", "english"), ("ja", "english"), ("pt", "english"), ("", "english")] {
+            assert_eq!(from_locale(code), want, "{code}");
+        }
     }
 
     #[test]

@@ -1152,3 +1152,27 @@ fn a_mod_spawn_table_replaces_a_category_and_adds_cars_copied_from_existing_ones
     let (same, none) = stock.patched(&BTreeMap::new(), &BTreeMap::new());
     assert_eq!((&same, none.len()), (stock, 0));
 }
+
+#[test]
+fn world_script_spawns_stay_out_of_the_roster_and_leave_with_their_owner() {
+    use crate::living_world::{Decision, SpawnChoice};
+    let mut world = LivingWorld::new(config(), 42);
+    let a = world.spawn_placed(Kind::Pedestrian, "female_granny_2", 9, [1.0, 2.0, 3.0], 0.25);
+    let b = world.spawn_placed(Kind::Pedestrian, "female_granny_2", 9, [0.0; 3], 0.0);
+    let c = world.spawn_placed(Kind::Pedestrian, "skate_coach", 5, [0.0; 3], 0.0);
+    let ids: Vec<_> = [&a, &b, &c].iter().map(|d| match d { Decision::Spawn(s) => s.id, _ => panic!("{d:?}") }).collect();
+    let Decision::Spawn(first) = &a else { unreachable!() };
+    assert_eq!(first.choice, SpawnChoice::Placed { entity: "female_granny_2".into(), owner: 9 });
+    assert_eq!((first.position, first.heading), ([1.0, 2.0, 3.0], 0.25));
+    assert_eq!((world.placed_count(), world.count(Kind::Pedestrian)), (3, 0), "kept apart from the census roster");
+    assert!(ids[0] != ids[1] && ids[1] != ids[2]);
+    let gone = world.despawn_owner(9);
+    assert_eq!(gone.len(), 2);
+    assert_eq!(world.placed_count(), 1);
+    assert!(world.despawn_placed(ids[0]).is_none());
+    let mut mirror = LivingWorld::new(config(), 1);
+    mirror.apply(&c);
+    assert_eq!((mirror.placed_count(), mirror.count(Kind::Pedestrian)), (1, 0), "a client mirrors it the same way");
+    assert_eq!(world.reset_world().len(), 1);
+    assert_eq!(world.placed_count(), 0);
+}

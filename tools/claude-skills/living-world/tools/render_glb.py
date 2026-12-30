@@ -133,7 +133,7 @@ def ped_look_tints(glb, model, index):
     return pick(f.get('secondary_colours')), pick(f.get('chassis_colours'))
 
 
-def render(path, out, view='side', skip=(), clip_x=None, size=640, textured=True, pose=None, pose_index=0, tints=None, bone_basis='auto', ped_tints=None):
+def render(path, out, view='side', skip=(), clip_x=None, size=640, textured=True, pose=None, pose_index=0, tints=None, bone_basis='auto', ped_tints=None, focus=None, focus_size=0.3):
     doc, accessor, image = load(path)
     mesh = doc['meshes'][0]
     skin_m = skin_matrices(doc, accessor, pose, pose_index, bone_basis) if pose else None
@@ -173,6 +173,14 @@ def render(path, out, view='side', skip=(), clip_x=None, size=640, textured=True
     lo, hi = allpos.min(0), allpos.max(0)
     scale = 0.9 * size / max(hi[0] - lo[0], hi[1] - lo[1])
     centre = (lo + hi) / 2
+    if focus:
+        skin = doc['skins'][0]
+        names = [doc['nodes'][j]['name'].upper() for j in skin['joints']]
+        k = names.index(focus.upper())
+        ibm = accessor(skin['inverseBindMatrices']).astype(np.float64).reshape(-1, 4, 4).transpose(0, 2, 1)
+        at = (skin_m[k] if skin_m is not None else np.eye(4)) @ np.linalg.inv(ibm[k])
+        centre = at[:3, 3] @ rot.T
+        scale = size / focus_size
     colour = np.full((size, size, 3), 235, np.uint8)
     depth = np.full((size, size), -np.inf)
     light = np.array([0.4, 0.8, 0.45])
@@ -232,6 +240,8 @@ if __name__ == '__main__':
     parser.add_argument('--untextured', action='store_true')
     parser.add_argument('--pose', help='ped pose dump (peds_tests living_world_ped_pose_dump)')
     parser.add_argument('--pose-index', type=int, default=0)
+    parser.add_argument('--focus-joint', help='center the view on this joint (posed), e.g. LeftHand')
+    parser.add_argument('--focus-size', type=float, default=0.3, help='meters shown across the image with --focus-joint')
     parser.add_argument('--bone-basis', default='auto', choices=['auto', 'none', 'skater'],
                         help="ped joint frame basis (auto = engine rule; skater = pre-fix10 warped skin)")
     parser.add_argument('--tint', help='chassis r,g,b[;secondary r,g,b[;gain]] (retail vehicle_defaultPS tint rule)')
@@ -249,4 +259,4 @@ if __name__ == '__main__':
         parts = a.tint.split(';')
         tints = ([float(x) for x in parts[0].split(',')], [float(x) for x in parts[1].split(',')] if len(parts) > 1 else [1.0, 0.0, 0.0],
                  float(parts[2]) if len(parts) > 2 else 1.0)
-    render(a.glb, a.out, a.view, tuple(a.skip_role), a.clip_x, a.size, not a.untextured, a.pose, a.pose_index, tints, a.bone_basis, ped_tints)
+    render(a.glb, a.out, a.view, tuple(a.skip_role), a.clip_x, a.size, not a.untextured, a.pose, a.pose_index, tints, a.bone_basis, ped_tints, a.focus_joint, a.focus_size)

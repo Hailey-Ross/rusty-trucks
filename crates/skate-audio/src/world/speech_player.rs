@@ -488,6 +488,12 @@ impl SpeechPlayer {
         self.streams.iter().flatten().map(|s| s.req.speaker)
     }
 
+    /// The speakers whose voice is open, stream by stream (retail's per-stream playing byte, set when a line's take
+    /// starts and cleared when it ends; a line still waiting for its first take is not talking).
+    pub fn talking(&self) -> impl Iterator<Item = u64> + '_ {
+        self.streams.iter().flatten().filter(|s| s.voice.is_some()).map(|s| s.req.speaker)
+    }
+
     /// Whether `speaker` has a line playing (on any stream).
     pub fn speaking(&self, speaker: u64) -> bool {
         self.speakers().any(|s| s == speaker)

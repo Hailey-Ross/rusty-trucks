@@ -288,6 +288,15 @@ already-active state. Use `commands.request` with `kind="graph_gate"` when the
 mod needs an explicit rejection result. Native graph execution still owns state
 entry/exit and behavior lifecycle.
 
+## Text (no Lua)
+
+A mod adds or replaces game text by string id with JSON files in its folder: `text/all.json` for every language
+and `text/<language>.json` for one (`english`, `french`, `german`, `italian`, `spanish`, `dutch`), each a map of
+id -> text, for example `{"ID_COMMON_YES": "Yep"}`. The language file wins over `all.json`; between mods, the later
+mod id wins; mod text wins over the game's own. It is read again when the mod starts, stops or changes these files;
+menus and HUD screens already open keep their text until they load again. A file that is not valid JSON is skipped
+with a warning in the log.
+
 ## Bundled examples and remaining boundaries
 
 Broken Bones selects physical limb joints using observed names/topology and

@@ -46,8 +46,8 @@ pub struct WheelLineState {
     pub normals: [Vector3; 4],
     pub distances: [f32; 4],
     pub physics_surfaces: [u32; 4],
-    /// Audio material (surface tag bits 0..6, `& 0x7F`) per wheel, 0 on a miss. Not
-    /// part of 82C079E0; kept for the engine's rolling sound.
+    /// Audio material (surface tag bits 0..6, `& 0x7F`) per wheel, 0 on a miss: 82C079E0 stores it at
+    /// CollisionInfo +720 (PhysOut Collision +0xD70, research b1187).
     pub audio_surfaces: [u32; 4],
     /// Seam pattern (surface tag bits 12..15, `>> 12 & 0xF`) per wheel, 0 on a miss: the
     /// audio state's `+636..+648` (82C079E0 stores it next to the material). Engine-side input

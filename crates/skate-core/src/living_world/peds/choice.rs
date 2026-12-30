@@ -166,6 +166,13 @@ impl PedCatalog {
         self.look_for(&entity, draws[1], draws[2], overrides)
     }
 
+    /// The look of a placed spawn of `entity` (world scripts): the same draws as `choose` from the record's seed.
+    pub fn choose_entity(&self, entity: &str, seed: u64, overrides: &PedOverrides) -> Option<PedLook> {
+        let mut rng = Rng::new(derive(seed, &[LOOK_LABEL]));
+        let draws = [rng.next_u32(), rng.next_u32(), rng.next_u32()];
+        self.look_for(entity, draws[1], draws[2], overrides)
+    }
+
     /// The look of a given entity (placed spawns, mods): draws for the group child and tints.
     pub fn look_for(&self, entity: &str, child_draw: u32, tint_draw: u32, overrides: &PedOverrides) -> Option<PedLook> {
         let record = self.entities.get(entity);

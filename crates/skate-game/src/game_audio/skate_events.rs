@@ -610,6 +610,21 @@ pub(super) fn region_impacts(
     })
 }
 
+/// Collision +24 for PhysOut_Audio +0x24's ring: |deck acceleration . deck contact normal| x 0.00125 clamped to 0..1,
+/// while the deck touches and the board is ridden (82C02A80, 82772748). Also read by the deck_impact rumble.
+pub(crate) fn deck_contact_impact(physics: &GamePhysics, skater: &SkaterRuntime) -> f32 {
+    deck_impact_of(&physics.riding.ground, board_unridden(skater.player_state.current() as u32))
+}
+
+fn deck_impact_of(ground: &skate_core::physics::board_ground::BoardGroundState, unridden: bool) -> f32 {
+    let deck = BodyId::Deck.index();
+    if unridden || !ground.parts[deck].in_contact {
+        return 0.0;
+    }
+    let (a, n) = (ground.accelerations[deck], ground.parts[deck].normal);
+    skate_audio::player::clamp01((a.x * n.x + a.y * n.y + a.z * n.z).abs() * f32::from_bits(0x3AA3_D70A))
+}
+
 /// |v| over three lanes (retail: x · the refined reciprocal square root, 0 for x = 0).
 fn length3(v: [f32; 3]) -> f32 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
@@ -659,15 +674,7 @@ fn audio_state(physics: &GamePhysics, skater: &SkaterRuntime, f: AudioFrame) -> 
     }
     // +668: the conditioner's max of the last 4 Collision+24 = clamp01(|deck acceleration · deck
     // contact normal| × 0.00125) with the deck in contact (`sub_82C02A80`, `sub_82772748`).
-    let deck = BodyId::Deck.index();
-    let deck_contact = !f.unridden && ground.parts[deck].in_contact;
-    let impact = if deck_contact {
-        let (a, n) = (ground.accelerations[deck], ground.parts[deck].normal);
-        let d = (a.x * n.x + a.y * n.y + a.z * n.z).abs() * f32::from_bits(0x3AA3_D70A);
-        skate_audio::player::clamp01(d)
-    } else {
-        0.0
-    };
+    let impact = deck_impact_of(ground, f.unridden);
     f.deck_ring[*f.deck_at % 4] = impact;
     *f.deck_at = (*f.deck_at + 1) % 4;
     let deck_impact = f.deck_ring.iter().copied().fold(0.0f32, f32::max);

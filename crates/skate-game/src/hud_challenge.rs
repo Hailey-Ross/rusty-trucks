@@ -384,7 +384,7 @@ fn dpo_texts(slot: &DpoSlot, localize: impl Fn(&str) -> String) -> (String, Stri
     let fill = |t: DpoText| match t {
         DpoText::Plain(s) => s,
         DpoText::Template { id, value } => crate::fe_language::format_string(
-            &crate::fe_language::NumberFormat::default(), &localize(id), &[crate::fe_language::Arg::Number(value)]),
+            &crate::fe_language::NumberFormat::current(), &localize(id), &[crate::fe_language::Arg::Number(value)]),
     };
     (fill(dpo::numerator(format, v.numerator)), fill(dpo::denominator(format, v.denominator)))
 }
@@ -493,7 +493,7 @@ impl Host for Bindings {
             ("HUDComponents", "Timer_GetData") => array(vm, [Value::Text(s.timer_text.clone()), Value::Number(s.timer_flag as f64)]),
             ("HUDComponents", "DistanceMeter_GetData") => {
                 let text = &self.movie.text_assets;
-                let float = |x: f64, d: usize| crate::fe_language::NumberFormat::default().float(x, d);
+                let float = |x: f64, d: usize| crate::fe_language::NumberFormat::current().float(x, d);
                 let shown = skate_core::career_stats::distance_text(s.distance.metres as f64, s.distance.imperial, &float,
                     &text.localize("ID_COMMON_METRIC_DISTANCE"), &text.localize("ID_COMMON_METRIC_NEW_FEET"));
                 array(vm, [Value::Text(shown), Value::Number(s.distance.flag as f64)])
@@ -534,7 +534,7 @@ impl Host for Bindings {
             // The score text by layout (8265DFD8): a float score is a distance (`%.1f` into ID_COMMON_DISTANCE, 8265DF38).
             ("HUDComponents", "Leaderboard_GetLeaderboardDataBlock") => {
                 let text = &self.movie.text_assets;
-                let float = |x: f64, d: usize| crate::fe_language::NumberFormat::default().float(x, d);
+                let float = |x: f64, d: usize| crate::fe_language::NumberFormat::current().float(x, d);
                 let teams = s.leaderboard.teams.as_ref();
                 let mut items: Vec<Value> = s.leaderboard.rows.iter().flat_map(|r| {
                     // With teams each team fills its own slots: team 0 from 0, team 1 from numTop (b1093 §1.1).
@@ -557,7 +557,7 @@ impl Host for Bindings {
                 // The two team rows (teamStructItems 3): score text (float with layout Floatscore), rank, highlight.
                 if let Some(t) = teams {
                     for k in 0..2 {
-                        let score = if s.leaderboard.layout == LEADERBOARD_RANK_NAME_FLOATSCORE { format!("{:.1}", t.scores[k]) } else { crate::fe_language::NumberFormat::default().int(t.scores[k] as i64) };
+                        let score = if s.leaderboard.layout == LEADERBOARD_RANK_NAME_FLOATSCORE { format!("{:.1}", t.scores[k]) } else { crate::fe_language::NumberFormat::current().int(t.scores[k] as i64) };
                         items.extend([Value::Text(score), Value::Number(t.ranks[k] as f64), Value::Bool(t.highlight[k])]);
                     }
                 }
@@ -599,7 +599,7 @@ impl Host for Bindings {
                 let r = row(0);
                 Ok(Value::Text(match r.title_arg {
                     Some(arg) => {
-                        let format = crate::fe_language::NumberFormat::default();
+                        let format = crate::fe_language::NumberFormat::current();
                         let typed = |kind: &str, a: &str| crate::fe_language::retail_typed(&format, kind, a);
                         format!("#{}", crate::fe_language::format_typed(&format, &self.movie.text_assets.localize(&r.title), &[arg], typed))
                     }
