@@ -369,6 +369,28 @@ mod tests {
     }
 
     #[test]
+    fn a_run_waits_for_its_course_then_starts_with_or_without_it() {
+        let catalog = HullCatalog {
+            files: ["h".to_string()].into_iter().collect(),
+            by_challenge: BTreeMap::from([("hom_x".to_string(), vec!["h".to_string()])]),
+        };
+        let mut courses = CourseHulls { catalog: Some(catalog), ..Default::default() };
+        let hold = crate::ftl_host::hold_for_course;
+        let mut wait = Some(0.0);
+        assert!(hold(&mut wait, Some(&courses), "hom_x", 0.5));
+        assert_eq!(wait, Some(0.5));
+        assert!(!hold(&mut Some(0.0), Some(&courses), "hom_other", 0.5), "a row without a course starts at once");
+        assert!(!hold(&mut Some(0.0), None, "hom_x", 0.5), "no course system: no wait");
+        let mut late = Some(crate::contest_host::COURSE_WAIT_SECONDS);
+        assert!(!hold(&mut late, Some(&courses), "hom_x", 0.5), "the wait ends");
+        assert_eq!(late, None);
+        courses.failed.insert("h".into());
+        assert!(!hold(&mut wait, Some(&courses), "hom_x", 0.5));
+        assert_eq!(wait, None);
+        assert!(!hold(&mut wait, Some(&courses), "hom_x", 0.5), "started runs never wait again");
+    }
+
+    #[test]
     fn mod_requests_belong_to_their_mod_and_go_with_it() {
         let mut state = CourseHulls::default();
         state.request("dev.a", "h1", true);

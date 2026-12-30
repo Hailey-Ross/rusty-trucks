@@ -83,6 +83,8 @@ pub(crate) struct OneUpState {
     carry: f32,
     names: Vec<String>,
     queued: Vec<Command>,
+    /// Seconds waited for the course before the first commands (None: started).
+    course_wait: Option<f32>,
     dialog_open: bool,
     was_bailing: bool,
     /// The run's objective is armed from a sequence begin after the run started (mode 5 after ResetObjectives): the
@@ -233,7 +235,7 @@ fn arm(mut ftl: ResMut<crate::ftl_host::FollowTheLeader>, config: Res<crate::con
     let voices = std::fs::read(config.asset_root.join("private/living_world/skater_profiles.json"))
         .map(|b| crate::living_world::npc_voices(&b)).unwrap_or_default();
     let voice = rows.first().and_then(|r| looks.get(r)).and_then(|l| voices.get(&l.look).copied());
-    ftl.one_up = Some(OneUpState { data, run, ai, carry: 0.0, names, queued, dialog_open: false, was_bailing: false, began: vec![false; n],
+    ftl.one_up = Some(OneUpState { data, run, ai, carry: 0.0, names, queued, course_wait: Some(0.0), dialog_open: false, was_bailing: false, began: vec![false; n],
         player_active: false, pinned: vec![true; n], intro_group: None, watching: 0, fade: Default::default(), fade_carry: 0.0, reel: Default::default(), voice });
 }
 
@@ -271,7 +273,7 @@ fn update(
         Query<&mut crate::living_world::npc_skaters::NpcRaceClock>,
         Commands,
     ),
-    mut presenter: Option<ResMut<crate::presentation_run::Presenter>>,
+    (mut presenter, courses): (Option<ResMut<crate::presentation_run::Presenter>>, Option<Res<crate::course_hulls::CourseHulls>>),
     (mut watch, tuning): (ResMut<crate::camera::CameraWatch>, Option<Res<crate::ftl_host::ChallengeTuning>>),
     (mut replay, mut pause, config): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
         Res<crate::config::Config>),
@@ -290,6 +292,9 @@ fn update(
     if watch.0 != watched {
         info!("SKATE_ONEUP {id} camera follows {watched:?}");
         watch.0 = watched;
+    }
+    if crate::ftl_host::hold_for_course(&mut state.course_wait, courses.as_deref(), &id, time.delta_secs()) {
+        return;
     }
     let mut commands = std::mem::take(&mut state.queued);
     // nis_overview: presentationeventgroupfinished for the intro group -> setup_challenge.
