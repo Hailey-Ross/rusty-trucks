@@ -1161,6 +1161,18 @@ impl Definition {
     }
 }
 
+/// The sun's cascade far bounds (`render-parameters.json` `rendering.cascade_splits`: retail's
+/// `rendering/cascade_shadowmap` splits, 1.8 / 7.2 / 28.8 m on the disc). None without them.
+pub(crate) fn cascade_bounds(root: &std::path::Path) -> Option<Vec<f32>> {
+    cascade_bounds_from_rows(MaterialTuning::load(root).rows.get("rendering.cascade_splits")?)
+}
+
+fn cascade_bounds_from_rows(rows: &[[f32; 4]]) -> Option<Vec<f32>> {
+    let [row] = rows else { return None };
+    let bounds: Vec<f32> = row.iter().copied().take_while(|v| *v > 0.0).collect();
+    (!bounds.is_empty() && bounds.iter().all(|v| v.is_finite()) && bounds.windows(2).all(|w| w[0] < w[1])).then_some(bounds)
+}
+
 #[derive(Default)]
 pub(crate) struct MaterialTuning {
     rows: BTreeMap<String, Vec<[f32; 4]>>,
@@ -2757,6 +2769,15 @@ pub(crate) fn world_changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cascade_bounds_come_from_the_split_row() {
+        assert_eq!(cascade_bounds_from_rows(&[[1.8, 7.2, 28.8, 0.0]]), Some(vec![1.8, 7.2, 28.8]));
+        assert_eq!(cascade_bounds_from_rows(&[[1.8, 7.2, 28.8, 40.0]]), Some(vec![1.8, 7.2, 28.8, 40.0]), "a mod may add a cascade");
+        assert_eq!(cascade_bounds_from_rows(&[[7.2, 1.8, 0.0, 0.0]]), None, "not increasing");
+        assert_eq!(cascade_bounds_from_rows(&[[0.0; 4]]), None);
+        assert_eq!(cascade_bounds_from_rows(&[]), None);
+    }
 
     struct Recorded<A: Asset>(Vec<A>);
 

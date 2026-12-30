@@ -219,7 +219,11 @@ fn load(mut commands: Commands, config: Res<crate::config::Config>, sources: Que
     };
     let name = map_path.file_stem().unwrap_or_default().to_string_lossy();
     info!("SKATE_CHARACTER_LIGHTING: loaded authored {name} irradiance and character parameters");
-    spawn_shadow_sources(&mut commands, light.truncate());
+    let bounds = crate::retail_render::cascade_bounds(&config.asset_root);
+    if bounds.is_none() {
+        warn!("SKATE_CHARACTER_LIGHTING: no retail cascade splits (render-parameters.json), using the engine defaults");
+    }
+    spawn_shadow_sources(&mut commands, light.truncate(), bounds.as_deref());
     commands.insert_resource(Lighting {
         data,
         probes,
@@ -227,7 +231,17 @@ fn load(mut commands: Commands, config: Res<crate::config::Config>, sources: Que
         display_sh: None,
     });
 }
-fn spawn_shadow_sources(commands: &mut Commands, light: Vec3) {
+/// `bounds`: the sun's cascade far bounds from the disc (`retail_render::cascade_bounds`, doc 25 / CSM note).
+fn spawn_shadow_sources(commands: &mut Commands, light: Vec3, bounds: Option<&[f32]>) {
+    let builder = bevy::light::CascadeShadowConfigBuilder { maximum_distance: 100., first_cascade_far_bound: 10., ..default() };
+    let sun_cascades = match bounds {
+        Some(bounds) => bevy::light::CascadeShadowConfig {
+            bounds: bounds.to_vec(),
+            overlap_proportion: builder.overlap_proportion,
+            minimum_distance: builder.minimum_distance,
+        },
+        None => builder.build(),
+    };
     // Scene sun for authored PBR materials, plus all-caster shadow visibility
     // sampled by the native character shader.
     commands.spawn((
@@ -240,12 +254,7 @@ fn spawn_shadow_sources(commands: &mut Commands, light: Vec3) {
             ..default()
         },
         Transform::default().looking_to(-light, Vec3::Y),
-        bevy::light::CascadeShadowConfigBuilder {
-            maximum_distance: 100.,
-            first_cascade_far_bound: 10.,
-            ..default()
-        }
-        .build(),
+        sun_cascades,
     ));
     // Characters and mod graphics inhabit layer 28. The world receiver samples
     // this separate map so baked building/terrain shadows are not re-applied.
@@ -679,10 +688,21 @@ mod tests {
     }
 
     #[test]
+    fn the_sun_uses_the_retail_cascade_bounds() {
+        let mut world = World::new();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        spawn_shadow_sources(&mut Commands::new(&mut queue, &world), Vec3::Y, Some(&[1.8, 7.2, 28.8]));
+        queue.apply(&mut world);
+        let sun: Vec<Vec<f32>> = world.query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>().iter(&world)
+            .filter(|(light, _)| light.illuminance > 0.0).map(|(_, c)| c.bounds.clone()).collect();
+        assert_eq!(sun, [vec![1.8, 7.2, 28.8]]);
+    }
+
+    #[test]
     fn world_receiver_source_excludes_world_casters_and_emits_no_light() {
         let mut world = World::new();
         let mut queue = bevy::ecs::world::CommandQueue::default();
-        spawn_shadow_sources(&mut Commands::new(&mut queue, &world), Vec3::Y);
+        spawn_shadow_sources(&mut Commands::new(&mut queue, &world), Vec3::Y, None);
         queue.apply(&mut world);
         let player = RenderLayers::from_layers(&[0, 28]);
         let terrain = RenderLayers::default();

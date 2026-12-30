@@ -3471,7 +3471,7 @@ Change (`crates/skate-game/src/course_hulls.rs`):
   (ours), then start without them with a warning. Races (`race_host.rs`, after any team intro) and follow the
   leader / photo / film runs (`ftl_host.rs`, before their first commands) hold their start the same way for their
   own hulls (`SKATE_COURSE <id>: waiting for the course before the start`). Of the exported courses only race_univ_04
-  is a race; Hall of Meat, 1-up and own the lot activities do not hold yet.
+  is a race; Hall of Meat, 1-up and own the lot activity runs hold too (below).
 - Log: `SKATE_COURSE load|ready|unload <hull>` (ready carries triangles, rails, draws and the main-thread spawn time).
 - Mods: `sdk.challenges.load_course(hull)` / `unload_course(hull)` (command `challenge_course`); requests belong to
   the mod and go when it stops. `on_event {name="course", hull, state="ready"|"failed"|"unloaded"}`.
@@ -3640,7 +3640,8 @@ its three `*_DMO_*` locators. The name is a `dmo_models` row (tables.json); its 
 prop's arena id, and the dropper catalog item with that arena is the template placed (`pylon_dmo` ->
 ag_DMO_glbl_Pylon, `construction_barrier_dmo` -> ab_DMO_GLBL_ConstructionBarrier [data]); a catalog item name works
 too (mods). NOT RETAIL YET: a row whose model is no dropper item is logged and skipped (retail's DMO system loads any
-`dmo_models` row; its loader not read). Spline.DetachVehicle / DetachPedestrian take the attach handle (hom_dwtn_05 keeps them in `splines[eventID]`) and
+`dmo_models` row; its loader not read). 225 of the 285 rows have no dropper item (checked 2026-12-29, install
+fd6f078a); the disc's one spawning graph (tutorials) uses only rows that do, so this limits mods only. Spline.DetachVehicle / DetachPedestrian take the attach handle (hom_dwtn_05 keeps them in `splines[eventID]`) and
 drop that follower and its distance events (828A7898 -> 828A7750 [code], main read 2026-12-29); nothing moves the
 object after that, so a car stays where it stopped and a ped keeps its last goal (`ScriptState::detach`); Spline.AttachVehicle / AttachPedestrian / Start /
 AddDistanceEvent run the follower below (it moves script cars; a placed ped walks to its follower point, `ScriptPedGoals`

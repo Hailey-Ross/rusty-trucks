@@ -67,6 +67,7 @@ Each document stands alone. File paths are relative to the repository root.
 | 51 | [Particles](51-particles.md) | Setup + engine | On `world/challenges`, in progress (2026-12-26): retail Sk8::ParticleSystem port; effects.json (16 emitter rows, wheel surface / prop / locator / fluff tables, constants) and the skate-core simulation (LCG, emitter step, particle update, per-type cap). Draw and triggers next. |
 | 52 | [Languages](52-languages.md) | Setup + engine | On `world/challenges`, in progress (2026-12-26): the disc's French, German, Italian, Spanish and Dutch text exported; picked at start (setting or `SKATE_LANGUAGE`), laid over English; GetLanguage answers it. |
 | 53 | [Hand poses](53-hand-poses.md) | Engine data | On `world/challenges`, in progress (2026-12-28): the retail finger banks read and blended; run-time pose choice and finger bones in the characters not yet. |
+| 54 | [Cloth and hair](54-cloth.md) | Engine data | On `world/challenges`, in progress (2026-12-29): the 141 ROPA cloth / hair files decoded and read (skate-data ropa2.rs); no simulation yet |
 
 ## Environment used for verification
 
