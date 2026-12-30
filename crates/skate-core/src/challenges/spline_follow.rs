@@ -122,19 +122,36 @@ impl Follower {
         }
     }
 
-    /// StepFollower (82D01588): one fixed step of speed x 1/60 s meters along the curve (secant arc length).
-    /// NOT RETAIL YET: the leftover past a segment end carries as t (retail re-corrects it with one more secant step);
-    /// the distance's floor(x + 0.5) roundings are left out; the caller's rate (UpdateFollowers) is not read.
+    /// One secant step from the segment boundary `t0`: the meters left after the old position's distance to it
+    /// (b1204, 82D01588). The zero-length guard is ours.
+    fn correct(&mut self, s: &[f32; SEGMENT_FLOATS], t0: f32, meters: f32) -> f32 {
+        let a = eval(s, t0);
+        let p = self.position;
+        let used = length([p[0] - a[0], p[1] - a[1], p[2] - a[2]]);
+        let b = eval(s, t0 + self.t_step);
+        let probe = length([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+        if probe <= 0.0 {
+            return t0;
+        }
+        let t = t0 + self.t_step * (meters - used) / probe;
+        self.t_step = t - t0;
+        t
+    }
+
+    /// StepFollower (82D01588, research b1204): one fixed step of speed x 1/60 s meters along the curve, a secant
+    /// from the stored position; past a segment end (and after an Oscillate turn) t restarts at the boundary and one
+    /// more secant step spends the rest. Held or stopped, it returns before the distance window moves. The
+    /// distance's floor(x + 0.5) roundings act on whole numbers only, so they are left out.
     pub fn step(&mut self, segments: &[[f32; SEGMENT_FLOATS]]) {
         self.reached_end = false;
-        self.distance_last = self.distance;
         if !self.moving || self.hold || segments.is_empty() {
             return;
         }
+        self.distance_last = self.distance;
         let n = segments.len();
         let meters = self.speed * STEP_SECONDS;
         let s = &segments[self.index];
-        let here = eval(s, self.t);
+        let here = self.position;
         let ahead = eval(s, self.t + self.t_step);
         let chord = length([ahead[0] - here[0], ahead[1] - here[1], ahead[2] - here[2]]);
         let mut t = if chord > 0.0 { self.t + self.t_step * meters / chord } else { self.t + self.t_step };
@@ -147,13 +164,9 @@ impl Follower {
             let going_up = self.t_step >= 0.0;
             let last = if going_up { self.index + 1 >= n } else { self.index == 0 };
             if !last {
-                if going_up {
-                    self.index += 1;
-                    t -= 1.0;
-                } else {
-                    self.index -= 1;
-                    t += 1.0;
-                }
+                self.index = if going_up { self.index + 1 } else { self.index - 1 };
+                let t0 = if going_up { 0.0 } else { 1.0 };
+                t = self.correct(&segments[self.index], t0, meters);
             } else {
                 self.reached_end = true;
                 match self.mode {
@@ -163,9 +176,10 @@ impl Follower {
                         wrapped = true;
                     }
                     EndMode::Oscillate => {
-                        t = if going_up { 1.0 } else { 0.0 };
+                        let t0 = if going_up { 1.0 } else { 0.0 };
                         self.forward = !self.forward;
                         self.t_step = -self.t_step;
+                        t = self.correct(&segments[self.index], t0, meters);
                     }
                     EndMode::StopAtEnd => {
                         t = if going_up { 1.0 } else { 0.0 };
@@ -269,6 +283,31 @@ mod tests {
         }
         assert_eq!((f.index, f.t, f.moving), (1, 1.0, false), "StopAtEnd parks on the end point");
         assert!((f.position[0] - 20.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_step_over_a_segment_end_spends_its_rest_on_the_next_segment_and_held_steps_keep_the_window() {
+        let segs = road();
+        let mut f = Follower::attach(&segs, true);
+        f.start(&segs, 36.0, EndMode::StopAtEnd);
+        let mut before = f.position;
+        let mut crossed = false;
+        for _ in 0..80 {
+            before = f.position;
+            f.step(&segs);
+            if f.index == 1 {
+                crossed = true;
+                break;
+            }
+        }
+        assert!(crossed);
+        let moved = f.position[0] - before[0];
+        assert!((moved - 10.0 / 60.0).abs() < 1e-3, "one step of meters across the boundary: {moved}");
+        assert!((f.t - (f.position[0] - 10.0) / 10.0).abs() < 1e-4, "t restarts at 0 on the new segment");
+        let window = (f.distance_last, f.distance);
+        f.hold = true;
+        f.step(&segs);
+        assert_eq!((f.distance_last, f.distance), window, "held: the distance window stays");
     }
 
     #[test]

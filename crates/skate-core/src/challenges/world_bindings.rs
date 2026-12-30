@@ -281,8 +281,7 @@ impl Host for Bindings<'_> {
         match name {
             "Location.GetTransform" => {
                 let key = Self::string(args.first(), name, 1)?;
-                // NOT RETAIL YET: a missing name gets retail's fallback matrix at locsys+0xD0E0 (contents not checked);
-                // ours is identity.
+                // A missing name: retail's fallback at locsys+0xD0E0, identity at the origin (doc 42 "World scripts").
                 let m = self.places.locators.get(&key).copied().unwrap_or(IDENTITY);
                 Ok(vec![self.transform(heap, m)])
             }

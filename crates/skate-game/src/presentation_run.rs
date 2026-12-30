@@ -1114,9 +1114,8 @@ pub struct WorldScriptRequests {
 }
 
 /// WorldScriptCommand / ...AndWait (828A9E98, research b1192): arg1 the instance guid as signed decimal (82AE8F78),
-/// arg2 the command. The plain one is done at once; AndWait holds the group until the runtime reports the command
-/// finished. NOT RETAIL YET: AndWait finishes when the graph returns from its first run (retail waits for
-/// cMsgWorldScriptCommandComplete, poster not read).
+/// arg2 the command. The plain one is done at once; AndWait holds the group until the runtime reports the command's
+/// graph entered its complete state (research b1203, doc 42 "World scripts").
 pub struct WorldScriptHandler {
     host: Arc<Mutex<WorldScriptRequests>>,
     wait: bool,

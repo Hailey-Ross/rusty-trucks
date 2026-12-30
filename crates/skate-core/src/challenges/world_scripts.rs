@@ -10,6 +10,10 @@ use super::graph_vm::runner::{Graph, Runner};
 use super::graph_vm::value::Value;
 use super::graph_vm::VmError;
 
+/// The state whose entry finishes a WorldScriptCommandAndWait (ChangeState 82D05980 compares the new state with the
+/// hash of "complete" at 830C6070; research b1203). A mod graph finishes its command the same way.
+pub const COMPLETE_STATE: &str = "complete";
+
 /// One exported instance (`world_scripts/index.json` `instances`, keyed by guid).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InstanceDef {

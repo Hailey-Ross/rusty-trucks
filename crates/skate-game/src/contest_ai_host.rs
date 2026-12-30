@@ -78,32 +78,55 @@ impl ContestAi {
             info!("SKATE_CONTEST round paths: {} names -> {} of {} lines", paths.names.len(), v.len(), self.lines.len());
         }
         population.scripted_lines = Some(std::sync::Arc::new(valid.clone().unwrap_or_else(|| self.lines.keys().copied().collect())));
-        let chain = ChainConfig { fallback: true, ..ChainConfig::retail() };
         let mut placed: Vec<([u8; 16], u32)> = Vec::new();
         let mut in_use: Vec<[u8; 16]> = Vec::new();
-        for r in &mut self.riders {
-            if let Some(id) = r.npc.take() {
-                population.despawn_scripted(id);
+        for i in 0..self.riders.len() {
+            if let Some(line) = self.place_one(i, start, slots, valid.as_deref(), &placed, &in_use, population) {
+                placed.push((line, 0));
+                in_use.push(line);
             }
-            let slot = slots.get(r.slot as usize).unwrap_or(start);
-            let point = [slot[3][0], slot[3][1], slot[3][2]];
-            let forward = [slot[2][0], slot[2][1], slot[2][2]];
-            let ctx = BranchContext { position: point, forward, speed: 0.0, players: &[], others: &placed, in_use: &in_use,
-                preferred_skill: -1, online: false, chain, tricks: Default::default(), body: None, valid_lines: valid.as_deref() };
-            let Some((line, _)) = choose_line_from(&self.lines, point, &ctx) else {
-                warn!("SKATE_CONTEST rider {} ({}): no line for its start slot {point:?}; not spawned", r.id, r.row);
-                continue;
-            };
-            // Repositioned to its own slot, not the line start (two riders can share a line), like the racers.
-            let (at, heading) = (point, forward[0].atan2(forward[2]));
-            placed.push((line, 0));
-            in_use.push(line);
-            r.npc = population.spawn_scripted(line, &r.look, r.profile.as_deref(), r.id as u8, at, heading);
-            r.moving = false;
-            let hex: String = line.iter().map(|b| format!("{b:02x}")).collect();
-            info!("SKATE_CONTEST rider {} ({}): slot {} npc {:?} line {hex} at {at:?}", r.id, r.row, r.slot, r.npc);
+            self.riders[i].moving = false;
         }
         population.contest_riders = self.riders.iter().filter_map(|r| r.npc).collect();
+    }
+
+    /// RepositionAI(id, StartLocation, id, false, 0.0) for a rider (run_round.timerexpired @481-500, out of bounds too
+    /// long): back on its slot of the round start, on the line chosen from there as at the round's setup; it keeps
+    /// riding if it was.
+    pub(crate) fn reposition(&mut self, competitor: u32, start: &[[f32; 4]; 4], slots: &[[[f32; 4]; 4]],
+        paths: &skate_core::challenges::path_filter::RoundPaths, population: &mut PopulationState) -> bool {
+        let Some(i) = self.riders.iter().position(|r| r.id == competitor) else { return false };
+        let valid = paths.valid_lines(self.lines.keys());
+        let placed = self.place_one(i, start, slots, valid.as_deref(), &[], &[], population).is_some();
+        population.contest_riders = self.riders.iter().filter_map(|r| r.npc).collect();
+        placed
+    }
+
+    /// Rider i on its slot (child i of the start locator, the round start when it has fewer) and the line the path
+    /// follower takes from there; the line it took.
+    #[allow(clippy::too_many_arguments)]
+    fn place_one(&mut self, i: usize, start: &[[f32; 4]; 4], slots: &[[[f32; 4]; 4]], valid: Option<&[[u8; 16]]>,
+        placed: &[([u8; 16], u32)], in_use: &[[u8; 16]], population: &mut PopulationState) -> Option<[u8; 16]> {
+        let chain = ChainConfig { fallback: true, ..ChainConfig::retail() };
+        let r = &mut self.riders[i];
+        if let Some(id) = r.npc.take() {
+            population.despawn_scripted(id);
+        }
+        let slot = slots.get(r.slot as usize).unwrap_or(start);
+        let point = [slot[3][0], slot[3][1], slot[3][2]];
+        let forward = [slot[2][0], slot[2][1], slot[2][2]];
+        let ctx = BranchContext { position: point, forward, speed: 0.0, players: &[], others: placed, in_use,
+            preferred_skill: -1, online: false, chain, tricks: Default::default(), body: None, valid_lines: valid };
+        let Some((line, _)) = choose_line_from(&self.lines, point, &ctx) else {
+            warn!("SKATE_CONTEST rider {} ({}): no line for its start slot {point:?}; not spawned", r.id, r.row);
+            return None;
+        };
+        // Repositioned to its own slot, not the line start (two riders can share a line), like the racers.
+        let (at, heading) = (point, forward[0].atan2(forward[2]));
+        r.npc = population.spawn_scripted(line, &r.look, r.profile.as_deref(), r.id as u8, at, heading);
+        let hex: String = line.iter().map(|b| format!("{b:02x}")).collect();
+        info!("SKATE_CONTEST rider {} ({}): slot {} npc {:?} line {hex} at {at:?}", r.id, r.row, r.slot, r.npc);
+        Some(line)
     }
 
     /// run_round: UnpinAI + StartPath.

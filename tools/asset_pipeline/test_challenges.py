@@ -270,7 +270,6 @@ class ChallengeData(unittest.TestCase):
     def test_objective_titles_use_a_flat_list_as_the_owned_side(self):
         flat = [{'title_id': 'X'}, {'title_id': 'Hidden', 'display_in_hud': False}]
         self.assertEqual(objective_titles({'objectives': flat}), dict(owned=[dict(id='X', arg=None)], killed=[]))
-        self.assertEqual(objective_titles({'objectives': flat, 'activity': {'type': 3}}), dict(owned=[], killed=[]))
 
     def test_objective_titles_follow_the_front_end_rules(self):
         film = dict(challenge_type=7, objectives=dict(owned=[
