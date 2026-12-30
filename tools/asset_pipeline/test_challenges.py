@@ -267,8 +267,10 @@ class ChallengeData(unittest.TestCase):
             ids = [c['id'] for c in json.loads((new / 'challenges.json').read_text(encoding='utf-8'))['challenges']]
             self.assertEqual(ids, ['ots_dwtn_01', 'ots_dlc_01'])
 
-    def test_objective_titles_skip_flat_tutorial_lists(self):
-        self.assertEqual(objective_titles({'objectives': [{'title_id': 'X'}]}), dict(owned=[], killed=[]))
+    def test_objective_titles_use_a_flat_list_as_the_owned_side(self):
+        flat = [{'title_id': 'X'}, {'title_id': 'Hidden', 'display_in_hud': False}]
+        self.assertEqual(objective_titles({'objectives': flat}), dict(owned=[dict(id='X', arg=None)], killed=[]))
+        self.assertEqual(objective_titles({'objectives': flat, 'activity': {'type': 3}}), dict(owned=[], killed=[]))
 
     def test_objective_titles_follow_the_front_end_rules(self):
         film = dict(challenge_type=7, objectives=dict(owned=[

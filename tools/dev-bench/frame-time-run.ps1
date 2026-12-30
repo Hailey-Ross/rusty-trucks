@@ -20,6 +20,7 @@ $err = Join-Path $env:TEMP "frame-time-run-$PID.stderr.log"
 try {
     $env:SKATE_TRACE_ALL = '1'
     $env:SKATE_REPORT_CHILD = '1'
+    $env:SKATE_LANGUAGE_SELECT = '0'
     $env:SKATE3_MODS = if ($NoMods) { $empty = Join-Path $env:TEMP 'frame-time-run-nomods'; New-Item -ItemType Directory -Force $empty | Out-Null; $empty } else { Join-Path $Checkout 'mods' }
     $exe = Join-Path $Checkout 'bin\skate3rust.exe'
     $assets = (Get-Item (Join-Path $Checkout 'assets')).FullName

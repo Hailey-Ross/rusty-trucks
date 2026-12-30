@@ -172,6 +172,7 @@ const LESSON: (&str, &str, &str) = ("source/screens/tutorials/skate101", "tutori
 /// The map tutorial video (FE 71 opens template FMV_tutorial_map; research b1076).
 /// FE 53 ObjectDropper (template 103 in the image, research b1176): draws the dropper's catalog.
 const OBJECT_DROPPER: (&str, &str, &str) = ("source/screens/objectdropper/objectdropper", "objectdropper/objectdropper.swf", "ObjectDropper");
+const LANGUAGE_SELECT: (&str, &str, &str) = ("source/screens/languages/languageselect", "languages/languageselect.swf", crate::language_select::TEMPLATE);
 const MAP_TUTORIAL: (&str, &str, &str) = ("source/screens/tutorial_videos/map_tutorial", "tutorial_videos/map_tutorial.swf", crate::map_tutorial::TEMPLATE);
 /// FE 9 WelcomeFlow, the new career's difficulty / camera screen (template 9, fedynamic only; research b1007).
 const WELCOME: (&str, &str, &str) = ("source/screens/bootflow/welcomescreen", "bootflow/welcomescreen.swf", "WelcomeFlow");
@@ -241,6 +242,7 @@ pub(crate) struct MenuStage {
     crossbar: CrossbarState,
     rules: CrossbarRules,
     language: BTreeMap<String, String>,
+    language_revision: u64,
     /// The FE screen stack (skate_core::fe_stack); the pause crossbar is the only screen with a movie so far.
     stack: FeStack,
     textures: BTreeMap<String, Handle<Image>>,
@@ -321,6 +323,11 @@ pub(crate) struct MenuStage {
     map_tutorial_open: bool,
     map_tutorial_shown: bool,
     map_tutorial_frames: u32,
+    /// FE 47 LanguageSelect (language_select.rs).
+    language_id: Option<i32>,
+    language_open: bool,
+    language_shown: bool,
+    language_frames: u32,
     /// FE 9 WelcomeFlow's AS id, whether it is open / shown, and updates since it opened.
     welcome_id: Option<i32>,
     welcome_open: bool,
@@ -840,6 +847,7 @@ fn setup(
                 crossbar: CrossbarState::default(),
                 rules: CrossbarRules::default(),
                 language,
+                language_revision: crate::language::revision(),
                 stack: FeStack::default(),
                 textures: BTreeMap::new(),
                 white,
@@ -911,6 +919,10 @@ fn setup(
                 map_tutorial_open: false,
                 map_tutorial_shown: false,
                 map_tutorial_frames: 0,
+                language_id: templates.iter().position(|n| n == LANGUAGE_SELECT.2).filter(|_| movies.movies.contains_key(LANGUAGE_SELECT.0)).map(|i| 600 + i as i32),
+                language_open: false,
+                language_shown: false,
+                language_frames: 0,
                 welcome_id: templates.iter().position(|n| n == WELCOME.2).filter(|_| movies.movies.contains_key(WELCOME.0)).map(|i| 600 + i as i32),
                 welcome_open: false,
                 welcome_shown: false,
@@ -1062,7 +1074,7 @@ fn update(
     mut warned: Local<bool>,
     skater: Option<Res<crate::physics::SkaterRuntime>>,
     // Mods' Trick Guide and Skate Profile layers (one parameter: the system is at Bevy's 16).
-    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen, mut lessons, mut map_tutorial)): (
+    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen, mut lessons, mut map_tutorial, mut language_select)): (
         Res<crate::trick_guide_host::TrickGuideMods>,
         Res<crate::offline_profile_host::ProfileMods>,
         Res<crate::extras_host::CreditsMods>,
@@ -1074,7 +1086,7 @@ fn update(
         Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
         Option<ResMut<crate::poster_host::PosterScreen>>,
         (Option<ResMut<crate::photo_picker::PhotoScreen>>, Option<ResMut<crate::photo_picker::MagazineScreen>>, Option<ResMut<crate::lesson_card::LessonCards>>,
-            Option<ResMut<crate::map_tutorial::MapTutorial>>),
+            Option<ResMut<crate::map_tutorial::MapTutorial>>, Option<ResMut<crate::language_select::LanguageSelect>>),
     ),
     // The Trick Guide's demo and the text entry's keyboard (one parameter: the system is at Bevy's 16).
     (mut demo, mut text_entry, mut marquee, mut dropper): (ResMut<crate::trick_guide_scene::TrickGuideDemo>, ResMut<crate::extras_host::TextEntryView>, ResMut<crate::marquee_preview::MarqueeView>, Option<ResMut<crate::object_dropper::Session>>),
@@ -1151,6 +1163,14 @@ fn update(
         return;
     }
     let ms = &mut *ms;
+    // A language change (LanguageSelect, SetLanguage 82D08330): the menus' text table follows it.
+    if ms.language_revision != crate::language::revision() {
+        if let Some(mut text) = movies.movies.get("source/screens/main/core_menu").map(|m| m.text_assets.clone()) {
+            text.sync_language();
+            ms.language = text.language;
+        }
+        ms.language_revision = crate::language::revision();
+    }
     // The loading screen, when the set has its movie.
     let loader = backdrop.index(crate::fe_backdrop::LOADING_SCREEN).filter(|_| movies.movies.contains_key(TIPS_LOADER_MOVIE));
     // Retail Apt keys fired this frame (pad and keyboard); none while the PC overlay is open on top or a load runs.
@@ -1452,6 +1472,28 @@ fn update(
                 }
             }
         }
+        // FE 47 LanguageSelect: up while language_select is open; its 10 s idle timer runs on real time.
+        if let Some(select) = language_select.as_mut() {
+            if ms.language_shown && select.tick(time.delta_secs()) {
+                info!("LANGUAGE_SELECT closed after {} s without input; keeping {}", crate::language_select::TIMEOUT_SECONDS, crate::language::id());
+            }
+            if select.open && ms.language_id.is_none() {
+                warn!("RETAIL_MENUS LanguageSelect not in this install (Refresh Game Files adds it): skipped");
+                select.open = false;
+            }
+        }
+        let wanted_language = language_select.as_ref().is_some_and(|s| s.open);
+        if let Some(id) = ms.language_id.filter(|_| wanted_language != ms.language_open) {
+            if wanted_language {
+                info!("RETAIL_MENUS open {} (FE 47)", LANGUAGE_SELECT.2);
+                open_screen(&mut ms.stage, LANGUAGE_SELECT.1, LANGUAGE_SELECT.2, &mut fe)?;
+            } else {
+                close(&mut ms.stage, id, &mut fe)?;
+            }
+            ms.language_open = wanted_language;
+            ms.language_shown = false;
+            ms.language_frames = 0;
+        }
         // The map tutorial video (FE 71): up while a ShowMapTutorial push waits; A or B closes it (map_tutorial.rs).
         let wanted_map = map_tutorial.as_ref().is_some_and(|t| t.wanted());
         if let Some(id) = ms.map_tutorial_id.filter(|_| wanted_map != ms.map_tutorial_open) {
@@ -1696,7 +1738,7 @@ fn update(
         }
         ms.injected_triggers = [0.0; 2];
         ms.injected_stick = 0.0;
-        if ms.stack.input_target().is_some() || ms.end_open.is_some() || ms.reward_open.is_some() || ms.poster_open || ms.welcome_open || ms.coach_open || ms.ftm_open || ms.ims_open || ms.team_open || ms.cas_open || ms.map_tutorial_open {
+        if ms.stack.input_target().is_some() || ms.end_open.is_some() || ms.reward_open.is_some() || ms.poster_open || ms.welcome_open || ms.coach_open || ms.ftm_open || ms.ims_open || ms.team_open || ms.cas_open || ms.map_tutorial_open || ms.language_open {
             match ms.injected.pop_front().flatten() {
                 Some(k @ (INJECTED_LT | INJECTED_RT)) => ms.injected_triggers[(k - INJECTED_LT) as usize] = 1.0,
                 Some(INJECTED_SL) => ms.injected_stick = -1.0,
@@ -1725,6 +1767,18 @@ fn update(
             }
             // FE 53: the dropper reads the pad itself (825CAC18 and the other state handlers run in C++, b1174).
             if ms.object_dropper_open {
+                continue;
+            }
+            // FE 47 (82639440): Up / Down move the row (the screen state), A sets the row's language.
+            if let (true, true, Some(id), Some(select)) = (ms.language_open, ms.language_shown, ms.language_id, language_select.as_mut()) {
+                match select.key(key) {
+                    Some(crate::language_select::Effect::Select(row)) => set_state(&mut ms.stage, id, row as i32, &mut fe)?,
+                    Some(crate::language_select::Effect::Pick(name)) => {
+                        info!("LANGUAGE_SELECT picked {name}");
+                        crate::language::set(&config.asset_root, name);
+                    }
+                    None => {}
+                }
                 continue;
             }
             // The map tutorial video: the movie's UpdateInput is empty; the host closes it [inferred: A or B; the template
@@ -2709,6 +2763,18 @@ fn update(
                 info!("RETAIL_MENUS show lesson card {id} (loaded {loaded}, intro {intro}, frames {})", ms.lesson_frames);
                 ms.lesson_shown = true;
                 ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
+            }
+        }
+        if let Some(id) = ms.language_id.filter(|_| ms.language_open) {
+            ms.language_frames += 1;
+            let loaded = take_call(&mut fe, &format!("Game.OnScreenLoaded({id})"));
+            let intro = take_call(&mut fe, &format!("Game.OnScreenIntroComplete({id})"));
+            if !ms.language_shown && (loaded || intro || ms.language_frames > SHOW_FALLBACK_FRAMES) {
+                let row = language_select.as_ref().map_or(0, |s| s.row);
+                info!("RETAIL_MENUS show LanguageSelect {id} row {row} (loaded {loaded}, intro {intro}, frames {})", ms.language_frames);
+                ms.language_shown = true;
+                ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
+                set_state(&mut ms.stage, id, row as i32, &mut fe)?;
             }
         }
         if let Some(id) = ms.map_tutorial_id.filter(|_| ms.map_tutorial_open) {

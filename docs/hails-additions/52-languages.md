@@ -84,10 +84,26 @@ loaded keeps its text until it loads again. A bad file is skipped with a warning
 
 - The system language comes from the OS's preferred locales, the nearest thing to retail's console language; which
   locale retail prefers when the console language and region disagree is not checked.
-- No in-game way to change it yet: retail's FE 47 LanguageSelect screen is not hooked up, and a change needs a
-  restart. Its row table (0x821FC8D4, dumped 2026-12-29) lists rows 0..5 as language ids 0, 1, 3, 2, 4, 5 (English,
+- FE 47 LanguageSelect is ported (`language_select.rs`, wired in `retail_menu_stage.rs`): it opens once at start,
+  preselected to the start language (the system language when no setting or `SKATE_LANGUAGE` names one); Up / Down
+  wrap through the rows and set the row as the screen state, A sets the row's language, and 10 s without a key closes
+  it keeping the language (any key restarts the timer). A change takes effect at once: `language::set` swaps the
+  table and bumps `language::revision`, and every loaded movie's text (`TextAssets::sync_language`, run each
+  advance) and the menus' text table rebuild from their English base with the new language and the mods' strings
+  over it. Like retail the choice is not saved; `settings/language.json` still sets the start language.
+  `SKATE_LANGUAGE_SELECT=0` and `SKATE_AUTOPILOT=1` skip the screen (ours, for test runs). NOT RETAIL YET: the
+  row the screen starts on (its enter is not read; ours starts on the current language), and its look is not
+  checked against retail. Its row table (0x821FC8D4, dumped 2026-12-29) lists rows 0..5 as language ids 0, 1, 3, 2, 4, 5 (English,
   French, Italian, German, Spanish, Dutch); confirm (button 2) maps the row through it and calls SetLanguage 82D08330.
-  When retail opens the screen (BootFlow_LanguageSelect 826FDD70, flag this+0x38) is not proved.
+  When retail opens the screen (research b1198, main checked the store, the 560-byte test, the 10000 ms timeout and
+  the magic): on every cold boot. The flag's only writer, the boot handler 826FDAF8 (`stb r11,56(r3)`), copies byte +12
+  of a type 19 flow message posted once at startup by 826D5788; that byte starts at 1 and changes only when the
+  title's launch data is exactly 560 bytes, which the game itself writes before relaunching (826D61F0: magic
+  0x536B3820 "Sk8 ", byte +4 = 0, the current language at +552). So the screen is skipped only on a self-relaunch; it
+  does not depend on the console language, region or a save. The screen closes itself after 10000 ms without input
+  (82639400), keeping the boot-time language (82D08010, the console language); rows move with buttons 12 / 13, button
+  2 sets the row's language. The choice lives in RAM only (no save write found). No options-menu route to screen 47
+  was found [code]; how it looked in retail is not confirmed by a video or play report.
 - Glyphs (checked 2026-12-29 against the exported fonts, install 8827983e): every accented letter the five tables use is in the fonts (182 to 183 codepoints each). They add only three characters the fonts lack, 6 uses in all: U+2009 thin space (Dutch 1, Italian 1, Spanish 3), U+2002 en space (Spanish 1), U+00B4 acute accent (Dutch 1). The English table already uses 70 characters the fonts lack, in 3 strings. A missing character draws the font's U+FFFF glyph (apt_text.rs); what retail draws there is not checked.
 - Number separators: 8290E680 uses its built-in pattern when the language entry's w2 (0x82FDE28C) is 2; the entries'
   w2 values were not dumped, so which language that is is not checked (ours always reads the language's pattern).

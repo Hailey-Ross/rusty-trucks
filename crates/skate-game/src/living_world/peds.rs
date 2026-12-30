@@ -308,7 +308,7 @@ pub(crate) const PLACED_CATEGORY: &str = "world_script";
 /// A world script ped's spline point (Spline.AttachPedestrian, research b1196): its mover goal while the follower runs;
 /// written by world_script_runtime each follower step.
 #[derive(Resource, Default, Debug)]
-pub(crate) struct ScriptPedGoals(pub BTreeMap<LivingWorldId, [f32; 3]>);
+pub(crate) struct ScriptPedGoals(pub BTreeMap<LivingWorldId, ([f32; 3], f32)>);
 
 /// The simulated body: animation player, navigation, position and heading.
 #[derive(Component, Clone, Debug)]
@@ -1223,7 +1223,7 @@ pub(crate) fn advance_peds(
             // A world script's ped (WorldScripting state, b1195): its goal is the spawn point at speed 0.0, so it stands there;
             // reactions above still run. On a spline (b1196) the follower point is its goal: it walks there.
             let script_goal = script_goals.as_deref().and_then(|g| g.0.get(&ped.id).copied()).filter(|_| ped.category == PLACED_CATEGORY);
-            if let Some(p) = script_goal {
+            if let Some((p, _)) = script_goal {
                 if body.nav.route.as_ref().is_none_or(|r| r.points.first() != Some(&p)) {
                     body.nav.set_route(Some(skate_core::living_world::peds::PedRoute { points: vec![p], looped: false }));
                 }
@@ -1283,7 +1283,9 @@ pub(crate) fn advance_peds(
                     drop(nav_span);
                     // Fleeing: run (the chase run cycle) where the nav walks.
                     let fleeing = mind.is_some_and(|m| m.flee_goal.is_some() || m.chase_goal.is_some());
-                    let (intent, tier) = skate_core::living_world::peds::anim::moving_intent(out.intent, fleeing, mind.and_then(|m| m.brain.speed_suggestion), &set.speed_rows, settings.ped_brain.speed_bump);
+                    // A world script's ped walks at its mover speed (ped +0x172C: 2.0 m/s to the path start, then Start's).
+                    let speed = script_goal.map(|(_, s)| s).or_else(|| mind.and_then(|m| m.brain.speed_suggestion));
+                    let (intent, tier) = skate_core::living_world::peds::anim::moving_intent(out.intent, fleeing, speed, &set.speed_rows, settings.ped_brain.speed_bump);
                     body.player.intent = intent;
                     body.player.tier = tier;
                     turn = out.turn;

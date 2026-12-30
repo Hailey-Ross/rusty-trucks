@@ -665,6 +665,7 @@ impl Movie {
         Ok(())
     }
     pub fn advance(&mut self, vm: &mut Vm) -> Result<(), String> {
+        self.text_assets.sync_language();
         // Retail sub_82E5B640 ticks every clip (playing or not) and dispatches enterFrame
         // from the second tick on; clips placed during this advance get load instead.
         let ticked: Vec<usize> = self.instances.keys().copied().collect();

@@ -1,9 +1,11 @@
 //! The game's text language: English plus the disc's other front-end tables (exported to
-//! `assets/private/menu-movies/languages/<name>.json`), chosen once at start. Details:
+//! `assets/private/menu-movies/languages/<name>.json`), chosen at start and changed by the LanguageSelect screen
+//! (SetLanguage 82D08330; text built before a change re-reads it when [`revision`] moves). Details:
 //! docs/hails-additions/52-languages.md
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 /// The disc's playable languages, English first (research b1165).
 pub(crate) const LANGUAGES: [&str; 6] = ["english", "french", "german", "italian", "spanish", "dutch"];
@@ -14,10 +16,11 @@ pub(crate) struct Active {
     strings: BTreeMap<String, String>,
 }
 
-static ACTIVE: OnceLock<Active> = OnceLock::new();
+static ACTIVE: RwLock<Option<Arc<Active>>> = RwLock::new(None);
+/// Bumped by every language change after the first choice.
+static REVISION: AtomicU64 = AtomicU64::new(0);
 /// The running mods' strings (modding/text.rs), laid over the language and the engine strings.
 static MOD_TEXT: std::sync::RwLock<BTreeMap<String, String>> = std::sync::RwLock::new(BTreeMap::new());
-static ENGLISH: OnceLock<Active> = OnceLock::new();
 
 #[derive(serde::Deserialize)]
 struct Setting {
@@ -87,7 +90,7 @@ pub(crate) fn load(asset_root: &Path, name: &str) -> Active {
     active
 }
 
-/// Picks and loads the language once (first call wins).
+/// Picks and loads the start language (first call wins).
 pub(crate) fn init(asset_root: &Path) {
     let setting = std::fs::read(crate::user_settings::file(asset_root, "language.json"))
         .ok()
@@ -98,14 +101,33 @@ pub(crate) fn init(asset_root: &Path) {
     let name = choose(env.as_deref(), setting.as_deref(), system);
     let active = load(asset_root, name);
     bevy::log::info!("language {} ({} strings)", active.name, active.strings.len());
-    if ACTIVE.set(active).is_err() {
+    let mut slot = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+    if slot.is_some() {
         bevy::log::warn!("language already chosen; keeping the first choice");
+        return;
     }
+    *slot = Some(Arc::new(active));
+}
+
+/// SetLanguage (82D08330): load and switch to `name` (one of [`LANGUAGES`]); text built before re-reads it.
+pub(crate) fn set(asset_root: &Path, name: &str) {
+    if id() == name {
+        return;
+    }
+    let active = load(asset_root, name);
+    bevy::log::info!("language set to {} ({} strings)", active.name, active.strings.len());
+    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(active));
+    REVISION.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Moves on every change after the start choice; text tables compare it to rebuild.
+pub(crate) fn revision() -> u64 {
+    REVISION.load(Ordering::SeqCst)
 }
 
 /// Before `init` (or without it) the text stays English; reading it early does not fix the language.
-fn active() -> &'static Active {
-    ACTIVE.get().unwrap_or_else(|| ENGLISH.get_or_init(Active::default))
+fn active() -> Arc<Active> {
+    ACTIVE.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }
 
 /// The chosen language's file name (`english`, `french`...).
@@ -126,7 +148,8 @@ pub(crate) fn overlay_mods(map: &mut BTreeMap<String, String>) {
 
 /// A string of the chosen language (a mod's text over it); None when neither has it (the caller's English applies).
 pub(crate) fn string(id: &str) -> Option<String> {
-    MOD_TEXT.read().unwrap_or_else(|e| e.into_inner()).get(id).cloned().or_else(|| active().strings.get(id).cloned())
+    let mods = MOD_TEXT.read().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
+    mods.or_else(|| active().strings.get(id).cloned())
 }
 
 /// The language's name as FELanguage.GetLanguage gives it (825AA7F0: the table entry's name, capitalized).
@@ -146,7 +169,7 @@ pub(crate) fn movie_track() -> [u8; 2] {
 
 /// A movie's text map with the language's strings over it (an id the language leaves empty keeps its English text).
 pub(crate) fn overlay(map: &mut BTreeMap<String, String>) {
-    overlay_with(map, active());
+    overlay_with(map, &active());
 }
 
 fn overlay_with(map: &mut BTreeMap<String, String>, active: &Active) {
@@ -188,5 +211,19 @@ mod tests {
         let missing = load(&dir, "dutch");
         assert_eq!(missing.name, "english", "a language without its file falls back to English");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_language_change_moves_the_revision_and_loaded_text_rebuilds() {
+        let mut text = crate::apt_text::TextAssets::load(&serde_json::json!({"language": {"ID_A": "A"}, "characters": []})).unwrap();
+        assert!(!text.sync_language(), "built for the current revision");
+        let before = revision();
+        // A missing file keeps English text, so tests running beside this one still read English.
+        set(Path::new("no-such-assets"), "french");
+        assert!(revision() > before);
+        assert_eq!(id(), "english");
+        assert!(text.sync_language());
+        assert!(!text.sync_language());
+        assert_eq!(text.language["ID_A"], "A");
     }
 }

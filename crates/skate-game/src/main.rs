@@ -40,6 +40,7 @@ mod ui_fonts;
 mod hud_central;
 mod hud_runtime;
 mod language;
+mod language_select;
 mod scoring_runtime;
 mod scoring_hud;
 mod animation_pose;
