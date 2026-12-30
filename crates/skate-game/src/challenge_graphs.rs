@@ -239,6 +239,41 @@ mod tests {
         assert!(host.requests.iter().any(|r| matches!(r, Request::Spawn { transform, .. } if *transform == reporter)), "{:?}", host.requests);
         assert!(host.requests.iter().any(|r| matches!(r, Request::Spawn { kind: Kind::Vehicle, model, .. } if model == "suv01")));
         assert!(scripts.is_live(guid));
+
+        // hom_dwtn_05 (b1206): one spline container split into four, param 0's Model.Spline[1..4].
+        assert_eq!(lib.splines.len(), 5);
+        let dwtn05 = 0x2C70_1706_0022_18DA;
+        let items = &lib.instances[&dwtn05].parameters["Model"]["Spline"];
+        assert_eq!(items.iter().map(|&(_, f)| f & 0xFFFF).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+        assert_eq!(items.iter().map(|&(k, _)| lib.splines[&k].segments.len()).collect::<Vec<_>>(), vec![36, 36, 27, 27]);
+        let mut places = places;
+        let tables = PathBuf::from(std::env::var_os("SKATE3_WORLD_SCRIPTS").unwrap()).join("..").join("living_world").join("tables.json");
+        places.available = crate::world_script_runtime::available(&tables);
+        let cars = |requests: &[Request]| requests.iter().filter(|r| matches!(r, Request::Spawn { kind: Kind::Vehicle, .. })).count();
+        let mut state = skate_core::challenges::world_bindings::ScriptState::default();
+        let mut host = Bindings::new(&places, dwtn05, &mut state);
+        let errors = scripts.command(dwtn05, "start", "test", &mut |n| lib.graph(n), &mut host).unwrap();
+        eprintln!("hom_dwtn_05 start: errors {errors:?} state {:?} unported {:?} requests {}", scripts.state(dwtn05), host.unported, host.requests.len());
+        assert!(errors.is_empty() && host.unported.is_empty(), "{errors:?} {:?}", host.unported);
+        assert_eq!(cars(&host.requests), 4);
+        // kSpawnPeriod 2.5 s = 150 ticks, expiring on update 151; timerexpired spawns the next group and resets it.
+        let mut ticks = 0;
+        let fired = loop {
+            ticks += 1;
+            let t = state.tick(&places);
+            if !t.timers.is_empty() {
+                break t.timers;
+            }
+            assert!(ticks < 400);
+        };
+        assert_eq!((ticks, fired.len(), fired[0].0), (151, 1, dwtn05));
+        let id = fired[0].1;
+        let mut host = Bindings::new(&places, dwtn05, &mut state);
+        let msg = [("TimerID", skate_core::challenges::graph_vm::value::Value::Num(id as f32))];
+        let errors = scripts.post_to(dwtn05, &mut host, crate::challenge_graph_host::TIMER_EXPIRED, &msg);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(cars(&host.requests), 4);
+        assert_eq!(state.timers.remaining(skate_core::challenges::timers::TimerId(id)), Some(150));
     }
 
     #[test]

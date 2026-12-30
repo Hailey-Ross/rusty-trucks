@@ -2804,7 +2804,10 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
   contest / race row's `intro`, `challenges.py` `framework_events`), nis_overview starts it and its
   presentationeventgroupfinished goes on; ours plays it with `start_presentation` and holds the start commands (and
   the team intro) until it ends (`contest_host` / `race_host` `overview`); a dropped challenge removes its groups. An
-  empty list starts nothing (retail's empty group finishes at once). NOT RETAIL YET: wait_for_assetload's wait (the
+  empty list starts nothing (retail's empty group finishes at once). On the disc (refresh 2026-12-29) five rows have one: street_dtwn_01
+  (street_dwtn_02_intro), street_dwtn_04 (TestFlythrough1), vert_ind_01 ("No NIS scenes from Rosetta loaded"),
+  vert_univ_04 (05_ProChallenge_DannyWay), race_dwtn_01 (01_ProChallenge_Busentiz); a scene name the NIS table lacks
+  finishes at once (`nis_player.rs` "not in the scene table"). NOT RETAIL YET: wait_for_assetload's wait (the
   riders spawned at the first start, then 0.5 s) is not ported.
 - **Team races [code, race_shared]:** the single player heat ends at the player's finish (run_heat.triggerentercollision
   @378-391), so riders still racing did not finish. Place i scores N - i (read in the time-up path run_heat @205-221;
@@ -3510,8 +3513,12 @@ definition's graphs must exist, else the export fails. On the disc: 11 definitio
 (each graph also lists the default graph's shared initial / complete states). Tests: `test_world_scripts` (3).
 
 VM (step 2): `Graph::load_world` (`graph_vm/runner.rs`) loads a world graph over `default`; its handlers get 5
-arguments (r0 the definition provider, r3 the instance's vars; r1, r2 and r4 are nil: no disc chunk reads them and
-what retail passes there is not identified), and the helper closures a chunk's main defines besides its `h_` global
+arguments: r0 the definition provider, r1 the message (hom_dwtn_05 reads `M.EventId` and `M.TimerID`), r2 a table of
+the running graph's own that its handlers share (hom_dwtn_05's stateenter stores `StartNewCarGroup` and
+`kSpawnPeriod` there and its timerexpired reads them back; ours makes a new one each time a command starts the graph
+and keeps it in the VM snapshot [data: the handlers' reads and writes; the lifetime is inferred]), r3 the instance's
+vars, r4 nil (no disc chunk reads it). Before the 2026-12-29 refresh brought the real export, r1 and r2 were nil and
+hom_dwtn_05's start failed on its first line (the data test caught it). And the helper closures a chunk's main defines besides its `h_` global
 (`Chunk::handler_and_globals`) become globals before each handler call (no disc chunk defines one: the data test lists none). `table.foreach` joined the library (array
 part in order, then the hash part in our key order; retail's node order is not reproduced). The game's
 `GraphLibrary::load_world` reads `world_scripts/` (format `skate3rust.world-scripts`).
@@ -3634,7 +3641,13 @@ drop that follower and its distance events (828A7898 -> 828A7750 [code], main re
 object after that, so a car stays where it stopped and a ped keeps its last goal (`ScriptState::detach`); Spline.AttachVehicle / AttachPedestrian / Start /
 AddDistanceEvent run the follower below (it moves script cars; a placed ped walks to its follower point, `ScriptPedGoals`
 in `living_world/peds.rs`, and the point waits while the ped is over 2.5 m behind; its distance events
-reach the instance's splinedistanceevent handler, message 0xB0B425B8 = the exported handler id). Script cars
+reach the instance's splinedistanceevent handler, message 0xB0B425B8 = the exported handler id). ChallengeTimer
+in world scripts (only hom_dwtn_05: a 2.5 s countdown that spawns the next group of four cars and resets itself):
+AddCountdownTimer / ResetCountdownTimer / RemoveCountdownTimer on the challenge timer rules (60 Hz ticks, expiry on
+update N + 1, and a reset revives a countdown until the update after it expired, 82D5C5C0, b958), owned by the
+instance (`ScriptState::timers`, dropped with it), expiring as timerexpired 0x69572ED6 with `TimerID`. The requests
+of these handlers and of splinedistanceevent (the cars' Unspawn at the path end, the next group's spawns) are now
+carried out; before, the follower step dropped them. Script cars
 (`ScriptCar` in `living_world/vehicles.rs`): Vehicle.Spawn places the catalog entity's car at the transform, drawn,
 heard and hit like traffic but never in the lane follower; its spline follower sets its pose each step. Its colors are
 drawn like every retail car's (the one vehicle factory 82C3CB30: a draw mod the secondary count, then a draw mod the

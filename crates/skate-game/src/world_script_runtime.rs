@@ -11,7 +11,7 @@ use crate::presentation_run::Presenter;
 
 /// Every binding a disc world script calls (b1192 section 3).
 pub(crate) const BINDINGS: [&str; 22] = [
-    "ChallengeTimer.AddCountdownTimer", "ChallengeTimer.Reset", "ChallengeTimer.Remove",
+    "ChallengeTimer.AddCountdownTimer", "ChallengeTimer.ResetCountdownTimer", "ChallengeTimer.RemoveCountdownTimer",
     "Pedestrian.Spawn", "Pedestrian.Unspawn", "Pedestrian.ShowVI", "Pedestrian.GetAvailableModel",
     "Vehicle.Spawn", "Vehicle.Unspawn", "Vehicle.ShowVI", "Vehicle.GetAvailableModel", "Vehicle.DetachFromSpline",
     "Spline.GetTransform", "Spline.Start", "Spline.AttachPedestrian", "Spline.DetachPedestrian", "Spline.AttachVehicle",
@@ -164,7 +164,13 @@ fn run(
     }
     // UpdateFollowers runs on the world step's bit 0 only (82859E70, b1204): no steps while a pause mode holds the world.
     let dt = if crate::pause_man::world_steps(pause.as_deref()) { time.delta_secs() } else { 0.0 };
-    let (poses, ped_goals) = follow(&mut rt, dt);
+    let (poses, ped_goals, requests) = follow(&mut rt, dt);
+    {
+        let rt = &mut *rt;
+        for r in requests {
+            carry_out(r, &mut rt.placed, &mut rt.world_pending, population.as_deref_mut());
+        }
+    }
     if let Some(g) = goals.as_deref_mut() {
         let live: std::collections::BTreeSet<_> = rt.placed.values().copied().collect();
         g.0.retain(|id, _| live.contains(id));
@@ -267,16 +273,17 @@ fn run(
 const PED_HOLD_DISTANCE: f32 = 2.5;
 
 /// The followers' fixed steps for this frame: the cars' last poses, and every attached ped's last goal and speed (m/s).
-type Followed = (Vec<(u64, skate_core::challenges::world_bindings::Matrix)>, BTreeMap<u64, ([f32; 3], f32)>);
+type Followed = (Vec<(u64, skate_core::challenges::world_bindings::Matrix)>, BTreeMap<u64, ([f32; 3], f32)>, Vec<Request>);
 
 fn follow(rt: &mut WorldScriptRuntime, dt: f32) -> Followed {
     let mut cars = Vec::new();
     let mut peds = BTreeMap::new();
-    if rt.state.followers.is_empty() {
+    let mut requests = Vec::new();
+    if rt.state.followers.is_empty() && rt.state.timer_owner.is_empty() {
         rt.follow_time = 0.0;
-        return (cars, peds);
+        return (cars, peds, requests);
     }
-    let Some(Ok((_, scripts, places))) = rt.loaded.as_mut() else { return (cars, peds) };
+    let Some(Ok((_, scripts, places))) = rt.loaded.as_mut() else { return (cars, peds, requests) };
     rt.follow_time = (rt.follow_time + dt).min(0.25);
     while rt.follow_time >= skate_core::challenges::spline_follow::STEP_SECONDS {
         rt.follow_time -= skate_core::challenges::spline_follow::STEP_SECONDS;
@@ -294,10 +301,19 @@ fn follow(rt: &mut WorldScriptRuntime, dt: f32) -> Followed {
             for e in scripts.post_to(guid, &mut host, SPLINE_DISTANCE_EVENT, &fields) {
                 warn!("WORLD_SCRIPT {guid:016X} splinedistanceevent {id}: {e:?}");
             }
+            requests.append(&mut host.requests);
             info!("WORLD_SCRIPT {guid:016X} splinedistanceevent {id}");
         }
+        for (guid, id) in tick.timers {
+            let mut host = Bindings::new(places, guid, &mut rt.state);
+            let fields = [("TimerID", skate_core::challenges::graph_vm::value::Value::Num(id as f32))];
+            for e in scripts.post_to(guid, &mut host, crate::challenge_graph_host::TIMER_EXPIRED, &fields) {
+                warn!("WORLD_SCRIPT {guid:016X} timerexpired {id}: {e:?}");
+            }
+            requests.append(&mut host.requests);
+        }
     }
-    (cars, peds)
+    (cars, peds, requests)
 }
 
 /// Dmo.Spawn / Unspawn (828A65F0 / 828A6918): a library prop by name at the script's transform (`object_dropper::place_prop`,

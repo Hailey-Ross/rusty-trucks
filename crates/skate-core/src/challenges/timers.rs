@@ -11,6 +11,8 @@ pub struct TimerId(pub u32);
 pub struct Timers {
     next: u32,
     countdowns: Vec<(TimerId, i32)>,
+    /// Expired on the last update: retail erases them on the next one, so a reset in between revives them (b958).
+    expired_last: Vec<TimerId>,
 }
 
 impl Timers {
@@ -27,6 +29,20 @@ impl Timers {
 
     pub fn remove(&mut self, id: TimerId) {
         self.countdowns.retain(|(t, _)| *t != id);
+        self.expired_last.retain(|t| *t != id);
+    }
+
+    /// ResetCountdownTimer (82D5C5C0, b958): a running countdown, or one that expired on the last update, gets the new
+    /// time; any other id does nothing.
+    pub fn reset(&mut self, id: TimerId, seconds: f32) {
+        let ticks = Self::ticks(seconds);
+        if let Some((_, left)) = self.countdowns.iter_mut().find(|(t, _)| *t == id) {
+            *left = ticks;
+        } else if self.expired_last.contains(&id) {
+            self.expired_last.retain(|t| *t != id);
+            let at = self.countdowns.partition_point(|(t, _)| *t < id);
+            self.countdowns.insert(at, (id, ticks));
+        }
     }
 
     pub fn remaining(&self, id: TimerId) -> Option<i32> {
@@ -36,6 +52,7 @@ impl Timers {
     /// One 60 Hz tick: returns the timers that expired, in the order they were added, and removes them.
     pub fn tick(&mut self) -> Vec<TimerId> {
         let mut expired = Vec::new();
+        self.expired_last.clear();
         self.countdowns.retain_mut(|(id, left)| {
             if *left <= 0 {
                 expired.push(*id);
@@ -44,6 +61,7 @@ impl Timers {
             *left -= 1;
             true
         });
+        self.expired_last.clone_from(&expired);
         expired
     }
 }
@@ -64,6 +82,26 @@ mod tests {
         assert_eq!(timers.remaining(id), None);
         let zero = timers.add_countdown(0.0);
         assert_eq!(timers.tick(), vec![zero], "a zero-tick countdown expires on the next update");
+    }
+
+    #[test]
+    fn a_reset_revives_a_countdown_only_until_the_update_after_it_expired() {
+        let mut t = Timers::default();
+        let a = t.add_countdown(1.0 / 60.0);
+        let b = t.add_countdown(10.0);
+        assert!(t.tick().is_empty());
+        assert_eq!(t.tick(), vec![a]);
+        t.reset(a, 2.0 / 60.0);
+        assert_eq!(t.remaining(a), Some(2));
+        assert_eq!(t.countdowns.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![a, b]);
+        t.tick();
+        t.tick();
+        assert_eq!(t.tick(), vec![a]);
+        t.tick();
+        t.reset(a, 1.0);
+        assert_eq!(t.remaining(a), None);
+        t.reset(b, 1.0);
+        assert_eq!(t.remaining(b), Some(60));
     }
 
     #[test]
