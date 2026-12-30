@@ -157,6 +157,7 @@ impl TextAssets {
         for (id, text) in ENGINE_STRINGS {
             out.language.entry((*id).to_owned()).or_insert_with(|| (*text).to_owned());
         }
+        crate::language::overlay_mods(&mut out.language);
         for c in json["characters"]
             .as_array()
             .ok_or("HUD characters missing")?

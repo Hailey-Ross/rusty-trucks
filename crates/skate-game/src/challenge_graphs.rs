@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use skate_core::challenges::graph_vm::runner::{Graph, GraphDef, HandlerDef, StateDef};
+use skate_core::challenges::world_scripts::InstanceDef;
 
 const FORMAT: &str = "skate3rust.challenge-graphs";
+/// The world scripts (`assets/private/world_scripts`, doc 42 "World scripts", research b1192): the same graph files.
+const WORLD_FORMAT: &str = "skate3rust.world-scripts";
 const MAX_CHAIN: usize = 32;
 
 #[derive(Deserialize)]
@@ -15,6 +18,38 @@ struct IndexFile {
     format: String,
     version: u32,
     graphs: BTreeMap<String, IndexEntry>,
+    #[serde(default)]
+    instances: BTreeMap<String, InstanceFile>,
+    #[serde(default)]
+    locators: BTreeMap<String, [[f32; 4]; 4]>,
+    #[serde(default)]
+    splines: BTreeMap<String, SplineFile>,
+}
+
+#[derive(Deserialize)]
+struct InstanceFile {
+    name: String,
+    transform: [[f32; 4]; 4],
+    #[serde(rename = "box")]
+    bounds: [[f32; 3]; 2],
+    graphs: BTreeMap<String, String>,
+    parameters: BTreeMap<String, BTreeMap<String, ParameterFile>>,
+}
+
+#[derive(Deserialize)]
+struct ParameterFile {
+    value: String,
+    flags: u32,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SplineFile {
+    pub(crate) guid: String,
+    pub(crate) segments: Vec<Vec<f32>>,
+}
+
+fn hex(field: &str, text: &str) -> Result<u64, String> {
+    u64::from_str_radix(text, 16).map_err(|e| format!("{field} {text}: {e}"))
 }
 
 #[derive(Deserialize)]
@@ -47,6 +82,11 @@ struct HandlerFile {
 
 pub(crate) struct GraphLibrary {
     entries: BTreeMap<String, (GraphDef, Vec<u8>)>,
+    world: bool,
+    /// World scripts only: instances by guid, locators by name, splines by record key (later folders win).
+    pub(crate) instances: BTreeMap<u64, InstanceDef>,
+    pub(crate) locators: BTreeMap<String, [[f32; 4]; 4]>,
+    pub(crate) splines: BTreeMap<u64, SplineFile>,
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
@@ -61,11 +101,39 @@ impl GraphLibrary {
     }
 
     pub(crate) fn load(folders: &[PathBuf]) -> Result<GraphLibrary, String> {
+        Self::load_format(folders, false)
+    }
+
+    /// The world scripts' graphs: `<assets>/private/world_scripts` and mods' folders after it.
+    pub(crate) fn load_world(folders: &[PathBuf]) -> Result<GraphLibrary, String> {
+        Self::load_format(folders, true)
+    }
+
+    fn load_format(folders: &[PathBuf], world: bool) -> Result<GraphLibrary, String> {
+        let format = if world { WORLD_FORMAT } else { FORMAT };
         let mut entries = BTreeMap::new();
+        let (mut instances, mut locators, mut splines) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         for dir in folders {
             let index: IndexFile = read_json(&dir.join("index.json"))?;
-            if index.format != FORMAT || index.version != 1 {
+            if index.format != format || index.version != 1 {
                 return Err(format!("{}: format {} version {}", dir.display(), index.format, index.version));
+            }
+            for (guid, i) in index.instances {
+                let mut def = InstanceDef { name: i.name, transform: i.transform, bounds: i.bounds, ..Default::default() };
+                for (graph, event) in i.graphs {
+                    def.graphs.insert(graph, hex("event", &event)?);
+                }
+                for (group, fields) in i.parameters {
+                    let group = def.parameters.entry(group).or_default();
+                    for (field, p) in fields {
+                        group.insert(field, (hex("parameter", &p.value)?, p.flags));
+                    }
+                }
+                instances.insert(hex("instance", &guid)?, def);
+            }
+            locators.extend(index.locators);
+            for (key, spline) in index.splines {
+                splines.insert(hex("spline", &key)?, spline);
             }
             for (name, entry) in index.graphs {
                 let file: GraphFile = read_json(&dir.join(&entry.json))?;
@@ -91,7 +159,7 @@ impl GraphLibrary {
                 entries.insert(name, (def, chunks));
             }
         }
-        Ok(GraphLibrary { entries })
+        Ok(GraphLibrary { entries, world, instances, locators, splines })
     }
 
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
@@ -110,13 +178,56 @@ impl GraphLibrary {
             chain.push((def, chunks.as_slice()));
             next = def.parent.as_deref();
         }
-        Graph::load(&chain).map_err(|e| format!("{name}: {e}"))
+        let graph = if self.world { Graph::load_world(&chain) } else { Graph::load(&chain) };
+        graph.map_err(|e| format!("{name}: {e}"))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Data-gated: SKATE3_WORLD_SCRIPTS = an exported world_scripts folder. Every graph loads over `default`.
+    #[test]
+    fn exported_world_scripts_load() {
+        let Some(dir) = std::env::var_os("SKATE3_WORLD_SCRIPTS") else { return };
+        let lib = GraphLibrary::load_world(&[PathBuf::from(dir)]).unwrap();
+        let names: Vec<String> = lib.names().map(str::to_owned).collect();
+        assert_eq!(names.len(), 23, "{names:?}");
+        for name in &names {
+            let graph = lib.graph(name).unwrap();
+            assert!(graph.world && graph.state_index("initial").is_some(), "{name}");
+        }
+        for name in &names {
+            let globals: Vec<String> = lib.graph(name).unwrap().globals.iter().map(|(n, _)| n.to_string()).collect();
+            if !globals.is_empty() {
+                eprintln!("{name} helper globals: {globals:?}");
+            }
+        }
+        assert_eq!(lib.instances.len(), 3);
+        assert!(lib.locators.contains_key("hom_dwtn_09_spawnpoint_reporter"));
+        assert_eq!(lib.splines[&0x0B92_1A45_8000_6B1E].segments.len(), 2);
+
+        use skate_core::challenges::world_bindings::{Bindings, Kind, Request};
+        use skate_core::challenges::world_scripts::WorldScripts;
+        let places = crate::world_script_runtime::places(&lib).unwrap();
+        let mut scripts = WorldScripts::new(lib.instances.clone());
+        scripts.natives = crate::world_script_runtime::BINDINGS.iter().map(|b| b.to_string()).collect();
+        let guid = 0x2C70_1706_0022_199B;
+        let mut state = skate_core::challenges::world_bindings::ScriptState::default();
+        let mut host = Bindings::new(&places, guid, &mut state);
+        let errors = scripts.command(guid, "start", "test", &mut |n| lib.graph(n), &mut host).unwrap();
+        eprintln!("hom_dwtn_09 start: errors {errors:?} state {:?} unported {:?}", scripts.state(guid), host.unported);
+        for r in &host.requests {
+            eprintln!("  {r:?}");
+        }
+        assert!(errors.is_empty(), "{errors:?}");
+        let reporter = places.locators["hom_dwtn_09_spawnpoint_reporter"];
+        assert!(host.requests.iter().any(|r| matches!(r, Request::Spawn { kind: Kind::Pedestrian, model, .. } if model == "female_granny_2")));
+        assert!(host.requests.iter().any(|r| matches!(r, Request::Spawn { transform, .. } if *transform == reporter)), "{:?}", host.requests);
+        assert!(host.requests.iter().any(|r| matches!(r, Request::Spawn { kind: Kind::Vehicle, model, .. } if model == "suv01")));
+        assert!(scripts.is_live(guid));
+    }
 
     #[test]
     fn missing_folder_is_an_error() {

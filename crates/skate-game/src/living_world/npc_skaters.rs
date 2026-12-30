@@ -1675,6 +1675,11 @@ pub(crate) fn present_pose(
                 pose_now.clear();
                 pose_now.extend(sim.render_pose().iter().copied().map(crate::animation::native_matrix));
                 bindings.pose_transforms_into(pose_now, transforms);
+                // Fingers after the body bones, from the sim's own pose commands (not blended with the previous tick).
+                if let Some(banks) = hands.as_deref().and_then(crate::animation::HandBanks::get) {
+                    let animation = sim.animation();
+                    bindings.finger_transforms_into(banks, &animation.hand_commands, &animation.evaluator, transforms);
+                }
                 before.clear();
                 if blending {
                     pose_before.clear();

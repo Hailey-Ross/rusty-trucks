@@ -396,6 +396,13 @@ impl Default for WorldSpeech {
     }
 }
 
+impl WorldSpeech {
+    /// The living world's talking speakers (ped entity bits), at most `limit` (retail's two speech streams).
+    pub(crate) fn talking(&self, limit: usize) -> Vec<u64> {
+        self.player.talking().take(limit).collect()
+    }
+}
+
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<WorldSpeech>()
         .add_systems(Update, frame.after(super::world_sources::frame).after(super::npc_skaters::frame));

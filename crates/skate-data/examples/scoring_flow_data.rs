@@ -12,6 +12,11 @@ mod apt_text;
 /// The audits read English text (the engine overlays the chosen language, doc 52).
 mod language {
     pub(crate) fn overlay(_: &mut std::collections::BTreeMap<String, String>) {}
+    pub(crate) fn overlay_mods(_: &mut std::collections::BTreeMap<String, String>) {}
+    #[allow(dead_code)]
+    pub(crate) fn revision() -> u64 {
+        0
+    }
     #[allow(dead_code)]
     pub(crate) fn name() -> &'static str {
         "English"

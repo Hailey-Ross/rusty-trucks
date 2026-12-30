@@ -27,10 +27,10 @@ use bevy::audio::{AddAudioSource, AudioPlayer, PlaybackSettings};
 use skate_movie::{FrameDecoder, Vp6Decoder, YuvFrame, container};
 
 /// The audio language tag of the movies' SD blocks (EN, GE, FR on the disc); `SKATE_MOVIE_LANG` for tests.
-/// NOT RETAIL YET: retail picks it from the game language word (b955 5b).
+/// Follows the game language (`language::movie_track`), as retail picks it from the game language word (b955 5b).
 fn movie_language() -> [u8; 2] {
     let l = std::env::var("SKATE_MOVIE_LANG").unwrap_or_default().into_bytes();
-    if l.len() == 2 { [l[0], l[1]] } else { *b"EN" }
+    if l.len() == 2 { [l[0], l[1]] } else { crate::language::movie_track() }
 }
 
 /// How many decoded frames the worker keeps ready.

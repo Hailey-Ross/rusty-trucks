@@ -524,6 +524,8 @@ pub(crate) fn pad_events(before: &crate::input::RawInput, now: &crate::input::Ra
 pub(crate) struct Session {
     /// Set by the phone row (LB + B with no photographer armed); the update opens on it.
     pub requested: bool,
+    /// A locked item's popup is up; the editor takes no buttons until it is answered (the popup has focus).
+    pub popup: bool,
     pub open: bool,
     pub editor: Editor,
     pub cursor: Option<Cursor>,
@@ -634,11 +636,20 @@ fn update(world: &mut World) {
     }
     let raw = world.resource::<crate::input::ControllerInput>().raw_input();
     let tuning = world.resource::<Tuning>().clone();
+    let answered = world.get_resource_mut::<crate::popup_host::PopupMods>().and_then(|mut p| {
+        let i = p.engine_choices.iter().position(|(c, _)| c == LOCKED_POPUP)?;
+        Some(p.engine_choices.remove(i).1)
+    });
+    if let Some(choice) = answered {
+        // Yes (0) on 0xC0 builds a screen change through 825C5980 (825CAB20; target not read): NOT RETAIL YET.
+        info!("SKATE_DROPPER locked item popup answered {choice}");
+        world.resource_mut::<Session>().popup = false;
+    }
     let events = {
         let mut session = world.resource_mut::<Session>();
         let events = pad_events(&session.last, &raw);
         session.last = raw;
-        events
+        if session.popup { Vec::new() } else { events }
     };
     for event in events {
         let (held, actions) = {
@@ -658,7 +669,12 @@ fn update(world: &mut World) {
             match action {
                 EditorAction::Leave => return close(world),
                 EditorAction::Pick => pick_up(world),
-                EditorAction::Refused(why) => info!("SKATE_DROPPER pick refused: {why}"),
+                EditorAction::Refused(why) => {
+                    info!("SKATE_DROPPER pick refused: {why}");
+                    if why == "locked" {
+                        locked_popup(world);
+                    }
+                }
                 EditorAction::Place => world.resource_mut::<Session>().held = None,
                 EditorAction::Delete => {
                     if let Some(id) = held {
@@ -769,6 +785,31 @@ fn shape(world: &World) -> Shape {
     shape
 }
 
+/// The callback id of the locked item popup.
+pub(crate) const LOCKED_POPUP: &str = "engine:dropper.locked";
+
+/// FE popup table record 0xC0 (0x8302AA50: kind 0, not cancelable, Yes / No), raised by 825CAC18 for a locked item.
+/// Retail picks 0xC2 (Dr Pepper, OK), a deny sound, or 0xC1 (DLC, Yes / No) first by 82881F40 / 82881D90 / 82881E68;
+/// NOT RETAIL YET: those checks are not ported, so every locked item gets 0xC0.
+pub(crate) fn locked_item_popup() -> skate_core::fe_popup::PopupRequest {
+    skate_core::fe_popup::PopupRequest {
+        title: "ID_ERROR_SKATE_PARK".into(),
+        description: "ID_SKATEPARK_ASSET_PROGRESSION_LOCKED".into(),
+        options: vec!["ID_COMMON_YES".into(), "ID_COMMON_NO".into()],
+        callback: LOCKED_POPUP.into(),
+        ..Default::default()
+    }
+}
+
+fn locked_popup(world: &mut World) {
+    let Some(mut popups) = world.get_resource_mut::<crate::popup_host::PopupMods>() else { return };
+    if !popups.stage_ready {
+        return;
+    }
+    popups.engine_requests.push(locked_item_popup());
+    world.resource_mut::<Session>().popup = true;
+}
+
 /// Spawn the catalog item in hand at the cursor and hold it (retail: the held object is the real object, moved with
 /// the cursor, b1172).
 fn pick_up(world: &mut World) {
@@ -789,6 +830,7 @@ fn close(world: &mut World) {
     let (target, yaw, held) = {
         let mut session = world.resource_mut::<Session>();
         session.open = false;
+        session.popup = false;
         let target = session.cursor.take().map(|c| c.position);
         (target, session.camera[0], session.held.take())
     };
@@ -939,6 +981,15 @@ mod tests {
     }
 
     /// b1171 section 2: X opens the catalog from free cam, B places from manipulate (RefreshFengShui), RB / RT are held.
+    #[test]
+    fn a_locked_item_raises_the_progression_popup() {
+        let p = locked_item_popup();
+        assert_eq!((p.title.as_str(), p.description.as_str()), ("ID_ERROR_SKATE_PARK", "ID_SKATEPARK_ASSET_PROGRESSION_LOCKED"));
+        assert_eq!(p.options, ["ID_COMMON_YES", "ID_COMMON_NO"]);
+        assert!(!p.cancelable, "record 0xC0: not cancelable");
+        assert_eq!(p.callback, LOCKED_POPUP);
+    }
+
     #[test]
     fn the_editor_follows_the_retail_button_handlers() {
         use EditorAction::*;

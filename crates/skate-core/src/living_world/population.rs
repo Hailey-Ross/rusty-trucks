@@ -203,6 +203,9 @@ pub struct LivingWorld {
     /// Challenge AI skaters (retail kind 3, AI.SpawnAIAtLocation): ids from the skater serials, kept apart from the
     /// ambient roster so its kill switch and culling leave them alone; the challenge owns their lifetime.
     pub(crate) scripted: BTreeMap<u32, Live>,
+    /// World script peds and vehicles (`SpawnChoice::Placed`): outside the census, its caps and its culling; the
+    /// owning instance removes them.
+    pub(crate) placed: BTreeMap<LivingWorldId, Live>,
     pub(crate) peds: KindState,
     pub(crate) vehicles: KindState,
 }
@@ -228,6 +231,7 @@ impl LivingWorld {
             skater_pool: Vec::new(),
             companions: Vec::new(),
             scripted: BTreeMap::new(),
+            placed: BTreeMap::new(),
             peds: KindState::new(Kind::Pedestrian, seed),
             vehicles: KindState::new(Kind::Vehicle, seed),
         }
@@ -366,6 +370,34 @@ impl LivingWorld {
         Some(Decision::Despawn(DespawnRecord { id: live.id, tick: self.tick, reason: DespawnReason::External }))
     }
 
+    /// A world script's ped or vehicle (`SpawnChoice::Placed`): ids from the kind's serials, kept out of the roster.
+    pub fn spawn_placed(&mut self, kind: Kind, entity: &str, owner: u64, position: Vec3, heading: f32) -> Decision {
+        let choice = SpawnChoice::Placed { entity: entity.to_owned(), owner };
+        let (seed, tick) = (self.seed, self.tick);
+        let record = self.state_mut(kind).spawn(seed, tick, position, heading, false, choice);
+        if let Some(live) = self.state_mut(kind).live.remove(&record.id.serial) {
+            self.placed.insert(record.id, live);
+        }
+        Decision::Spawn(record)
+    }
+
+    /// Pedestrian.Unspawn / Vehicle.Unspawn.
+    pub fn despawn_placed(&mut self, id: LivingWorldId) -> Option<Decision> {
+        let live = self.placed.remove(&id)?;
+        Some(Decision::Despawn(DespawnRecord { id: live.id, tick: self.tick, reason: DespawnReason::External }))
+    }
+
+    /// Everything the world script instance `owner` placed and did not remove (the challenge ended).
+    pub fn despawn_owner(&mut self, owner: u64) -> Vec<Decision> {
+        let ids: Vec<LivingWorldId> =
+            self.placed.values().filter(|l| matches!(&l.choice, SpawnChoice::Placed { owner: o, .. } if *o == owner)).map(|l| l.id).collect();
+        ids.into_iter().filter_map(|id| self.despawn_placed(id)).collect()
+    }
+
+    pub fn placed_count(&self) -> usize {
+        self.placed.len()
+    }
+
     /// Whether `id` is a challenge AI skater.
     pub fn is_scripted(&self, id: LivingWorldId) -> bool {
         self.scripted.get(&id.serial).is_some_and(|l| l.id == id)
@@ -380,6 +412,8 @@ impl LivingWorld {
         let mut out = self.despawn_all(None, DespawnReason::External);
         let ids: Vec<LivingWorldId> = self.scripted.values().map(|l| l.id).collect();
         out.extend(ids.into_iter().filter_map(|id| self.despawn_scripted(id)));
+        let placed: Vec<LivingWorldId> = self.placed.keys().copied().collect();
+        out.extend(placed.into_iter().filter_map(|id| self.despawn_placed(id)));
         for k in Kind::ALL {
             self.state_mut(k).initial_pending = true;
         }
@@ -395,10 +429,16 @@ impl LivingWorld {
             Decision::Spawn(r) => {
                 let st = self.state_mut(r.id.kind);
                 st.next_serial = st.next_serial.max(r.id.serial + 1);
-                st.live.insert(r.id.serial, Live { id: r.id, position: r.position, spawned_tick: r.tick, choice: r.choice.clone(), lane: None });
+                let live = Live { id: r.id, position: r.position, spawned_tick: r.tick, choice: r.choice.clone(), lane: None };
+                if matches!(r.choice, SpawnChoice::Placed { .. }) {
+                    self.placed.insert(r.id, live);
+                } else {
+                    st.live.insert(r.id.serial, live);
+                }
             }
             Decision::Despawn(r) => {
                 self.state_mut(r.id.kind).live.remove(&r.id.serial);
+                self.placed.remove(&r.id);
             }
         }
         let (Decision::Spawn(SpawnRecord { tick, .. }) | Decision::Despawn(DespawnRecord { tick, .. })) = decision;

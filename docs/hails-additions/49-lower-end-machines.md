@@ -102,6 +102,19 @@ Findings:
   CPUs than the PC has (an affinity mask set by the player, a tool or a job object), and it makes the low shape a fair
   stand-in for an 8-thread machine. The low shape is now close to the full desktop (p99 7.0-9.3 ms, 1% low 91-131 fps).
   Remaining: worst frames of about 40 ms and 32-65 hitches per run.
+- Recheck (2026-12-29, world/challenges with the 2026-12-25..29 work: ped fingers and faces, rumble sources, languages;
+  same suite, low shape, game defaults, BelowNormal; settings identical after, 24 files hashed):
+
+| Run | median ms | p90 | p99 | 1% low fps | worst ms | hitches |
+|---|---|---|---|---|---|---|
+| DownTown low 1 | 4.10 | 6.84 | 8.14 | 96 | 38.2 | 9 |
+| DownTown low 2 | 4.27 | 6.66 | 8.08 | 92 | 38.7 | 9 |
+| University low 1 | 5.60 | 7.67 | 9.31 | 81 | 37.9 | 13 |
+| University low 2 | 4.14 | 6.45 | 7.83 | 80 | 39.1 | 12 |
+
+  Against 2026-12-24 the median is 0.6 to 2.2 ms higher (main thread 3.3-4.5 ms), p99 and worst about the same, hitches
+  9-13 instead of 32-65. Open: which change raised the median (not measured; a per-system split with trace-all is the
+  next step). University low 1 against low 2 (5.60 / 4.14) shows the run-to-run spread on this shape.
 - Split of those frames (2026-12-25, trace-all on 8 CPUs, DownTown and University, game defaults, BelowNormal priority
   as all suite runs; `perf-suite.ps1 -Repeats 0 -GpuPass -GpuShape low`):
 

@@ -11,6 +11,7 @@ pub mod menus;
 pub mod graphics_dynamic;
 pub mod presentation;
 pub mod scene;
+pub mod text;
 mod assets;
 mod lua_list;
 pub mod model;

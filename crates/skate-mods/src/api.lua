@@ -13,6 +13,10 @@ local velocity_at_host = sdk._velocity_at
 sdk._velocity_at = nil
 local effective_inv_mass_host = sdk._effective_inv_mass
 sdk._effective_inv_mass = nil
+local text_get_host = sdk._text_get
+sdk._text_get = nil
+local text_language_host = sdk._text_language
+sdk._text_language = nil
 local spring_ray_host = sdk._spring_ray
 sdk._spring_ray = nil
 local local_ang_accel_impulse_host = sdk._local_ang_accel_impulse
@@ -464,6 +468,15 @@ end
 function sdk.world.remove_prop(key) submit{kind="world_remove_prop",key=key} end
 -- Open (true) or close (false) the Object Dropper, as the phone's LB + B does. doc 27, Object Dropper.
 function sdk.world.object_dropper(open) submit{kind="world_object_dropper",open=open ~= false} end
+
+-- The game's strings (doc 52, Mods). get(id): the text shown for a string id (e.g. "ID_COMMON_OK") in the chosen
+-- language with the running mods' text over it, nil when there is none. set(id, text): this mod's text for the id
+-- (nil removes it), over its text/*.json files; it goes on disable. Screens built later pick it up.
+-- language(): "english", "french", "german", "italian", "spanish" or "dutch".
+sdk.text = { version = 1 }
+function sdk.text.get(id) if text_get_host then return text_get_host(id) end end
+function sdk.text.set(id, text) submit{kind="text_set",id=id,text=text} end
+function sdk.text.language() if text_language_host then return text_language_host() end return "english" end
 
 -- Instant replay (doc 37). Every drawn actor is recorded, mod props and anything a mod tags included.
 -- Read the state from snapshot.replay_state {active, cursor, start, end, frames, bytes, max_frames,

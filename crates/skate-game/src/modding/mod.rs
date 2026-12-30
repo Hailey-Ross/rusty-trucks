@@ -19,6 +19,7 @@ pub(crate) use participation::{player_suspended, peer_suspended};
 mod session;
 mod volumes;
 mod career;
+mod text;
 mod challenges;
 mod music;
 mod minimap;
@@ -550,6 +551,7 @@ fn sync_audio_content(world: &mut World, mods: &Mods) {
         content.sync(mods.manager.packages.iter().filter(|(_, p)| p.running()).map(|(id, p)| (id.as_str(), p.root.as_path(), p.content_fingerprint())));
     }
     career::sync_content(world, mods);
+    text::sync_content(mods);
 }
 
 fn camera_position(world: &mut World) -> Option<[f32; 3]> {
@@ -1285,6 +1287,7 @@ fn apply_one(
         }
         Command::WorldRemoveProp { key } => world_props::remove(world, id, &key),
         Command::WorldObjectDropper { open } => crate::object_dropper::request(world, open),
+        Command::TextSet { id: key, text: value } => text::set(id, &key, value),
         Command::ReplayOpen {} => {
             if world.get_resource::<crate::multiplayer::Multiplayer>().is_some_and(|n| n.active()) {
                 return Err("replay_open: refused in multiplayer".into());

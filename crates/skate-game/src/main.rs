@@ -208,6 +208,7 @@ mod presentation_run;
 mod debug_cam;
 mod replay;
 mod world;
+mod world_script_runtime;
 mod grind_world;
 mod park_layout;
 mod object_dropper;
@@ -275,6 +276,7 @@ fn main() -> bevy::app::AppExit {
     profiling::map_metadata(&config);
     // Before the menu set's early load: its movies' text takes the language's strings (doc 52).
     language::init(&config.asset_root);
+    skate_mods::text::install(language::string, language::id);
     if !config.validate_maps && !config.check_assets {
         game_audio::native::begin_early(&config);
         retail_menu_movies::begin_early(&config);

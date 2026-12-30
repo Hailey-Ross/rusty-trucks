@@ -257,6 +257,7 @@ pub(crate) fn build(
     crate::teleport_menu::install(&mut app);
     crate::teleporters::install(&mut app);
     crate::challenge_graph_runtime::install(&mut app);
+    crate::world_script_runtime::install(&mut app);
     crate::challenges::install(&mut app);
     crate::race_host::install(&mut app);
     crate::contest_host::register(&mut app);

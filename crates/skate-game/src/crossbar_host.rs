@@ -267,7 +267,7 @@ impl<'a> FrontEnd<'a> {
             view,
             state,
             language,
-            numbers: Default::default(),
+            numbers: crate::fe_language::NumberFormat::current(),
             calls: Vec::new(),
             settings: Default::default(),
             settings_titles: Vec::new(),

@@ -4,7 +4,7 @@ use super::interp::{compare, Interp};
 use super::value::{Heap, TableId, Value};
 use super::{rt, VmError};
 
-pub const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 16] = [
     "string.format",
     "string.sub",
     "string.len",
@@ -20,6 +20,7 @@ pub const NAMES: [&str; 15] = [
     "assert",
     "print",
     "ChangeState",
+    "table.foreach",
 ];
 
 pub fn install(heap: &mut Heap) -> Result<(), VmError> {
@@ -97,6 +98,7 @@ pub fn call(it: &mut Interp, name: &str, args: &[Value]) -> Option<Result<Vec<Va
         "table.sort" => sort(it, args),
         "table.insert" => insert(it, args),
         "table.remove" => remove(it, args),
+        "table.foreach" => foreach(it, args),
         "math.min" | "math.max" => min_max(args, name),
         "math.abs" => check_number(args, 0, name).map(|n| vec![Value::Num(n.abs())]),
         "math.floor" => check_number(args, 0, name).map(|n| vec![Value::Num(n.floor())]),
@@ -153,6 +155,30 @@ fn str_sub(args: &[Value]) -> Result<Vec<Value>, VmError> {
     let end = rel(opt_int(args, 2, f, -1)?).min(l);
     let out: String = if start <= end { s[(start - 1) as usize..end as usize].iter().collect() } else { String::new() };
     Ok(vec![Value::Str(out.into())])
+}
+
+/// ltablib.c foreach: f(k, v) for every pair (the array part in order, then the hash part in our key order; retail's
+/// node order is not reproduced), stopping at the first non-nil result, which it returns.
+fn foreach(it: &mut Interp, args: &[Value]) -> Result<Vec<Value>, VmError> {
+    let f = "table.foreach";
+    let t = check_table(args, 0, f)?;
+    let func = match args.get(1) {
+        Some(v @ (Value::Func(_) | Value::Native(_))) => v.clone(),
+        _ => return bad_arg(2, f, &format!("function expected, got {}", got(args, 1))),
+    };
+    let pairs: Vec<(Value, Value)> = {
+        let table = it.heap.table(t)?;
+        let array = table.array.iter().enumerate().map(|(i, v)| (Value::Num((i + 1) as f32), v.clone()));
+        let hash = table.hash.iter().map(|(k, v)| (k.to_value(), v.clone()));
+        array.chain(hash).filter(|(_, v)| !matches!(v, Value::Nil)).collect()
+    };
+    for (k, v) in pairs {
+        let out = it.call(&func, vec![k, v])?;
+        if let Some(r) = out.into_iter().next().filter(|r| !matches!(r, Value::Nil)) {
+            return Ok(vec![r]);
+        }
+    }
+    Ok(Vec::new())
 }
 
 fn insert(it: &mut Interp, args: &[Value]) -> Result<Vec<Value>, VmError> {

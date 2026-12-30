@@ -1474,6 +1474,12 @@ impl Library {
         self.manifest.player_tuning.tuning()
     }
 
+    /// One word of every AudioSurfaceMap entry in entry order (`missing` for a short row): the rumble's truck / deck
+    /// surface reads word 4 (0x82494E18, b1189), the wheel's word 1 (0x82494CD8).
+    pub(crate) fn surface_classes(&self, word: usize, missing: i32) -> Vec<i32> {
+        self.manifest.player_tuning.surface_table.iter().map(|r| r.get(word).copied().unwrap_or(missing)).collect()
+    }
+
     /// The environment network's reverb presets by key and the eight eEQChain bus records (empty
     /// on installs set up before the bus export: no wet path, buses pass dry).
     pub(crate) fn bus_tuning(&self) -> (std::collections::HashMap<u64, skate_audio::bus::env::Preset>, Vec<skate_audio::bus::eqchain::EqRecord>) {

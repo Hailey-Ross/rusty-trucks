@@ -16,27 +16,38 @@ pub struct HandBank {
     pub parents: Vec<i32>,
     /// The pose clip's name ("POSES" for the skater, "POSE" for peds).
     pub clip: String,
+    /// The pose clip's frame rate (a cycle bank plays its poses as frames).
+    pub fps: f32,
     /// Per pose, one local transform per bone (bones a part does not carry stay identity).
     pub poses: Vec<Vec<Sqt>>,
 }
 
 impl HandBank {
     pub fn load(asset_root: &Path, name: &str) -> Result<Self, String> {
+        Self::load_clip(asset_root, name, None)
+    }
+
+    /// A bank whose pose library is not its first clip (the ped face bank keeps a mouth cycle before "POSE").
+    pub fn load_clip(asset_root: &Path, name: &str, clip: Option<&str>) -> Result<Self, String> {
         let path = asset_root.join(format!("private/stock/data/anim/{name}.abin"));
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::parse(bytes).map_err(|e| format!("{name}: {e}"))
+        Self::parse_clip(bytes, clip).map_err(|e| format!("{name}: {e}"))
     }
 
     /// The bank's clip is its pose library, decoded like the other RAW banks (`SceneClip`: the clip over the bank's
     /// reference pose).
     pub fn parse(bytes: Vec<u8>) -> Result<Self, String> {
-        let clip = crate::scene_clip::SceneClip::parse(bytes)?;
+        Self::parse_clip(bytes, None)
+    }
+
+    pub fn parse_clip(bytes: Vec<u8>, name: Option<&str>) -> Result<Self, String> {
+        let clip = crate::scene_clip::SceneClip::parse_named(bytes, name)?;
         let sqt = |w: crate::animation_frames::SampleWords| {
             let [sx, sy, sz, x, y, z, w, tx, ty, tz] = w.map(f32::from_bits);
             Sqt { scale: [sx, sy, sz, 1.0], rotation: [x, y, z, w], translation: [tx, ty, tz, 1.0] }
         };
         let poses = clip.frames.iter().map(|f| f.iter().map(|w| sqt(*w)).collect()).collect();
-        Ok(Self { names: clip.bone_names, parents: clip.parents, clip: clip.name, poses })
+        Ok(Self { names: clip.bone_names, parents: clip.parents, clip: clip.name, fps: clip.fps, poses })
     }
 
     /// The blend of poses `(index, weight)` (weights normalized; unknown indices skipped): translations and scales mix
@@ -79,7 +90,7 @@ mod tests {
 
     #[test]
     fn a_blend_mixes_the_chosen_poses() {
-        let bank = HandBank { names: vec!["INDEX1".into()], parents: vec![-1], clip: "POSES".into(),
+        let bank = HandBank { names: vec!["INDEX1".into()], parents: vec![-1], clip: "POSES".into(), fps: 60.0,
             poses: vec![pose(0.0, 0.0), pose(1.0, 2.0)] };
         assert_eq!(bank.blend(&[(1, 1.0)]).unwrap(), bank.poses[1]);
         let half = bank.blend(&[(0, 1.0), (1, 1.0), (9, 5.0)]).unwrap();

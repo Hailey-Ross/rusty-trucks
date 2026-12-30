@@ -302,6 +302,14 @@ pub(crate) fn update_ped_obstacles(
     }
 }
 
+/// The category a world script's placed ped carries (no census record or category roll).
+pub(crate) const PLACED_CATEGORY: &str = "world_script";
+
+/// A world script ped's spline point (Spline.AttachPedestrian, research b1196): its mover goal while the follower runs;
+/// written by world_script_runtime each follower step.
+#[derive(Resource, Default, Debug)]
+pub(crate) struct ScriptPedGoals(pub BTreeMap<LivingWorldId, [f32; 3]>);
+
 /// The simulated body: animation player, navigation, position and heading.
 #[derive(Component, Clone, Debug)]
 pub(crate) struct PedBody {
@@ -856,11 +864,18 @@ pub(crate) fn apply_ped_records(
         if s.id.kind != Kind::Pedestrian || index.0.contains_key(&s.id) {
             continue;
         }
-        let SpawnChoice::Census { record, category } = &s.choice else { continue };
+        let (record, category, placed) = match &s.choice {
+            SpawnChoice::Census { record, category } => (record.clone(), category.clone(), None),
+            SpawnChoice::Placed { entity, .. } => (String::new(), PLACED_CATEGORY.to_string(), Some(entity.as_str())),
+            _ => continue,
+        };
         if !data.ready() {
             continue; // no body data: the population still runs (audio-less, invisible)
         }
-        let look = data.catalog.choose(category, s.seed, &looks.overrides);
+        let look = match placed {
+            Some(entity) => data.catalog.choose_entity(entity, s.seed, &looks.overrides),
+            None => data.catalog.choose(&category, s.seed, &looks.overrides),
+        };
         let (Some(mut look), Some(set)) = (look.clone(), look.as_ref().and_then(|l| data.playable_set(&l.anim_set))) else {
             events.write(PedEvent::Rejected { id: s.id, category: category.clone() });
             rejected.0.push(s.id);
@@ -879,7 +894,7 @@ pub(crate) fn apply_ped_records(
                 nav.poly = Some(p.poly);
             }
             // The census ring point carries the observer height; with no navmesh floor near it, release the spawn: docs/hails-additions/26f-living-world-peds.md#ped-spawn-without-floor
-            None if data.nav.is_some() => {
+            None if data.nav.is_some() && placed.is_none() => {
                 events.write(PedEvent::Rejected { id: s.id, category: category.clone() });
                 rejected.0.push(s.id);
                 continue;
@@ -949,7 +964,7 @@ pub(crate) fn advance_peds(
     nav_settings: Res<PedNavSettings>,
     traffic: Option<Res<super::vehicles::TrafficState>>,
     physics: Option<Res<crate::physics::GamePhysics>>,
-    obstacles: Res<PedObstacles>,
+    (obstacles, script_goals): (Res<PedObstacles>, Option<Res<ScriptPedGoals>>),
     mut peds: Query<(&Pedestrian, &mut PedBody, &mut Transform, &mut PedAudio, Option<&PedMind>)>,
     mut events: MessageWriter<PedEvent>,
     (mut floating_logged, mut blocked_logged): (Local<std::collections::HashMap<LivingWorldId, u64>>, Local<std::collections::HashMap<LivingWorldId, u64>>),
@@ -1205,7 +1220,15 @@ pub(crate) fn advance_peds(
             let face = mind.filter(|m| m.brain.speed_suggestion == Some(0.0)).and_then(|m| m.brain.face);
             // LockToCurrentPosition: stand where the ped is (turning only for a face point).
             // DisableNavigation (ped `+5936` bit 0x80 clear): no navigation, the ped stands the same way.
-            let locked = mind.is_some_and(|m| m.brain.position_locked || m.brain.navigation_disabled);
+            // A world script's ped (WorldScripting state, b1195): its goal is the spawn point at speed 0.0, so it stands there;
+            // reactions above still run. On a spline (b1196) the follower point is its goal: it walks there.
+            let script_goal = script_goals.as_deref().and_then(|g| g.0.get(&ped.id).copied()).filter(|_| ped.category == PLACED_CATEGORY);
+            if let Some(p) = script_goal {
+                if body.nav.route.as_ref().is_none_or(|r| r.points.first() != Some(&p)) {
+                    body.nav.set_route(Some(skate_core::living_world::peds::PedRoute { points: vec![p], looped: false }));
+                }
+            }
+            let locked = mind.is_some_and(|m| m.brain.position_locked || m.brain.navigation_disabled) || (ped.category == PLACED_CATEGORY && script_goal.is_none());
             // TargetWaypoint's slide: within the slide distance the think step moves the ped onto the point; the body
             // stands (no wander target while the route is off).
             let sliding = mind.is_some_and(|m| {
@@ -1913,11 +1936,22 @@ pub(crate) fn present_ped_pose(
     settings: Res<LivingWorldSettings>,
     fixed: Res<Time<Fixed>>,
     cameras: Query<&GlobalTransform, (With<Camera3d>, Without<crate::video_screens::FeedCamera>)>,
-    mut peds: Query<(&Pedestrian, &PedBody, &mut PedPuppet, Option<&mut super::npc_skaters::NpcFade>, Option<&super::ped_hand_props::HeldHandProp>)>,
+    mut peds: Query<(Entity, &Pedestrian, &PedBody, &mut PedPuppet, Option<&mut super::npc_skaters::NpcFade>, Option<&super::ped_hand_props::HeldHandProp>)>,
     mut joints: Query<&mut Transform, Without<PedBody>>,
     mut vis: Query<&mut Visibility>,
     replay: Option<Res<crate::replay::Replay>>,
+    config: Option<Res<crate::config::Config>>,
+    mut hand_bank: ResMut<super::ped_hands::PedHandBank>,
+    mut face_bank: ResMut<super::ped_face::PedFaceBank>,
+    speech: Option<Res<crate::game_audio::WorldSpeech>>,
+    time: Res<Time>,
 ) {
+    let hands = config.as_ref().and_then(|c| hand_bank.get(&c.asset_root, &data.rig));
+    let talking = speech.map(|s| s.talking(super::ped_face::MAX_TALKERS)).unwrap_or_default();
+    let face = config.as_ref().and_then(|c| face_bank.get(&c.asset_root, &data.rig)).map(|f| {
+        f.step_mouth(time.delta_secs(), !talking.is_empty());
+        &*f
+    });
     // During a replay the ped is drawn where it was recorded (`replay::world::play_back`), not at its frozen live body,
     // so the draw distance fade and LOD do not apply: every recorded ped draws at full detail (laptop session
     // 2026-10-20: replayed peds only showed once the camera came near their live spot).
@@ -1927,9 +1961,18 @@ pub(crate) fn present_ped_pose(
     let ahead = ((state.world.clock().overstep() + fixed.overstep_fraction() as f64 * fixed.timestep().as_secs_f64() * hz).clamp(0.0, 1.0) as f32) * tick_seconds(hz);
     let camera = cameras.iter().next().map(|c| c.translation());
     let hand_bone = data.rig.names.iter().position(|n| n.eq_ignore_ascii_case(super::ped_hand_props::HAND_PROP_BONE));
-    for (ped, body, mut puppet, fade, held) in &mut peds {
+    for (entity, ped, body, mut puppet, fade, held) in &mut peds {
         let Some(bindings) = puppet.bindings.as_ref() else { continue };
-        let Some(globals) = ped_globals(&data.rig, body, &*data, ahead, &puppet.followers) else { continue };
+        let Some(mut globals) = ped_globals(&data.rig, body, &*data, ahead, &puppet.followers) else { continue };
+        if let Some(face) = face {
+            face.pose(&body.player, &*data, ahead, &mut globals);
+            if talking.contains(&entity.to_bits()) {
+                face.talk(&mut globals);
+            }
+        }
+        if let Some(hands) = hands {
+            hands.pose(&body.player, &*data, ahead, &mut globals);
+        }
         // The held hand prop at the hand bone's native frame and the record's offset (`82E3E4F0`, every frame).
         if let (Some(h), Some(bone)) = (held, hand_bone.and_then(|i| globals.get(i)))
             && let Ok(mut t) = joints.get_mut(h.entity)
@@ -2023,6 +2066,7 @@ pub(crate) fn install(app: &mut App) {
         .init_resource::<PedNavSettings>()
         .add_systems(PreUpdate, sync_nav_settings)
         .init_resource::<PedObstacles>()
+        .init_resource::<ScriptPedGoals>()
         .init_resource::<PedObstacleTrace>()
         .add_message::<PedEvent>()
         .add_message::<crate::world_audio::PedSpeechEvent>()
@@ -2038,6 +2082,8 @@ pub(crate) fn install(app: &mut App) {
         .init_resource::<PedMaterials>()
             .init_resource::<PedLitMaterials>()
             .init_resource::<PedTintKeep>()
+        .init_resource::<super::ped_hands::PedHandBank>()
+        .init_resource::<super::ped_face::PedFaceBank>()
         .add_systems(Update, (present_ped_looks, present_ped_tints, update_ped_light, present_ped_pose).chain().after(crate::app::FrameSet::Animation).before(super::npc_skaters::present_fade::<StandardMaterial>));
 }
 

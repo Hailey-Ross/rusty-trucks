@@ -116,6 +116,9 @@ pub enum SpawnChoice {
     /// NPC skaters: the recorded line (retail 16-byte id), the `characters_marquee` key (the look) and, for a challenge
     /// actor, its own `ai_skater_profiles` record (the ai_characters row's profile, b993 §2; None: the look's).
     Skater { line: [u8; 16], character: String, slot: u8, profile: Option<String> },
+    /// A world script's ped or vehicle (Pedestrian.Spawn / Vehicle.Spawn, doc 42 "World scripts"): a named
+    /// `livingworld_entities` row at the script's place, owned by the world script instance `owner` (its guid).
+    Placed { entity: String, owner: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq)]

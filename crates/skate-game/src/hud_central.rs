@@ -43,7 +43,7 @@ impl CentralMessage {
 /// challenge text path (`fe_language::format_typed`) stands in.
 pub(crate) fn format_message(template: &str, args: Option<&str>) -> String {
     let Some(list) = args else { return template.to_owned() };
-    let format = crate::fe_language::NumberFormat::default();
+    let format = crate::fe_language::NumberFormat::current();
     let args: Vec<String> = list.split(',').map(str::to_owned).collect();
     crate::fe_language::format_typed(&format, template, &args, |kind, a| crate::fe_language::retail_typed(&format, kind, a))
 }

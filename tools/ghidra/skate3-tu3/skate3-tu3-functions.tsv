@@ -4083,7 +4083,7 @@
 82494AE0	guess_SFXObj_PedestrianSFX_QueueReleaseVoices	guess: queues the release of the voice refs at +0x38, +0x60, +0x88 and +0xB0.
 82494B80	Footsteps_StopFootSounds	crates/skate-audio/src/player/footsteps.rs:14 (//!   foot-down edge: the foots four Splice sounds stop (sub_82494B80) and up to four start, each)
 82494C08	guess_SFXObjOffBoard_TickVoiceGroups	Guess: b2: caller guess_SFXObj_OffBoard_LateBody
-82494CD8	guess_AudioSurfaceMap_RollingSurface	Guess: rusty-trucks/crates/skate-audio/src/player/rolling.rs:158 (rolling surface of an audio material from Sk8::AudioSurfaceMap word +4 (82494CD8))
+82494CD8	AudioSurfaceMap_GetRollingClass	word +4 of AudioSurfaceMap entry idx (idx <0 or >=94 -> entry 94)
 82494D78	guess_SkaterSfx_GetBoardSoundEntry	Guess: entry n (under 0x5E) of the Attrib list 0x4CA607558B1CF440, else the default.
 82494E18	AudioSurfaceMap_GetEntry	crates/skate-audio/src/player/tuning.rs:238 (/// AudioSurfaceMap entry of a material (sub_82494E18 and siblings: ≥ 94 → entry 94).)
 82494EB8	guess_SFXSurfaceTable_PlantLiftKind	Guess: rusty-trucks/crates/skate-audio/src/player/contacts.rs:656 (sub_82494EB8: the plant / lift kind of a material, AudioSurfaceMap word 5)
@@ -7302,19 +7302,26 @@
 8259C8E8	guess_SkaterValue_ScaleByAttribA28E	Guess: Scales two floats by Attrib field A28EE2F8DF85F6D8 unless kind 4 or flag +0x41
 8259C9A0	guess_SkaterValue_GetRecord28Float24	Guess: Value getter of the skater value table (Attrib class E34B): returns the float +0x24 of the record at owner +4 +0x28
 8259CA60	guess_SkaterValue_SumRecord28Floats	Guess: Value getter: loops five floats from +0x30 of the record owner +4 +0x28 and combines them
+8259CB30	RumbleSrc_OnBoardWheelsDown	rumble active: (ctx+13 || ctx+14) && ctx+12 (powerslide, wheel)
 8259CB68	guess_SkaterValue_GetVectorLengthIfCount	Guess: Value getter: returns zero when the count +0x18 record is below 1, else a vector length
+8259CBD8	RumblePush_Active	push rumble active: Motion +275
 8259CBE8	guess_SkaterValue_GetVectorLength	Guess: Value getter: vector length (dot product and square root) of a skater vector
 8259CC58	guess_SkaterValue_Ctor	Guess: Sets type 6 and vtables 82300AF0 / 823003AC, binds Attrib class E34B3BACEEAF190B with key 0xA65FC8B741DCCD99 and finds collection 0xD7EDBD362D7D2152
-8259CD38	guess_SkaterValue_LoadRumbleA	Guess: Forwards to SkaterMgr_LoadRumbleFieldsA with record +0xD70 of the skater tuning
+8259CD38	RumbleWheel_Surface	wheel rumble surface: Rumble_RollingSurface with Collision +0xD70 (wheel 0 audio tag)
 8259CD78	guess_SkaterValue_RefreshClassRecord	Guess: When the class key changes, finds collection E9CC33557E9EAA02 and assigns +0x20, stamps +0x30
 8259CE10	guess_Vt82300AF0_DeletingDtor	Guess: Releases the Attrib refs +0x20 and +8, sets vtable 82300AF0, frees when flag bit 1
+8259CEA0	RumbleTruck_Active	truck rumble active: on board && (Collision +3473 || +3474)
+8259CEF0	RumbleDeck_Active	deck rumble active: on board && Collision +3475
 8259CF30	guess_SkaterValue_LoadSfx	Guess: Forwards to SkaterMgr_LoadSfxFields with record +0xD8
+8259CF70	RumbleFootBrake_Active	foot_brake rumble active: State +52 || State +53
 8259CFB0	guess_SkaterValue_GetOwnFloat10	Guess: Value getter: returns the float +0x10 of the value object itself
 8259CFB8	guess_SkaterValue_LoadRumbleB	Guess: Forwards to SkaterMgr_LoadRumbleFieldsB with record +0x10
 8259D040	guess_SkaterValue_GetScaledSpeed	Guess: Value getter: float +0x14 of the record owner +4 +0x24 times the constant 8216DEE0, clamped at zero
 8259D070	guess_SkaterValue_GetPumpingAcceleration	value getter: Ground +0x10C, the pump acceleration (Pumping +0x30 copied by 82DB6EC0)
 8259D080	guess_SkaterValue_ReadTuning	Guess: reads Attrib field B43F2EA4E2F2550F
+8259D118	RumbleMoveObject_Active	row 17D814B0 (Move Object) rumble active: OffBoard +304
 8259D128	guess_SkaterValue_GetLeanFromVelocity	Guess: Value getter: compares the absolute X / Y components of the record owner +4 +0x48 and scales them by constants
+8259D2D0	RumbleCarving_Active	carving rumble active: on board, wheels down, Animation +152, Motion +176 <= 0.01
 8259D340	guess_SkaterValue_GetRecord28Float10	Guess: Value getter: returns the float +0x10 of the record owner +4 +0x28
 8259D410	guess_SkaterValue_Release	Guess: releases the collection and frees the record
 8259D490	guess_SkaterMgr_PartInitE34B	Guess: binds class 0xE34B3BACEEAF190B for a skater part (large).
@@ -7322,9 +7329,9 @@
 8259DFB0	guess_Rumble_ChannelFields	Guess: reads rumble fields 0x8DE15FF5C1D21917 and 0xD647B1613B2C1516.
 8259E3D0	guess_Rumble_SetChannel	Name from the messages it posts (cMsgRumbleChannel; 1 MsgBus_Post calls, 400 bytes); the rest of the body not read.
 8259E560	guess_SkaterMgr_PartBindCollections	Guess: Clears the record and binds three Attrib collections of class 411498F11DA46A57 (540A6FA5819102EE, 04293D0F2ADCFBB4, 9631416952242947)
-8259E660	guess_SkaterMgr_LoadRumbleFieldsA	Guess: reads nine Attrib fields by 32 bit keys (rumble channel tuning, sits after guess_Rumble_SetChannel)
+8259E660	Rumble_RollingSurface	rolling class from AudioSurfaceMap word 1 (82494CD8 of tag-1); class 0..12 picks a rumble_surface audio vector, else zeros
 8259E8F8	guess_SkaterMgr_LoadRumbleFieldsB	Guess: reads four Attrib fields by 32 bit keys (rumble channel tuning)
-8259EAC8	guess_SkaterMgr_LoadSfxFields	Guess: reads six Attrib fields and SFX table entries
+8259EAC8	Rumble_GrindSurface	grind class from AudioSurfaceMap word 4 (82494E18 of tag-1); class 0..14 picks a rumble_surface grind vector, else zeros
 8259EDA8	guess_SkaterMgr_IsKnownClassKey	Guess: compares a key against a list of ten Attrib class keys (0xD7EDBD362D7D2152 and more)
 8259EFC0	guess_SkaterMgr_ClearSlots	Guess: fills +0x10 .. +0x16470 with a pattern
 8259F098	guess_SkaterMgr_PartUpdateCounters	Guess: updates counters +0x591C..+0x5924 and flag +0x59B4 / +0x59B5
@@ -8168,7 +8175,7 @@
 825C7480	guess_FE_ParkObjectEdit_SetMode	Guess: class tag: CopyCursorAndPlay 825C6458 shows ID_SKATEPARK_OBJECTLIMIT_WARNING / ID_SKATEPARK_TOO_MANY_OBJECTS (82219160 / 82219184, b10 / d12)
 825C7720	guess_FE_ObjectDropperScreen_Ctor	Guess: research/fe-id-templates.md:77 names ctor 0x825C7720 for FE 53 (vtable 82301AE8, template 103 ObjectDropper)
 825C78E8	guess_FE_ObjectDropperScreen_DeletingDtor	Guess: slot 0 of FE 53 vtable 82301AE8 (ObjectDropper, template 103, fe-id-templates.md:77); only in that vtable
-825C79B0	guess_FE_ObjectDropperScreen_RegisterInput	Guess: slot 9 of FE 53 vtable 82301AE8 (ObjectDropper, template 103); only in that vtable
+825C79B0	FE_ObjectDropperScreen_RegisterModes	Slot 9 of FE 53: passes table 0x8302C440 (30 FEObjectDropperScreenMode_* names) to [screen+0x38] vt+0x1C, value = index (recomp 20.cpp:746)
 825C79D0	guess_FE_ObjectDropperScreen_SetReady	Guess: slot 8 of FE 53 vtable 82301AE8 (ObjectDropper, template 103); only in that vtable
 825C79E0	FE_ObjectDropperScreen_Init	research/fe-id-templates.md:77 (FE 53, vtable 0x82301AE8, init 0x825C79E0, template 103 ObjectDropper, high: single li r4 + vt+56 open)
 825C8238	guess_FE_ObjectDropperScreen_PlaySound	Guess: slot 27 of FE 53 vtable 82301AE8 (ObjectDropper, template 103); only in that vtable
@@ -8177,8 +8184,8 @@
 825C84A8	guess_FE_ObjectDropperScreen_StepCursor	Guess: slot 4 of FE 53 vtable 82301AE8 (ObjectDropper, template 103); only in that vtable
 825C8CA8	guess_FEScreen_EnableBackdrop	Guess: clears +0x34, sets +0x2C4, turns on the front end flag +0x1CD with color words 0xFF and the default fade, then calls +0x38 slot 5 with id 0x1D (pause-blur.md lists 825C8CA8 as unchecked)
 825C8D38	guess_FE_ObjectDropperScreen_HandleButton	Guess: slot 10 of FE 53 vtable 82301AE8 (ObjectDropper, template 103); only in that vtable
-825C8E20	guess_FE_ObjectDropperScreen_CopyCursorAndPlayB	Guess: same class tag as the FE 53 slots: the ParkPlaceScreen family is the ObjectDropper screen (template 103, fe-id-templates.md:77)
-825C8F10	guess_FE_ObjectDropperScreen_CopyCursorAndPlay	Guess: same class tag as the FE 53 slots: the ParkPlaceScreen family is the ObjectDropper screen (template 103, fe-id-templates.md:77)
+825C8E20	guess_FE_ObjectDropperScreen_TooManyObjectsPopup	Guess: Popup ID_SKATEPARK_TOO_MANY_OBJECTS on budget gate failure (b1172)
+825C8F10	guess_FE_ObjectDropperScreen_GroupSelectFullPopup	Guess: Popup ID_SKATEPARK_GROUPSELECTFULL (b1172)
 825C9000	guess_Player_ShowAbandonConfirmPopup	guess: builds a popup (sPopupInfo_Ctor, title / body / two button strings) whose confirm callback is guess_Player_UnspawnAndAbandon.
 825C9118	guess_Player_UnspawnAndAbandon	Name from the messages it posts (cMsgUnspawnPlayer, cMsgAbandonChallenge; 1 MsgBus_Post calls, 220 bytes); the rest of the body not read.
 825C91F8	guess_Player_SpawnAtPositionB	Name from the messages it posts (cMsgSpawnPlayerAtPosition; 1 MsgBus_Post calls, 344 bytes); the rest of the body not read.
@@ -8187,15 +8194,18 @@
 825C9580	guess_PresHudGroup_SyncFlag	Guess: clears bit 4 of the HUD flags +6000 unless flag 0x100000 of +0x218 is set.
 825C96E0	guess_PresHudGroup_ClearBit	Clears bit n of the 64 bit mask +0x218 and refreshes the HUD group by mode
 825C9780	guess_FE_ParkObjectEdit_InitPickRecord	Guess: class tag: CopyCursorAndPlay 825C6458 shows ID_SKATEPARK_OBJECTLIMIT_WARNING / ID_SKATEPARK_TOO_MANY_OBJECTS (82219160 / 82219184, b10 / d12)
-825C9818	guess_FE_ObjectDropperScreen_HandleModeA	Guess: same class tag as the FE 53 slots: the ParkPlaceScreen family is the ObjectDropper screen (template 103, fe-id-templates.md:77)
-825C9F88	guess_FE_ObjectDropperScreen_CheckChildIdle	Guess: same class tag as the FE 53 slots: the ParkPlaceScreen family is the ObjectDropper screen (template 103, fe-id-templates.md:77)
+825C9818	guess_FE_ObjectDropperScreen_HandleGroupSelect	Guess: HandleButton calls it for state 4 (meaning of state 4 is a guess)
+825C9F88	guess_FE_ObjectDropperScreen_OpenQuickMenu	Guess (b1174): Back in the catalog item list opens FE screen 0x36 (objectquickmenu) when the item is unlocked.
 825CA030	guess_FE_ObjectDropperScreen_OnDuplicate	Guess: same class tag as the FE 53 slots: the ParkPlaceScreen family is the ObjectDropper screen (template 103, fe-id-templates.md:77)
-825CA178	guess_FE_ObjectDropperScreen_HandleModeB	Guess: same class tag as the FE 53 slots: the ParkPlaceScreen family is the ObjectDropper screen (template 103, fe-id-templates.md:77)
+825CA178	guess_FE_ObjectDropperScreen_HandleManipulate	Guess: HandleButton calls it for state 3; RB posts MoveOnLockedAxis 13, RT RotateObject 14, Y Delete 18, B back to state 1
+825CAA30	guess_ParkLockedPopup_OnDlcChoice	Guess: popup 0xC1 callback; choice 0 builds a screen change through 825C5980 with 82882228
 825CAA38	guess_FlowMsg_PostEdDlc	Guess: Posts a FlowMessage with code ed_dlc for the selected DLC row
+825CAB20	guess_ParkLockedPopup_OnProgressionChoice	Guess: popup 0xC0 callback; choice 0 builds a screen change through 825C5980
 825CAB28	guess_FlowMsg_PostEdPrg	Guess: Posts a FlowMessage with code ed_prg when the argument is 0
-825CAC18	guess_FE_ObjectDropperScreen_HandleModeC	Guess: same class tag as the FE 53 slots: the ParkPlaceScreen family is the ObjectDropper screen (template 103, fe-id-templates.md:77)
+825CAC08	guess_ParkLockedPopup_OnOk	Guess: popup 0xC2 callback; clears +52
+825CAC18	guess_FE_ObjectDropperScreen_HandleCatalog	Guess: HandleButton calls it for state 2; posts GotoSubCategories 28 / GotoItems 29 / RefreshSize 24
 825CB440	guess_Player_SpawnFeedback	Guess: plays an FE sound and activates the pin player.
-825CBB18	guess_FE_ObjectDropperScreen_HandleModeD	Guess: same class tag as the FE 53 slots: the ParkPlaceScreen family is the ObjectDropper screen (template 103, fe-id-templates.md:77)
+825CBB18	guess_FE_ObjectDropperScreen_HandleFreeCam	Guess: HandleButton 825C8D38 calls it for screen state +0x44 == 1; Start/B leave, X opens catalog (SetMode 2)
 825CC4F8	guess_FE_ParkSetupScreen_SetMode	Guess: Mode change of the park setup screen (+0x44): pins the player, loads attrib collections, sets busy flags, plays the FE sound.
 825CCA18	guess_FE_ParkSetupScreen_SetPick	Guess: Stores the pick +0x80 and refreshes the item list +0x50.
 825CCAB0	guess_ParkSetup_CountUnlockedInSubCategory	Counts items of the sub category (+0x68) that pass guess_ParkSetup_HashItemNameA.
@@ -8227,7 +8237,7 @@
 825CE3E0	guess_FE_ParkSetupScreen_SetBusy	Guess: sets busy flags from +0x84 / +0x90
 825CE468	guess_FE_ObjectQuickMenuScreen_SetImportFlag	Guess: slot 6 of FE 54 vtable 82301C58 (ObjectQuickMenu, template 104); only in that vtable
 825CE510	guess_FE_ObjectQuickMenuScreen_GetStateManB	Guess: slot 28 of FE 54 vtable 82301C58 (ObjectQuickMenu, template 104); only in that vtable
-825CE540	guess_FE_ObjectQuickMenuScreen_RegisterInputSlot9	Guess: slot 9 of FE 54 vtable 82301C58 (ObjectQuickMenu, template 104); only in that vtable
+825CE540	FE_ObjectQuickMenuScreen_RegisterModes	Slot 9 of FE 54: passes table 0x8302C4B8 (26 FEObjectQuickMenuScreenMode_* names) to [screen+0x38] vt+0x1C (recomp 20.cpp:16516)
 825CE560	guess_FE_ParkSetupScreen_SelectItem	Guess: plays an FE sound when the item +0x3C is enabled (key 0x7F975D2B64259AC2)
 825CE5E0	guess_FE_ParkSetupScreen_NextItem	Guess: moves the item index +0x3C within +0x38
 825CE718	guess_FE_ParkSetupScreen_PrevItem	Guess: moves the item index +0x40 within +0x38
@@ -8264,7 +8274,7 @@
 825D1310	guess_ParkSetup_DropNext	Guess: Steps the drop cursor +0x20 forward with wrap.
 825D13A8	guess_ParkSetup_ItemPrev	Guess: Steps the item cursor +0x28 back with wrap (count +0x24).
 825D1410	guess_ParkSetup_ItemNext	Guess: Steps the item cursor +0x28 forward with wrap (count +0x24).
-825D1480	guess_ParkSetup_PlaceSelectedItem	Guess: Places the item at the cursor (category +0x18, item +0x20) when the count allows.
+825D1480	guess_ParkSetup_RequestPreview	Guess (b1174): looks up the catalog item at tab / sub / item, stops the old preview when the key differs from +0xB0, queues the key at list +0x2C.
 825D15C8	guess_ParkSetup_HashSelectedItem	Guess: When +0x6C is set and the park is ready, hashes the selected item name for the cursor.
 825D16B8	guess_ParkSetup_GetSuperCategoryField	Reads field 0x551FA5F0841F22A9 of the same tab record class.
 825D1778	guess_ParkSetup_GetTopTabIconField	Reads field 0x4FA8A96EDB870444 of the top level tab record (class 0xC9A74C3F7CAD7CEE).
@@ -14689,12 +14699,12 @@
 827BDCA0	guess_PresGame_UnloadActorsStepC	Guess: releases the actor list +0x6C / +0x180
 827BDD80	guess_Crowd_StopAllAnimGroups	Guess: buckets the map entries by group (entry vfn 0x78, 0x8C byte buckets) then stops each group
 827BDEC8	PedHandFace_BindHandBones	finds the clip indexes of "LeftHand" and "RightHand" in the skeleton and stores their bone words at +0x68 / +0x6C
-827BE0D0	guess_Crowd_StopAnimGroupB	Guess: stops and resets the anim players of another group (83035010)
+827BE0D0	guess_PedHandFace_ApplyHandPrograms	Guess: per drawn ped (max 10 per call) replays the LeftHand / RightHand pose programs over the hand bank POSE frames (827BEC80) and copies each into the ped pose buffer at the hand part sqt_offset (CopyFrameData 828C8E00)
 827BE488	PedHandFace_InitGumFlapping	binds the face bone (+0x34), allocates the "Pedestrian Gum Flapping SQTs" buffer and finds the "Jaw" bone for talking peds
-827BE6D8	guess_Crowd_StopAnimGroupA	Guess: stops and resets the anim players of a group (83035018)
-827BEB78	guess_CASViewer_StepPlayback	Guess: Pops the CAS viewer playback queue
-827BEC80	guess_Crowd_EvalAnimGroupFrames	Guess: walks packed frame words, sets the fill and blends nodes for an anim group
-827BED98	guess_Crowd_AnimGroupHasFrames	Guess: checks the packed frame words of an anim group (called by the crowd frame eval)
+827BE6D8	PedHandFace_ReplayFaceAndGumFlap	Replays the ped Face programs and picks up to two talking peds (TheSpeechSystem 830CFDDC slots +0x1BD40/+0x1BD4C gated by the stream playing bytes +0x426/+0x427), advancing the mouth cycle by dt clamped to [0, 0.8].
+827BEB78	PedHandFace_ApplyGumFlapJaw	Copies the gum flapping Jaw SQT (48 bytes) over each talking ped pose Jaw, weight 1, after the face programs.
+827BEC80	guess_PedHandFace_ReplayPoseProgram	Guess: replays one hand / face pose program (pose, weight, blend words) over a bank clip evaluator into a node
+827BED98	guess_PoseProgram_Validate	Guess: rejects a pose program whose pose index is not below the frame count, weight outside [0,1] or stack not ending at depth 1
 827BEEB8	guess_PresCamera_BigCtor	Guess: constructor (vtables 82311498 / 8231149C at +0xC020).
 827BEFD0	guess_PedHandFaceMan_DeletingDtorBEFD0	Guess: deleting dtor wrapper around 827BF038 (slot 10 of the 82311470 run)
 827BF038	guess_PresGame_DerivedDtorBodyF038	Guess: clears the pool list +0xC024 then the PresGame dtor body
@@ -16869,11 +16879,11 @@
 82879FF0	guess_ParkSetup_QueuePieceRequestA	Guess: computes a piece state and pushes a request word (+0x18)
 8287A218	guess_ParkSetup_QueuePieceRequestB	Guess: computes a piece state and pushes a request word (+0x4A50)
 8287A3D0	guess_ParkEditor_QueryAndForward	Guess: runs the slot 0x4C query then passes the result to the world object slot 0x5C
-8287A4A0	guess_LWSubsystem_ResetFields	Guess: resets the subsystem fields +0x3F0 / +0x618..+0x628
+8287A4A0	guess_ParkGroup_Ctor	Guess: Group selection list ctor: inline array of 50 x 0x50 entries from +0x20 (b1172)
 8287A5D0	guess_ParkSetup_DeletingDtorC	Guess: runs dtor body 8287A638 then frees when the flag bit is set
 8287A638	guess_ParkSetup_DtorBodyGroups	Guess: frees the map subtree +0x624 and the group range +0x61C
 8287A698	guess_LWSubsystem_SetTransformKeepHistory	Guess: writes a new 4x4 transform at +0xFC0..+0xFF0 and shifts the older ones to +0x1000..+0x1030, zero vector at +0x1040, record at +0x1860
-8287A750	guess_ParkSetup_ComputePieceState	Guess: Vector test that computes the piece state.
+8287A750	guess_ParkGroup_TryAdd	Guess: Returns 1 already in group, 3 group full (50 entries), 2 bounds fail, 0 added (b1172)
 8287AA70	guess_ParkSetup_FindCursorEntry	Guess: Walks the list +0x10..+0x14 for the cursor entry.
 8287ABA8	guess_ParkSetup_FindCursorEntryVec	Guess: Vector search for the cursor entry.
 8287AF80	guess_ParkEditor_UpdatePartCounts	Guess: walks the part list +0x10..+0x14 and updates the counts +0x1850 / +0x1854
@@ -16956,10 +16966,10 @@
 82881A98	guess_ParkSetup_GetIconTabField	Reads field 0x4FA8A96EDB870444 of icon tab record (class 0xC9A74C3F7CAD7CEE) for a category / tab index pair.
 82881B78	guess_ParkSetup_GetItemCount	Finds super category n (+0x90) in the map +0xA0 and category m in it, returns the item count (8-byte entries).
 82881C00	guess_ParkSetup_GetItemNameByKey	Guess: Finds the item by key and returns its name (empty default).
-82881D90	guess_ParkSetup_GetCurrentItemName	Guess: Returns the item name of the current entry (empty when the id +0x30 is -1).
-82881E68	guess_ParkSetup_GetItemTextAt	Guess: Returns the item text of the current entry.
-82881F40	guess_ParkSetup_HasItemTextAt	Guess: True when the current item has a text.
-82882060	guess_ParkSetup_HashItemNameA	Gets the selected park item, FNV-1 hashes its name (0x811C9DC5) for a lookup; caller GetBottomLevelIconTabs.
+82881D90	guess_ParkItem_DenyWithSound	Guess: 825041F8(7, FNV-1 of the name); true -> no popup, sound 825DFAF0
+82881E68	ParkItem_HasDlcOffer	UnlockMgr_FindDlcRow(7, FNV-1 of the name, 0) != 0 -> popup 0xC1
+82881F40	guess_ParkItem_IsDrPepperLocked	Guess: Attrib class 0xB61E4BF443B270A5 key 0xDC7C9081FBACB65D test on the item name; true -> popup 0xC2
+82882060	ParkItem_IsUnlocked	UnlockMgr_IsUnlocked(kind 7, FNV-1 of the item name, 1)
 82882140	guess_ParkSetup_HashItemNameB	Same shape as guess_ParkSetup_HashItemNameA; caller GetItemsNewlyUnlocked.
 82882228	guess_ParkItem_FindDlcRow	Guess: FNV-1a hash of the current park item name, then UnlockMgr_FindDlcRow(7, hash)
 828822E8	guess_ParkSetup_GetItemAt	Same lookup as guess_ParkSetup_GetItemCount and returns item k (8 bytes).
@@ -17031,8 +17041,8 @@
 82887F38	guess_ParkSetup_MoveToPickedTarget	Guess: Picks a target vector and moves the piece there, with a default step.
 82887FA8	guess_NetSession_StateVecBody	Guess: vector state helper.
 828882A8	guess_NetSession_StateVec	Guess: vector body of the session state update.
-828883D8	guess_NetSession_TimerFields	Guess: reads timer fields 0x26835378D7B948AF, 0x893DA1B966231D76 and 0x0B2454C666410860.
-82888890	guess_NetSession_UpdateTimer	Guess: when active computes the remaining time from +0x1E4 minus +0x1E0.
+828883D8	guess_ParkCursor_Move	Guess: Cursor move: adds delta, clamps to radius editor_cursor 893DA1B9 (9.0) xz and 0B2454C6 (7.0) y around anchor +0x70 when +0x80 set; animate flag spreads over updates (b1172)
+82888890	guess_ParkCursor_StepAnimatedMove	Guess: Steps an animated cursor move by min(remaining, len*0.1) per call (b1172)
 82888990	guess_NetSession_CountdownAngle	Guess: countdown update using sin and cos.
 82888CE0	guess_NetSession_UpdateCountdown	Guess: when active computes the remaining time from +0x1C4 minus +0x1C0 with a sign default.
 82888DA8	guess_ParkSetup_ScaleRowVectors	Guess: Scales the row vectors +0x180.
@@ -17066,14 +17076,14 @@
 8288B278	guess_ParkSetup_RunInputQueryK	Guess: same shape as RunInputQueryA
 8288B2E8	guess_LivingWorld_BindTuning	Guess: binds Attrib class 0xF3028CDD880DAB82 key 0x8F17062DAC4439CC.
 8288B4E0	guess_NetSession_SetState	Switches the state +0x1768; leaving state 2 clears the session flag +0x90 under its lock.
-8288B6A0	guess_Player_InitAttribCollection8F17	Guess: Loads the Attrib collection 8F17062D into the reference at +0x1758 with its two key words
-8288B708	guess_ParkSetup_PlaceObjectUpdate	Guess: Places an object at a target vector (+0x15C0) with streamer pause under a lock.
+8288B6A0	guess_ParkEditor_SetModeTuning	Guess: Assigns objectdropper.class record (key arg) to +0x1758 (b1172)
+8288B708	guess_ParkEditor_Open	Guess: Opens the editor: target +0x15C0, optional anchor +0x14C0 with flag +0x14D0, camera tuning (b1172)
 8288B9E8	guess_PinPlayer_SendTelemetry	Guess: sends a telemetry record per entry and unpauses the streamer.
 8288BAF0	guess_NetSession_UpdateRemoteTransforms	Guess: Under a spin flag forwards teleport positions and copies remote skater transforms under timed mutex locks
 8288BF28	guess_NetSession_StateVecC	Guess: vector body of the session state update (flag argument).
 8288C088	guess_ParkSetup_PlaceStepVector	Guess: Vector step of the object placement.
 8288C148	guess_NetSession_UpdateLocalPinInput	Guess: for the local slot (830CFE14 +0x104 +0x1C) evaluates an input rect query and updates the state vector when +0x1768 is not 0 or 2
-8288C310	guess_ParkSetup_EvalPieceCurve	Guess: Reads park setup attrib fields and evaluates a piecewise linear curve over time
+8288C310	guess_ParkEditor_UpdateCursorInput	Guess: Editor update for sub-state +0x1768 1/2/3: GodHand_* inputs x objectdropper.class speeds x zoom curve x +0x17B0, camera-relative move, elevate ramp, lock-axis 0.75/2.25 steps (b1172)
 8288CE40	guess_ParkSetup_ReadPieceFields	Guess: Reads several attrib fields of a park piece
 8288D178	guess_ParkSetup_SaveActiveObject	Guess: Saves the active object when its info is valid and +0x14D0 allows it.
 8288D1F0	guess_ParkSetup_SetCursorVector	Guess: When +0x14D0 is clear, splats the cursor value into a vector.
@@ -17088,7 +17098,7 @@
 8288D9E0	guess_ParkSetup_FindPlacedItemByKey	Guess: Collects the placed objects when +0x1450 / +0x1454 are set and finds the item by key.
 8288DB00	guess_PinPlayer_SetActive	Guess: stores the active byte +0x17A0 and copies a transform when on.
 8288DBC8	guess_ParkSetup_SetPlacementFlags	Guess: Stores the two flags +0x145C / +0x145D and forwards them to the active object.
-8288DC58	guess_ParkSetup_SetCursorFlags	Guess: stores flags at +0x17AC, bits 0x20 and 0x10 pick values for +0x1774 and +0x1778, bits 7 and 6 set +0x1460 and +0x163C
+8288DC58	guess_ParkEditor_SetOptions	Guess: Stores option flags +0x17AC and cursor speed +0x17B0; invert X/Y -> +0x1774/+0x1778 (b1172)
 8288DCC8	guess_ParkSetup_IsSpawnerPresentWorker	False when the spawner lists (+0x1450 / +0x1454) are empty, else scans the placed objects for a spawner.
 8288DDE8	guess_PresCamera_LockedListCtor	Guess: locked list constructor plus zeroed vector fields.
 8288DF10	guess_MarqueeViewer_UpdateCameraLocked	Guess: under the timed lock snaps the marquee camera from +0x130 / +0x140 when flags +0x28 / +0x29 are set
@@ -17100,9 +17110,9 @@
 8288E8C8	guess_Math_MaxRatio	Guess: returns the larger of the two ratios p2 / p0 and p3 / p1
 8288E930	guess_ParkSetup_MaxScaleRatio	Guess: returns the larger of p6 over p0 and p7 over p1
 8288E998	guess_ParkSetup_IsPointInsideSum	Guess: True when two distances sum past 1.0.
-8288EA18	guess_ParkSetup_AccumulateCounts	Guess: Clears four counters and accumulates them from the list.
+8288EA18	guess_ParkBudget_FillObjectsMeter	Guess: Smackable meter: caps 47/48, used from [830CFD94+0x10C]+0x1D50, selection = non-terrain items (b1172, b495)
 8288EB40	guess_ParkSetup_ComputeRatios	Guess: Computes ratios of the counters (+8 / +0xC, +0x10 / +0xC ...).
-8288EBE8	guess_ParkSetup_AccumulateCountsB	Guess: Second counter accumulation with a flag.
+8288EBE8	guess_ParkBudget_FillCostMeter	Guess: Terrain meter: caps 200000 cost / 748 pieces, used [830CFD94+0x120]+0x3B50/+0x3B54, selection = terrain items (b1172, b495)
 8288ED40	guess_ParkSetup_ComputeRatiosB	Guess: Second ratio computation of the counters.
 8288EE08	guess_ParkSetup_QueryAtPoint	Guess: Queries the placed objects at a point.
 8288EF58	guess_ParkSetup_QueryAtPointB	Guess: Second point query of the placed objects.
@@ -18256,7 +18266,7 @@
 8290DE78	guess_Loc_LoadBody	Guess: language file body (no named callees).
 8290E178	Text_FormatIntGrouped	research/felanguage.md:37 (integer to text sub_8290E178(buf, int, currency_flag) with digit grouping; code)
 8290E370	Text_FormatFloatGrouped	research/felanguage.md:41 (float to text sub_8290E370(buf, f, currency_flag, group_char, group_size, decimal_char, decimals); code)
-8290E680	guess_Loc_CachedStringA	Guess: returns a cached localised string, looking it up once.
+8290E680	Loc_SetNumberFormat	Parses the language string ID_COMMON_NUMBER_FORMAT (hash at 830BC110) into the number format table 82FDE250 (decimal, group char, group size); default XXX,XXX.XX.
 8290E800	guess_Loc_CachedStringB	Guess: returns a cached localized string, looking it up once.
 8290E8F0	guess_Loc_TimePatternToken	Guess: reads one field of a localized time pattern (hh / mm / ss / ff): its kind and digit count
 8290E9F0	guess_Loc_LookupString	Guess: looks up a localised string into a small result record.

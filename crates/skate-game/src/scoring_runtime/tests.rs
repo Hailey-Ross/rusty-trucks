@@ -717,3 +717,26 @@ fn quarter_pipe_takeoff_uses_riding_plane_speed() {
     assert_eq!(factors[0], factors[2], "opposite wall lost reward scale");
     assert!(factors[3] < factors[0], "stationary vertical hop must retain native penalty");
 }
+
+/// IsInCoffin (b1185): the coffin record is logged every update of the hold, not on the release update, not while
+/// the holder is suppressed.
+#[test]
+#[ignore = "requires private authored scoring data via SKATE3_ASSET_ROOT"]
+fn a_held_coffin_is_logged_every_update_of_the_hold() {
+    let data = authored();
+    let mut r = Runtime::load(&data).unwrap();
+    let coffin = r.data.definitions.iter().find(|d| d.identifier == "coffin").unwrap().encoded_name;
+    let held = |r: &mut Runtime, tick: u32| {
+        let mut f = frame(tick, FilteredCategory::Ground, Some(coffin));
+        f.flags = 0x02000000;
+        r.advance(f).unwrap();
+        r.in_coffin()
+    };
+    for tick in 0..5 {
+        assert!(held(&mut r, tick), "tick {tick}: logged {:?}", r.logged());
+    }
+    r.advance(frame(5, FilteredCategory::Ground, None)).unwrap();
+    assert!(!r.in_coffin(), "the release update logs nothing");
+    r.session.holder.set_suppressed(true);
+    assert!(!held(&mut r, 6), "holder +7261 set");
+}

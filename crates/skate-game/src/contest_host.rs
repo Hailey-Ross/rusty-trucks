@@ -1522,7 +1522,7 @@ fn leaderboard_setup(hud: &mut ChallengeHudState, names: &[String], variant: i32
 /// `1,234`), a float score as `%.1f` of the score clamped at 0 (8265DF38), which the HUD puts into the distance text.
 fn score_text(int: bool, score: f32) -> String {
     if int {
-        crate::fe_language::NumberFormat::default().int(score as i64)
+        crate::fe_language::NumberFormat::current().int(score as i64)
     } else {
         format!("{:.1}", score.max(0.0))
     }

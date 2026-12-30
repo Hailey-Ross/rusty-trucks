@@ -3460,3 +3460,119 @@ ready 0.35 s after load (26,761 triangles, 103 rails, 4 draws, 27 ms main-thread
 riders scored, the frame time stayed 3.7 ms. Which pieces in the capture are the course was not checked against a
 capture without it. The race and follow the leader holds (2026-12-26) compile and the race / FTL / course / contest
 modules pass (37); not run in game yet.
+
+## World scripts (2026-12-29)
+
+Problem: some challenges start a world script (`WorldScriptCommand(guid, "start")` in an intro event: hom_dwtn_05_sp,
+hom_dwtn_09_sp, hom_indu_02 / 04 / 06 / 07 / 08). The script spawns the scene (peds at named spawn points, a parked
+vehicle) and hands the challenge its handles through shared vars (`WorldScripting.GetSharedVars`). Without it those
+rows cannot complete. Research b1192 (main re-checked the volume guids in missions_volumes.txt:519 / 525, the stub at
+`skate-core/src/presentation.rs:25` and the one-global rule at `graph_vm/chunk.rs:130`).
+
+What retail has [data]: a second state graph system in `data/db/skatercollections`: 11 `worldscripting_definition`
+rows (folders challenges > main > hall_of_meats / tutorials, scripts hom_dwtn_05, hom_dwtn_09, hom_indu_01..03,
+skate_school, test), 23 `worldscripting_stategraph` rows (`<definition>/<event>` plus `default` with initial /
+execute / complete), states and 28 handler rows whose Lua 5.1 chunks sit in the vault's .bin (same format as the
+challenge chunks). Each chunk defines `h_<hex>`, the hash64 of its handler row path. The references are
+`ClassRefSpec` arrays (items = key, 0) and the states keep their handlers in field 0x2CCC81EDC5EC2AAA. The guid a
+challenge passes is a hull volume id (e.g. 0x2C7017060022199B = `hom_dwtn_09_WS_volume_1`).
+
+Export (`tools/asset_pipeline/world_scripts.py`, step 1 of the b1192 plan): reads the disc's skatercollections
+vault and writes `assets/private/world_scripts/`: `<definition>/<event>.json` + `.chunks` per graph (the
+challenge graph format, through `challenge_graphs.graph` with the worldscripting classes) and `index.json` with
+the graphs and the definitions (parent, graphs). Every handler's chunk must define its row's `h_` global, and every
+definition's graphs must exist, else the export fails. On the disc: 11 definitions, 23 graphs, 72 handler chunks
+(each graph also lists the default graph's shared initial / complete states). Tests: `test_world_scripts` (3).
+
+VM (step 2): `Graph::load_world` (`graph_vm/runner.rs`) loads a world graph over `default`; its handlers get 5
+arguments (r0 the definition provider, r3 the instance's vars; r1, r2 and r4 are nil: no disc chunk reads them and
+what retail passes there is not identified), and the helper closures a chunk's main defines besides its `h_` global
+(`Chunk::handler_and_globals`) become globals before each handler call (no disc chunk defines one: the data test lists none). `table.foreach` joined the library (array
+part in order, then the hash part in our key order; retail's node order is not reproduced). The game's
+`GraphLibrary::load_world` reads `world_scripts/` (format `skate3rust.world-scripts`).
+
+Places [data, b1193, main read both hulls]: a definition's hull in missions.big (same name) holds its instance
+(0xEB0029: volume guid, transform, box, its start / stop graphs, parameters such as hom_indu_02's `Model.Spline` =
+the 0xEB0004 spline record key `0B921A4580006B1E`), the named locators the scripts place peds at (0xEB0009:
+`hom_dwtn_09_spawnpoint_*`, `hom_indu_02_ws_pedgather_01..09`) and the splines (raw 0x90-byte segments, evaluator
+82D01D88 not ported). Setup writes them into `world_scripts/index.json` (`instances`, `locators`, `splines`); the
+disc has 3 instances (hom_dwtn_05, hom_dwtn_09, hom_indu_02), 51 locators, 2 splines. Open: hom_dwtn_05's
+`Model.Spline` value `85FB40635F22593F` (flags 0x20004, hom_indu_02's are 0x20001) matches no spline key; the second
+word of each graph entry; the instance's +0xA0 word.
+
+Instances (step 3): `skate-core/src/challenges/world_scripts.rs` `WorldScripts::command(guid, name)` runs the
+instance's `<definition>/oncommand_<name>` graph from `initial` on the instance's own runner, so the vars table and
+what the start graph spawned stay for the stop graph; `drop_owner` ends a challenge's instances. NOT RETAIL YET:
+the command is matched to the graph by name (retail compares a hash in 82D03050, not read). Mod reach: instances,
+locators and splines come from `index.json`; a later folder (a mod's) adds or replaces them by key (retail keeps the
+first locator registered).
+
+Commands (step 4): the presentation events WorldScriptCommand / ...AndWait (`presentation_run.rs`
+`WorldScriptHandler`: arg 1 the guid as signed decimal, arg 2 the command) queue the command;
+`world_script_runtime.rs` loads `world_scripts/` once and runs it. The exported intros send `start` to all three
+instances (hall_of_meats 4, 8, 10 to 15). NOT RETAIL YET: AndWait finishes when the command's first run returns
+(retail waits for cMsgWorldScriptCommandComplete); no exported row sends `stop`; at challenge end the instance is
+dropped without one (below; who sends stop in retail is not read).
+
+Bindings (step 5, research b1194, main checked the spline math in 82D01D88 and the call strings in the chunks):
+`skate-core/src/challenges/world_bindings.rs`. Location.GetTransform looks the name up in the exported locators;
+Spline.GetTransform(key, d percent clamped at 100, forward) evaluates the cubic segment (A t^3 + B t^2 + C t + D, forward
+from the derivative, rows up x forward, forward x right, forward, position); Pedestrian / Vehicle.Spawn(model, transform)
+return a `uint64_tMetaTable` handle and queue a spawn request, Unspawn and Pedestrian.ShowVI queue theirs. Handler
+param 0 is a table from the instance parameters (`p0.Model.Spline[1]` = the spline key handle). Transforms are opaque
+(retail: an 80-byte userdata with no metatable, never read by a disc chunk). NOT RETAIL YET: in-segment t runs 0..1
+(retail scales by the constant at 820D71E8, value not checked; the disc's segments join at t = 1, and at d = 0, every
+disc call but hom_dwtn_05's, both agree); a missing locator gives identity (retail: a fallback matrix, contents not
+checked); handles count up from 1 (retail: the params block pointer); hom_dwtn_05's Model.Spline (flags 0x20004, four
+splines) is left out of param 0 (its key list is not decoded).
+
+Checked (2026-12-29, data test `exported_world_scripts_load` with SKATE3_WORLD_SCRIPTS): all 23 graphs load;
+hom_dwtn_09's start runs to `complete` with no errors and asks for four `female_granny_2` peds at the reporter and
+cameraman locators and an `suv01` at the minivan locator (positions equal to the disc locators), plus an
+`arrow_medium` / `blue` indicator on the reporter.
+
+Placed peds: a Pedestrian.Spawn becomes a living world spawn record with `SpawnChoice::Placed { entity, owner }`
+(the `livingworld_entities` row and the instance guid), built by the ped system from that entity's look; it stays out
+of the census roster, its caps and its culling (`LivingWorld::spawn_placed` / `despawn_placed` / `despawn_owner`,
+cleared by a world reset), and the wire format carries it for a future client. Heading = the yaw of the transform's
+forward row.
+
+GetAvailableModel (research b1197, main checked the hashes, the list sizes and the constructor's zero loop in
+828A5590): the `livingworld_entities` rows whose parent chain reaches "regular" (peds, 64 rows) or "vehicles" (cars,
+26 rows) at any depth, kept when the model is resident; a counter steps first (wrapping after 7) and indexes an
+8-entry table that the constructor zeroes and the manager never writes, so every call returns the list's first entry.
+Ours: `Available` in `world_bindings.rs` (the table is data a mod can fill), lists built from the exported tables
+(`world_script_runtime::available`; a model with a recipe stands in for resident). NOT RETAIL YET: rows in key order
+(retail: the attrib collection order, not read), so ours always gives adult_female01 / hatchback01; writers of the
+table outside the manager were not searched.
+
+Placed ped behavior (research b1195, main checked 826AD750 / 826AD770 / 826A8B88 and Spawn's speed write): retail
+keeps the census graph; Pedestrian.xml's Wander > WanderMode has a WorldScripting state (condition IsWorldScripting =
+the brain's +0xCD0 bit 0x04, which Spawn sets with DisableGreet bit 0x02) whose behavior turns navigation on and sets
+the goal to the spawn point at the ped's speed, and Spawn sets that speed to 0.0 (constant 82165A10). So a spawned ped
+stands on its point facing the spawn heading, and every reaction (scatter, collisions, honking, zombie follow) still
+applies. Ours: placed peds take the stand path after reactions (`peds.rs`, `PLACED_CATEGORY`).
+
+NOT RETAIL YET / open: a displaced placed ped stays where the reaction left it (retail: speed 0.0, whether it drifts
+back is not read); MoveToLocation / Spline attach (a moving goal) are not ported; DisableGreet has no reader in the
+graph (other readers not searched);
+when the challenge ends (`Challenges.run` or the Hall of Meat run goes away) the instances owned by "challenge" are
+dropped without a stop command and their placed peds removed (who sends stop in retail is not read); vehicle spawns and
+ShowVI are logged only; Vehicle.ShowVI,
+Spline.Detach* and Dmo.* return nil (b1192 plan step 6); Spline.AttachVehicle / AttachPedestrian / Start /
+AddDistanceEvent run the follower below (it moves script cars; a placed ped walks to its follower point, `ScriptPedGoals`
+in `living_world/peds.rs`, and the point waits while the ped is over 2.5 m behind; its distance events
+reach the instance's splinedistanceevent handler, message 0xB0B425B8 = the exported handler id). Script cars
+(`ScriptCar` in `living_world/vehicles.rs`): Vehicle.Spawn places the catalog entity's car at the transform, drawn,
+heard and hit like traffic but never in the lane follower; its spline follower sets its pose each step. NOT RETAIL
+YET: the first chassis / secondary color (retail's pick for script cars not read), no smoothing between steps; a ped
+on a spline walks at the nav's walk speed (retail: Start's speed / 3.6, the point at twice that) and does not walk to
+the spline start on attach (retail sets that goal at 2.0 m/s). Research b1196 (main
+checked the 1/60 s step constant in 82D01588) has the port: a car on a spline is moved kinematically each update (no
+lane or drive physics), Start's speed is km/h (x 1/3.6), the step is speed x 1/60 s in meters along the curve with t
+0..1 per segment, StopAtEnd / Looping / Oscillate, distance events fire on crossing (payload: the event id only), and
+a ped follows the spline point as its mover goal. Its spline count note (GetTransform divides by bytes / 144, Attach
+by (bytes + 144) / 144) may explain the 0.01 scale; not checked. The follower itself is ported engine-free (`skate-core
+challenges/spline_follow.rs`: Attach / Start / step / end modes / distance events, with unit tests); wired to the bindings
+at a fixed 1/60 s step; it moves script cars and leads placed peds. NOT RETAIL YET there: the leftover past a segment end carries as t (retail adds a secant
+correction), the distance roundings are left out, the update rate (the caller of UpdateFollowers) is not read. Hall of Meat rows stay unit-test only.

@@ -513,3 +513,28 @@ fn a_mods_road_set_replaces_or_drops_the_maps_roads() {
     assert_eq!(joinable.iter().find(|j| j.0 == hub).map(|j| j.2), Some(2), "the hub has two free ends");
     assert_eq!(joinable.len(), 3, "the two-way roads' far ends are junctions too, each with three free ends");
 }
+
+#[test]
+fn script_cars_spawn_off_the_lanes_and_leave_on_unspawn() {
+    let mut app = app();
+    let mut catalog = skate_core::living_world::VehicleCatalog::default();
+    catalog.entities.insert("taxi01".into(), skate_core::living_world::VehicleEntity { model: "vehicle_taxi01".into(), ..Default::default() });
+    let id = {
+        let mut st = app.world_mut().resource_mut::<PopulationState>();
+        st.vehicles = Some(catalog);
+        st.spawn_placed(Kind::Vehicle, "taxi01", 7, [5.0, 1.0, 9.0], std::f32::consts::FRAC_PI_2)
+    };
+    run(&mut app, 0.1, 60.0);
+    let mut q = app.world_mut().query_filtered::<(&TrafficCar, &CarMotion), With<ScriptCar>>();
+    let placed: Vec<_> = q.iter(app.world()).map(|(c, m)| (c.id, c.entity.clone(), c.model.clone(), m.curr)).collect();
+    assert_eq!(placed.len(), 1);
+    assert_eq!((placed[0].0, placed[0].1.as_str(), placed[0].2.as_str()), (id, "taxi01", "vehicle_taxi01"));
+    assert!(placed[0].3.translation.distance(Vec3::new(5.0, 1.0, 9.0)) < 1e-4, "stays where the script put it");
+    let traffic = app.world().resource::<TrafficState>();
+    assert!(traffic.cars.iter().all(|c| c.key != id.serial) && !traffic.index.contains_key(&id.serial), "never in the lane follower");
+    assert_eq!(traffic.script_cars.len(), 1);
+    app.world_mut().resource_mut::<PopulationState>().despawn_placed(id);
+    run(&mut app, 0.1, 60.0);
+    assert_eq!(q.iter(app.world()).count(), 0);
+    assert!(app.world().resource::<TrafficState>().script_cars.is_empty());
+}

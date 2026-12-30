@@ -15,7 +15,7 @@ fn sqt(t: [f32; 3]) -> Sqt {
 
 fn clip(name: &str, frames: usize, speed: f32, looping: bool, windows: Vec<ClipWindow>) -> PedClip {
     let len = (frames - 1) as f32 / 30.0;
-    PedClip { channel_weights: None,
+    PedClip { channel_weights: None, hand_keys: Default::default(), face_keys: Vec::new(),
         name: name.into(),
         fps: 30.0,
         frames: (0..frames).map(|f| vec![sqt([0.0, 0.0, speed * f as f32 / 30.0]), IDENTITY, IDENTITY]).collect(),
@@ -362,6 +362,8 @@ fn living_world_ped_pose_dump_for_a_render_check() {
     let (Some(out), Some(raw)) = (std::env::var_os("SKATE_PED_POSE_DUMP"), std::env::var_os("SKATE3_ASSET_ROOT")) else { return };
     let Some(root) = std::env::split_paths(&raw).find(|r| r.join(skate_data::ped_anim::PED_BANK).exists() && r.join("private/living_world/tables.json").exists()) else { return };
     let d = PedData::load(&root);
+    let hands = skate_data::hand_banks::HandBank::load(&root, super::ped_hands::PED_HAND_BANK).ok().and_then(|b| super::ped_hands::PedHands::new(b, &d.rig).ok());
+    let face = skate_data::hand_banks::HandBank::load_clip(&root, super::ped_face::PED_FACE_BANK, Some(super::ped_face::PED_FACE_POSES)).ok().and_then(|b| super::ped_face::PedFace::new(b, &d.rig).ok());
     // Up to three looks with distinct anim sets ("default" first).
     let mut looks: Vec<(String, String)> = Vec::new();
     for category in d.catalog.categories.keys() {
@@ -423,8 +425,15 @@ fn living_world_ped_pose_dump_for_a_render_check() {
                 }
             }
             for (_, label) in captures.iter().filter(|(at, _)| *at == t) {
-                let g = ped_globals(&d.rig, &body, &d, 0.0, &[]).unwrap();
-                poses.push(serde_json::json!({"label": label, "set": set_name, "model": model, "clip": body.player.current_clip(),
+                let mut g = ped_globals(&d.rig, &body, &d, 0.0, &[]).unwrap();
+                if let Some(f) = &face {
+                    f.pose(&body.player, &d, 0.0, &mut g);
+                }
+                if let Some(h) = &hands {
+                    h.pose(&body.player, &d, 0.0, &mut g);
+                }
+                let face_mix = super::ped_face::PedFace::mix(&body.player, &d, 0.0);
+                poses.push(serde_json::json!({"label": label, "set": set_name, "model": model, "clip": body.player.current_clip(), "face": face_mix, "face_keys": skate_core::living_world::peds::anim::PedClips::clip(&d, body.player.current_clip()).map(|c| c.face_keys.clone()),
                     "time": body.player.current_time(), "weight": body.player.blend_weight(), "mirrored": body.player.mirrored(),
                     "bones": g.iter().map(|m| m.to_cols_array().to_vec()).collect::<Vec<_>>()}));
             }
@@ -440,7 +449,12 @@ fn living_world_ped_pose_dump_for_a_render_check() {
         }).fold((0, 0.0f32), |w, x| if x.1 > w.1 { x } else { w });
         eprintln!("mirror mode {mode}: reference worst bone {} ({}) off by {:.2} deg", worst.0, d.rig.names[worst.0], worst.1);
     }
-    let doc = serde_json::json!({"names": d.rig.names, "parents": d.rig.parents, "animated": d.rig.animated, "poses": poses});
+    // Finger bones the hand poses drive count as animated, so the renderer uses their dumped globals.
+    let mut animated = d.rig.animated.to_vec();
+    for i in hands.iter().flat_map(|h| h.driven()).chain(face.iter().flat_map(|f| f.driven())) {
+        animated[i] = true;
+    }
+    let doc = serde_json::json!({"names": d.rig.names, "parents": d.rig.parents, "animated": animated, "poses": poses});
     std::fs::write(out, serde_json::to_string(&doc).unwrap()).unwrap();
 }
 

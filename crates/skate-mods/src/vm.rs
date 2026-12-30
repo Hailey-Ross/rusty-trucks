@@ -579,6 +579,8 @@ pub enum Command {
     WorldRemoveProp { key: String },
     /// Open or close the Object Dropper (as the phone's LB + B does).
     WorldObjectDropper { open: bool },
+    /// This mod's text for a string id over the game's (None removes it); goes on disable (doc 52, Mods).
+    TextSet { id: String, #[serde(default)] text: Option<String> },
     /// Open the instant replay at the newest frame (doc 37).
     ReplayOpen {},
     /// A replay marker at the newest recorded frame (retail provider id 10, up to 50).
@@ -1214,6 +1216,7 @@ impl Command {
                 && velocity.iter().chain(spin).all(|v| v.is_finite() && v.abs() <= 200.),
             Self::WorldRemoveProp { key } => crate::schema::valid_id(key),
             Self::WorldObjectDropper { .. } => true,
+            Self::TextSet { id, text } => crate::text::valid_id(id) && text.as_ref().is_none_or(|t| t.len() <= crate::text::MAX_TEXT),
             Self::ReplayOpen {} => true,
             Self::ReplayMarker { label } => !label.is_empty() && label.len() <= 64 && !label.chars().any(char::is_control),
             // 1 s to 10 min at 60 frames per second; 1 MiB to 1 GiB.
@@ -1584,6 +1587,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::WorldSpawnProp { .. } => "world_spawn_prop",
         Command::WorldRemoveProp { .. } => "world_remove_prop",
         Command::WorldObjectDropper { .. } => "world_object_dropper",
+        Command::TextSet { .. } => "text_set",
         Command::ReplayOpen { .. } => "replay_open",
         Command::ReplayMarker { .. } => "replay_marker",
         Command::ReplaySetLimits { .. } => "replay_set_limits",
@@ -2018,6 +2022,7 @@ impl Vm {
             // sdk.challenges.add / remove: a mod's own own the spot challenges.
             capabilities.set("challenge_add", 1)?;
         capabilities.set("replay", 1)?;
+            capabilities.set("text", 1)?;
             // Retail menus (sdk.menus): edit the retail menu structure, handle any entry.
             capabilities.set("retail_menus", 1)?;
             sdk.set("_native_capabilities", capabilities)?;
@@ -2042,6 +2047,8 @@ impl Vm {
                     Ok(())
                 })?,
             )?;
+            sdk.set("_text_get", lua.create_function(|_, id: String| Ok(crate::text::get(&id)))?)?;
+            sdk.set("_text_language", lua.create_function(|_, ()| Ok(crate::text::language()))?)?;
             let asset_root = root.to_path_buf();
             let asset_root_objects = asset_root.clone();
             sdk.set(
