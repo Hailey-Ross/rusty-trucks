@@ -54,6 +54,7 @@ foreach ($run in $order) {
     $looks[$mode] | Set-Content -Encoding ASCII (Join-Path $Work 'settings\water-look.json')
     foreach ($n in $trace) { Remove-Item "env:$n" -ErrorAction SilentlyContinue }
     $env:SKATE_REPORT_CHILD = '1'
+    $env:SKATE_LANGUAGE_SELECT = '0'
     $env:SKATE_TRACE_ALL = '1'
     $env:SKATE_FRAME_LOG = Join-Path $dir 'frames.tsv'
     $env:SKATE_AUDIO_STATE_LOG = Join-Path $dir 'state.tsv'

@@ -184,6 +184,10 @@ pub(crate) fn fit_scale(size: Vec3, half: [f32; 3]) -> Vec3 {
 #[derive(Resource, Default)]
 pub(crate) struct RaceIndicators(pub Vec<Placement>);
 
+/// World scripts' ShowVI indicators by the target's script handle (`world_script_runtime`); emptied when the challenge ends.
+#[derive(Resource, Default)]
+pub(crate) struct ScriptIndicators(pub std::collections::BTreeMap<u64, Placement>);
+
 /// The running challenge's own indicators (the anywhere photographer's `anywhere_photo`, b1057); empty otherwise.
 #[derive(Resource, Default)]
 pub(crate) struct ChallengeIndicators(pub Vec<Placement>);
@@ -224,7 +228,7 @@ pub(crate) struct IndicatorMarker {
 pub(crate) struct IndicatorPass;
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<VisualIndicators>().init_resource::<RaceIndicators>().init_resource::<ChallengeIndicators>().init_resource::<FollowIndicators>().add_systems(Update, (sync, face_camera, companion_trails).chain());
+    app.init_resource::<VisualIndicators>().init_resource::<RaceIndicators>().init_resource::<ChallengeIndicators>().init_resource::<ScriptIndicators>().init_resource::<FollowIndicators>().add_systems(Update, (sync, face_camera, companion_trails).chain());
 }
 
 fn load(assets: &Path) -> Result<File, String> {
@@ -332,6 +336,7 @@ fn sync(
     markers: Query<Entity, With<IndicatorMarker>>,
     race: Option<Res<RaceIndicators>>,
     challenge: Option<Res<ChallengeIndicators>>,
+    script: Option<Res<ScriptIndicators>>,
 ) {
     if !state.loaded {
         state.loaded = true;
@@ -352,6 +357,7 @@ fn sync(
     let mut wanted = wanted(&armed.iter().filter_map(|t| t.indicator.as_ref()).collect::<Vec<_>>());
     wanted.extend(race.iter().flat_map(|r| r.0.iter().cloned()));
     wanted.extend(challenge.iter().flat_map(|c| c.0.iter().cloned()));
+    wanted.extend(script.iter().flat_map(|s| s.0.values().cloned()));
     if wanted == state.shown {
         return;
     }

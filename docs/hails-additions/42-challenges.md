@@ -819,8 +819,18 @@ Fourth pass (2026-12-27): air and grind rounds, run type 5, TimedRunSingle.
   when the career host closes the bail (`bails_closed`); the run answers `Reposition { competitor: 0 }` in a
   restart round (`Round::restart_on_bail`), the graph driver maps the player's RepositionAI from wipeoutover to the
   same command. Tests `a_bail_puts_the_player_back_at_the_start_only_in_restart_rounds` and the step diff (a bail on
-  the Lose policy). NOT RETAIL YET: riders' restarts (AI.SetAIRespawnBehaviour, @229-252) and Best_Line's EndLine on
-  wipeoutover (@38-43).
+  the Lose policy). Riders' restarts (setup_round @228-252 [data, the decoded graph]): only a round with
+  RestartOnWipeout and a nonempty RestartLastChanceVolume calls AI.SetAIRespawnBehaviour(true, StartLocation)
+  ("Respawning AI at start locator"); every other round calls SetAIRespawnBehaviour(false) ("Respawning AI on path").
+  No disc round has restart volumes, so retail always takes the path branch. Ours: a bailed rider is placed again on
+  its own line's node after the respawn delay (`living_world/npc_sim.rs` NPC_SKATER_RESPAWN), the path branch
+  [inferred: that false keeps the default respawner; the native is not read]. NOT RETAIL YET: the start-locator
+  branch (mod rounds with restart volumes; riders still respawn on their path) and Best_Line's EndLine on
+  wipeoutover. run_round.wipeoutover @33-43 [data, decoded 2026-12-29]: in a Best_Line round, any competitor's
+  bail end calls EndLine, which banks the line (PointsEarned = curLineScore, UpdateScore; for the local player
+  HUD2.DPOSetParams with the round score and SetVolumeHighlight(1)), then resets it (curLineVol 1, curLineScore 0):
+  a bail ends the line but keeps its points. No disc round uses Best_Line (the export's variants are 0, 1, 2, 7, 9,
+  11, 15), so this only matters for mod rounds.
 - TimedRunMulti (2026-12-27): only street_dwtn_02 round 2 uses it, and only street_indu_02 and vert_univ_04 have a
   PathEndVolume on the disc (scan), so that round never cycles start slots (triggerentercollision@195-239) and its bail
   put back lands on slot 0: it is a normal round for the port, and `port_only` no longer holds a TimedRunMulti round
@@ -3279,7 +3289,7 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
 
 - The export (`challenges.py`, `hall_of_meats` in challenges.json): the rows of the family hall_of_meats (not the online hall_of_meats_battles) through the same row reader as films (start, slots, sign-up spot, boundary, owned / killed groups, the volumes the objectives test, row values) plus TimeLimit, DisableTimeLimitForSinglePlayer and DisableHOM. The single player rows (hom_*_sp) have no hull of their own: they use the hull of their row without the suffix. A disc export (`.local/tools/challenge-section-export.py`, 2026-11-13) gives 23 of the 26 rows: DownTown 9, University 7, Industrial 7; TimeLimit 180 s on most, single player count-up on 15. Left out, logged: hom_ind_01 (the one-objective row of the hall_of_meat_sp flow manager, b876 B2), hom_indu_05 (its start locator is hom_indu_04's, no hull), hom_univ_08_sp (its start locator names hom_univ_09, which no hull has).
 
-- In play (`hom_host.rs`): the exported rows run on `HomRun` (sign-up at the row's spot, or `SKATE_HOM=<id>` for tests); the bail opening is `Wipeout`, its close (`Challenges::bails_closed`) is `WipeoutOver` with the score; the boundary, session markers, the shared objective feed, the objective HUD rows, the end options and the career result as the other hosts. The run lives in the `FollowTheLeader` resource, so the sign-up offers, the player pin and the idle check cover it. More ObjectiveHOM getters read the last closed bail (b880 §3): GetWipeoutDuration, GetNumVehiclesHit, GetNumPedestriansHit, GetNumBonesAtDamageLevel, GetNumBonesGTOEDamageLevel. With them 14 of the 23 exported rows load (the rest call GetNumDMOsHit, GetBoneState, DidPushOffThisFrame, push-off scores, pedestrian state or stick inputs). Props hit (2026-11-15, b598 / b599): every prop keeps the actors whose volumes touched it (sticky, retail's touched mask item+0x1098 set by the DMO collision callback 0x82C54618; no clear was found in retail, ours starts empty when the body is built), and each bail tick takes the skater's DMO slots (0x82760ED0 / 0x82761100: props within 8 m, 0x82099250, nearest 0x20, whose box sphere, half diagonal + 1 m pad at 0x8231A844, holds the skater, max 8; main checked the pad address in the recomp: lis -32206 + addi -22460; b598 had it 4 bytes early); the active ones (touched by this skater) go into `BailRecord::objects` (distinct, max 8) for row 35 and `GetNumDMOsHit` (`hall_of_meat::DmoQuery` on `Challenges`, a mod may change it). NOT RETAIL YET: the DMO points (EntityDMOCollisionAttribData) are not loaded, so props add no judo kicks; GetNumDMOsHitOfType; the candidate order (ours nearest first). Car hits: the tracker ran in no fixed order with traffic's `apply_vehicle_hits`, which drains `skater.vehicle_hits`, so a bail could miss its car hit (research b1021); `track` now runs before it. hom_indu_01's cars are the ordinary traffic: the row spawns none, and its LivingWorldManagement (0x3F inherited from hall_of_meats, applied at challenge start by 82561198 -> 825612C0, restored at the end by 82561250) keeps all six living world switches on (b1021; the bits' meanings and the export of other rows' masks are open). Laptop runs 2026-11-13 (pr68-hom1-rerun): hom_indu_07 and hom_indu_01 start with their groups, time limit and boundary, count down, show the objective, score each bail (for example 7726 = damage 2000 + rotation 832 + start speed 4894) and send the player back to the start 5 s after each bail; no objective completed (hom_indu_07 asks for a 50000 point bail, hom_indu_01 a vehicle hit, which the test autopilot never made). The objective text's argument (research b1020): the rows carry it (tObjectiveDefinition word 4: hom_indu_07 "50000" / "90000"; the HUD showed `{0:points}` because the host dropped it); retail formats the title once in the objective constructor (82C726E8 through the typed formatter 8290C9A0), `points` = the int with thousands separators (824FEA28). Ours: `ObjectiveRow::title_arg` and the `Objective_GetObjectiveTitle` native format it with `format_typed` + `fe_language::retail_typed` (laptop pr68-hom3 2026-11-13: build ok, 26 tests pass; not seen in game yet). NOT RETAIL YET: the homscoring HUD, the highlight reel, the DPO bar, entity hit points, the replay rule (the stored result is not read, so the shown group is always the owned one).
+- In play (`hom_host.rs`): the exported rows run on `HomRun` (sign-up at the row's spot, or `SKATE_HOM=<id>` for tests); the bail opening is `Wipeout`, its close (`Challenges::bails_closed`) is `WipeoutOver` with the score; the boundary, session markers, the shared objective feed, the objective HUD rows, the end options and the career result as the other hosts. The run lives in the `FollowTheLeader` resource, so the sign-up offers, the player pin and the idle check cover it. More ObjectiveHOM getters read the last closed bail (b880 §3): GetWipeoutDuration, GetNumVehiclesHit, GetNumPedestriansHit, GetNumBonesAtDamageLevel, GetNumBonesGTOEDamageLevel. With them 14 of the 23 exported rows load (the rest call GetNumDMOsHit, GetBoneState, DidPushOffThisFrame, push-off scores, pedestrian state or stick inputs). Props hit (2026-11-15, b598 / b599): every prop keeps the actors whose volumes touched it (sticky, retail's touched mask item+0x1098 set by the DMO collision callback 0x82C54618; no clear was found in retail, ours starts empty when the body is built), and each bail tick takes the skater's DMO slots (0x82760ED0 / 0x82761100: props within 8 m, 0x82099250, nearest 0x20, whose box sphere, half diagonal + 1 m pad at 0x8231A844, holds the skater, max 8; main checked the pad address in the recomp: lis -32206 + addi -22460; b598 had it 4 bytes early); the active ones (touched by this skater) go into `BailRecord::objects` (distinct, max 8) for row 35 and `GetNumDMOsHit` (`hall_of_meat::DmoQuery` on `Challenges`, a mod may change it). DMO points are loaded (EntityDMOCollisionAttribData by the prop type's category, `physics/settings.rs` `entity_points`, `prop_dynamics.rs` `dmo_type_hom`; b1079 row 1764), the slot query takes the nearest of up to 0x20 candidates (`dmo_slots`, 0x82760ED0 / 0x82761100, b598). GetNumDMOsHitOfType stays logged: the disc's challenges call only GetNumDMOsHit (4 rows, checked in the export 2026-12-29). Car hits: the tracker ran in no fixed order with traffic's `apply_vehicle_hits`, which drains `skater.vehicle_hits`, so a bail could miss its car hit (research b1021); `track` now runs before it. hom_indu_01's cars are the ordinary traffic: the row spawns none, and its LivingWorldManagement (0x3F inherited from hall_of_meats, applied at challenge start by 82561198 -> 825612C0, restored at the end by 82561250) keeps all six living world switches on (b1021; the bits' meanings and the export of other rows' masks are open). Laptop runs 2026-11-13 (pr68-hom1-rerun): hom_indu_07 and hom_indu_01 start with their groups, time limit and boundary, count down, show the objective, score each bail (for example 7726 = damage 2000 + rotation 832 + start speed 4894) and send the player back to the start 5 s after each bail; no objective completed (hom_indu_07 asks for a 50000 point bail, hom_indu_01 a vehicle hit, which the test autopilot never made). The objective text's argument (research b1020): the rows carry it (tObjectiveDefinition word 4: hom_indu_07 "50000" / "90000"; the HUD showed `{0:points}` because the host dropped it); retail formats the title once in the objective constructor (82C726E8 through the typed formatter 8290C9A0), `points` = the int with thousands separators (824FEA28). Ours: `ObjectiveRow::title_arg` and the `Objective_GetObjectiveTitle` native format it with `format_typed` + `fe_language::retail_typed` (laptop pr68-hom3 2026-11-13: build ok, 26 tests pass; not seen in game yet). NOT RETAIL YET: the homscoring HUD, the highlight reel, the DPO bar, entity hit points, the replay rule (the stored result is not read, so the shown group is always the owned one).
 
 **Verification.** `hom_run_tests.rs`: 13 tests (setup to the run through the countdown, bail teleport and the marker cancel, the best bail, the mod switch, owned after the pending window, killed inside it, the replay rule, scored low on each group, time up with a bailing skater, single player without a limit, the boundary, retry, abandon, the DPO bar); `a_wipeout_objective_arms_on_the_bail_and_reads_wipeout_over`, `reset_all_objectives_resets_then_reactivates_by_the_flow`, `a_body_tweak_objective_reads_the_pose_the_bail_closed_in`, `a_graph_holds_its_ends_and_interpolates_between_knots`, `the_bail_score_is_damage_plus_the_graphed_bonus_parts`, `an_air_still_open_at_close_scores_and_each_air_is_graphed_on_its_own`, `stock_hall_of_meat_tuning_loads` (data-gated: the disc's graphs, one judo kick = 10000), `hall_of_meat_record_getters_read_the_last_closed_bail`, `a_hall_of_meat_row_becomes_its_run_values`.
 
@@ -3301,7 +3311,7 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
   table once (`crates/skate-game/src/objective_titles.rs`) and the map host answers both natives from the
   highlighted challenge (`challenge_map_host.rs`). The table is data: a mod's challenges.json rows carry their own.
 - NOT RETAIL YET: the death race time uses the race rows' duration format; the flags value 1 8264D130 passes to the
-- NOT RETAIL YET: tutorial rows export their objectives as one flat list (no owned / killed groups), so they get no titles; whether the retail tutorial rows carry ObjectivesOwned / ObjectivesKilledIt is not checked.
+- Tutorial rows export their objectives as one flat list, as the disc has them: none of the 21 tutorial rows (or the rows they inherit from) carries ObjectivesOwned / ObjectivesKilledIt, only `Objectives` (research b1202 [data]). Their owned titles come from that list, as the front end falls back to the row's own `Objectives` when ObjectivesOwned is empty (825D3C90 / 825D3C38, b947 [code]); killed has no fallback. NOT RETAIL YET: simultaneous trick activities (type 3) may read another array (826420B8, its condition 82743FC0 still open), so theirs stay empty; tut_school_01's two `#` titles are passed as they are (how retail shows them is not checked).
   formatter is not decoded. The owned-only fallback for activities follows the export's activity objectives; the
   online list 0xD6345DFCB23DB55E is not exported (offline only). The sign-up poster still builds its own list.
 - Verification: exporter test test_objective_titles_follow_the_front_end_rules; game test
@@ -3520,9 +3530,11 @@ Spline.GetTransform(key, d percent clamped at 100, forward) evaluates the cubic 
 from the derivative, rows up x forward, forward x right, forward, position); Pedestrian / Vehicle.Spawn(model, transform)
 return a `uint64_tMetaTable` handle and queue a spawn request, Unspawn and Pedestrian.ShowVI queue theirs. Handler
 param 0 is a table from the instance parameters (`p0.Model.Spline[1]` = the spline key handle). Transforms are opaque
-(retail: an 80-byte userdata with no metatable, never read by a disc chunk). NOT RETAIL YET: in-segment t runs 0..1
-(retail scales by the constant at 820D71E8, value not checked; the disc's segments join at t = 1, and at d = 0, every
-disc call but hom_dwtn_05's, both agree); a missing locator gives identity (retail: a fallback matrix, contents not
+(retail: an 80-byte userdata with no metatable, never read by a disc chunk). The segment's t is the distance into it
+x 0.01 (820D71E8 = 0x3C23D70A, dumped 2026-12-29; 82D01D88: width 100 / n with n = (end - begin) / 144 from 828A7988,
+index floor(d / width), t = (d - index x width) x 0.01, main read 2026-12-29 [code]), so t runs 0 to 1/n per segment even
+though the disc's segments join at t = 1; ported as read (`SPLINE_T_SCALE`); at 100 % retail's index is n (one past the
+list), ours stays on the last segment. Every disc call but hom_dwtn_05's passes d = 0. NOT RETAIL YET: a missing locator gives identity (retail: a fallback matrix, contents not
 checked); handles count up from 1 (retail: the params block pointer); hom_dwtn_05's Model.Spline (flags 0x20004, four
 splines) is left out of param 0 (its key list is not decoded).
 
@@ -3540,11 +3552,16 @@ forward row.
 GetAvailableModel (research b1197, main checked the hashes, the list sizes and the constructor's zero loop in
 828A5590): the `livingworld_entities` rows whose parent chain reaches "regular" (peds, 64 rows) or "vehicles" (cars,
 26 rows) at any depth, kept when the model is resident; a counter steps first (wrapping after 7) and indexes an
-8-entry table that the constructor zeroes and the manager never writes, so every call returns the list's first entry.
-Ours: `Available` in `world_bindings.rs` (the table is data a mod can fill), lists built from the exported tables
-(`world_script_runtime::available`; a model with a recipe stands in for resident). NOT RETAIL YET: rows in key order
-(retail: the attrib collection order, not read), so ours always gives adult_female01 / hatchback01; writers of the
-table outside the manager were not searched.
+8-entry table. The constructor zeroes the table, and every world step refills it: 828A80F8 (called by the step
+82859E70) resets the counter and stores 8 draws of the world RNG (slot 2 of Simulation +12 = 8285C540 -> 82970628)
+for the ped manager, then the same for the car manager (research b1199, main checked the refill loop, the reset to 0,
+the caller and slot 2) [code]. So calls 1 to 8 in one step take 8 separate random rows (calls 9 and 10 reuse the
+draws of 1 and 2); a crowd of placed peds mixes models. Ours: `PickTable` per manager in `ScriptState`
+(`world_bindings.rs`), refilled every frame by the runtime from a generator derived from the living world's session
+seed (retail's world RNG starts from a fixed block and is shared with every other system, so its exact sequence is not
+matched; the outcome, uniform picks, is). Lists built from the exported tables (`world_script_runtime::available`; a
+model with a recipe stands in for resident). NOT RETAIL YET: rows in key order (retail: the attrib collection order,
+not read).
 
 Placed ped behavior (research b1195, main checked 826AD750 / 826AD770 / 826A8B88 and Spawn's speed write): retail
 keeps the census graph; Pedestrian.xml's Wander > WanderMode has a WorldScripting state (condition IsWorldScripting =
@@ -3557,17 +3574,46 @@ NOT RETAIL YET / open: a displaced placed ped stays where the reaction left it (
 back is not read); MoveToLocation / Spline attach (a moving goal) are not ported; DisableGreet has no reader in the
 graph (other readers not searched);
 when the challenge ends (`Challenges.run` or the Hall of Meat run goes away) the instances owned by "challenge" are
-dropped without a stop command and their placed peds removed (who sends stop in retail is not read); vehicle spawns and
-ShowVI are logged only; Vehicle.ShowVI,
-Spline.Detach* and Dmo.* return nil (b1192 plan step 6); Spline.AttachVehicle / AttachPedestrian / Start /
+dropped without a stop command and their placed peds removed (who sends stop in retail is not read);
+Vehicle.DetachFromSpline (used only by the test graph; its native is not read) returns nil.
+Pedestrian.ShowVI / Vehicle.ShowVI(handle, indicator, color, value) (peds 828A5BA0, cars 828A4EC8 the same shape; main
+read 2026-12-29 [code]): the
+native hashes the indicator and color names, keeps the value at record +24, names the entry from a counter and stores
+its id at record +20, reads the target's transform and registers a visual indicator (82D4F0B0, the challenge
+indicators' pool; it copies the 64-byte matrix into the entry, color -1 = "default"); the record's removal takes it
+out (82D4F220, from 828A5D48 / 828A9218 / 828A98B0). The manager has no other call into the indicator system, so the
+icon stays where the target was when shown. Ours: the runtime records each spawn's transform and puts a placement
+(the `ribbon_indicator` key, the color as a `ribbon_spline_colour` row) in `visual_indicators::ScriptIndicators`,
+drawn by the indicator sync like teleporter and race icons, even when the row's Enabled is 0 (`arrow_medium` is):
+82D4F0B0 sets the entry's byte +88 to 1 and the draw list keeps entries whose +88 is 1 (82D4F8A8, main read
+2026-12-29 [code]), as race gates do; gone with the target's Unspawn or the challenge's end.
+hom_indu_01 (a looping car) and hom_indu_03 (six looping peds) show `arrow_medium` `green` right after the spawn,
+before the spline starts, so the spawn transform is the pose at the call. NOT RETAIL YET: what the value does (all
+graphs pass none, 0). Dmo.Spawn(name, transform)
+/ Dmo.Unspawn(handle) (828A65F0 / 828A6918, main read 2026-12-29: Spawn hashes the name and asks the DMO system for the
+prop at the transform, Unspawn has it removed and frees the record [code]) place a library prop by name
+(`object_dropper::place_prop`, outside the dropper's limit and list) and remove it; the challenge's end removes them
+all (`world_script_runtime.rs` `apply_dmos`). The tutorials graph places pylon_dmo x2 and construction_barrier_dmo at
+its three `*_DMO_*` locators. The name is a `dmo_models` row (tables.json); its model field (0x73061AB91FDAE615) is the
+prop's arena id, and the dropper catalog item with that arena is the template placed (`pylon_dmo` ->
+ag_DMO_glbl_Pylon, `construction_barrier_dmo` -> ab_DMO_GLBL_ConstructionBarrier [data]); a catalog item name works
+too (mods). NOT RETAIL YET: a row whose model is no dropper item is logged and skipped (retail's DMO system loads any
+`dmo_models` row; its loader not read). Spline.DetachVehicle / DetachPedestrian take the attach handle (hom_dwtn_05 keeps them in `splines[eventID]`) and
+drop that follower and its distance events (828A7898 -> 828A7750 [code], main read 2026-12-29); nothing moves the
+object after that, so a car stays where it stopped and a ped keeps its last goal (`ScriptState::detach`); Spline.AttachVehicle / AttachPedestrian / Start /
 AddDistanceEvent run the follower below (it moves script cars; a placed ped walks to its follower point, `ScriptPedGoals`
 in `living_world/peds.rs`, and the point waits while the ped is over 2.5 m behind; its distance events
 reach the instance's splinedistanceevent handler, message 0xB0B425B8 = the exported handler id). Script cars
 (`ScriptCar` in `living_world/vehicles.rs`): Vehicle.Spawn places the catalog entity's car at the transform, drawn,
-heard and hit like traffic but never in the lane follower; its spline follower sets its pose each step. NOT RETAIL
-YET: the first chassis / secondary color (retail's pick for script cars not read), no smoothing between steps; a ped
-on a spline walks at the nav's walk speed (retail: Start's speed / 3.6, the point at twice that) and does not walk to
-the spline start on attach (retail sets that goal at 2.0 m/s). Research b1196 (main
+heard and hit like traffic but never in the lane follower; its spline follower sets its pose each step. Its colors are
+drawn like every retail car's (the one vehicle factory 82C3CB30: a draw mod the secondary count, then a draw mod the
+chassis count; research b1200, main checked the two draws and stores) from the record's seed (`script_car`). NOT
+RETAIL YET: no smoothing between steps. A ped
+on a spline walks at its mover speed as retail sets it (b1196): AttachPedestrian makes the path start its goal at
+2.0 m/s, Start sets the walk speed to |speed| / 3.6 m/s and runs the point at twice the script speed, so it leads the
+ped and waits whenever the ped is over 2.5 m behind (constants dumped from the image 2026-12-29: 0x82060C50 = 2.0,
+0x822F88AC = 1/3.6, 0x8223869C = 2.5 [code + image]; `world_bindings.rs` `Attached::ped_speed`, `Tick::ped_goals`;
+the walk speed picks the ped's speed row like any mover speed, `peds.rs`). Research b1196 (main
 checked the 1/60 s step constant in 82D01588) has the port: a car on a spline is moved kinematically each update (no
 lane or drive physics), Start's speed is km/h (x 1/3.6), the step is speed x 1/60 s in meters along the curve with t
 0..1 per segment, StopAtEnd / Looping / Oscillate, distance events fire on crossing (payload: the event id only), and

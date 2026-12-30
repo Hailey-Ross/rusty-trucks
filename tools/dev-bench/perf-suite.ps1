@@ -116,7 +116,7 @@ function Invoke-Run([string]$map, [string]$shape, [int]$rep, [bool]$gpu) {
     New-Item -ItemType Directory -Force $dir | Out-Null
     $vars = 'SKATE_TRACE_ALL', 'SKATE_FRAME_LOG', 'SKATE_PERF_REPORT', 'SKATE_AUDIO_STATE_LOG', 'SKATE_PERF_GPU_EVERY', 'SKATE_VERIFY_AT'
     foreach ($n in $vars) { Remove-Item "env:$n" -ErrorAction SilentlyContinue }
-    $env:SKATE_REPORT_CHILD = '1'; $env:SKATE3_INPUT = 'none'; $env:SKATE3_MODS = Join-Path $Work 'empty-mods'
+    $env:SKATE_REPORT_CHILD = '1'; $env:SKATE_LANGUAGE_SELECT = '0'; $env:SKATE3_INPUT = 'none'; $env:SKATE3_MODS = Join-Path $Work 'empty-mods'
     $env:SKATE_FRAME_LOG = Join-Path $dir 'frames.tsv'
     $env:SKATE_VERIFY_AT = "$Seconds"
     if ($gpu) {

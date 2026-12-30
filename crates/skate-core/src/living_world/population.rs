@@ -624,8 +624,8 @@ fn vehicle_spawns(
         if placement::overlaps(frame.position, radius, &obstacles, rules) {
             continue;
         }
-        // Palette: the code read so far does not show the pick (open); the engine derives it from
-        // the session seed and the id, so the record alone recreates the car.
+        // Palette: retail draws each index at random, mod the list's count (82C3CB30, b1200); ours
+        // derives it from the session seed and the id, so the record alone recreates the car.
         let palette_seed = derive(seed, &[0x5041_4C45_5454_45, Kind::Vehicle as u64, st.next_serial as u64]);
         let choice = SpawnChoice::Vehicle {
             record: record_name.to_string(),

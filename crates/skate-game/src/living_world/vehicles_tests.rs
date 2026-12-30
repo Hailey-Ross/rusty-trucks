@@ -538,3 +538,36 @@ fn script_cars_spawn_off_the_lanes_and_leave_on_unspawn() {
     assert_eq!(q.iter(app.world()).count(), 0);
     assert!(app.world().resource::<TrafficState>().script_cars.is_empty());
 }
+
+#[test]
+fn script_car_colors_are_drawn_per_record_and_repeat_for_the_same_record() {
+    let mut data = VehicleData::default();
+    data.models.insert(
+        "vehicle_hatchback01".into(),
+        VehicleModel {
+            chassis: (0..10).map(|i| [i as f32 / 10.0, 0.0, 0.0, 1.0]).collect(),
+            chassis_ids: (0..10).map(|i| format!("c{i}")).collect(),
+            secondary: vec![[0.5; 4]],
+            secondary_ids: vec!["s0".into()],
+            ..Default::default()
+        },
+    );
+    let mut catalog = skate_core::living_world::VehicleCatalog::default();
+    catalog.entities.insert("hatchback01".into(), skate_core::living_world::VehicleEntity { model: "vehicle_hatchback01".into(), ..Default::default() });
+    let record = |seed: u64| SpawnRecord {
+        id: LivingWorldId { kind: Kind::Vehicle, serial: seed as u32 },
+        tick: 0,
+        position: Default::default(),
+        heading: 0.0,
+        seed,
+        initial: false,
+        choice: skate_core::living_world::SpawnChoice::Placed { entity: "hatchback01".into(), owner: 7 },
+    };
+    let overrides = VehicleOverrides::default();
+    let chassis = |seed| script_car(&data, &overrides, &catalog, &record(seed)).unwrap().0.chassis_id;
+    let seen: std::collections::BTreeSet<String> = (0..40).map(chassis).collect();
+    assert!(seen.len() > 3, "random chassis colors, not always the first: {seen:?}");
+    assert_eq!(chassis(9), chassis(9), "the record recreates the car");
+    assert_eq!(script_car(&data, &overrides, &catalog, &record(9)).unwrap().0.secondary_id, "s0");
+}
+

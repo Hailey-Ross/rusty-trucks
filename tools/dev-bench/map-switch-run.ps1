@@ -26,6 +26,7 @@ try {
     # assets -> data\installations\<id>\assets; the maps sit next to it.
     $maps = Join-Path (Split-Path $assets) 'maps'
     $env:SKATE_REPORT_CHILD = '1'
+    $env:SKATE_LANGUAGE_SELECT = '0'
     $env:SKATE_MAP_SWITCH = "${After}:$maps\$To.skate"
     $p = Start-Process (Join-Path $Checkout 'bin\skate3rust.exe') -ArgumentList (@('--assets', "`"$assets`"", '--map', "`"$maps\$From.skate`"", '--mute') + $GameArgs) `
         -WorkingDirectory (Join-Path $Checkout 'bin') -WindowStyle Minimized -RedirectStandardError $err -PassThru

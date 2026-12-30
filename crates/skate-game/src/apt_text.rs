@@ -37,6 +37,10 @@ pub struct TextAssets {
     /// from the export: sub_82809208 takes the first row whose FileName is not "debug").
     pub named: BTreeMap<String, Font>,
     pub fallback: Option<String>,
+    /// The disc's English table plus [`ENGINE_STRINGS`], before the language and mod overlays.
+    base: std::sync::Arc<BTreeMap<String, String>>,
+    /// The language revision `language` was built for (crate::language::revision).
+    revision: u64,
 }
 
 /// Text for our own string ids (ours, not on the disc), added under the disc's language table and replaced by any
@@ -151,13 +155,13 @@ fn foreground(json: &serde_json::Value, apt_name: &str) -> Result<Option<Box<Fon
 impl TextAssets {
     pub fn load(json: &serde_json::Value) -> Result<Self, String> {
         let mut out = Self::default();
-        out.language =
+        let mut base: BTreeMap<String, String> =
             serde_json::from_value(json["language"].clone()).map_err(|e| e.to_string())?;
-        crate::language::overlay(&mut out.language);
         for (id, text) in ENGINE_STRINGS {
-            out.language.entry((*id).to_owned()).or_insert_with(|| (*text).to_owned());
+            base.entry((*id).to_owned()).or_insert_with(|| (*text).to_owned());
         }
-        crate::language::overlay_mods(&mut out.language);
+        out.base = std::sync::Arc::new(base);
+        out.build_language();
         for c in json["characters"]
             .as_array()
             .ok_or("HUD characters missing")?
@@ -200,6 +204,24 @@ impl TextAssets {
         }
         Some(id)
     }
+    /// The base table with the current language over it (an engine string a language carries is replaced), then
+    /// the mods' strings.
+    fn build_language(&mut self) {
+        self.language = (*self.base).clone();
+        crate::language::overlay(&mut self.language);
+        crate::language::overlay_mods(&mut self.language);
+        self.revision = crate::language::revision();
+    }
+
+    /// Rebuilds the text after a language change (SetLanguage); true when it did.
+    pub fn sync_language(&mut self) -> bool {
+        if self.revision == crate::language::revision() {
+            return false;
+        }
+        self.build_language();
+        true
+    }
+
     pub fn localize(&self, text: &str) -> String {
         if let Some(literal) = text.strip_prefix('#') {
             return literal.into();

@@ -391,19 +391,22 @@ pub(crate) struct TrafficState {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScriptCar;
 
-/// A placed car's looks from the catalog entity (the first chassis / secondary color; retail's pick for script cars is
-/// not read). None when the entity is unknown.
+/// A placed car's looks from the catalog entity. Its colors are drawn like every retail car's (82C3CB30, the one vehicle
+/// factory: a draw mod the secondary count, then a draw mod the chassis count; research b1200, main checked), from the
+/// record's own seed so the record recreates the car. None when the entity is unknown.
 pub(crate) fn script_car(data: &VehicleData, overrides: &VehicleOverrides, catalog: &skate_core::living_world::VehicleCatalog, record: &skate_core::living_world::SpawnRecord) -> Option<(TrafficCar, TrafficAudio)> {
     let SpawnChoice::Placed { entity, .. } = &record.choice else { return None };
     let e = catalog.entities.get(entity)?;
     let model_key = overrides.models.get(entity).unwrap_or(&e.model);
     let m = data.models.get(model_key).cloned().unwrap_or_default();
-    let pick = |ids: &[String], colours: &[[f32; 4]], base: [f32; 4]| -> (String, [f32; 4]) {
-        let id = ids.first().cloned().unwrap_or_else(|| format!("{model_key}/0"));
-        (id.clone(), overrides.colours.get(&id).copied().or_else(|| colours.first().copied()).unwrap_or(base))
+    let mut rng = skate_core::living_world::rng::Rng::new(record.seed);
+    let mut pick = |ids: &[String], colours: &[[f32; 4]], base: [f32; 4]| -> (String, [f32; 4]) {
+        let i = rng.modulo(ids.len().max(colours.len()).max(1) as u32) as usize;
+        let id = ids.get(i).cloned().unwrap_or_else(|| format!("{model_key}/{i}"));
+        (id.clone(), overrides.colours.get(&id).copied().or_else(|| colours.get(i).copied()).unwrap_or(base))
     };
-    let (chassis_id, chassis) = pick(&m.chassis_ids, &m.chassis, [0.0, 0.0, 1.0, 1.0]);
     let (secondary_id, secondary) = pick(&m.secondary_ids, &m.secondary, [1.0, 0.0, 0.0, 1.0]);
+    let (chassis_id, chassis) = pick(&m.chassis_ids, &m.chassis, [0.0, 0.0, 1.0, 1.0]);
     let base = overrides.bases.get(entity).unwrap_or(entity);
     let engine = data.specs.get(entity).or_else(|| data.specs.get(base)).map_or_else(|| "default".to_string(), |s| s.engine.clone());
     let audio = TrafficAudio { engine: engine.clone(), speed: Some(0.0), load: Some(0.0), ..TrafficAudio::new(engine.clone()) };

@@ -1,9 +1,9 @@
 //! Runs world script commands in play (doc 42 "World scripts"): the presentation's WorldScriptCommand requests go to
 //! the instance manager (`skate_core::challenges::world_scripts`) over the exported `world_scripts` folder, with the
-//! bindings of `skate_core::challenges::world_bindings`. NOT RETAIL YET: ShowVI is logged only; a ped on a spline
-//! walks at the nav's own speed (retail: Start's speed / 3.6); Detach* and Dmo.* are not ported (logged, nil).
+//! bindings of `skate_core::challenges::world_bindings`. NOT RETAIL YET: Vehicle.DetachFromSpline (logged, nil).
 use bevy::prelude::*;
-use skate_core::challenges::world_bindings::{Available, Bindings, Kind, Places, Request, ScriptState, SEGMENT_FLOATS};
+use std::collections::BTreeMap;
+use skate_core::challenges::world_bindings::{Available, Bindings, Kind, Places, Matrix, Request, ScriptState, SEGMENT_FLOATS};
 use skate_core::challenges::world_scripts::WorldScripts;
 
 use crate::challenge_graphs::GraphLibrary;
@@ -22,12 +22,24 @@ pub(crate) const BINDINGS: [&str; 22] = [
 pub(crate) struct WorldScriptRuntime {
     loaded: Option<Result<(GraphLibrary, WorldScripts, Places), String>>,
     state: ScriptState,
+    rng_seed: u64,
     /// Script handle -> the placed ped or car (`SpawnChoice::Placed`).
     placed: std::collections::BTreeMap<u64, skate_core::living_world::LivingWorldId>,
     /// Seconds not yet stepped by the followers' fixed 1/60 s updates.
     follow_time: f32,
     /// A challenge ran last frame (its end drops the instances it started and their peds).
     challenge_was_active: bool,
+    /// Requests for [`apply_world`] (props need the physics world and the render templates; indicators the
+    /// spawn poses): Dmo.Spawn / Unspawn, ShowVI, and a copy of every ped / car spawn and unspawn.
+    world_pending: Vec<Request>,
+    /// Script handle -> the ped's or car's spawn transform (ShowVI's anchor).
+    poses: BTreeMap<u64, Matrix>,
+    /// Dmo.Spawn name -> library template (built on the first Dmo.Spawn).
+    dmo_templates: Option<BTreeMap<String, String>>,
+    /// Script handle -> the prop's body id and visible copy.
+    dmos: BTreeMap<u64, (u32, Option<Entity>)>,
+    /// The challenge ended: every script prop goes.
+    dmo_clear: bool,
 }
 
 /// GetAvailableModel's lists from the exported entity tables: every row whose parent chain reaches the root, kept when
@@ -61,7 +73,30 @@ pub(crate) fn available(tables: &std::path::Path) -> Available {
             .map(|(key, _)| key.clone())
             .collect()
     };
-    Available { peds: under("regular"), vehicles: under("vehicles"), table: [0; 8] }
+    Available { peds: under("regular"), vehicles: under("vehicles") }
+}
+
+/// Dmo.Spawn's name -> the model id (the `dmo_models` row's model field, 0x73061AB91FDAE615, as exported hex); the
+/// dropper catalog item with that arena is the prop placed.
+pub(crate) fn dmo_models(tables: &std::path::Path) -> BTreeMap<String, String> {
+    let Some(json) = std::fs::read_to_string(tables).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return BTreeMap::new() };
+    let Some(rows) = json["classes"]["dmo_models"].as_object() else { return BTreeMap::new() };
+    rows.iter()
+        .filter_map(|(key, row)| Some((key.clone(), row["fields"]["Hash_73061AB91FDAE615"]["hex"].as_str()?.to_ascii_uppercase())))
+        .collect()
+}
+
+/// Dmo.Spawn name -> library template: each `dmo_models` row through the dropper catalog's arena ids, and every catalog
+/// item by its own name (mods may name a template directly).
+fn dmo_templates(models: &BTreeMap<String, String>, catalog: Option<&crate::object_dropper::Catalog>) -> BTreeMap<String, String> {
+    let Some(catalog) = catalog else { return BTreeMap::new() };
+    let mut out: BTreeMap<String, String> = catalog.items.iter().map(|i| (i.name.clone(), i.name.clone())).collect();
+    for (row, model) in models {
+        if let Some(item) = catalog.items.iter().find(|i| i.arena.eq_ignore_ascii_case(model)) {
+            out.insert(row.clone(), item.name.clone());
+        }
+    }
+    out
 }
 
 /// Yaw about +y of a transform's forward row (the engine's heading: forward = (sin, cos) in x / z).
@@ -80,7 +115,7 @@ pub(crate) fn places(library: &GraphLibrary) -> Result<Places, String> {
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<WorldScriptRuntime>().add_systems(Update, run);
+    app.init_resource::<WorldScriptRuntime>().add_systems(Update, (run, apply_world).chain());
 }
 
 fn load(assets: &std::path::Path) -> Result<(GraphLibrary, WorldScripts, Places), String> {
@@ -103,6 +138,13 @@ fn run(
     mut cars: Query<(&crate::living_world::vehicles::TrafficCar, &mut crate::living_world::vehicles::CarMotion), With<crate::living_world::vehicles::ScriptCar>>,
     (peds, mut goals): (Query<(&crate::living_world::peds::Pedestrian, &crate::living_world::peds::PedBody)>, Option<ResMut<crate::living_world::peds::ScriptPedGoals>>),
 ) {
+    // The world step's pick table refill (828A80F8), from a generator derived from the living world's session seed.
+    let seed = population.as_ref().map_or(0, |p| p.world.seed());
+    if rt.state.rng.is_none() || rt.rng_seed != seed {
+        rt.rng_seed = seed;
+        rt.state.rng = Some(skate_core::living_world::rng::Rng::new(skate_core::living_world::rng::derive(seed, &[0x5753_5049_434B])));
+    }
+    rt.state.refill();
     // UpdateFollowers' ped hold (8223869C = 2.5 m): the point waits while its ped is farther behind.
     let rt_ref = &mut *rt;
     for a in rt_ref.state.followers.values_mut().filter(|a| a.kind == Kind::Pedestrian) {
@@ -112,19 +154,18 @@ fn run(
             a.follower.hold = (body.position.x - f[0]).hypot(body.position.z - f[2]).hypot(body.position.y - f[1]) > PED_HOLD_DISTANCE;
         }
     }
-    let poses = follow(&mut rt, time.delta_secs());
+    let (poses, ped_goals) = follow(&mut rt, time.delta_secs());
     if let Some(g) = goals.as_deref_mut() {
         let live: std::collections::BTreeSet<_> = rt.placed.values().copied().collect();
         g.0.retain(|id, _| live.contains(id));
-    }
-    for (kind, handle, m) in poses {
-        let Some(id) = rt.placed.get(&handle).copied() else { continue };
-        if kind == Kind::Pedestrian {
-            if let Some(g) = goals.as_deref_mut() {
-                g.0.insert(id, [m[3][0], m[3][1], m[3][2]]);
+        for (handle, goal) in ped_goals {
+            if let Some(id) = rt.placed.get(&handle) {
+                g.0.insert(*id, goal);
             }
-            continue;
         }
+    }
+    for (handle, m) in poses {
+        let Some(id) = rt.placed.get(&handle).copied() else { continue };
         if let Some((_, mut motion)) = cars.iter_mut().find(|(c, _)| c.id == id) {
             let t = Transform::from_translation(Vec3::new(m[3][0], m[3][1], m[3][2]))
                 .with_rotation(crate::living_world::vehicles::car_rotation([m[2][0], m[2][1], m[2][2]]));
@@ -165,7 +206,7 @@ fn run(
                 Err(e) => warn!("WORLD_SCRIPT {guid:016X} {command}: {e:?}"),
             }
             for r in std::mem::take(&mut host.requests) {
-                carry_out(r, &mut rt.placed, population.as_deref_mut());
+                carry_out(r, &mut rt.placed, &mut rt.world_pending, population.as_deref_mut());
             }
             if !host.unported.is_empty() {
                 info!("WORLD_SCRIPT bindings not ported (returned nil): {:?}", host.unported);
@@ -186,20 +227,27 @@ fn run(
 /// UpdateFollowers holds a ped's point while the ped is farther than this behind it (8223869C, b1196).
 const PED_HOLD_DISTANCE: f32 = 2.5;
 
-fn follow(rt: &mut WorldScriptRuntime, dt: f32) -> Vec<(Kind, u64, skate_core::challenges::world_bindings::Matrix)> {
+/// The followers' fixed steps for this frame: the cars' last poses, and every attached ped's last goal and speed (m/s).
+type Followed = (Vec<(u64, skate_core::challenges::world_bindings::Matrix)>, BTreeMap<u64, ([f32; 3], f32)>);
+
+fn follow(rt: &mut WorldScriptRuntime, dt: f32) -> Followed {
     let mut cars = Vec::new();
+    let mut peds = BTreeMap::new();
     if rt.state.followers.is_empty() {
         rt.follow_time = 0.0;
-        return cars;
+        return (cars, peds);
     }
-    let Some(Ok((_, scripts, places))) = rt.loaded.as_mut() else { return cars };
+    let Some(Ok((_, scripts, places))) = rt.loaded.as_mut() else { return (cars, peds) };
     rt.follow_time = (rt.follow_time + dt).min(0.25);
     while rt.follow_time >= skate_core::challenges::spline_follow::STEP_SECONDS {
         rt.follow_time -= skate_core::challenges::spline_follow::STEP_SECONDS;
         let tick = rt.state.tick(places);
-        for (kind, handle, m) in tick.poses {
-            cars.retain(|(_, h, _)| *h != handle);
-            cars.push((kind, handle, m));
+        for (_, handle, m) in tick.poses.into_iter().filter(|(k, _, _)| *k == Kind::Vehicle) {
+            cars.retain(|(h, _)| *h != handle);
+            cars.push((handle, m));
+        }
+        for (handle, at, speed) in tick.ped_goals {
+            peds.insert(handle, (at, speed));
         }
         for (guid, id) in tick.events {
             let mut host = Bindings::new(places, guid, &mut rt.state);
@@ -210,7 +258,93 @@ fn follow(rt: &mut WorldScriptRuntime, dt: f32) -> Vec<(Kind, u64, skate_core::c
             info!("WORLD_SCRIPT {guid:016X} splinedistanceevent {id}");
         }
     }
-    cars
+    (cars, peds)
+}
+
+/// Dmo.Spawn / Unspawn (828A65F0 / 828A6918): a library prop by name at the script's transform (`object_dropper::place_prop`,
+/// outside the dropper's limit and list); the challenge's end removes them all. A name without a library template is
+/// logged and its handle stays empty, so its Unspawn does nothing.
+/// ShowVI (peds 828A5BA0, cars alike): an indicator (`ribbon_indicator` key, `ribbon_spline_colour` row) at the target's
+/// pose when called (retail copies the transform into the entry, 82D4F0B0; the manager has no later move call), gone
+/// with the target (82D4F220) or the challenge.
+fn apply_world(world: &mut World) {
+    let (pending, clear) = {
+        let mut rt = world.resource_mut::<WorldScriptRuntime>();
+        (std::mem::take(&mut rt.world_pending), std::mem::take(&mut rt.dmo_clear))
+    };
+    if clear {
+        world.resource_mut::<WorldScriptRuntime>().poses.clear();
+        if let Some(mut s) = world.get_resource_mut::<crate::visual_indicators::ScriptIndicators>() {
+            s.0.clear();
+        }
+        let gone = std::mem::take(&mut world.resource_mut::<WorldScriptRuntime>().dmos);
+        for (handle, (id, entity)) in gone {
+            crate::object_dropper::remove_placed(world, id, entity);
+            info!("WORLD_SCRIPT dmo removed (handle {handle}): challenge ended");
+        }
+    }
+    for r in pending {
+        match r {
+            Request::SpawnDmo { handle, name, transform, .. } => {
+                use skate_core::math::{Basis3, Vector3};
+                let row = |i: usize| [transform[i][0], transform[i][1], transform[i][2]];
+                let origin = Vector3::new(transform[3][0], transform[3][1], transform[3][2]);
+                if world.resource::<WorldScriptRuntime>().dmo_templates.is_none() {
+                    let root = world.resource::<crate::config::Config>().asset_root.clone();
+                    let models = dmo_models(&root.join("private").join("living_world").join("tables.json"));
+                    let templates = dmo_templates(&models, crate::object_dropper::Catalog::load(&root).as_ref());
+                    info!("WORLD_SCRIPT dmo names: {} ({} dmo_models rows)", templates.len(), models.len());
+                    world.resource_mut::<WorldScriptRuntime>().dmo_templates = Some(templates);
+                }
+                let template = world.resource::<WorldScriptRuntime>().dmo_templates.as_ref().and_then(|t| t.get(&name).cloned());
+                let Some(template) = template else {
+                    warn!("WORLD_SCRIPT dmo {name} (handle {handle}): no dropper template for it");
+                    continue;
+                };
+                match crate::object_dropper::place_prop(world, &template, origin, Basis3 { columns: [row(0), row(1), row(2)] }) {
+                    Ok((id, entity)) => {
+                        info!("WORLD_SCRIPT dmo {name} id={id} at {:?} (handle {handle})", [transform[3][0], transform[3][1], transform[3][2]]);
+                        world.resource_mut::<WorldScriptRuntime>().dmos.insert(handle, (id, entity));
+                    }
+                    Err(e) => warn!("WORLD_SCRIPT dmo {name} (handle {handle}): {e}"),
+                }
+            }
+            Request::UnspawnDmo { handle, .. } => {
+                if let Some((id, entity)) = world.resource_mut::<WorldScriptRuntime>().dmos.remove(&handle) {
+                    crate::object_dropper::remove_placed(world, id, entity);
+                    info!("WORLD_SCRIPT dmo unspawn id={id} (handle {handle})");
+                }
+            }
+            Request::Spawn { handle, transform, .. } => {
+                world.resource_mut::<WorldScriptRuntime>().poses.insert(handle, transform);
+            }
+            Request::Unspawn { handle, .. } => {
+                world.resource_mut::<WorldScriptRuntime>().poses.remove(&handle);
+                if let Some(mut s) = world.get_resource_mut::<crate::visual_indicators::ScriptIndicators>() {
+                    s.0.remove(&handle);
+                }
+            }
+            Request::ShowIndicator { handle, indicator, color, value } => {
+                let Some(matrix) = world.resource::<WorldScriptRuntime>().poses.get(&handle).copied() else {
+                    warn!("WORLD_SCRIPT show {indicator} {color}: handle {handle} has no spawned target");
+                    continue;
+                };
+                let placement = crate::visual_indicators::Placement {
+                    key: indicator.clone(),
+                    locator: String::new(),
+                    matrix,
+                    style: None,
+                    colour: Some(color.clone()),
+                    // 82D4F0B0 sets the entry's drawn byte (+88) itself, which the draw list (82D4F8A8) tests, so the row's
+                    // Enabled (0 on arrow_medium) does not hide it.
+                    always: true,
+                    fit: None,
+                };
+                info!("WORLD_SCRIPT show {indicator} {color} value {value} (handle {handle})");
+                world.get_resource_or_init::<crate::visual_indicators::ScriptIndicators>().0.insert(handle, placement);
+            }
+        }
+    }
 }
 
 /// cMsgSplineDistanceEvent's bus type, the graphs' splinedistanceevent handler id (828A6FF8; ws_out hom_dwtn_05).
@@ -225,6 +359,8 @@ fn end_challenge(rt: &mut WorldScriptRuntime, population: Option<&mut crate::liv
             info!("WORLD_SCRIPT {guid:016X} dropped: challenge ended");
         }
     }
+    rt.dmo_clear = true;
+    rt.world_pending.clear();
     let placed = std::mem::take(&mut rt.placed);
     if let Some(p) = population {
         for id in placed.into_values() {
@@ -234,12 +370,20 @@ fn end_challenge(rt: &mut WorldScriptRuntime, population: Option<&mut crate::liv
 }
 
 /// Spawns become placed peds (they stand on the point, b1195) and script cars (moved only by their spline follower,
-/// b1196); the rest is logged. NOT RETAIL YET: ShowVI (doc 42 "World scripts").
+/// b1196); props and indicators go to [`apply_world`].
 fn carry_out(
     r: Request,
     placed: &mut std::collections::BTreeMap<u64, skate_core::living_world::LivingWorldId>,
+    world: &mut Vec<Request>,
     population: Option<&mut crate::living_world::PopulationState>,
 ) {
+    match r {
+        Request::SpawnDmo { .. } | Request::UnspawnDmo { .. } | Request::ShowIndicator { .. } => {
+            world.push(r);
+            return;
+        }
+        Request::Spawn { .. } | Request::Unspawn { .. } => world.push(r.clone()),
+    }
     let lw = |k: &Kind| match k {
         Kind::Pedestrian => skate_core::living_world::Kind::Pedestrian,
         Kind::Vehicle => skate_core::living_world::Kind::Vehicle,
@@ -274,6 +418,20 @@ mod tests {
     }
 
     #[test]
+    fn dmo_names_map_through_the_model_id_to_the_dropper_item() {
+        let item = |name: &str, arena: &str| crate::object_dropper::Item {
+            piece: "0".into(), name: name.into(), comp: "DMO_Misc".into(), arena: arena.into(), fps_cost: None, unlock: None, size: None,
+        };
+        let catalog = crate::object_dropper::Catalog { items: vec![item("ag_DMO_glbl_Pylon", "0000AA6403E38707"), item("other", "1")], ..Default::default() };
+        let models = std::collections::BTreeMap::from([("pylon_dmo".to_string(), "0000AA6403E38707".to_string()), ("lost_dmo".into(), "99".into())]);
+        let t = super::dmo_templates(&models, Some(&catalog));
+        assert_eq!(t.get("pylon_dmo").map(String::as_str), Some("ag_DMO_glbl_Pylon"));
+        assert_eq!(t.get("other").map(String::as_str), Some("other"), "a template name passes through");
+        assert!(!t.contains_key("lost_dmo"));
+        assert!(super::dmo_templates(&models, None).is_empty());
+    }
+
+    #[test]
     fn available_lists_take_every_descendant_with_a_recipe() {
         let tables = serde_json::json!({"classes": {
             "livingworld_entities": {
@@ -297,7 +455,6 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(a.peds, ["adult_1", "granny_2"], "any depth, groups without a recipe left out, not the root itself");
         assert_eq!(a.vehicles, ["suv01"]);
-        assert_eq!(a.table, [0; 8]);
         assert!(super::available(std::path::Path::new("does-not-exist.json")).peds.is_empty());
     }
 }

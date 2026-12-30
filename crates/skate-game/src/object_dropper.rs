@@ -2,7 +2,7 @@
 //! docs/hails-additions/27-dynamic-props.md#object-dropper-catalog-export, research b1170.
 use bevy::prelude::*;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The hidden root of one catalog prop's render entities (skate_world::InstanceKind::Library).
@@ -50,6 +50,96 @@ impl Item {
     }
 }
 
+/// Why a locked item is refused, in 825CAC18's order (research b1201): the promo row's unlock (82881F40, popup 0xC2),
+/// an unlock in a `dlc_mapping` row's C90D657030918FDB array (82881D90: the `core_error` sound only), one in a row's
+/// `unlocks` array (82881E68, popup 0xC1), else progression (0xC0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LockReason {
+    Promo,
+    Silent,
+    Dlc,
+    Progression,
+}
+
+/// The unlock name hashes (FNV-1) behind each reason, read once from the collections, so DLC and mod rows add to them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LockRules {
+    promo: BTreeSet<u32>,
+    silent: BTreeSet<u32>,
+    dlc: BTreeSet<u32>,
+}
+
+const PROMO_CLASS: &str = "Hash_B61E4BF443B270A5";
+const PROMO_KEY: &str = "skatepark_unlock_drpepper_3";
+const PROMO_NAME: &str = "Hash_942AB8AEE4B414ED";
+const DLC_MAPPING: &str = "Hash_1A1DB8FD87E77DA7";
+const SILENT_ARRAY: &str = "Hash_C90D657030918FDB";
+const UNLOCKS_ARRAY: &str = "Hash_2BDFE21A12094B1D";
+pub(crate) const LOCKED_SOUND: &str = "core_error";
+
+impl LockRules {
+    pub(crate) fn from_collections(data: &skate_data::collections::Collections) -> Self {
+        use skate_data::attrib_hash::numeric_name;
+        let fnv1 = skate_core::career::unlocks::fnv1;
+        let mut rules = Self::default();
+        if let Ok(name) = data.field(PROMO_CLASS, PROMO_KEY, PROMO_NAME).map(|f| f.data.as_str()) {
+            if !name.is_empty() {
+                rules.promo.insert(fnv1(name));
+            }
+        }
+        let class = numeric_name(DLC_MAPPING);
+        let rows: Vec<_> = data.entries().iter().filter(|r| numeric_name(&r.class_name) == class).collect();
+        for row in rows.iter().filter(|r| reaches_default(&rows, &r.key)) {
+            for (array, set) in [(SILENT_ARRAY, &mut rules.silent), (UNLOCKS_ARRAY, &mut rules.dlc)] {
+                let items = row.fields.get(array).and_then(|f| f.array.as_ref()).map(|a| a.items.as_slice()).unwrap_or_default();
+                for item in items {
+                    let word = |r: std::ops::Range<usize>| item.get(r).and_then(|h| u32::from_str_radix(h, 16).ok());
+                    if let (Some(kind), Some(id)) = (word(0..8), word(8..16)) {
+                        if kind == skate_core::career::unlocks::kind::SKATEPARK_SET {
+                            set.insert(id);
+                        }
+                    }
+                }
+            }
+        }
+        rules
+    }
+
+}
+
+/// 828DA2C8's row filter: the row's parent chain (within the class) reaches `default`.
+fn reaches_default(rows: &[&skate_data::collections::Collection], key: &str) -> bool {
+    let mut key = key;
+    for _ in 0..=rows.len() {
+        if key == "default" {
+            return true;
+        }
+        match rows.iter().find(|r| r.key == key) {
+            Some(row) => key = &row.parent,
+            None => return false,
+        }
+    }
+    false
+}
+
+impl LockRules {
+    pub(crate) fn reason(&self, unlock: &str) -> LockReason {
+        if unlock.is_empty() {
+            return LockReason::Progression;
+        }
+        let hash = skate_core::career::unlocks::fnv1(unlock);
+        if self.promo.contains(&hash) {
+            LockReason::Promo
+        } else if self.silent.contains(&hash) {
+            LockReason::Silent
+        } else if self.dlc.contains(&hash) {
+            LockReason::Dlc
+        } else {
+            LockReason::Progression
+        }
+    }
+}
+
 #[derive(Resource, Deserialize, Clone, Debug, Default)]
 pub(crate) struct Catalog {
     pub categories: Vec<Category>,
@@ -60,6 +150,8 @@ pub(crate) struct Catalog {
     /// Pieces the export found no model for (object_dropper.py; DLC rows whose model was not read).
     #[serde(default)]
     pub missing: Vec<String>,
+    #[serde(skip)]
+    pub locks: LockRules,
 }
 
 pub(crate) fn directory(asset_root: &Path) -> PathBuf {
@@ -607,7 +699,11 @@ fn update(world: &mut World) {
         return;
     }
     if opening {
-        let catalog = Catalog::load(&world.resource::<crate::config::Config>().asset_root);
+        let root = world.resource::<crate::config::Config>().asset_root.clone();
+        let catalog = Catalog::load(&root).map(|mut c| {
+            c.locks = skate_data::collections::Collections::load(&root).map(|d| LockRules::from_collections(&d)).unwrap_or_default();
+            c
+        });
         let Some((position, heading)) = skater_pose(world) else { return };
         let tuning = catalog.as_ref().map(Tuning::from_catalog).unwrap_or_default();
         let last = world.resource::<crate::input::ControllerInput>().raw_input();
@@ -788,25 +884,39 @@ fn shape(world: &World) -> Shape {
 /// The callback id of the locked item popup.
 pub(crate) const LOCKED_POPUP: &str = "engine:dropper.locked";
 
-/// FE popup table record 0xC0 (0x8302AA50: kind 0, not cancelable, Yes / No), raised by 825CAC18 for a locked item.
-/// Retail picks 0xC2 (Dr Pepper, OK), a deny sound, or 0xC1 (DLC, Yes / No) first by 82881F40 / 82881D90 / 82881E68;
-/// NOT RETAIL YET: those checks are not ported, so every locked item gets 0xC0.
-pub(crate) fn locked_item_popup() -> skate_core::fe_popup::PopupRequest {
-    skate_core::fe_popup::PopupRequest {
+/// FE popup table records 0xC2 / 0xC1 / 0xC0 (b1175 section 4) raised by 825CAC18 for a locked item by its reason;
+/// none for the silent reason (only the `core_error` sound).
+pub(crate) fn locked_item_popup(reason: LockReason) -> Option<skate_core::fe_popup::PopupRequest> {
+    let (description, options): (&str, &[&str]) = match reason {
+        LockReason::Silent => return None,
+        LockReason::Promo => ("ID_SKATEPARK_DRPEPPERLOCKEDASSET", &["ID_COMMON_OK"]),
+        LockReason::Dlc => ("ID_SKATEPARK_ASSET_DLC_LOCKED", &["ID_COMMON_YES", "ID_COMMON_NO"]),
+        LockReason::Progression => ("ID_SKATEPARK_ASSET_PROGRESSION_LOCKED", &["ID_COMMON_YES", "ID_COMMON_NO"]),
+    };
+    Some(skate_core::fe_popup::PopupRequest {
         title: "ID_ERROR_SKATE_PARK".into(),
-        description: "ID_SKATEPARK_ASSET_PROGRESSION_LOCKED".into(),
-        options: vec!["ID_COMMON_YES".into(), "ID_COMMON_NO".into()],
+        description: description.into(),
+        options: options.iter().map(|s| s.to_string()).collect(),
         callback: LOCKED_POPUP.into(),
         ..Default::default()
-    }
+    })
 }
 
 fn locked_popup(world: &mut World) {
+    let reason = world.get_resource::<Catalog>().map_or(LockReason::Progression, |c| {
+        let editor = &world.resource::<Session>().editor;
+        c.locks.reason(c.selected(editor).and_then(|i| i.unlock.as_deref()).unwrap_or(""))
+    });
+    info!("SKATE_DROPPER locked item: {reason:?}");
+    let Some(request) = locked_item_popup(reason) else {
+        world.write_message(crate::ui_audio::FrontendSound::named(LOCKED_SOUND));
+        return;
+    };
     let Some(mut popups) = world.get_resource_mut::<crate::popup_host::PopupMods>() else { return };
     if !popups.stage_ready {
         return;
     }
-    popups.engine_requests.push(locked_item_popup());
+    popups.engine_requests.push(request);
     world.resource_mut::<Session>().popup = true;
 }
 
@@ -873,16 +983,32 @@ pub(crate) fn drop_object(world: &mut World, name: &str, position: [f32; 3], yaw
     if !world.get_resource::<Tuning>().cloned().unwrap_or_default().fits(placed, 1) {
         return Err("drop: too many objects".into());
     }
-    let mut physics = world.get_resource_mut::<crate::physics::GamePhysics>().ok_or("drop: no physics")?;
-    let (mut spec, surface) = physics.dropper_spec(name).ok_or_else(|| format!("drop: unknown prop {name}"))?;
     let (s, c) = yaw.sin_cos();
-    spec.origin = Vector3::new(position[0], position[1], position[2]);
-    spec.basis = Basis3 { columns: [[c, 0., -s], [0., 1., 0.], [s, 0., c]] };
-    let id = physics.spawn_runtime_prop(&spec, surface).ok_or("drop: no body")?;
-    let entity = clone_template(world, name, id);
+    let basis = Basis3 { columns: [[c, 0., -s], [0., 1., 0.], [s, 0., c]] };
+    let (id, entity) = place_prop(world, name, Vector3::new(position[0], position[1], position[2]), basis)?;
     world.get_resource_or_init::<Dropped>().objects.push((id, name.to_owned(), entity));
     info!("SKATE_DROPPER drop {name} id={id} at {position:?}");
     Ok(id)
+}
+
+/// A library prop's body and visible copy at a pose (the dropper and world scripts' Dmo.Spawn); no limit, no list.
+pub(crate) fn place_prop(world: &mut World, name: &str, origin: skate_core::math::Vector3, basis: skate_core::math::Basis3) -> Result<(u32, Option<Entity>), String> {
+    let mut physics = world.get_resource_mut::<crate::physics::GamePhysics>().ok_or("place: no physics")?;
+    let (mut spec, surface) = physics.dropper_spec(name).ok_or_else(|| format!("place: unknown prop {name}"))?;
+    spec.origin = origin;
+    spec.basis = basis;
+    let id = physics.spawn_runtime_prop(&spec, surface).ok_or("place: no body")?;
+    Ok((id, clone_template(world, name, id)))
+}
+
+/// Remove a prop made by [`place_prop`] (body and visible copy).
+pub(crate) fn remove_placed(world: &mut World, id: u32, entity: Option<Entity>) {
+    if let Some(mut physics) = world.get_resource_mut::<crate::physics::GamePhysics>() {
+        physics.remove_runtime_prop(id);
+    }
+    if let Some(entity) = entity.and_then(|e| world.get_entity_mut(e).ok()) {
+        entity.despawn();
+    }
 }
 
 /// Remove dropped object `id`; false for anything not dropped.
@@ -962,6 +1088,7 @@ mod tests {
             items: vec![item("am_DMO_Glbl_safetyBarrierLong", "DMO_Barriers"), item("bg_DMO_GLBL_DumpsterMedium", "DMO_Bins")],
             tuning: HashMap::new(),
             missing: Vec::new(),
+            locks: LockRules::default(),
         };
         assert_eq!(catalog.tabs().iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["terrain1", "dmo1"]);
         assert_eq!(catalog.sub_categories("dmo1").iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["dmo_barriers", "dmo_bins"]);
@@ -983,11 +1110,46 @@ mod tests {
     /// b1171 section 2: X opens the catalog from free cam, B places from manipulate (RefreshFengShui), RB / RT are held.
     #[test]
     fn a_locked_item_raises_the_progression_popup() {
-        let p = locked_item_popup();
+        let p = locked_item_popup(LockReason::Progression).unwrap();
         assert_eq!((p.title.as_str(), p.description.as_str()), ("ID_ERROR_SKATE_PARK", "ID_SKATEPARK_ASSET_PROGRESSION_LOCKED"));
         assert_eq!(p.options, ["ID_COMMON_YES", "ID_COMMON_NO"]);
         assert!(!p.cancelable, "record 0xC0: not cancelable");
         assert_eq!(p.callback, LOCKED_POPUP);
+    }
+
+    /// b1201: promo row, then the C90D array (sound only), then `unlocks` (0xC1), else 0xC0; kind 7 items only, rows
+    /// whose parent chain reaches `default` only.
+    #[test]
+    fn locked_items_pick_their_reason_from_the_collections_rows() {
+        use serde_json::json;
+        let fnv1 = skate_core::career::unlocks::fnv1;
+        let row = |class: &str, key: &str, parent: &str, fields: serde_json::Value| {
+            json!({ "class": class, "key": key, "parent": parent, "fields": fields, "source": "t", "sha256": "" })
+        };
+        let array = |items: Vec<String>| json!({ "type": "Sk8::BE::tUnlockableItemInfo", "data": "", "array": { "items": items } });
+        let set = |name: &str| format!("00000007{:08X}", fnv1(name));
+        let data: skate_data::collections::Collections = serde_json::from_value(json!({ "version": 1, "collections": [
+            row(PROMO_CLASS, PROMO_KEY, "default", json!({ PROMO_NAME: { "type": "EA::Reflection::Text", "data": "promo_unlock" } })),
+            row(DLC_MAPPING, "default", "", json!({})),
+            row(DLC_MAPPING, "pack", "default", json!({
+                SILENT_ARRAY: array(vec![set("silent_unlock"), format!("00000005{:08X}", fnv1("dlc_unlock"))]),
+                UNLOCKS_ARRAY: array(vec![set("dlc_unlock")]),
+            })),
+            row(DLC_MAPPING, "orphan", "elsewhere", json!({ UNLOCKS_ARRAY: array(vec![set("orphan_unlock")]) })),
+        ] }))
+        .unwrap();
+        let rules = LockRules::from_collections(&data);
+        assert_eq!(rules.reason("promo_unlock"), LockReason::Promo);
+        assert_eq!(rules.reason("silent_unlock"), LockReason::Silent);
+        assert_eq!(rules.reason("dlc_unlock"), LockReason::Dlc, "kind 5 in C90D does not count");
+        assert_eq!(rules.reason("orphan_unlock"), LockReason::Progression, "row outside default");
+        assert_eq!(rules.reason(""), LockReason::Progression);
+        assert_eq!(locked_item_popup(LockReason::Silent), None);
+        let promo = locked_item_popup(LockReason::Promo).unwrap();
+        assert_eq!((promo.description.as_str(), promo.options.as_slice()), ("ID_SKATEPARK_DRPEPPERLOCKEDASSET", ["ID_COMMON_OK".to_string()].as_slice()));
+        let dlc = locked_item_popup(LockReason::Dlc).unwrap();
+        assert_eq!(dlc.description, "ID_SKATEPARK_ASSET_DLC_LOCKED");
+        assert_eq!(dlc.options, ["ID_COMMON_YES", "ID_COMMON_NO"]);
     }
 
     #[test]

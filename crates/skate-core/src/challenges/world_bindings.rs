@@ -10,12 +10,15 @@ use super::graph_vm::interp::Host;
 use super::graph_vm::value::{Heap, UserdataKind, Value};
 use super::graph_vm::VmError;
 use super::spline_follow::{DistanceEvents, EndMode, Follower};
+use crate::living_world::rng::Rng;
 
 pub type Matrix = [[f32; 4]; 4];
 
 pub const IDENTITY: Matrix = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 /// Spline.GetTransform clamps the distance (a percentage of the whole spline) here (b1194, 82D01D88).
 pub const SPLINE_PERCENT_MAX: f32 = 100.0;
+/// The in-segment scale 82D01D88 loads from 820D71E8 (0x3C23D70A, dumped 2026-12-29).
+pub const SPLINE_T_SCALE: f32 = 0.01;
 pub const SEGMENT_FLOATS: usize = 36;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +33,10 @@ pub enum Request {
     Spawn { guid: u64, handle: u64, kind: Kind, model: String, transform: Matrix },
     Unspawn { guid: u64, handle: u64, kind: Kind },
     ShowIndicator { handle: u64, indicator: String, color: String, value: i32 },
+    /// Dmo.Spawn (828A65F0): a dynamic prop by name (hashed, 82B73AC0) at the transform.
+    SpawnDmo { guid: u64, handle: u64, name: String, transform: Matrix },
+    /// Dmo.Unspawn (828A6918): that prop goes; an unknown handle does nothing.
+    UnspawnDmo { guid: u64, handle: u64 },
 }
 
 /// The exported locators (by name) and splines (by record key, raw 0x90-byte segments), and GetAvailableModel's lists.
@@ -40,21 +47,49 @@ pub struct Places {
     pub available: Available,
 }
 
-/// GetAvailableModel (828A60E0, research b1197): the `livingworld_entities` rows under the root ("regular" for peds,
-/// "vehicles" for cars) whose model is resident, and the pick table. Retail's constructor zeroes the table and nothing
-/// in the manager writes it, so every call returns the list's first entry; a mod can fill it.
+/// GetAvailableModel's lists (828A60E0, research b1197): the `livingworld_entities` rows under the root ("regular" for
+/// peds, "vehicles" for cars) whose model is resident.
 #[derive(Clone, Debug, Default)]
 pub struct Available {
     pub peds: Vec<String>,
     pub vehicles: Vec<String>,
+}
+
+/// One manager's pick table (peds, cars): every world step (828A80F8, called by the step 82859E70) resets the counter
+/// and fills the 8 words with world RNG draws (slot 2 = 8285C540 -> 82970628); each GetAvailableModel steps the
+/// counter first (wrapping after 7) and takes `table[counter] % n` (research b1199, main checked). Ours draws from a
+/// seeded generator: the same outcome (uniform picks), a session replays from its seed.
+#[derive(Clone, Debug, Default)]
+pub struct PickTable {
     pub table: [u32; 8],
+    pub counter: u32,
+}
+
+impl PickTable {
+    pub fn refill(&mut self, rng: &mut Rng) {
+        self.counter = 0;
+        for w in &mut self.table {
+            *w = rng.next_u32();
+        }
+    }
+
+    pub fn pick<'a>(&mut self, list: &'a [String]) -> Option<&'a str> {
+        if list.is_empty() {
+            return None;
+        }
+        self.counter = (self.counter + 1) % 8;
+        Some(list[(self.table[self.counter as usize] as usize) % list.len()].as_str())
+    }
 }
 
 /// The per-world state the bindings keep between calls: handles and GetAvailableModel's counters (peds, vehicles).
 #[derive(Clone, Debug, Default)]
 pub struct ScriptState {
     pub next_handle: u64,
-    pub counters: [u32; 2],
+    /// GetAvailableModel's tables: peds, cars.
+    pub picks: [PickTable; 2],
+    /// The draws [`ScriptState::refill`] takes; None until seeded (the tables stay as they are).
+    pub rng: Option<Rng>,
     /// Spline attach handle -> the follower (Spline.AttachVehicle / AttachPedestrian, research b1196).
     pub followers: BTreeMap<u64, Attached>,
     /// One counter for every instance's distance events (828A7A68).
@@ -71,19 +106,37 @@ pub struct Attached {
     pub target: u64,
     pub kind: Kind,
     pub follower: Follower,
+    /// A ped's mover speed in m/s (ped +0x172C): [`ATTACH_PED_SPEED`] after Attach, |Start's speed| / 3.6 after Start.
+    pub ped_speed: f32,
 }
+
+/// AttachPedestrian's walk to the path start, m/s (82060C50, b1196).
+pub const ATTACH_PED_SPEED: f32 = 2.0;
+/// Start runs a ped's point at this times the script speed, so the point leads the ped (b1196).
+pub const PED_POINT_FACTOR: f32 = 2.0;
 
 /// One update's result for the game: where each attached object goes, and the distance events to post.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tick {
     pub poses: Vec<(Kind, u64, Matrix)>,
+    /// Every attached ped's mover goal (its follower point) and speed in m/s, by target handle.
+    pub ped_goals: Vec<(u64, [f32; 3], f32)>,
     /// (instance guid, event id): the script's splinedistanceevent with `msg.EventId`.
     pub events: Vec<(u64, u32)>,
 }
 
 impl ScriptState {
-    /// UpdateFollowers (828A6E30): step every follower one fixed step, then the distance events. NOT RETAIL YET: a
-    /// ped's follower point does not wait for the ped (retail holds it while the ped is over 2.5 m behind).
+    /// The world step's refill of both pick tables (828A80F8).
+    pub fn refill(&mut self) {
+        if let Some(rng) = self.rng.as_mut() {
+            for p in &mut self.picks {
+                p.refill(rng);
+            }
+        }
+    }
+
+    /// UpdateFollowers (828A6E30): step every follower one fixed step, then the distance events. A ped's point waits
+    /// while the host sets `hold` (the ped is over 2.5 m behind).
     pub fn tick(&mut self, places: &Places) -> Tick {
         let mut out = Tick::default();
         let mut crossed = Vec::new();
@@ -91,6 +144,9 @@ impl ScriptState {
             let segments = places.splines.get(&a.spline).map_or(&[][..], Vec::as_slice);
             let was_moving = a.follower.moving;
             a.follower.step(segments);
+            if a.kind == Kind::Pedestrian {
+                out.ped_goals.push((a.target, a.follower.position, a.ped_speed));
+            }
             if was_moving {
                 let f = &a.follower;
                 let up = [0.0, 1.0, 0.0];
@@ -112,6 +168,16 @@ impl ScriptState {
         out
     }
 
+    /// Spline.DetachVehicle / DetachPedestrian (828A7898 -> 828A7750): the record and its distance events go; the
+    /// object stays where it is (a ped keeps its last goal). An unknown handle does nothing.
+    pub fn detach(&mut self, handle: u64) {
+        if self.followers.remove(&handle).is_none() {
+            return;
+        }
+        self.events.entries.retain(|e| e.handle != handle);
+        self.event_owner.retain(|_, (_, h)| *h != handle);
+    }
+
     /// The instance stopped: its followers and events go.
     pub fn drop_instance(&mut self, guid: u64) {
         self.followers.retain(|_, a| a.guid != guid);
@@ -125,16 +191,11 @@ impl ScriptState {
 
 impl Available {
     /// The counter steps first (wrapping after 7), then indexes the table; the entry is table[counter] % n.
-    pub fn pick(&self, kind: Kind, counters: &mut [u32; 2]) -> Option<&str> {
-        let (list, c) = match kind {
-            Kind::Pedestrian => (&self.peds, &mut counters[0]),
-            Kind::Vehicle => (&self.vehicles, &mut counters[1]),
-        };
-        if list.is_empty() {
-            return None;
+    pub fn list(&self, kind: Kind) -> &[String] {
+        match kind {
+            Kind::Pedestrian => &self.peds,
+            Kind::Vehicle => &self.vehicles,
         }
-        *c = (*c + 1) % 8;
-        Some(list[(self.table[*c as usize] as usize) % list.len()].as_str())
     }
 }
 
@@ -143,10 +204,10 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 /// Spline.GetTransform (828A7988 -> 82D01D88, b1194): `d` percent of the spline split evenly over the segments, the
-/// segment's cubic A t^3 + B t^2 + C t + D, its derivative as forward, rows (up x fwd, fwd x right, fwd, position).
-/// NOT RETAIL YET: retail scales the in-segment distance by the constant at 820D71E8 (value not checked); ours runs t
-/// from 0 to 1 over each segment, where the disc's segments join (hom_indu_02: gap 0). At d = 0, the distance every disc
-/// call but hom_dwtn_05's passes, both agree. A missing or empty spline gives identity rotation and a zero position.
+/// segment's cubic A t^3 + B t^2 + C t + D at t = the distance into the segment x 0.01 (820D71E8), so t runs 0 to 1/n
+/// over each of n segments, its derivative as forward, rows (up x fwd, fwd x right, fwd, position). At 100 % retail's
+/// index is n (one past the list); ours stays on the last segment. A missing or empty spline gives identity rotation and
+/// a zero position.
 pub fn spline_transform(segments: &[[f32; SEGMENT_FLOATS]], d: f32, forward: bool) -> Matrix {
     if segments.is_empty() {
         return [IDENTITY[0], IDENTITY[1], IDENTITY[2], [0.0, 0.0, 0.0, 1.0]];
@@ -154,7 +215,7 @@ pub fn spline_transform(segments: &[[f32; SEGMENT_FLOATS]], d: f32, forward: boo
     let d = d.abs().min(SPLINE_PERCENT_MAX);
     let length = SPLINE_PERCENT_MAX / segments.len() as f32;
     let index = ((d / length).floor() as usize).min(segments.len() - 1);
-    let t = ((d - index as f32 * length) / length).clamp(0.0, 1.0);
+    let t = (d - index as f32 * length) * SPLINE_T_SCALE;
     let s = &segments[index];
     let v = |k: usize| [s[k * 4], s[k * 4 + 1], s[k * 4 + 2]];
     let (a, b, c, d0) = (v(0), v(1), v(2), v(3));
@@ -247,6 +308,19 @@ impl Host for Bindings<'_> {
                 self.requests.push(Request::Unspawn { guid: self.guid, handle, kind });
                 Ok(vec![])
             }
+            "Dmo.Spawn" => {
+                let name = Self::string(args.first(), name, 1)?;
+                let transform = self.matrix(args.get(1), "Dmo.Spawn")?;
+                self.state.next_handle += 1;
+                let handle = self.state.next_handle;
+                self.requests.push(Request::SpawnDmo { guid: self.guid, handle, name, transform });
+                Ok(vec![heap.new_userdata(UserdataKind::UInt64, handle)])
+            }
+            "Dmo.Unspawn" => {
+                let handle = Self::handle(args.first(), name)?;
+                self.requests.push(Request::UnspawnDmo { guid: self.guid, handle });
+                Ok(vec![])
+            }
             "Spline.AttachVehicle" | "Spline.AttachPedestrian" => {
                 let kind = if name.ends_with("Vehicle") { Kind::Vehicle } else { Kind::Pedestrian };
                 let spline = Self::handle(args.first(), name)?;
@@ -256,7 +330,7 @@ impl Host for Bindings<'_> {
                 self.state.next_handle += 1;
                 let handle = self.state.next_handle;
                 let follower = Follower::attach(segments, forward);
-                self.state.followers.insert(handle, Attached { guid: self.guid, spline, target, kind, follower });
+                self.state.followers.insert(handle, Attached { guid: self.guid, spline, target, kind, follower, ped_speed: ATTACH_PED_SPEED });
                 Ok(vec![heap.new_userdata(UserdataKind::UInt64, handle)])
             }
             "Spline.Start" => {
@@ -265,8 +339,18 @@ impl Host for Bindings<'_> {
                 let mode = EndMode::from_start_type(args.get(2).and_then(Value::to_number).unwrap_or(0.0).round() as i64);
                 if let Some(a) = self.state.followers.get_mut(&handle) {
                     let segments = self.places.splines.get(&a.spline).map_or(&[][..], Vec::as_slice);
-                    a.follower.start(segments, kmh, mode);
+                    if a.kind == Kind::Pedestrian {
+                        a.ped_speed = kmh.abs() / 3.6;
+                        a.follower.start(segments, kmh * PED_POINT_FACTOR, mode);
+                    } else {
+                        a.follower.start(segments, kmh, mode);
+                    }
                 }
+                Ok(vec![])
+            }
+            "Spline.DetachVehicle" | "Spline.DetachPedestrian" => {
+                let handle = Self::handle(args.first(), name)?;
+                self.state.detach(handle);
                 Ok(vec![])
             }
             "Spline.AddDistanceEvent" => {
@@ -279,12 +363,13 @@ impl Host for Bindings<'_> {
             }
             "Pedestrian.GetAvailableModel" | "Vehicle.GetAvailableModel" => {
                 let kind = if name.starts_with('P') { Kind::Pedestrian } else { Kind::Vehicle };
-                Ok(vec![match self.places.available.pick(kind, &mut self.state.counters) {
+                let i = if kind == Kind::Pedestrian { 0 } else { 1 };
+                Ok(vec![match self.state.picks[i].pick(self.places.available.list(kind)) {
                     Some(m) => Value::Str(m.into()),
                     None => Value::Nil,
                 }])
             }
-            "Pedestrian.ShowVI" => {
+            "Pedestrian.ShowVI" | "Vehicle.ShowVI" => {
                 let handle = Self::handle(args.first(), name)?;
                 let indicator = Self::string(args.get(1), name, 2)?;
                 let color = Self::string(args.get(2), name, 3)?;
@@ -344,10 +429,14 @@ mod tests {
         assert_eq!(start[3], [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(start[2], [1.0, 0.0, 0.0, 0.0], "forward along the first segment");
         assert_eq!(start[0], [0.0, 0.0, -1.0, 0.0], "up x forward");
-        assert_eq!(spline_transform(&segs, 25.0, true)[3], [5.0, 0.0, 0.0, 1.0]);
-        assert_eq!(spline_transform(&segs, 75.0, true)[3], [10.0, 0.0, 5.0, 1.0]);
-        assert_eq!(spline_transform(&segs, 250.0, true)[3], [10.0, 0.0, 10.0, 1.0], "clamped to 100 %, last segment's end");
-        assert_eq!(spline_transform(&segs, -25.0, true)[3], [5.0, 0.0, 0.0, 1.0], "negative distance made positive");
+        let near = |d: f32, want: [f32; 4]| {
+            let got = spline_transform(&segs, d, true)[3];
+            assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-4), "{d}: {got:?} vs {want:?}");
+        };
+        near(25.0, [2.5, 0.0, 0.0, 1.0]);
+        near(75.0, [10.0, 0.0, 2.5, 1.0]);
+        near(250.0, [10.0, 0.0, 5.0, 1.0]);
+        near(-25.0, [2.5, 0.0, 0.0, 1.0]);
         assert_eq!(spline_transform(&segs, 0.0, false)[2], [-1.0, 0.0, 0.0, 0.0]);
         assert_eq!(spline_transform(&[], 50.0, true)[3], [0.0, 0.0, 0.0, 1.0]);
     }
@@ -377,15 +466,27 @@ mod tests {
     }
 
     #[test]
-    fn get_available_model_steps_the_counter_then_reads_the_table() {
-        let mut a = Available { peds: vec!["a".into(), "b".into(), "c".into()], ..Default::default() };
-        let mut counters = [0; 2];
-        assert_eq!((0..9).map(|_| a.pick(Kind::Pedestrian, &mut counters).unwrap()).collect::<Vec<_>>(), ["a"; 9], "retail's zero table");
-        assert_eq!(a.pick(Kind::Vehicle, &mut counters), None);
-        a.table = [0, 1, 2, 3, 4, 5, 6, 7];
-        let mut counters = [0; 2];
-        let got: Vec<_> = (0..8).map(|_| a.pick(Kind::Pedestrian, &mut counters).unwrap().to_string()).collect();
+    fn get_available_model_steps_the_counter_then_reads_the_table_each_step_refills() {
+        let peds: Vec<String> = vec!["a".into(), "b".into(), "c".into()];
+        let mut p = PickTable::default();
+        assert_eq!(p.pick(&[]), None);
+        p.table = [0, 1, 2, 3, 4, 5, 6, 7];
+        p.counter = 0;
+        let got: Vec<_> = (0..8).map(|_| p.pick(&peds).unwrap().to_string()).collect();
         assert_eq!(got, ["b", "c", "a", "b", "c", "a", "b", "a"], "the first call reads slot 1, the eighth wraps to slot 0");
+        let mut state = ScriptState { rng: Some(Rng::new(5)), ..Default::default() };
+        state.picks[0].counter = 3;
+        state.refill();
+        assert_eq!(state.picks[0].counter, 0, "the step resets the counter");
+        assert_ne!(state.picks[0].table, state.picks[1].table, "each manager draws its own 8 words");
+        let mut many = std::collections::BTreeSet::new();
+        for _ in 0..20 {
+            state.refill();
+            for _ in 0..8 {
+                many.insert(state.picks[0].pick(&peds).unwrap().to_string());
+            }
+        }
+        assert_eq!(many.len(), 3, "random draws reach every row");
     }
 
     #[test]
@@ -422,5 +523,69 @@ mod tests {
         assert!(state.tick(&places).poses.is_empty(), "stopped at the end");
         state.drop_instance(7);
         assert!(state.followers.is_empty() && state.events.entries.is_empty());
+    }
+
+    #[test]
+    fn a_ped_walks_to_the_path_start_then_at_the_script_speed_behind_a_point_at_twice_it() {
+        let mut places = Places::default();
+        places.splines.insert(0xAB, vec![line([4.0, 0.0, 0.0], [104.0, 0.0, 0.0])]);
+        let mut state = ScriptState::default();
+        let mut heap = Heap::new();
+        let (ped, attach) = {
+            let mut b = Bindings::new(&places, 7, &mut state);
+            let spline = heap.new_userdata(UserdataKind::UInt64, 0xAB);
+            b.transforms.push(IDENTITY);
+            let at = heap.new_userdata(UserdataKind::Light, 0);
+            let ped = b.call("Pedestrian.Spawn", &[Value::Str("adult_female01".into()), at], &mut heap).unwrap()[0].clone();
+            let attach = b.call("Spline.AttachPedestrian", &[spline, ped.clone()], &mut heap).unwrap()[0].clone();
+            (ped, attach)
+        };
+        let Value::Userdata(p) = ped else { panic!() };
+        let t = state.tick(&places);
+        assert!(t.poses.is_empty(), "attached, not started: the point stays");
+        assert_eq!(t.ped_goals, [(p.handle, [4.0, 0.0, 0.0], ATTACH_PED_SPEED)], "the ped walks to the path start");
+        Bindings::new(&places, 7, &mut state).call("Spline.Start", &[attach, Value::Num(7.2), Value::Num(0.0)], &mut heap).unwrap();
+        let t = state.tick(&places);
+        let (_, at, speed) = t.ped_goals[0];
+        assert!((speed - 2.0).abs() < 1e-5, "7.2 km/h = 2 m/s");
+        assert!((at[0] - (4.0 + 4.0 / 60.0)).abs() < 1e-3, "the point moves at twice that: {at:?}");
+    }
+
+    #[test]
+    fn detach_drops_the_follower_and_its_events_and_the_car_stays() {
+        let mut places = Places::default();
+        places.splines.insert(0xAB, vec![line([0.0; 3], [10.0, 0.0, 0.0])]);
+        let mut state = ScriptState::default();
+        let mut heap = Heap::new();
+        let mut b = Bindings::new(&places, 7, &mut state);
+        let spline = heap.new_userdata(UserdataKind::UInt64, 0xAB);
+        b.transforms.push(IDENTITY);
+        let at = heap.new_userdata(UserdataKind::Light, 0);
+        let car = b.call("Vehicle.Spawn", &[Value::Str("suv01".into()), at], &mut heap).unwrap()[0].clone();
+        let attach = b.call("Spline.AttachVehicle", &[spline, car], &mut heap).unwrap()[0].clone();
+        b.call("Spline.Start", &[attach.clone(), Value::Num(36.0), Value::Num(0.0)], &mut heap).unwrap();
+        b.call("Spline.AddDistanceEvent", &[attach.clone(), Value::Num(50.0)], &mut heap).unwrap();
+        b.call("Spline.DetachVehicle", &[attach.clone()], &mut heap).unwrap();
+        b.call("Spline.DetachVehicle", &[attach], &mut heap).unwrap();
+        assert!(b.unported.is_empty());
+        assert!(state.followers.is_empty() && state.events.entries.is_empty() && state.event_owner.is_empty());
+        assert_eq!(state.tick(&places), Tick::default(), "nothing moves the car any more");
+    }
+
+    #[test]
+    fn dmo_spawn_and_unspawn_post_requests_with_a_handle() {
+        let mut places = Places::default();
+        places.locators.insert("Pylon_DMO_1003".into(), IDENTITY);
+        let mut state = ScriptState::default();
+        let mut heap = Heap::new();
+        let mut b = Bindings::new(&places, 7, &mut state);
+        let at = b.call("Location.GetTransform", &[Value::Str("Pylon_DMO_1003".into())], &mut heap).unwrap()[0].clone();
+        let h = b.call("Dmo.Spawn", &[Value::Str("pylon_dmo".into()), at], &mut heap).unwrap()[0].clone();
+        b.call("Dmo.Unspawn", &[h], &mut heap).unwrap();
+        assert!(b.unported.is_empty());
+        assert_eq!(
+            b.requests,
+            [Request::SpawnDmo { guid: 7, handle: 1, name: "pylon_dmo".into(), transform: IDENTITY }, Request::UnspawnDmo { guid: 7, handle: 1 }]
+        );
     }
 }
