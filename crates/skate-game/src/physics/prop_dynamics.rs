@@ -374,7 +374,7 @@ impl PropBody {
 
 fn generated_grab_splines(b: &PropBody) -> Vec<crate::living_world::vehicles::CarGrabSpline> {
     let (c, h, s) = ([b.local_center.x, b.local_center.y, b.local_center.z], [b.half_extents.x, b.half_extents.y, b.half_extents.z], [b.axis_scale.x, b.axis_scale.y, b.axis_scale.z]);
-    if h.iter().chain(&s).any(|v| !(v.is_finite() && v.abs() > 1e-4)) {
+    if b.fixed || h.iter().chain(&s).any(|v| !(v.is_finite() && v.abs() > 1e-4)) {
         return Vec::new();
     }
     let y = (c[1] - h[1] + GENERATED_GRAB_HEIGHT).min(c[1] + h[1]);
@@ -497,6 +497,8 @@ pub(crate) struct PropBody {
     material: RetailContactMaterial,
     enable_sleep: bool,
     asleep: bool,
+    /// Never moves by itself ([`RuntimeProp::fixed`]).
+    fixed: bool,
     /// Streamed out by the DMO census (`skate_core::living_world::dmo`): asleep, collision parked, never woken,
     /// pushed, grabbed or listed until it streams back in.
     dormant: bool,
@@ -562,6 +564,8 @@ pub(crate) struct PropBody {
     /// Created mid-game ([`PropDynamics::spawn_body`]), not placed by the map:
     /// no authored pose to reset to or save in the layout.
     runtime: bool,
+    /// Its own grind rails, over [`PropDynamics::grind_rails`]'s for its template ([`RuntimeProp::rails`]).
+    rails: Option<std::sync::Arc<[crate::grind_world::props::PropRail]>>,
     /// The authored physics block the body was built from (copied by
     /// [`PropDynamics::copy_spec`]).
     physics: skate_data::skate_map::ObjectPhysics,
@@ -1133,7 +1137,7 @@ pub(crate) struct PropDynamics {
     /// generated ones, so every prop can be moved. Off = retail (only props with authored splines).
     better_object_mover: bool,
     /// Grind rails per template id, template space (`native-props/<map>.json` `grind_splines`); looked up by
-    /// template at query time, so runtime copies of a template carry them too.
+    /// template at query time. A body made from another store's template brings its own ([`PropBody::rails`]).
     grind_rails: std::collections::BTreeMap<String, std::sync::Arc<[crate::grind_world::props::PropRail]>>,
     /// The prop the local skater grinds now (`set_grinded`): the skater's volumes do not push it.
     grinded: Option<u32>,
@@ -1191,6 +1195,10 @@ pub(crate) struct RuntimeProp {
     pub basis: Basis3,
     pub linear_velocity: Vector3,
     pub angular_velocity: Vector3,
+    /// Grind rails in the space of `local`; `None` = the map's for this template.
+    pub rails: Option<std::sync::Arc<[crate::grind_world::props::PropRail]>>,
+    /// Stays asleep: nothing pushes, grabs or rights it, and it meets loose props and peds by its triangles.
+    pub fixed: bool,
 }
 
 /// Move Object values logged on HELD_PROP lines.
@@ -1212,9 +1220,6 @@ pub(crate) struct MoveDiagnostics {
 /// RETAIL ORDER), each placed by its last stepped pose (`grind_world::props::PosedRails`).
 impl crate::grind_world::RailSource for PropDynamics {
     fn append_rails(&self, min: [f32; 3], max: [f32; 3], skip: Option<u32>, rules: &crate::grind_world::RailRules, out: &mut Vec<crate::grind_world::RailHit>) {
-        if self.grind_rails.is_empty() {
-            return;
-        }
         for posed in self.rail_poses(skip).0 {
             if !posed.append(min, max, rules, out) {
                 return;
@@ -1438,6 +1443,9 @@ impl PropBody {
     }
 
     fn wake(&mut self) {
+        if self.fixed {
+            return;
+        }
         self.asleep = false;
         self.rates.cool_down = 0;
     }
@@ -1729,6 +1737,7 @@ impl PropDynamics {
             return false;
         };
         body.runtime = true;
+        body.fixed = spec.fixed;
         if self.better_object_mover {
             body.grab_splines = generated_grab_splines(&body);
         }
@@ -1736,11 +1745,12 @@ impl PropDynamics {
         self.next_grab_slot = self.next_grab_slot.wrapping_add(1);
         body.rebuild_grab_geometry();
         body.type_data = spec.type_data.clone();
+        body.rails = spec.rails.clone();
         body.rates.linear_velocity = spec.linear_velocity;
         body.rates.angular_velocity = spec.angular_velocity;
         let tuning = *self.tuning.for_template(&spec.template);
         Self::apply_tuning(&mut body, tuning);
-        body.asleep = false;
+        body.asleep = spec.fixed;
         self.bodies.push(body);
         let index = self.bodies.len() - 1;
         self.by_id.insert(id, index);
@@ -1771,8 +1781,8 @@ impl PropDynamics {
         Some(body.instance)
     }
 
-    /// A [`RuntimeProp`] copying body `id`'s template, physics block and type
-    /// data, at its current pose and at rest; `local` is left empty for the
+    /// A [`RuntimeProp`] copying body `id`'s template, physics block, type
+    /// data and rails, at its current pose and at rest; `local` is left empty for the
     /// caller to fill from the collision layer.
     pub(crate) fn copy_spec(&self, id: u32) -> Option<RuntimeProp> {
         let body = self.bodies.get(*self.by_id.get(&id)?)?;
@@ -1785,6 +1795,8 @@ impl PropDynamics {
             basis: body.rates.basis,
             linear_velocity: Vector3::ZERO,
             angular_velocity: Vector3::ZERO,
+            rails: self.rails_of(body).map(|rails| crate::grind_world::props::scaled(rails, body.axis_scale)),
+            fixed: body.fixed,
         })
     }
 
@@ -1898,8 +1910,10 @@ impl PropDynamics {
             },
             enable_sleep: authored.enable_sleep,
             asleep: !authored.initially_awake,
+            fixed: false,
             dormant: false,
             runtime: false,
+            rails: None,
             physics: authored,
         })
     }
@@ -1965,6 +1979,10 @@ impl PropDynamics {
         }
         if let Some(drag) = blocks.angular_drag {
             inertia.angular_drag = drag;
+        }
+        if body.fixed {
+            inertia.inverse_mass = 0.0;
+            inertia.inverse_tensor = Vector3::ZERO;
         }
         inertia
     }
@@ -2115,8 +2133,8 @@ impl PropDynamics {
         self.props_only = world;
     }
 
-    fn rails_of(&self, body: &PropBody) -> Option<&std::sync::Arc<[crate::grind_world::props::PropRail]>> {
-        self.grind_rails.get(body.template.split('/').next().unwrap_or_default())
+    fn rails_of<'a>(&'a self, body: &'a PropBody) -> Option<&'a std::sync::Arc<[crate::grind_world::props::PropRail]>> {
+        body.rails.as_ref().or_else(|| self.grind_rails.get(body.template.split('/').next().unwrap_or_default()))
     }
 
     /// Every awake or resting (not streamed-out) prop with rails at its last stepped pose, id order, without
@@ -2348,6 +2366,42 @@ impl PropDynamics {
         )
     }
 
+    /// The fixed props' triangles near `bounds`: loose props meet them as they meet the map.
+    fn fixed_triangles(
+        &self,
+        layer: &crate::skate_world::PropCollisionLayer,
+        bounds: skate_core::physics::board_world::query_metadata::Bounds,
+    ) -> Vec<skate_core::physics::board_world::WorldTriangle> {
+        let near = |t: &skate_core::physics::board_world::WorldTriangle| {
+            skate_core::physics::board_world::query_metadata::Bounds::from_points(t.triangle.vertices).is_some_and(|b| b.overlaps(bounds))
+        };
+        self.bodies
+            .iter()
+            .filter(|b| b.fixed && !b.dormant && b.bounds().overlaps(bounds))
+            .filter_map(|b| layer.world().triangles().get(layer.instances().get(b.instance)?.range.clone()))
+            .flatten()
+            .filter(|t| near(t))
+            .copied()
+            .collect()
+    }
+
+    /// Peds against a fixed prop's triangles: only the ped gives way (`row_corrections`).
+    fn note_fixed_ped_contacts(&mut self, layer: &crate::skate_world::PropCollisionLayer, index: usize, others: &[(u64, BoardWorldVolume)]) {
+        if !(self.tuning.solver.skater_rows && self.tuning.solver.row_solver) {
+            return;
+        }
+        let bounds = self.bodies[index].bounds();
+        for (actor, volume) in others {
+            if !self.is_ped_actor(*actor) || !volume_bounds(volume.primitive).is_some_and(|b| b.overlaps(bounds)) {
+                continue;
+            }
+            if let Some(Some(manifold)) = self.skater_mesh_manifold(layer, index, volume) {
+                let mass = self.pusher_mass(index, *actor, volume);
+                self.skater_contacts.push((index, manifold, volume.motion.linear_velocity, mass, volume.material, *actor));
+            }
+        }
+    }
+
     /// Pair query settings with this body's contact band.
     fn pair_for(&self, index: usize) -> PrimitivePairSettings {
         let padding = self.bodies[index].tuning.contact_padding;
@@ -2495,10 +2549,10 @@ impl PropDynamics {
 
     /// Nearest body within `radius` of `point`, measured to the box SURFACE
     /// (not the centre, so big ramps are grabbable by their edge), as
-    /// `(id, centre)`.
+    /// `(id, centre)`. Fixed props are left out: a ramp must not hide the crate on it.
     pub(crate) fn nearest_body(&self, point: Vector3, radius: f32) -> Option<(u32, Vector3)> {
         let mut best: Option<(u32, Vector3, f32)> = None;
-        for body in self.bodies.iter().filter(|b| !b.dormant) {
+        for body in self.bodies.iter().filter(|b| !b.dormant && !b.fixed) {
             // Local-space point clamped into the box: the gap vector to it is
             // the surface distance (zero when the point is inside).
             let d = sub(point, body.rates.position);
@@ -2676,7 +2730,7 @@ impl PropDynamics {
     /// The held prop as Move Object reads it (center, box axes, half
     /// extents, velocity, mass, yaw inertia): the interim grab record's source.
     pub(crate) fn held_body(&self, id: u32) -> Option<crate::physics::prop_carry::HeldBody> {
-        let body = self.bodies.get(*self.by_id.get(&id)?)?;
+        let body = self.bodies.get(*self.by_id.get(&id)?).filter(|b| !b.fixed)?;
         let inverse_yaw = body.inertia.inverse_tensor.y;
         Some(crate::physics::prop_carry::HeldBody {
             center: body.rates.position,
@@ -2786,7 +2840,7 @@ impl PropDynamics {
 
     /// Kinematic follow while carried: wake and steer the body toward
     /// `target` by velocity (never teleport), capped at `max_speed`, with
-    /// rotation frozen. Returns false if the id is unknown.
+    /// rotation frozen. Returns false if the id is unknown or fixed.
     pub(crate) fn carry_to(
         &mut self,
         id: u32,
@@ -2798,6 +2852,9 @@ impl PropDynamics {
             return false;
         };
         let body = &mut self.bodies[index];
+        if body.fixed {
+            return false;
+        }
         body.wake();
         let delta = sub(target, body.rates.position);
         let distance = dot(delta, delta).sqrt();
@@ -2947,6 +3004,10 @@ impl PropDynamics {
             if self.bodies[index].dormant {
                 continue;
             }
+            if self.bodies[index].fixed {
+                self.note_fixed_ped_contacts(layer, index, others);
+                continue;
+            }
             let held = self.is_held(index);
             // Skater push: cheap bounds reject, then the retail pair query.
             // The carried prop is velocity-driven by the carrier; letting the
@@ -3066,7 +3127,7 @@ impl PropDynamics {
         // and only then does any body integrate (BatchIntegrator).
         let props_only = self.props_only.take();
         let worlds: Vec<&BoardWorld> = std::iter::once(world).chain(props_only.as_ref()).collect();
-        let rows = solver.row_solver.then(|| self.row_corrections(&worlds, &awake, solver.iterations));
+        let rows = solver.row_solver.then(|| self.row_corrections(&worlds, layer, &awake, solver.iterations));
         let mut sleeps = 0u32;
         for &index in &awake {
             let held = self.is_held(index);
@@ -3074,7 +3135,7 @@ impl PropDynamics {
             // The held prop stays a normal dynamic body (Move Object is horizontal + yaw only, 82D45318), so it can tip.
             let corrections = match &rows {
                 Some(rows) => rows[index],
-                None => self.contact_corrections(index, &worlds),
+                None => self.contact_corrections(index, &worlds, layer),
             };
             // Commanded or held bodies never rest or sleep (82ADF7B8 clears the counter on every command).
             let body_sleep_capable = self.bodies[index].enable_sleep && !held && !commanded;
@@ -3297,6 +3358,7 @@ impl PropDynamics {
     fn row_corrections(
         &mut self,
         worlds: &[&BoardWorld],
+        layer: &crate::skate_world::PropCollisionLayer,
         awake: &[usize],
         iterations: u32,
     ) -> Vec<RetailReactionCorrections> {
@@ -3352,9 +3414,12 @@ impl PropDynamics {
             // the props-only pieces are the terrain set, kept raw: docs/hails-additions/27-dynamic-props.md#ground-contact-reduction
             let mut ground: Vec<(skate_core::physics::contact_reduction::ContactRecord, RetailContactMaterial)> = Vec::new();
             let mut terrain = Vec::new();
+            let fixed = self.fixed_triangles(layer, bounds);
             for (set, world) in worlds.iter().enumerate() {
-                for range in world.candidate_ranges(Some(bounds)) {
-                    for triangle in &world.triangles()[range] {
+                let ranges = world.candidate_ranges(Some(bounds));
+                let fixed = if set == 0 { fixed.as_slice() } else { &[] };
+                for triangles in ranges.into_iter().map(|r| &world.triangles()[r]).chain(std::iter::once(fixed)) {
+                    for triangle in triangles {
                         // Water is not solid to props (retail clip 2026-10-26: a dumpster pushed into the Aletown canal
                         // sinks through the surface): docs/hails-additions/09-water.md#props-in-water
                         if skate_core::physics::board_world::is_water_tag(triangle.tag) {
@@ -3392,7 +3457,7 @@ impl PropDynamics {
             for other in 0..count {
                 let other_awake = !self.bodies[other].asleep;
                 // Each awake pair once, from its lower index.
-                if other == index || (other_awake && other < index) {
+                if other == index || (other_awake && other < index) || self.bodies[other].fixed {
                     continue;
                 }
                 if !self.bodies[index].bounds().overlaps(self.bodies[other].bounds().expanded(tuning.contact_padding)) {
@@ -3440,7 +3505,8 @@ impl PropDynamics {
             })
             .collect();
         for (k, (index, manifold, velocity, mass, material, _)) in skaters.iter().enumerate() {
-            if !awake.contains(index) || *mass <= 0.0 {
+            let fixed = self.bodies[*index].fixed;
+            if !(fixed || awake.contains(index)) || *mass <= 0.0 {
                 continue;
             }
             let slot = slots[k];
@@ -3459,15 +3525,20 @@ impl PropDynamics {
                 kinetic_energy: 0.0,
                 cool_down: 0,
             };
-            self.bodies[*index].contacts += 1;
-            push_rows(&mut rows, manifold, self.contact_material(*index, *material), skater, self.row_body(*index));
+            let prop = if fixed {
+                self.row_support(world_reaction, self.bodies[*index].rates.position)
+            } else {
+                self.bodies[*index].contacts += 1;
+                self.row_body(*index)
+            };
+            push_rows(&mut rows, manifold, self.contact_material(*index, *material), skater, prop);
         }
         let mut reactions = vec![RetailReactionCorrections::default(); count + 1 + skaters.len()];
         solve_constraints(&mut rows, &mut [], &mut [], &mut reactions, iterations);
         // The actors' own corrections: retail solves a ped's body A as a finite-mass body and moves the ped's root to
         // it (sub_82E38FB8, kind 1); the host applies them (`living_world::ped_body`).
         for (k, (index, manifold, velocity, _, _, actor)) in skaters.iter().enumerate() {
-            if !awake.contains(index) || slots[k] != k {
+            if !(self.bodies[*index].fixed || awake.contains(index)) || slots[k] != k {
                 continue;
             }
             let r = reactions[count + 1 + k];
@@ -3496,7 +3567,12 @@ impl PropDynamics {
     /// Impulse and positional corrections for one awake body against the
     /// static world and every other prop box (asleep props are immovable).
     /// The engine's older pass (NOT RETAIL), used when `row_solver` is off.
-    fn contact_corrections(&mut self, index: usize, worlds: &[&BoardWorld]) -> RetailReactionCorrections {
+    fn contact_corrections(
+        &mut self,
+        index: usize,
+        worlds: &[&BoardWorld],
+        layer: &crate::skate_world::PropCollisionLayer,
+    ) -> RetailReactionCorrections {
         let mut corrections = RetailReactionCorrections::default();
         let shapes = self.bodies[index].contact_primitives();
         let tuning = self.bodies[index].tuning;
@@ -3506,8 +3582,10 @@ impl PropDynamics {
         let mut contacts = 0u32;
         // All static manifolds first: the closing impulse is shared over every simultaneous point, not per triangle.
         let mut manifolds = Vec::new();
-        for (world, range) in worlds.iter().flat_map(|w| w.candidate_ranges(Some(bounds)).into_iter().map(move |r| (*w, r))) {
-            for triangle in &world.triangles()[range] {
+        let fixed = self.fixed_triangles(layer, bounds);
+        let solid = worlds.iter().flat_map(|w| w.candidate_ranges(Some(bounds)).into_iter().map(move |r| &w.triangles()[r]));
+        for triangles in solid.chain(std::iter::once(fixed.as_slice())) {
+            for triangle in triangles {
                 if skate_core::physics::board_world::is_water_tag(triangle.tag) {
                     continue;
                 }
@@ -3532,7 +3610,7 @@ impl PropDynamics {
             self.resolve_static(index, manifold, material, points as f32, &mut corrections);
         }
         for other in 0..self.bodies.len() {
-            if other == index || self.bodies[other].dormant {
+            if other == index || self.bodies[other].dormant || self.bodies[other].fixed {
                 continue;
             }
             if !self.bodies[index].bounds().overlaps(self.bodies[other].bounds().expanded(tuning.contact_padding)) {
@@ -4332,7 +4410,107 @@ mod tests {
             basis: Basis3 { columns: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] },
             linear_velocity: velocity,
             angular_velocity: Vector3::ZERO,
+            rails: None,
+            fixed: false,
         }
+    }
+
+    fn fixed(origin: Vector3, local: Vec<[Vector3; 3]>) -> RuntimeProp {
+        RuntimeProp { template: "mod:ramp".into(), local, fixed: true, ..thrown(origin, Vector3::ZERO) }
+    }
+
+    /// A 4 m wedge, 0 m high at x = -2 and 2 m at x = 2.
+    fn wedge_triangles() -> Vec<[Vector3; 3]> {
+        let c = [[-2., 0., -2.], [2., 0., -2.], [2., 2., -2.], [-2., 0., 2.], [2., 0., 2.], [2., 2., 2.]]
+            .map(|c: [f32; 3]| Vector3::new(c[0], c[1], c[2]));
+        [[0, 3, 5], [0, 5, 2], [1, 2, 5], [1, 5, 4], [0, 1, 4], [0, 4, 3], [0, 2, 1], [3, 4, 5]]
+            .map(|f: [usize; 3]| f.map(|i| c[i]))
+            .to_vec()
+    }
+
+    #[test]
+    fn a_fixed_prop_is_not_moved_grabbed_or_righted() {
+        let world = super::super::ground::Terrain::Flat.world(floor_material());
+        let mut layer = crate::skate_world::PropCollisionLayer::empty(floor_material()).unwrap();
+        let mut dynamics = PropDynamics::empty(simulation());
+        dynamics.set_better_object_mover(true);
+        // In the air: gravity does not take it either.
+        let at = Vector3::new(0., REST_Y + 0.5, 0.);
+        let id = spawn(&mut layer, &mut dynamics, &fixed(at, box_triangles(0.5)));
+        let pose = dynamics.pose(id);
+        spawn(&mut layer, &mut dynamics, &thrown(Vector3::new(3., REST_Y + 0.6, 0.), Vector3::new(-8., 0., 0.)));
+        let volumes = [BoardWorldVolume {
+            collision_group: 4,
+            body: CollisionBody::Board(BodyId::Deck),
+            primitive: ContactPrimitive::Sphere(Sphere { center: Vector3::new(-0.55, at.y, 0.), radius: 0.2 }),
+            motion: skate_core::physics::board_world::VolumeMotion { linear_velocity: Vector3::new(6., 0., 0.), ..Default::default() },
+            material: material(),
+        }];
+        assert!(!dynamics.upright(id) && !dynamics.carry_to(id, Vector3::ZERO, 5.0, 1.0 / 60.0));
+        for tick in 0..120 {
+            dynamics.set_bailing(if tick < 60 { &[] } else { &[LOCAL_PUSHER] });
+            dynamics.step(&world, &mut layer, &volumes);
+            assert!(dynamics.bodies[0].asleep);
+        }
+        assert_eq!(dynamics.pose(id), pose);
+        assert!(dynamics.bodies[1].rates.position.x > 0.9, "the thrown box stops at it: {}", dynamics.bodies[1].rates.position.x);
+        assert!(dynamics.held_body(id).is_none() && dynamics.grab_object(id).is_none());
+        assert_ne!(dynamics.nearest_body(at, 0.2).map(|b| b.0), Some(id));
+        dynamics.for_each_collision_type(None, |instance, kind| {
+            if Some(instance) == dynamics.instance_of(id) {
+                assert_eq!(kind, HEAVY_COLLISION_TYPE, "the walker stands on it");
+            }
+        });
+        assert!(dynamics.copy_spec(id).unwrap().fixed);
+        let to = Vector3::new(9., REST_Y, 9.);
+        assert!(dynamics.teleport(id, to, pose.unwrap().1).is_some(), "the dropper still places it");
+        assert_eq!(dynamics.position_of(id), Some(to));
+    }
+
+    /// By its bounding box the crate would rest 2 m up, over the low end.
+    #[test]
+    fn loose_props_land_on_a_fixed_ramps_slope() {
+        let floor = super::super::ground::HEIGHT;
+        for row_solver in [true, false] {
+            let world = super::super::ground::Terrain::Flat.world(floor_material());
+            let mut layer = crate::skate_world::PropCollisionLayer::empty(floor_material()).unwrap();
+            let mut dynamics = PropDynamics::empty(simulation());
+            dynamics.tuning.solver.row_solver = row_solver;
+            let ramp = spawn(&mut layer, &mut dynamics, &fixed(Vector3::new(0., floor, 0.), wedge_triangles()));
+            let pose = dynamics.pose(ramp);
+            let crate_id = spawn(&mut layer, &mut dynamics, &thrown(Vector3::new(-0.8, floor + 3., 0.), Vector3::ZERO));
+            for _ in 0..300 {
+                dynamics.step(&world, &mut layer, &[]);
+                let p = dynamics.position_of(crate_id).unwrap();
+                let surface = floor + ((p.x + 2.0) * 0.5).clamp(0.0, 2.0);
+                assert!(p.y - surface > 0.3, "row solver {row_solver}: through the slope at {p:?}");
+            }
+            let p = dynamics.position_of(crate_id).unwrap();
+            assert!(p.y < floor + 1.7, "row solver {row_solver}: held up over the slope at {p:?}");
+            assert_eq!(dynamics.pose(ramp), pose);
+        }
+    }
+
+    #[test]
+    fn a_ped_gives_way_to_a_fixed_ramps_triangles_only() {
+        use crate::living_world::ped_body::{body_a_id, body_a_volume, PedProxy};
+        let floor = super::super::ground::HEIGHT;
+        let world = super::super::ground::Terrain::Flat.world(floor_material());
+        let mut layer = crate::skate_world::PropCollisionLayer::empty(floor_material()).unwrap();
+        let mut dynamics = PropDynamics::empty(simulation());
+        let ramp = spawn(&mut layer, &mut dynamics, &fixed(Vector3::new(0., floor, 0.), wedge_triangles()));
+        let pose = dynamics.pose(ramp);
+        let (proxy, id) = (PedProxy::default(), body_a_id(3));
+        dynamics.set_actor_push_mass(&[(id, proxy.mass)]);
+        let mut shove = |feet: bevy::prelude::Vec3| {
+            let mut shoves = Vec::new();
+            dynamics.step_with_actors(&world, &mut layer, &[], &[(id, body_a_volume(feet, bevy::prelude::Vec3::new(-1.4, 0.0, 0.0), &proxy))]);
+            dynamics.take_actor_shoves(&mut shoves);
+            shoves.iter().map(|s| s.1.x).sum::<f32>()
+        };
+        assert!(shove(bevy::prelude::Vec3::new(2.0 + proxy.radius * 0.8, floor, 0.0)) > 0.0, "stopped by the high end");
+        assert_eq!(shove(bevy::prelude::Vec3::new(-1.0, floor + 1.4, 0.0)), 0.0, "inside its box, above the slope");
+        assert_eq!(dynamics.pose(ramp), pose);
     }
 
     fn spawn(layer: &mut crate::skate_world::PropCollisionLayer, dynamics: &mut PropDynamics, spec: &RuntimeProp) -> u32 {
@@ -5212,6 +5390,61 @@ mod tests {
         dynamics.append_rails(min, max, None, &RailRules { cap: 1, ..rules }, &mut capped);
         assert_eq!(capped.len(), 1);
         assert!(prop_owner(7, 0) > u64::from(u32::MAX), "prop owners never meet static 1-based rail owners");
+    }
+
+    /// An Object Dropper drop: the library's rails come along to a map that has none, and replace the map's own for
+    /// the same template.
+    #[test]
+    fn a_copy_brings_its_rails_to_another_store() {
+        use crate::grind_world::{props::{prop_owner, PropRail, PropSegment}, RailRules, RailSource};
+        let rail = |x: f32| PropRail { guids: [0x11, 0x22], segments: vec![
+            PropSegment { start: [-x, 0.5, 0.0, 1.0], end: [x, 0.5, 0.0, 1.0], min: [-x, 0.5, 0.0], max: [x, 0.5, 0.0] },
+        ] };
+        let (_, library_layer, mut library) = fixture([0.; 3]);
+        assert_eq!(library.set_grind_rails([("template".to_owned(), vec![rail(0.4)])].into()), 1);
+        let mut spec = library.copy_spec(7).unwrap();
+        spec.local = library_layer.instances()[0].local_points().to_vec();
+        spec.origin = Vector3::new(20., REST_Y, 3.);
+        let query = |dynamics: &PropDynamics, x: f32| {
+            let mut hits = Vec::new();
+            dynamics.append_rails([x - 1.0, REST_Y - 1.0, 2.0], [x + 1.0, REST_Y + 1.0, 4.0], None, &RailRules::default(), &mut hits);
+            hits
+        };
+
+        let mut layer = crate::skate_world::PropCollisionLayer::empty(floor_material()).unwrap();
+        let mut bare = PropDynamics::empty(simulation());
+        let id = spawn(&mut layer, &mut bare, &spec);
+        let hits = query(&bare, 20.);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].primitive.owner, prop_owner(id, 0));
+        assert!((hits[0].primitive.start[0] - 19.6).abs() < 1e-4 && (hits[0].primitive.end[0] - 20.4).abs() < 1e-4, "{:?}", hits[0].primitive);
+        let again = bare.copy_spec(id).unwrap();
+        assert_eq!(again.rails, spec.rails, "a copy of the copy keeps them");
+        bare.remove_body(id).unwrap();
+        assert!(query(&bare, 20.).is_empty());
+
+        let (_, mut layer, mut map) = fixture([0., REST_Y, 3.]);
+        assert_eq!(map.set_grind_rails([("template".to_owned(), vec![rail(0.2)])].into()), 1);
+        spawn(&mut layer, &mut map, &spec);
+        let dropped = query(&map, 20.);
+        assert_eq!(dropped.len(), 1, "not the map's rails as well");
+        assert!((dropped[0].primitive.end[0] - 20.4).abs() < 1e-4);
+        let placed = query(&map, 0.);
+        assert_eq!(placed.len(), 1);
+        assert!((placed[0].primitive.end[0] - 0.2).abs() < 1e-4, "the map's prop keeps its own");
+    }
+
+    #[test]
+    fn copied_rails_carry_the_scale_of_the_source() {
+        use crate::grind_world::props::{scaled, PropRail, PropSegment};
+        let rails: std::sync::Arc<[PropRail]> = vec![PropRail { guids: [1, 2], segments: vec![
+            PropSegment { start: [-1.0, 0.5, 2.0, 1.0], end: [1.0, 0.5, 2.0, 1.0], min: [-1.0, 0.5, 2.0], max: [1.0, 0.5, 2.0] },
+        ] }].into();
+        assert!(std::sync::Arc::ptr_eq(&rails, &scaled(&rails, Vector3::new(1., 1., 1.))), "shared at the usual scale");
+        let s = &scaled(&rails, Vector3::new(2., 3., 0.5))[0].segments[0];
+        assert_eq!((s.start, s.end, s.min, s.max), ([-2.0, 1.5, 1.0, 1.0], [2.0, 1.5, 1.0, 1.0], [-2.0, 1.5, 1.0], [2.0, 1.5, 1.0]));
+        let s = &scaled(&rails, Vector3::new(-2., 1., 1.))[0].segments[0];
+        assert_eq!((s.min, s.max), ([-2.0, 0.5, 2.0], [2.0, 0.5, 2.0]), "bounds stay ordered when mirrored");
     }
 
     /// A straight push moves the prop along the grab-edge normal at about the
@@ -6801,7 +7034,7 @@ impl PropDynamics {
         let walkable = self.tuning.solver.walkable_mass;
         for body in &self.bodies {
             let w = body.authored_inertia.inverse_mass;
-            let mass = if w > 0.0 { 1.0 / w } else { f32::INFINITY };
+            let mass = if w > 0.0 && !body.fixed { 1.0 / w } else { f32::INFINITY };
             f(body.instance, collision_type(mass, held == Some(body.id), walkable));
         }
     }

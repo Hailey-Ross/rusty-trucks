@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 /// What the movie reads, built by object_dropper.rs from the catalog and the editor.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct DropperView {
+    pub color: [u8; 3],
     /// Tab text ids (GetSuperCategories 825B4780, not localized).
     pub tabs: Vec<String>,
     /// Sub-category text ids and their unlocked item counts (GetSubCategories 825B4988 formats "%s (%d)").
@@ -96,10 +97,18 @@ impl DropperHost {
                 return Ok(Some(value));
             }
         }
+        let Some(view) = &self.view else { return Ok(None) };
+        // The list control (menu_picker) asks per row; a false turns it into the grayed `disabled` look.
+        if object == "Game" {
+            return Ok(match method {
+                "OnMenuGetItemEnabled" => Some(Value::Bool(true)),
+                "OnMenuHilight" | "OnMenuSelect" => Some(Value::Undefined),
+                _ => None,
+            });
+        }
         if object != "SkatePark" {
             return Ok(None);
         }
-        let Some(view) = &self.view else { return Ok(None) };
         let index = |i: usize| Value::Number(i as f64);
         let arg = || args.first().and_then(|v| usize::try_from(i64::from(crate::apt_vm::to_integer(v))).ok()).unwrap_or(0);
         let texts = |vm: &mut Vm, list: Vec<String>| -> Result<Value, String> { Ok(Value::Object(vm.array(list.into_iter().map(Value::Text).collect())?)) };
@@ -110,13 +119,13 @@ impl DropperHost {
             "GetCurrentItemIndex" => index(view.item),
             "GetSuperCategories" => texts(vm, view.tabs.clone())?,
             "GetSubCategories" => {
-                let rows = view.subs.iter().map(|(id, n)| format!("{} ({n})", language.get(id).map_or(id.as_str(), String::as_str))).collect();
+                let rows = view.subs.iter().map(|(id, n)| format!("{} ({n})", language.get(id).map_or(id.strip_prefix('#').unwrap_or(id), String::as_str))).collect();
                 texts(vm, rows)?
             }
             "GetSubCategoryName" => Value::Text(view.subs.get(arg()).map_or_else(|| "ID_STRING_MISSING".into(), |(id, _)| id.clone())),
             "GetSubCategoryDescription" => Value::Text(view.subs.get(arg()).map_or_else(
                 || "ID_STRING_MISSING".into(),
-                |(id, _)| if id == "ID_STRING_MISSING" { id.clone() } else { format!("{id}_DESCRIPTION") },
+                |(id, _)| if id == "ID_STRING_MISSING" { id.clone() } else if id.starts_with('#') { "#".into() } else { format!("{id}_DESCRIPTION") },
             )),
             "GetItems" => texts(vm, view.items.clone())?,
             "GetItemsUnlocked" => bools(vm, &view.unlocked)?,
@@ -135,6 +144,8 @@ impl DropperHost {
             "IsSpawnerPresent" => Value::Bool(true),
             "IsDuplicateModeAllowed" => Value::Bool(view.duplicate_allowed),
             "IsDuplicateModeEnabled" => Value::Bool(view.duplicate),
+            // 825B62B8: the color picked in the quick menu, 0 to 255.
+            "GetColour" => Value::Object(vm.array(view.color.iter().map(|c| Value::Number(f64::from(*c))).collect())?),
             "IsWorldSpawner" | "IsFineTuneModeEnabled" => Value::Bool(false),
             "IsFengShuiShowingWarning" => Value::Bool(view.warning),
             "IsCurrentItemTerrain" => Value::Bool(view.terrain),
@@ -177,7 +188,7 @@ mod tests {
         assert_eq!(host.call(&mut vm, &language, "SkatePark", "IsDuplicateModeAllowed", &[]).unwrap(), Some(Value::Bool(false)));
         host.view.as_mut().unwrap().duplicate_allowed = true;
         assert_eq!(host.call(&mut vm, &language, "SkatePark", "IsDuplicateModeAllowed", &[]).unwrap(), Some(Value::Bool(true)));
-        assert!(host.call(&mut vm, &language, "Game", "OnMenuHilight", &[]).unwrap().is_none(), "no quick menu");
+        assert_eq!(host.call(&mut vm, &language, "Game", "OnMenuGetItemEnabled", &[]).unwrap(), Some(Value::Bool(true)), "a false grays the row");
         host.quick = Some(QuickView::default());
         assert_eq!(host.call(&mut vm, &language, "SkatePark", "GetNumBrands", &[]).unwrap(), Some(Value::Number(7.0)));
         assert_eq!(host.call(&mut vm, &language, "SkatePark", "GetCurrentItemIndex", &[]).unwrap(), Some(Value::Number(2.0)));

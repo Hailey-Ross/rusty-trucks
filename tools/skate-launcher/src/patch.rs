@@ -591,7 +591,7 @@ mod tests {
         for bad in ["../x.exe", "/abs", "a\\b", "C:x", "saves/slot.sav", "Settings/a.json", "mods/m.lua", ".git/config", "a/CON.txt", "x/", "a/./b"] {
             assert!(safe(bad).is_err(), "{bad}");
         }
-        for good in ["skate3rust.exe", "support/skate3setup.exe", "docs/images/skating-crab.png", "steam-relay/steam_api64.dll", "console.txt"] {
+        for good in ["skate3rust.exe", "support/skate3setup.exe", "docs/images/logo.png", "steam-relay/steam_api64.dll", "console.txt"] {
             assert!(safe(good).is_ok(), "{good}");
         }
     }

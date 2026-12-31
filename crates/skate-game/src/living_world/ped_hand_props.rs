@@ -424,6 +424,8 @@ fn release(
         basis: skate_core::math::Basis3 { columns: [m.x_axis.to_array(), m.y_axis.to_array(), m.z_axis.to_array()] },
         linear_velocity: skate_core::math::Vector3::new(velocity[0], velocity[1], velocity[2]),
         angular_velocity: skate_core::math::Vector3::ZERO,
+        rails: None,
+        fixed: false,
     };
     let id = physics.spawn_runtime_prop(&spec, 0)?;
     commands.entity(held.entity).remove::<ChildOf>().insert((

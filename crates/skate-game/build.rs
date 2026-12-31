@@ -16,7 +16,7 @@ fn main() {
     // rebuilding the game (docs/hails-additions/25-perf-diagnostics.md#build-stamp-for-local-builds).
     println!("cargo:rerun-if-env-changed=SKATE_BUILD_STAMP");
     let inputs_only = env::var("SKATE_BUILD_STAMP").as_deref() == Ok("inputs");
-    let inputs = [":/crates", ":/vendor", ":/Cargo.toml", ":/Cargo.lock", ":/.cargo", ":/docs/images/skating-crab.ico"];
+    let inputs = [":/crates", ":/vendor", ":/Cargo.toml", ":/Cargo.lock", ":/.cargo", ":/docs/images/logo.ico"];
     let dirty = if inputs_only {
         let mut args = vec!["status", "--porcelain", "--untracked-files=normal", "--"];
         args.extend(inputs);
@@ -53,7 +53,7 @@ fn main() {
     let compiler = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into())).arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     println!("cargo:rustc-env=SKATE_BUILD_ID={} revision={} dirty={dirty:?} build_unix_ns={stamp} target={} profile={} dynamic={} compiler={compiler}", env::var("CARGO_PKG_VERSION").unwrap(), revision, env::var("TARGET").unwrap(), env::var("PROFILE").unwrap(), env::var_os("CARGO_FEATURE_DEV_DYNAMIC").is_some());
-    println!("cargo:rerun-if-changed=../../docs/images/skating-crab.ico");
+    println!("cargo:rerun-if-changed=../../docs/images/logo.ico");
     println!("cargo:rerun-if-env-changed=RC");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -73,7 +73,7 @@ Install the Windows 10 SDK (Desktop C++ workload) or set RC to the full path of 
         )
     });
     let icon = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
-        .join("../../docs/images/skating-crab.ico").canonicalize().unwrap();
+        .join("../../docs/images/logo.ico").canonicalize().unwrap();
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let script = output.join("skate3rust.rc");
     let resource = output.join("skate3rust.res");

@@ -1,6 +1,7 @@
 {
   "id": "dev-world-audio-test",
   "api": 2,
+  "game": "skate3",
   "name": "World Audio Test (dev)",
   "version": "0.1.0",
   "author": "Hails",

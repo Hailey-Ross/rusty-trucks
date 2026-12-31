@@ -36,6 +36,9 @@ pub(crate) struct Category {
     pub top_level: bool,
     pub comp: Option<String>,
     pub order: Option<i32>,
+    /// The shown name in place of a text id (mods).
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -49,6 +52,9 @@ pub(crate) struct Item {
     /// Size class 1..3 for the catalog's X filter; none = parsed from the name (mod items can set it directly).
     #[serde(default)]
     pub size: Option<u8>,
+    /// The shown name in place of a text id (mods).
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 impl Item {
@@ -186,6 +192,9 @@ pub(crate) struct Catalog {
     pub only: Vec<String>,
     #[serde(skip)]
     costs: HashMap<String, u32>,
+    /// The mods' items and the places each takes in the object budget.
+    #[serde(skip)]
+    custom: HashMap<String, usize>,
     pub categories: Vec<Category>,
     pub items: Vec<Item>,
     /// The disc's tuning values by Tuning field name (object_dropper.py TUNING).
@@ -216,7 +225,56 @@ pub(crate) fn directory(asset_root: &Path) -> PathBuf {
     asset_root.join("private").join("object-dropper")
 }
 
+/// The sub-category of the mods' props without one of the catalog's, and the tab it is under.
+const CUSTOM_CATEGORY: &str = "custom_props";
+const CUSTOM_TAB: &str = "dmo1";
+
 impl Catalog {
+    /// List the mods' props, in place of those listed before.
+    pub(crate) fn set_custom(&mut self, props: &crate::custom_props::CustomProps) {
+        self.categories.retain(|c| c.key != CUSTOM_CATEGORY);
+        let before = std::mem::take(&mut self.custom);
+        self.items.retain(|i| !before.contains_key(&i.name));
+        let mut own = false;
+        for prop in props.0.values() {
+            let wanted = prop.options.category.as_deref();
+            let comp = wanted.and_then(|key| self.categories.iter().find(|c| !c.top_level && c.key == key).and_then(|c| c.comp.clone()));
+            if let (Some(key), None) = (wanted, &comp) {
+                warn!("SKATE_DROPPER {}: no category {key}; listed under Custom props", prop.name);
+            }
+            own |= comp.is_none();
+            self.items.push(Item {
+                piece: prop.name.clone(),
+                name: prop.name.clone(),
+                comp: comp.unwrap_or_else(|| CUSTOM_CATEGORY.into()),
+                arena: String::new(),
+                fps_cost: None,
+                unlock: None,
+                size: Some(0),
+                text: Some(prop.options.name.clone()),
+            });
+            self.custom.insert(prop.name.clone(), prop.options.slots() as usize);
+        }
+        if own {
+            let tabs = || self.categories.iter().filter(|c| c.top_level);
+            let parent = tabs().find(|c| c.key == CUSTOM_TAB).or_else(|| tabs().next()).map(|c| c.key.clone());
+            self.categories.push(Category {
+                key: CUSTOM_CATEGORY.into(),
+                parent,
+                name: None,
+                icon: None,
+                top_level: false,
+                comp: Some(CUSTOM_CATEGORY.into()),
+                order: None,
+                text: Some("Custom props".into()),
+            });
+        }
+    }
+
+    fn slots(&self, name: &str) -> usize {
+        self.custom.get(name).copied().unwrap_or(1)
+    }
+
     pub(crate) fn load(asset_root: &Path) -> Option<Self> {
         let path = directory(asset_root).join("object-dropper.json");
         let text = std::fs::read_to_string(&path).ok()?;
@@ -245,14 +303,14 @@ impl Catalog {
         Self::sorted(self.categories.iter().filter(|c| c.top_level && (all || offers(c))).collect())
     }
 
-    fn is_terrain(&self, item: &Item) -> bool {
+    pub(crate) fn is_terrain(&self, item: &Item) -> bool {
         self.terrain.iter().any(|t| std::ptr::eq(&t.item, item))
     }
 
     fn load_of<'a>(&self, items: impl Iterator<Item = &'a Placed>) -> Load {
         items.fold(Load::default(), |load, item| match item.tint {
             Some(_) => load.with_piece(self.cost(&item.name)),
-            None => Load { objects: load.objects + 1, ..load },
+            None => Load { objects: load.objects + self.slots(&item.name), ..load },
         })
     }
 
@@ -865,6 +923,11 @@ pub(crate) struct Tuning {
     pub steps: park_axis_lock::StepRules,
     pub look: crate::piece_look::LookTuning,
     pub snap: skate_core::park_snap::SnapTuning,
+    /// The previewed object: radians per update (820D71E8), and the half angle its box's diagonal is fitted to (822F8B48).
+    pub preview_turn: f32,
+    pub preview_angle: f32,
+    /// What the catalog darkens the world to, 0 to 255 (825D8E68).
+    pub catalog_tint: f32,
 }
 
 /// Where the first camera may stand (class DCB447FD9C71C581, row F1A085A8C2D3F551; 82515A38).
@@ -936,6 +999,9 @@ impl Default for Tuning {
             steps: Default::default(),
             look: Default::default(),
             snap: Default::default(),
+            preview_turn: 0.01,
+            preview_angle: std::f32::consts::FRAC_PI_8,
+            catalog_tint: 30.0,
         }
     }
 }
@@ -966,6 +1032,9 @@ impl Tuning {
                 "camera_zoom_max" => tuning.camera_zoom[1] = *value,
                 "camera_zoom_ease" => tuning.camera_zoom_ease = *value,
                 "pick_reach" => tuning.pick_reach = *value,
+                "preview_turn" => tuning.preview_turn = *value,
+                "preview_angle" => tuning.preview_angle = value.clamp(0.05, 1.5),
+                "catalog_tint" => tuning.catalog_tint = value.clamp(0.0, 255.0),
                 "camera_radius" => tuning.camera_radius = value.max(0.0),
                 "camera_start_columns" => tuning.camera_start.columns = *value as u32,
                 "camera_start_rows" => tuning.camera_start.rows = *value as u32,
@@ -1091,7 +1160,7 @@ impl Cursor {
 }
 
 /// The world step 82859E70 updates the editor (8288BAF0) once per 1/60 s; its speeds are per update.
-const UPDATES_PER_SECOND: f32 = 60.0;
+pub(crate) const UPDATES_PER_SECOND: f32 = 60.0;
 /// The front end's update rate, assumed (doc 31).
 const FRONT_END_UPDATES_PER_SECOND: f32 = 30.0;
 
@@ -1452,6 +1521,20 @@ pub(crate) fn pad_events(before: &crate::input::RawInput, now: &crate::input::Ra
     events
 }
 
+/// How long a scripted button stays down, seconds.
+const SCRIPTED_PRESS: f32 = 0.1;
+
+/// Dev: `SKATE_DROPPER_KEYS=<seconds>:<XInput bits, hex>,...` presses buttons that long after the dropper opened.
+fn scripted_buttons(clock: f32) -> u16 {
+    static KEYS: std::sync::OnceLock<Vec<(f32, u16)>> = std::sync::OnceLock::new();
+    let keys = KEYS.get_or_init(|| scripted_keys(&std::env::var("SKATE_DROPPER_KEYS").unwrap_or_default()));
+    keys.iter().filter(|(at, _)| (*at..at + SCRIPTED_PRESS).contains(&clock)).fold(0, |all, (_, bits)| all | bits)
+}
+
+fn scripted_keys(list: &str) -> Vec<(f32, u16)> {
+    list.split(',').filter_map(|token| token.trim().split_once(':')).filter_map(|(at, bits)| Some((at.parse().ok()?, u16::from_str_radix(bits, 16).ok()?))).collect()
+}
+
 /// The left stick's press or repeat on its stronger axis (8288C310 sub-state 2).
 fn stick_flick(presses: [f32; 3], stick: [f32; 2]) -> [f32; 2] {
     if stick[0].abs() > stick[1].abs() { [presses[0], 0.0] } else { [0.0, presses[1]] }
@@ -1465,6 +1548,8 @@ pub(crate) struct Session {
     /// A refusal popup is up; the editor takes no buttons until it is answered (the popup has focus).
     pub popup: bool,
     pub open: bool,
+    /// Seconds since it opened, for [`scripted_buttons`].
+    clock: f32,
     /// The map it was opened on.
     generation: Option<u64>,
     pub editor: Editor,
@@ -1681,6 +1766,9 @@ impl Plugin for ObjectDropperPlugin {
             .add_systems(Update, update.after(crate::modding::ModCameraSet).before(crate::app::FrameSet::Verification))
             .add_systems(Update, park_edit::update.run_if(park_edit::busy).after(update).before(crate::app::FrameSet::Verification))
             .add_systems(Update, park_tutorial::update.after(crate::challenges::CareerResultSet).before(update))
+            .init_resource::<crate::dropper_preview::Preview>()
+            .add_systems(Update, crate::dropper_preview::update.after(update).after(crate::custom_props::finish_models).before(crate::app::FrameSet::Verification))
+            .add_systems(Update, crate::custom_props::finish_models.run_if(any_with_component::<crate::custom_props::NewModel>))
             .add_plugins(park_save::plugin);
     }
 }
@@ -1730,6 +1818,9 @@ fn update(world: &mut World) {
             }
             c.in_park = world.get_resource::<crate::map_transition::CurrentMap>().is_some_and(|m| m.layout.is_some());
             c.only = park_tutorial::filter(world);
+            if let Some(props) = world.get_resource::<crate::custom_props::CustomProps>() {
+                c.set_custom(props);
+            }
             c
         });
         let Some((position, heading)) = skater_pose(world) else { return };
@@ -1768,6 +1859,7 @@ fn update(world: &mut World) {
         session.target = None;
         session.generation = generation;
         session.open = true;
+        session.clock = 0.0;
         session.last = last;
         world.remove_resource::<park_snapping::Snaps>();
         if let Some(snaps) = catalog.in_park.then(|| park_snapping::Snaps::load(&root, &tuning.snap)).flatten() {
@@ -1791,7 +1883,14 @@ fn update(world: &mut World) {
         close(world);
         return;
     }
-    let raw = world.resource::<crate::input::ControllerInput>().raw_input();
+    let mut raw = world.resource::<crate::input::ControllerInput>().raw_input();
+    let scripted = {
+        let seconds = world.resource::<Time>().delta_secs();
+        let mut session = world.resource_mut::<Session>();
+        session.clock += seconds;
+        scripted_buttons(session.clock)
+    };
+    raw.buttons |= scripted;
     // The PC overlay has the pad.
     if world.get_resource::<crate::graphics_menu::Menu>().is_some_and(|m| m.open) {
         world.resource_mut::<Session>().last = raw;
@@ -1999,6 +2098,12 @@ fn update(world: &mut World) {
     };
     if let Some(mut edit) = world.get_resource_mut::<park_edit::ParkEdit>().filter(|e| e.previewing != previewing) {
         edit.previewing = previewing;
+    }
+    if let Some(mut backdrop) = world.get_resource_mut::<crate::fe_backdrop::FeBackdrop>() {
+        backdrop.catalog = browsing.then_some(tuning.catalog_tint as i32);
+    }
+    if let Some(mut hud) = world.get_resource_mut::<crate::fe_backdrop::FeHud>().filter(|h| h.catalog != browsing) {
+        hud.catalog = browsing;
     }
     let mut session = world.resource_mut::<Session>();
     session.view = view;
@@ -2350,7 +2455,7 @@ fn layout(world: &World, placed_only: bool) -> Vec<Placed> {
 
 /// What the placed items `keep` picks take from the budget, those in hand included.
 fn used(world: &World, keep: impl Fn(u32) -> bool) -> Load {
-    let objects = world.get_resource::<Dropped>().map_or(0, |d| d.objects.iter().filter(|o| keep(o.0)).count());
+    let objects = world.get_resource::<Dropped>().map_or(0, |d| d.objects.iter().filter(|o| keep(o.0)).map(|o| crate::custom_props::slots(world, &o.1)).sum());
     let Some(catalog) = world.get_resource::<Catalog>() else { return Load { objects, ..Default::default() } };
     park_edit::templates_of(world)
         .filter(|(id, _)| keep(*id))
@@ -2420,16 +2525,18 @@ fn view(world: &World) -> crate::object_dropper_host::DropperView {
     let tuning = world.get_resource::<Tuning>().cloned().unwrap_or_default();
     let all = used(world, |_| true);
     let rules = park_tutorial::rules(world);
+    let own = |text: &Option<String>| text.as_ref().map(|t| format!("#{t}"));
     DropperView {
+        color: session.quick.lists.colors.get(session.quick.color).copied().unwrap_or([255; 3]),
         terrain,
         style: selected.filter(|_| terrain).map_or("", |i| style_id(&i.name)),
         warning: tuning.smackable(all.objects, 0).max(tuning.terrain(all, Load::default())) > tuning.warning,
         tabs: tabs.iter().map(|c| category_id(c.name.as_deref())).collect(),
         subs: subs
             .iter()
-            .map(|s| (category_id(s.name.as_deref()), catalog.listed(&s.key, editor.size).into_iter().filter(|i| unlocked(i)).count()))
+            .map(|s| (own(&s.text).unwrap_or_else(|| category_id(s.name.as_deref())), catalog.listed(&s.key, editor.size).into_iter().filter(|i| unlocked(i)).count()))
             .collect(),
-        items: items.iter().map(|i| if catalog.is_terrain(i) { terrain_id(&i.name) } else { item_id(&i.name) }).collect(),
+        items: items.iter().map(|i| own(&i.text).unwrap_or_else(|| if catalog.is_terrain(i) { terrain_id(&i.name) } else { item_id(&i.name) })).collect(),
         unlocked: items.iter().map(|i| unlocked(i)).collect(),
         newly_unlocked: items
             .iter()
@@ -2472,7 +2579,7 @@ fn shape(world: &World) -> Shape {
         let locked = item.unlock.as_deref().is_some_and(|name| {
             unlocks.is_some_and(|u| !u.is_unlocked(skate_core::career::unlocks::kind::SKATEPARK_SET, name))
         });
-        let one = if catalog.is_terrain(item) { Load::default().with_piece(catalog.cost(&item.piece)) } else { Load { objects: 1, ..Default::default() } };
+        let one = if catalog.is_terrain(item) { Load::default().with_piece(catalog.cost(&item.piece)) } else { Load { objects: catalog.slots(&item.name), ..Default::default() } };
         shape.refused = if catalog.missing.contains(&item.piece) {
             // Retail builds these with another creator (IsItemMissing 82882378, b1175; not checked what it shows).
             Some("no model")
@@ -2777,6 +2884,12 @@ fn close(world: &mut World) {
     cancel_hand(world, &tuning);
     park_edit::set_hand(world, std::iter::empty());
     crate::piece_look::show(world, Default::default());
+    if let Some(mut backdrop) = world.get_resource_mut::<crate::fe_backdrop::FeBackdrop>() {
+        backdrop.catalog = None;
+    }
+    if let Some(mut hud) = world.get_resource_mut::<crate::fe_backdrop::FeHud>() {
+        hud.catalog = false;
+    }
     park_edit::end(world);
     world.remove_resource::<park_snapping::Snaps>();
     world.remove_resource::<park_placement::Spots>();
@@ -2822,8 +2935,8 @@ pub(crate) struct Dropped {
 /// Drop catalog prop `name` at `position` facing `yaw`; returns its body id. The single entry for game and mod drops.
 pub(crate) fn drop_object(world: &mut World, name: &str, position: [f32; 3], yaw: f32) -> Result<u32, String> {
     use skate_core::math::{Basis3, Vector3};
-    let placed = world.get_resource::<Dropped>().map_or(0, |d| d.objects.len());
-    if !world.get_resource::<Tuning>().cloned().unwrap_or_default().fits(placed, 1) {
+    let placed = used(world, |_| true).objects;
+    if !world.get_resource::<Tuning>().cloned().unwrap_or_default().fits(placed, crate::custom_props::slots(world, name)) {
         return Err("drop: too many objects".into());
     }
     let (s, c) = yaw.sin_cos();
@@ -2836,12 +2949,95 @@ pub(crate) fn drop_object(world: &mut World, name: &str, position: [f32; 3], yaw
 
 /// A library prop's body and visible copy at a pose (the dropper and world scripts' Dmo.Spawn); no limit, no list.
 pub(crate) fn place_prop(world: &mut World, name: &str, origin: skate_core::math::Vector3, basis: skate_core::math::Basis3) -> Result<(u32, Option<Entity>), String> {
-    let mut physics = world.get_resource_mut::<crate::physics::GamePhysics>().ok_or("place: no physics")?;
-    let (mut spec, surface) = physics.dropper_spec(name).ok_or_else(|| format!("place: unknown prop {name}"))?;
+    let (mut spec, surface) = prop_spec(world, name).map_err(|e| format!("place: {e}"))?;
     spec.origin = origin;
     spec.basis = basis;
+    let mut physics = world.get_resource_mut::<crate::physics::GamePhysics>().ok_or("place: no physics")?;
     let id = physics.spawn_runtime_prop(&spec, surface).ok_or("place: no body")?;
-    Ok((id, clone_template(world, name, id)))
+    Ok((id, show_model(world, name, id)))
+}
+
+/// The body spec and packed surface of prop `name`: a mod's, else the library's.
+pub(crate) fn prop_spec(world: &World, name: &str) -> Result<(crate::physics::prop_dynamics::RuntimeProp, u32), String> {
+    if let Some(found) = crate::custom_props::spec(world, name) {
+        return found;
+    }
+    let physics = world.get_resource::<crate::physics::GamePhysics>().ok_or("no physics")?;
+    physics.dropper_spec(name).ok_or_else(|| match name.split_once(':') {
+        Some((owner, _)) => format!("{name} comes from the mod {owner}, which is not running or no longer has it"),
+        None => format!("unknown prop {name}"),
+    })
+}
+
+/// The visible copy of prop `name` for body `id`.
+pub(crate) fn show_model(world: &mut World, name: &str, id: u32) -> Option<Entity> {
+    crate::custom_props::spawn_model(world, name, id).or_else(|| clone_template(world, name, id))
+}
+
+/// The mods' props changed: an open catalog lists them again.
+pub(crate) fn refresh_custom(world: &mut World) {
+    if !world.contains_resource::<Catalog>() {
+        return;
+    }
+    world.resource_scope(|world, mut catalog: Mut<Catalog>| {
+        if let Some(props) = world.get_resource::<crate::custom_props::CustomProps>() {
+            catalog.set_custom(props);
+        }
+        let Some(mut session) = world.get_resource_mut::<Session>().filter(|s| s.open) else { return };
+        let session = &mut *session;
+        let editor = &mut session.editor;
+        editor.tab = editor.tab.min(catalog.shape(editor).tabs.saturating_sub(1));
+        editor.sub = editor.sub.min(catalog.shape(editor).subs.saturating_sub(1));
+        editor.item = editor.item.min(catalog.shape(editor).items.saturating_sub(1));
+        if editor.state == EditorState::Catalog {
+            editor.in_items = false;
+            session.posted.push(screen_mode("Catalog"));
+        }
+    });
+}
+
+/// Remove the dropped objects with these names, and empty the hand if it holds one. Where they stood.
+pub(crate) fn remove_named(world: &mut World, names: &BTreeSet<String>) -> Vec<Placed> {
+    let ids = |world: &World| -> Vec<u32> {
+        world.get_resource::<Dropped>().map(|d| d.objects.iter().filter(|o| names.contains(&o.1)).map(|o| o.0).collect()).unwrap_or_default()
+    };
+    let named = ids(world);
+    let Some(session) = world.get_resource::<Session>().filter(|_| !named.is_empty()) else { return Vec::new() };
+    if session.members.iter().any(|m| named.contains(&m.id)) {
+        let tuning = world.get_resource::<Tuning>().cloned().unwrap_or_default();
+        cancel_hand(world, &tuning);
+        let mut session = world.resource_mut::<Session>();
+        session.group.clear();
+        session.editor.state = EditorState::FreeCam;
+        session.posted.push(screen_mode("FreeCam"));
+    }
+    let stood = layout(world, false).into_iter().filter(|o| names.contains(&o.name)).collect();
+    for id in ids(world) {
+        remove_object(world, id);
+        let mut session = world.resource_mut::<Session>();
+        session.hover = session.hover.filter(|h| *h != id);
+    }
+    stood
+}
+
+/// Put back what [`remove_named`] took, as the mod has it now. Those that do not go back.
+pub(crate) fn place_again(world: &mut World, objects: Vec<Placed>) -> Vec<Placed> {
+    use skate_core::math::{Basis3, Vector3};
+    let mut left = Vec::new();
+    for object in objects {
+        let [x, y, z] = object.position;
+        match place_prop(world, &object.name, Vector3::new(x, y, z), Basis3 { columns: object.basis }) {
+            Ok((id, entity)) => {
+                world.get_resource_or_init::<Dropped>().objects.push((id, object.name, entity));
+                park_save::replaced(world, object.id, id);
+            }
+            Err(error) => {
+                warn!("SKATE_DROPPER {}: {error}", object.name);
+                left.push(object);
+            }
+        }
+    }
+    left
 }
 
 /// Remove a prop made by [`place_prop`] (body and visible copy).
@@ -3027,11 +3223,11 @@ mod tests {
 
     fn category(key: &str, parent: Option<&str>, top: bool, comp: Option<&str>, order: i32) -> Category {
         Category { key: key.into(), parent: parent.map(Into::into), name: Some(key.into()), icon: None, top_level: top,
-            comp: comp.map(Into::into), order: Some(order) }
+            comp: comp.map(Into::into), order: Some(order), text: None }
     }
 
     fn item(name: &str, comp: &str) -> Item {
-        Item { piece: "0".into(), name: name.into(), comp: comp.into(), arena: "0".into(), fps_cost: None, unlock: None, size: None }
+        Item { piece: "0".into(), name: name.into(), comp: comp.into(), arena: "0".into(), fps_cost: None, unlock: None, size: None, text: None }
     }
 
     /// b1170 1.2: tabs and sub-categories sort by EBF090FD; a sub-category lists its recipe comp's props.
@@ -3055,6 +3251,69 @@ mod tests {
         assert_eq!(catalog.sub_categories("dmo1").iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["dmo_barriers", "dmo_bins"]);
         assert_eq!(catalog.items_in("dmo_bins").iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["bg_DMO_GLBL_DumpsterMedium"]);
         assert!(catalog.items_in("plaza").is_empty(), "terrain items are not exported yet");
+    }
+
+    fn custom(owner: &str, id: &str, extra: serde_json::Value) -> crate::custom_props::CustomProp {
+        let mut options = serde_json::json!({"name": format!("My {id}"), "model": "a.glb"});
+        options.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        crate::custom_props::CustomProp::new(owner, id, serde_json::from_value(options).unwrap(), vec![[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 1.0]]], String::new())
+    }
+
+    fn custom_props(props: Vec<crate::custom_props::CustomProp>) -> crate::custom_props::CustomProps {
+        crate::custom_props::CustomProps(props.into_iter().map(|p| (p.name.clone(), p)).collect())
+    }
+
+    #[test]
+    fn a_mods_props_join_the_catalog_and_leave_it_as_it_was() {
+        let mut catalog = Catalog {
+            categories: vec![category("dmo1", None, true, None, 30), category("dmo_bins", Some("dmo1"), false, Some("DMO_Bins"), 200)],
+            items: vec![item("bg_DMO_GLBL_DumpsterMedium", "DMO_Bins")],
+            ..Default::default()
+        };
+        let (categories, items) = (catalog.categories.clone(), catalog.items.clone());
+        let props = custom_props(vec![
+            custom("me", "big_ramp_sm", serde_json::json!({"cost": 3})),
+            custom("me", "bin", serde_json::json!({"category": "dmo_bins"})),
+            custom("you", "lost", serde_json::json!({"category": "nowhere"})),
+        ]);
+        for _ in 0..2 {
+            catalog.set_custom(&props);
+            assert_eq!(catalog.sub_categories("dmo1").iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["dmo_bins", CUSTOM_CATEGORY]);
+            let names = |key: &str| catalog.listed(key, 3).iter().map(|i| i.name.clone()).collect::<Vec<_>>();
+            assert_eq!(names(CUSTOM_CATEGORY), ["me:big_ramp_sm", "you:lost"], "no size, so in every size");
+            assert_eq!(names("dmo_bins"), ["bg_DMO_GLBL_DumpsterMedium", "me:bin"]);
+        }
+        let placed = |name: &str| Placed { id: 1, name: name.into(), position: [0.0; 3], basis: WORLD_AXES, tint: None };
+        assert_eq!(catalog.load_of([placed("me:big_ramp_sm"), placed("bg_DMO_GLBL_DumpsterMedium")].iter()).objects, 4);
+        assert_eq!(catalog.find("me:big_ramp_sm", 1), Some((0, 1, 0, 1)));
+        catalog.set_custom(&Default::default());
+        assert_eq!((&catalog.categories, &catalog.items), (&categories, &items));
+        assert_eq!(catalog.slots("me:big_ramp_sm"), 1);
+    }
+
+    #[test]
+    fn scripted_keys_read_times_and_bits() {
+        assert_eq!(scripted_keys("1.5:4000, 2:0002,bad,3:zz"), [(1.5, 0x4000), (2.0, 0x0002)]);
+        assert!(scripted_keys("").is_empty());
+    }
+
+    #[test]
+    fn a_stopped_mods_rows_leave_an_open_catalog() {
+        let mut world = World::new();
+        let mut catalog = Catalog { categories: vec![category("dmo1", None, true, None, 30), category("dmo_bins", Some("dmo1"), false, Some("DMO_Bins"), 200)],
+            items: vec![item("bg_DMO_GLBL_DumpsterMedium", "DMO_Bins")], ..Default::default() };
+        let props = custom_props(vec![custom("me", "ramp", serde_json::json!({}))]);
+        catalog.set_custom(&props);
+        world.insert_resource(catalog);
+        world.insert_resource(props);
+        world.insert_resource(Session { open: true, editor: Editor { state: EditorState::Catalog, sub: 1, in_items: true, ..Default::default() }, ..Default::default() });
+        assert_eq!(view(&world).items, ["#My ramp"]);
+        assert_eq!(view(&world).subs[1], ("#Custom props".into(), 1));
+        crate::custom_props::clear_owner(&mut world, "me");
+        let session = world.resource::<Session>();
+        assert_eq!((session.editor.sub, session.editor.in_items, session.posted.as_slice()), (0, false, [screen_mode("Catalog")].as_slice()));
+        assert_eq!(view(&world).subs.len(), 1);
+        assert_eq!(prop_spec(&world, "me:ramp").unwrap_err(), "no physics");
     }
 
     /// b1171: the mode tables' values are their index (FreeCam 0 .. GotoItems 29, EnableColor 0 ..).

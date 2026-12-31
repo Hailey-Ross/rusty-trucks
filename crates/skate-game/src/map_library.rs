@@ -23,6 +23,12 @@ fn display_names(install: &Path) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
+/// One map file's Skate 3 name, or its own name without the underscores.
+pub(crate) fn display_name(assets: &Path, map: &Path) -> Option<String> {
+    let file = map.file_name()?.to_string_lossy().to_lowercase();
+    display_names(assets.parent().unwrap_or(assets)).remove(&file).or_else(|| Some(map.file_stem()?.to_string_lossy().replace('_', " ")))
+}
+
 pub(crate) fn discover(assets: &Path) -> Vec<Entry> {
     let mut maps = Vec::new();
     let install = assets.parent().unwrap_or(assets);

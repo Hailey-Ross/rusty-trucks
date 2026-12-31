@@ -1,6 +1,7 @@
 {
   "id": "example.audio",
   "api": 2,
+  "game": "skate3",
   "name": "Audio Example",
   "version": "1.0.0",
   "author": "you",

@@ -130,6 +130,11 @@ fn validate(source: &str, extras: &[&str]) -> naga::Module {
     module
 }
 
+#[test]
+fn custom_prop_shader_validates() {
+    validate(include_str!("custom_prop_material.wgsl"), &[]);
+}
+
 /// The world shader is the one at risk: `slot` is a per-vertex attribute, so
 /// every family branch is non-uniform control flow and implicit-derivative
 /// sampling inside one is invalid WGSL. If this passes, the explicit gradients
@@ -373,5 +378,6 @@ fn world_vertex_inputs_match_the_pinned_attribute_locations() {
 fn exposure_and_tone_shaders_validate() {
     validate(include_str!("retail_exposure.wgsl"), &[]);
     validate(include_str!("retail_tone.wgsl"), &[]);
+    validate(include_str!("retail_tone.wgsl"), &["SEE_THROUGH"]);
     validate(include_str!("retail_bloom.wgsl"), &[]);
 }

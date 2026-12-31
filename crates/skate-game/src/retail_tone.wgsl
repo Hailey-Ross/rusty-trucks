@@ -47,5 +47,10 @@ fn fragment(i: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // The reference's final tone pass is opaque. Material coverage has
     // already been resolved; carrying it into the presentation blit would
     // composite foliage a second time against the window's clear colour.
+#ifdef SEE_THROUGH
+    // A picture laid over another one: only what was drawn covers it.
+    return vec4<f32>(linear, max(saturate(c.a), select(0.0, 1.0, d > 0.0)));
+#else
     return vec4<f32>(linear,1.0);
+#endif
 }

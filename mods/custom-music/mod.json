@@ -1,6 +1,7 @@
 {
   "id": "custom-music",
   "api": 2,
+  "game": "skate3",
   "name": "Custom Music",
   "version": "0.1.0",
   "author": "Hails",

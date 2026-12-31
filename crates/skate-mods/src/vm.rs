@@ -627,6 +627,13 @@ pub enum Command {
     /// fixed step stand still while any mod holds one, as during a film's PauseSimulation; released when the mod
     /// stops.
     WorldPauseSimulation { on: bool },
+    /// The two lines of the player's Discord status (doc 62) while this mod runs; both absent = the game's own.
+    DiscordStatus {
+        #[serde(default)]
+        details: Option<String>,
+        #[serde(default)]
+        state: Option<String>,
+    },
     /// Start a timed screen look: `objective_complete`, `challenge_success` or `challenge_failed`.
     WorldPlayLook { look: String },
     /// The areas this mod keeps closed to peds on the loaded map, in place of its last ones; absent or empty opens them.
@@ -989,6 +996,17 @@ pub enum Command {
         #[serde(default)]
         poses: Option<Vec<(u32, f32)>>,
     },
+    /// A prop of this mod in the Object Dropper's list, in place of its one with this id; goes on disable (doc 59).
+    DropperAdd {
+        id: String,
+        options: Box<crate::dropper::DropperProp>,
+    },
+    DropperRemove { id: String },
+    /// The local player's skateboard while this mod runs, in place of what this mod set before; absent = the player's own.
+    BoardSet {
+        #[serde(default)]
+        options: Option<Box<crate::board::BoardOptions>>,
+    },
     PlayerTeleport {
         options: TeleportOptions,
     },
@@ -1300,6 +1318,16 @@ fn neg_y() -> [f32; 3] {
 }
 
 impl Command {
+    /// A clearer reason than "invalid arguments", where a command has one.
+    fn problem(&self) -> Option<String> {
+        match self {
+            Self::DropperAdd { id, options } => options.check(id).err(),
+            Self::BoardSet { options } => options.as_ref().and_then(|o| o.check().err()),
+            Self::Request { command, .. } => command.problem(),
+            _ => None,
+        }
+    }
+
     pub fn validate(&self) -> bool {
         let point = |p: &[f32; 3]| p.iter().all(|v| v.is_finite() && v.abs() <= 100_000.);
         let vec3 = |p: &[f32; 3]| p.iter().all(|v| v.is_finite());
@@ -1307,7 +1335,7 @@ impl Command {
         match self {
             Self::RigPart {index,options} => *index<26 && options.as_ref().is_none_or(|o|o.validate()),
             Self::GraphGate {graph,target,index,..} => matches!(graph.as_str(),"action"|"motion") && matches!(target.as_str(),"state"|"transition"|"behavior") && *index<65536,
-            Self::EngineInspect {system} => matches!(system.as_str(),"graphs"|"scoring"|"audio_catalog"|"presentation"|"challenge_hosts"|"park_pieces"|"saved_parks"|"traffic_cars") || crate::audio_tuning::valid_inspect(system) || crate::world_tuning::valid_inspect(system),
+            Self::EngineInspect {system} => matches!(system.as_str(),"graphs"|"scoring"|"audio_catalog"|"presentation"|"challenge_hosts"|"park_pieces"|"saved_parks"|"traffic_cars"|"board") || crate::audio_tuning::valid_inspect(system) || crate::world_tuning::valid_inspect(system),
             Self::Request {key,command,token} => *token<=9_007_199_254_740_991 && crate::schema::valid_id(key) && !matches!(**command,Self::Request{..}) && command.validate(),
             Self::InputOverride {action,value} => (64..=81).contains(action) && value.is_none_or(|v|v.is_finite() && (-1.0..=1.0).contains(&v)),
             Self::InputRumble {pad,channel,low,high,rate} => pad.is_none_or(|p|p<4) && *channel<1024
@@ -1365,6 +1393,10 @@ impl Command {
             Self::AudioSeed { .. } => true,
             Self::WorldResetMovedProps {} => true,
             Self::WorldPauseSimulation { .. } => true,
+            Self::DiscordStatus { details, state } => [details, state]
+                .into_iter()
+                .flatten()
+                .all(|t| (2..=128).contains(&t.trim().chars().count()) && !t.chars().any(char::is_control)),
             Self::WorldSetParkPiece { color, style, .. } => {
                 (color.is_some() || style.is_some())
                     && color.is_none_or(|c| c.iter().all(|v| (0.0..=1.0).contains(v)))
@@ -1596,6 +1628,9 @@ impl Command {
             Self::GraphicsTransform { key, options } => crate::schema::valid_id(key) && options.validate()
                 && options.relative.is_none() && options.linear_velocity.is_none() && options.angular_velocity.is_none(),
             Self::GraphicsNode { key, node, options } => crate::schema::valid_id(key) && crate::scene::valid_node(node) && options.validate(),
+            Self::DropperAdd { id, options } => options.check(id).is_ok(),
+            Self::DropperRemove { id } => crate::schema::valid_id(id),
+            Self::BoardSet { options } => options.as_ref().is_none_or(|o| o.check().is_ok()),
             Self::GraphicsResetNode { key, node } => crate::schema::valid_id(key) && crate::scene::valid_node(node),
             Self::PhysicsDebug { .. } => true,
             Self::PlayerDetach { options } => options.validate(),
@@ -1773,6 +1808,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::WorldSetTuning { .. } => "world_set_tuning",
         Command::WorldResetMovedProps {} => "world_reset_moved_props",
         Command::WorldPauseSimulation { .. } => "world_pause_simulation",
+        Command::DiscordStatus { .. } => "discord_status",
         Command::WorldPlayLook { .. } => "world_play_look",
         Command::WorldCloseToPeds { .. } => "world_close_to_peds",
         Command::WorldSetParkPiece { .. } => "world_set_park_piece",
@@ -1840,6 +1876,9 @@ fn command_kind(command: &Command) -> &'static str {
         Command::PlayerResetJoints {} => "player_reset_joints",
         Command::PlayerSuspend { .. } => "player_suspend",
         Command::FaceSet { .. } => "face_set",
+        Command::DropperAdd { .. } => "dropper_add",
+        Command::DropperRemove { .. } => "dropper_remove",
+        Command::BoardSet { .. } => "board_set",
         Command::PlayerTeleport { .. } => "player_teleport",
         Command::SessionClaim { .. } => "session_claim",
         Command::SessionTransfer { .. } => "session_transfer",
@@ -2185,6 +2224,10 @@ impl Vm {
             capabilities.set("player_control", 1)?;
             // sdk.player.set_face, sdk.world.set_npc_face / set_all_faces.
             capabilities.set("faces", 1)?;
+            // sdk.dropper.
+            capabilities.set("dropper_props", 1)?;
+            // sdk.board.
+            capabilities.set("board", 1)?;
             capabilities.set("session", 1)?;
             capabilities.set("volumes", 1)?;
             capabilities.set("triggers", 1)?;
@@ -2223,6 +2266,8 @@ impl Vm {
             capabilities.set("world_tuning", 1)?;
             // sdk.world.pause_simulation: a mod's own pause of the world step.
             capabilities.set("world_pause", 1)?;
+            // sdk.discord.set_status.
+            capabilities.set("discord_status", 1)?;
             capabilities.set("world_looks", 1)?;
             // sdk.world.set_park_piece / reset_park_piece / park_pieces.
             capabilities.set("park_pieces", 1)?;
@@ -2249,10 +2294,14 @@ impl Vm {
             capabilities.set("retail_menus", 1)?;
             sdk.set("_native_capabilities", capabilities)?;
             sdk.set("mod_id", manifest.id.clone())?;
+            sdk.set("game", manifest.game.clone())?;
             sdk.set(
                 "_submit",
                 lua.create_function(move |lua, value: mlua::Value| {
                     let c: Command = lua.from_value(value)?;
+                    if let Some(problem) = c.problem() {
+                        return Err(mlua::Error::RuntimeError(problem));
+                    }
                     if !c.validate() {
                         return Err(mlua::Error::RuntimeError(format!(
                             "Invalid command arguments ({})",
@@ -2528,7 +2577,7 @@ mod driving_extension_tests {
             end }
         "#).unwrap();
         let manifest:Manifest=serde_json::from_value(json!({
-            "id":"tests.driving","api":2,"name":"Driving contract test", "version":"1.0.0",
+            "id":"tests.driving","api":2,"game":"skate3","name":"Driving contract test", "version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         })).unwrap();
         manifest.validate().unwrap();
@@ -2572,7 +2621,7 @@ mod driving_extension_tests {
             end }
         "#).unwrap();
         let manifest:Manifest=serde_json::from_value(json!({
-            "id":"tests.camera_angle","api":2,"name":"Camera angle test", "version":"1.0.0",
+            "id":"tests.camera_angle","api":2,"game":"skate3","name":"Camera angle test", "version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         })).unwrap();
         let snap=json!({});
@@ -2612,7 +2661,7 @@ mod driving_extension_tests {
             end }
         "#).unwrap();
         let manifest:Manifest=serde_json::from_value(json!({
-            "id":"tests.nis_fisheye","api":2,"name":"Fisheye test", "version":"1.0.0",
+            "id":"tests.nis_fisheye","api":2,"game":"skate3","name":"Fisheye test", "version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         })).unwrap();
         let snap=json!({});
@@ -2644,7 +2693,7 @@ mod driving_extension_tests {
             end }
         "#).unwrap();
         let manifest:Manifest=serde_json::from_value(json!({
-            "id":"tests.water_look","api":2,"name":"Water look test", "version":"1.0.0",
+            "id":"tests.water_look","api":2,"game":"skate3","name":"Water look test", "version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         })).unwrap();
         let snap=json!({});
@@ -2721,7 +2770,7 @@ mod model_collision_extension_tests {
                     options={max_hulls=32,resolution=96,concavity=.0025}}, body_type='dynamic',mass=100})
             end}
         "#).unwrap();
-        let manifest: Manifest = serde_json::from_value(json!({"id":"tests.model", "api":2,
+        let manifest: Manifest = serde_json::from_value(json!({"id":"tests.model", "api":2,"game":"skate3",
             "name":"Model API contract", "version":"1.0.0", "author":"test", "description":"test",
             "entry":"main.lua", "settings":{}})).unwrap();
         manifest.validate().unwrap();
@@ -2772,7 +2821,7 @@ mod model_collision_extension_tests {
                 sdk.triggers.configure()
             end }
         "#).unwrap();
-        let manifest: Manifest = serde_json::from_value(json!({"id":"tests.triggers","api":2,"name":"Triggers",
+        let manifest: Manifest = serde_json::from_value(json!({"id":"tests.triggers","api":2,"game":"skate3","name":"Triggers",
             "version":"1.0.0","author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         manifest.validate().unwrap();
         let snap = json!({"triggers": {"volumes": [{"id": "2c7017060025128f", "name": "tut_sksc_reset_vol01",
@@ -2822,7 +2871,7 @@ mod model_collision_extension_tests {
         "#,
         )
         .unwrap();
-        let manifest: Manifest = serde_json::from_value(json!({"id":"tests.snapshot", "api":2,
+        let manifest: Manifest = serde_json::from_value(json!({"id":"tests.snapshot", "api":2,"game":"skate3",
             "name":"Null snapshot", "version":"1.0.0", "author":"test", "description":"test",
             "entry":"main.lua", "settings":{}}))
         .unwrap();
@@ -2930,7 +2979,7 @@ mod graphics_mesh_buffer_tests {
         )
         .unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.mesh","api":2,"name":"Mesh write test","version":"1.0.0",
+            "id":"tests.mesh","api":2,"game":"skate3","name":"Mesh write test","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         }))
         .unwrap();
@@ -2977,7 +3026,7 @@ mod graphics_mesh_buffer_tests {
         )
         .unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.mesh","api":2,"name":"Mesh append test","version":"1.0.0",
+            "id":"tests.mesh","api":2,"game":"skate3","name":"Mesh append test","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         }))
         .unwrap();
@@ -3087,7 +3136,7 @@ mod snapshot_performance_tests {
             end}
         "#).unwrap();
         let manifest:Manifest=serde_json::from_value(serde_json::json!({
-            "id":"tests.timer-snapshot","api":2,"name":"Timer snapshots","version":"1.0.0",
+            "id":"tests.timer-snapshot","api":2,"game":"skate3","name":"Timer snapshots","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         })).unwrap();
         let mut vm=Vm::new(&root,&manifest,&BTreeMap::new(),&Value::Null).unwrap();
@@ -3118,7 +3167,7 @@ mod snapshot_performance_tests {
             end}
         "#).unwrap();
         let manifest:Manifest=serde_json::from_value(serde_json::json!({
-            "id":"tests.snapshot-gc","api":2,"name":"Snapshot collection","version":"1.0.0",
+            "id":"tests.snapshot-gc","api":2,"game":"skate3","name":"Snapshot collection","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         })).unwrap();
         let mut vm=Vm::new(&root,&manifest,&BTreeMap::new(),&Value::Null).unwrap();
@@ -3157,7 +3206,7 @@ mod snapshot_performance_tests {
             end}
         "#).unwrap();
         let manifest:Manifest=serde_json::from_value(serde_json::json!({
-            "id":"tests.shared-fields","api":2,"name":"Shared fields","version":"1.0.0",
+            "id":"tests.shared-fields","api":2,"game":"skate3","name":"Shared fields","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         })).unwrap();
         let mut vm=Vm::new(&root,&manifest,&BTreeMap::new(),&Value::Null).unwrap();
@@ -3254,7 +3303,7 @@ mod world_audio_tests {
             return {}
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.audio-capabilities","api":2,"name":"Audio capabilities","version":"1.0.0",
+            "id":"tests.audio-capabilities","api":2,"game":"skate3","name":"Audio capabilities","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}
         })).unwrap();
         let loaded = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).map(|_| ());
@@ -3412,7 +3461,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.audio-api","api":2,"name":"Audio API","version":"1.0.0",
+            "id":"tests.audio-api","api":2,"game":"skate3","name":"Audio API","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let snapshot = json!({
@@ -3472,7 +3521,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.audio-tuning","api":2,"name":"Audio tuning","version":"1.0.0",
+            "id":"tests.audio-tuning","api":2,"game":"skate3","name":"Audio tuning","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
@@ -3525,7 +3574,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.challenge-hosts","api":2,"name":"Challenge hosts","version":"1.0.0",
+            "id":"tests.challenge-hosts","api":2,"game":"skate3","name":"Challenge hosts","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
@@ -3578,7 +3627,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.park-pieces","api":2,"name":"Park pieces","version":"1.0.0",
+            "id":"tests.park-pieces","api":2,"game":"skate3","name":"Park pieces","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
@@ -3631,7 +3680,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.ped-areas","api":2,"name":"Ped areas","version":"1.0.0",
+            "id":"tests.ped-areas","api":2,"game":"skate3","name":"Ped areas","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
@@ -3658,7 +3707,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.teammate-card","api":2,"name":"Teammate card","version":"1.0.0",
+            "id":"tests.teammate-card","api":2,"game":"skate3","name":"Teammate card","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let mut said = |card: Value| {
@@ -3671,6 +3720,86 @@ mod world_audio_tests {
         assert_eq!(said(json!({"n": 2, "name": "Gerry", "choice": "ID_PRESET_LISTING_TITLE"})), "2 Gerry ID_PRESET_LISTING_TITLE");
         assert_eq!(said(Value::Null), "none");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_board_calls_submit_and_name_mistakes() {
+        let root = std::env::temp_dir().join(format!("skate-board-lua-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.lua"), r#"
+            local M = {}
+            function M.on_update()
+                assert(sdk.capabilities.board == 1, 'capability')
+                sdk.board.set({deck = {tint = {1, 0, 0}, graphic = {picture = 'logo.png', columns = 8 / 2, fps = 24}}, truck_tightness = 0.3})
+                sdk.board.set({})
+                sdk.board.reset()
+                sdk.board.read('board')
+                sdk.commands.request('k', {kind = 'board_set', options = {wheels = {picture = 'w.png'}}})
+            end
+            return M
+        "#).unwrap();
+        let manifest: Manifest = serde_json::from_value(json!({
+            "id":"tests.board","api":2,"game":"skate3","name":"Board","version":"1.0.0",
+            "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
+        let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
+        let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
+        // The sandbox has no pcall: one script per mistake.
+        for (call, message) in [
+            ("sdk.board.set({deck = {grip = {picture = 'a.png', columns = 2, frames = 3}}})", "board deck.grip.frames"),
+            ("sdk.commands.request('k', {kind = 'board_set', options = {wheels = {picture = '../w.png'}}})", "board wheels.picture"),
+        ] {
+            std::fs::write(root.join("main.lua"), format!("return {{ on_update = function() {call} end }}")).unwrap();
+            let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
+            let said = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap_err();
+            assert!(said.contains(message), "{call}: {said}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+        let kinds: Vec<_> = cmds.iter().map(command_kind).collect();
+        assert_eq!(kinds, ["board_set", "board_set", "board_set", "request", "request"]);
+        let Command::BoardSet { options: Some(first) } = &cmds[0] else { panic!("no options") };
+        let graphic = first.deck.as_ref().and_then(|d| d.graphic.as_ref()).unwrap();
+        assert_eq!((graphic.columns, graphic.fps, first.truck_tightness), (Some(4), Some(24.0), Some(0.3)));
+        assert!(matches!(&cmds[1], Command::BoardSet { options: Some(_) }));
+        assert!(matches!(&cmds[2], Command::BoardSet { options: None }));
+        assert!(cmds.iter().all(Command::validate));
+    }
+
+    #[test]
+    fn the_dropper_calls_submit_and_name_mistakes() {
+        let root = std::env::temp_dir().join(format!("skate-dropper-lua-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.lua"), r#"
+            local M = {}
+            function M.on_update()
+                assert(sdk.capabilities.dropper_props == 1, 'capability')
+                sdk.dropper.add('wave', {name = 'Wave', model = 'wave.glb', collision = 'wave_collision.glb', surface = 'wood',
+                    scale = 0.8, cost = 4 / 2, grind_edges = {{{-3, 2.6, -2}, {0.5, 2.6, -2}, {3, 2.6, -2}}}})
+                sdk.dropper.add('can', {name = 'Can', model = 'can.glb', mass = 5, grind_edges = {}})
+                sdk.dropper.remove('can')
+            end
+            return M
+        "#).unwrap();
+        let manifest: Manifest = serde_json::from_value(json!({
+            "id":"tests.dropper","api":2,"game":"skate3","name":"Dropper","version":"1.0.0",
+            "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
+        let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
+        let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
+        for (call, message) in [
+            ("sdk.dropper.add('wave', {name = 'Wave', model = 'wave.obj'})", "dropper wave.model"),
+            ("sdk.dropper.add('wave', {name = 'Wave', model = 'wave.glb', mass = 5, fixed = true})", "a fixed prop has no mass"),
+        ] {
+            std::fs::write(root.join("main.lua"), format!("return {{ on_update = function() {call} end }}")).unwrap();
+            let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
+            let said = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap_err();
+            assert!(said.contains(message), "{call}: {said}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(cmds.iter().map(command_kind).collect::<Vec<_>>(), ["dropper_add", "dropper_add", "dropper_remove"]);
+        let Command::DropperAdd { id, options } = &cmds[0] else { panic!("no prop") };
+        assert_eq!((id.as_str(), options.slots(), options.size(), options.is_fixed()), ("wave", 2, 0.8, true));
+        assert_eq!(options.grind_edges[0][1], [0.5, 2.6, -2.0]);
+        assert!(matches!(&cmds[1], Command::DropperAdd { options, .. } if !options.is_fixed() && options.grind_edges.is_empty()));
+        assert!(cmds.iter().all(Command::validate));
     }
 
     #[test]
@@ -3711,7 +3840,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.faces","api":2,"name":"Faces","version":"1.0.0",
+            "id":"tests.faces","api":2,"game":"skate3","name":"Faces","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
@@ -3730,7 +3859,7 @@ mod world_audio_tests {
     fn world_tuning_commands_deserialize_and_validate() {
         for (value, ok) in [
             (json!({"kind":"world_set_tuning","domain":"living_world","patch":{"npc_draw_distance":2.0}}), true),
-            (json!({"kind":"world_set_tuning","domain":"carry"}), true), (json!({"kind":"world_pause_simulation","on":true}), true), (json!({"kind":"world_play_look","look":"challenge_failed"}), true), (json!({"kind":"world_play_look","look":"nope"}), false), (json!({"kind":"challenge_start","id":"mod:dev-challenge-test/plaza"}), true), (json!({"kind":"challenge_start","id":"mod:/plaza"}), false), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"Plaza","boundary":{"center":[0,0,0],"size":[60,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10],"yaw":0.5},"start":{"position":[0,0,-20]}}}), true), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"","boundary":{"center":[0,0,0],"size":[60,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10]},"start":{"position":[0,0,-20]}}}), false), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"x","boundary":{"center":[0,0,0],"size":[0,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10]},"start":{"position":[0,0,-20]}}}), false), (json!({"kind":"presentation_play","key":"intro","events":[["FadeOut","0.5"],["Wait","1"],["NIS","tut_sksc_01"],["FadeIn","0.5"]]}), true), (json!({"kind":"presentation_play","key":"intro","events":[]}), false), (json!({"kind":"presentation_play","key":"intro","events":[["Fade Out"]]}), false), (json!({"kind":"world_set_tuning","domain":"challenges","patch":{"reel_slots":6}}), true),
+            (json!({"kind":"world_set_tuning","domain":"carry"}), true), (json!({"kind":"world_pause_simulation","on":true}), true), (json!({"kind":"discord_status","details":"Skating the moon"}), true), (json!({"kind":"discord_status"}), true), (json!({"kind":"discord_status","state":"x"}), false), (json!({"kind":"world_play_look","look":"challenge_failed"}), true), (json!({"kind":"world_play_look","look":"nope"}), false), (json!({"kind":"challenge_start","id":"mod:dev-challenge-test/plaza"}), true), (json!({"kind":"challenge_start","id":"mod:/plaza"}), false), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"Plaza","boundary":{"center":[0,0,0],"size":[60,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10],"yaw":0.5},"start":{"position":[0,0,-20]}}}), true), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"","boundary":{"center":[0,0,0],"size":[60,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10]},"start":{"position":[0,0,-20]}}}), false), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"x","boundary":{"center":[0,0,0],"size":[0,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10]},"start":{"position":[0,0,-20]}}}), false), (json!({"kind":"presentation_play","key":"intro","events":[["FadeOut","0.5"],["Wait","1"],["NIS","tut_sksc_01"],["FadeIn","0.5"]]}), true), (json!({"kind":"presentation_play","key":"intro","events":[]}), false), (json!({"kind":"presentation_play","key":"intro","events":[["Fade Out"]]}), false), (json!({"kind":"world_set_tuning","domain":"challenges","patch":{"reel_slots":6}}), true),
             (json!({"kind":"engine_inspect","system":"world_tuning:props"}), true),
             (json!({"kind":"world_set_tuning","domain":"living_world","patch":{"nope":1}}), false),
             (json!({"kind":"world_set_tuning","domain":"living_world","patch":{"npc_tricks":{"mode":"recorded","min_air_frames":30},"skater_trick_profiles":{"default":{"regular":[{"trick":96,"weight":1.0}]}}}}), true),
@@ -3805,7 +3934,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.world-tuning","api":2,"name":"World tuning","version":"1.0.0",
+            "id":"tests.world-tuning","api":2,"game":"skate3","name":"World tuning","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
@@ -3863,7 +3992,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.audio-l2l5","api":2,"name":"Audio L2 L5","version":"1.0.0",
+            "id":"tests.audio-l2l5","api":2,"game":"skate3","name":"Audio L2 L5","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
@@ -3917,7 +4046,7 @@ mod world_audio_tests {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.audio-rule","api":2,"name":"Audio rule","version":"1.0.0",
+            "id":"tests.audio-rule","api":2,"game":"skate3","name":"Audio rule","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
@@ -4041,7 +4170,7 @@ mod empty_table_lists {
             return M
         "#).unwrap();
         let manifest: Manifest = serde_json::from_value(json!({
-            "id":"tests.empty-lists","api":2,"name":"Empty lists","version":"1.0.0",
+            "id":"tests.empty-lists","api":2,"game":"skate3","name":"Empty lists","version":"1.0.0",
             "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
         let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
         let mut run = |case: &str| -> Result<Option<Command>, String> {

@@ -482,6 +482,11 @@ function sdk.world.reset_prop(id) submit{kind="world_reset_prop",id=id} end
 function sdk.world.upright_prop(id) submit{kind="world_upright_prop",id=id} end
 -- Convenience (not a retail action): reset_prop for every moved or placed prop.
 function sdk.world.reset_moved_props() submit{kind="world_reset_moved_props"} end
+sdk.discord = { version = 1 }
+-- The two lines of the player's Discord status (sdk.capabilities.discord_status >= 1), 2..128 characters each; a line
+-- left out stays the game's own, and no lines at all give both back. Shown only while the player keeps Discord Status
+-- on; given back when the mod stops.
+function sdk.discord.set_status(details,state) submit{kind="discord_status",details=details,state=state} end
 -- Hold (true) or release (false) this mod's pause of the world step (sdk.capabilities.world_pause >= 1): the
 -- skater, props, the living world and every mod's on_fixed_update stand still while any mod holds one, as during
 -- a film's PauseSimulation; on_update, the camera, HUD and sound keep running. Released when the mod stops.
@@ -529,6 +534,24 @@ end
 function sdk.world.remove_prop(key) submit{kind="world_remove_prop",key=key} end
 -- Open (true) or close (false) the Object Dropper, as the phone's LB + B does. doc 27, Object Dropper.
 function sdk.world.object_dropper(open) submit{kind="world_object_dropper",open=open ~= false} end
+
+-- This mod's own props in the Object Dropper's list (sdk.capabilities.dropper_props >= 1). add(id, options): the same id
+-- again replaces the prop, placed ones included. The full name is "<mod id>:<id>" (sdk.world.drop_object takes it too); saved
+-- parks use it, so keep ids the same between versions. A mistake is a Lua error that names the field; a bad file stops the mod.
+--   name = "Wave"           shown in the list, 1..40 characters
+--   model = "wave.glb"      meters, y up, the origin on the ground
+--   collision = "wave_collision.glb"   the solid shape, at most 4096 triangles, outward facing; without it the model itself
+--   scale = 0.25..4 (1)     sizes model, solid shape and grind_edges together
+--   mass = 0.5..20000 kg    a loose prop; without it the prop is fixed and never moves (fixed = false: loose, 50 kg)
+--   grind_edges = {{{x, y, z}, {x, y, z}, ...}, ...}   up to 32 lines of 2..32 points
+--   surface = "concrete" (default), "asphalt", "wood", "metal" or an audio tag 0..127
+--   like = "am_DMO_Glbl_..."   a catalog item whose hit sounds and surface (and weight, when loose) it takes
+--   cost = 1..47 (1)        places in the object budget
+--   category = a sub-category's key in object-dropper.json; without it "Custom props"
+-- When the mod stops, its rows and placed props go; a park keeps where they stood. doc 59.
+sdk.dropper = { version = 1 }
+function sdk.dropper.add(id, options) submit{kind="dropper_add",id=id,options=options} end
+function sdk.dropper.remove(id) submit{kind="dropper_remove",id=id} end
 
 -- The game's strings (doc 52, Mods). get(id): the text shown for a string id (e.g. "ID_COMMON_OK") in the chosen
 -- language with the running mods' text over it, nil when there is none. set(id, text): this mod's text for the id
@@ -647,6 +670,36 @@ function sdk.player.attached()
     local a = as_table(sdk.snapshot.attach)
     return a and a.body or nil
 end
+
+-- The local player's skateboard (sdk.capabilities.board >= 1). sdk.board.set(options) replaces what this mod set before;
+-- everything is optional and a field left out keeps the player's own board. Nothing is saved to the player's skater, other
+-- players in a session see the player's own board, and the board comes back when the mod stops or reloads. With several
+-- mods the first to set a field keeps it. A mistake is a Lua error that names the field; a missing file stops the mod.
+--   deck / trucks / wheels = {
+--     model = "deck.glb"     a mesh in place of the part's: meters, y up, the nose toward +z, the origin on the ground under
+--                            the middle of the board. No rig: a node named TRUCK_FRONT, TRUCK_BACK, LEFT_WHEELFRONT,
+--                            RIGHT_WHEELFRONT, LEFT_WHEELBACK or RIGHT_WHEELBACK (or inside one) moves with that part of
+--                            the board, all else with the deck. Wheels need the four wheel nodes.
+--     picture, normal        PNGs in the part's own texture layout (normal: OpenGL style, green up)
+--     tint = {r, g, b}       0..1 each, multiplied with the picture
+--     metal, roughness       0..1; either one switches the part from the game's board shading to the engine's
+--   }
+--   deck.grip / graphic / edge = {picture = "logo.png"}: a picture over the top, the bottom or the sides only; see-through
+--   pixels show the deck below. About 4:1 for grip (nose right) and graphic (nose left); edge runs from tail (top) to nose.
+--   With columns, rows (1..64), frames (default columns * rows) and fps (above 0..120, default 12) the picture is a sprite
+--   sheet, played left to right, then down.
+--   tint = {r, g, b} colors the picture. cut = "web.png" cuts it like griptape: white is cut away, and gap = {r, g, b} and /
+--   or gap_picture = "wood.png" show there (without them the deck). Not for moving pictures.
+--   truck_tightness, wheel_hardness = 0..1 as the player's sliders, clamped
+-- PNGs: at most 4096 x 4096 and 16 MiB. The board goes back to the player's while a board or outfit is being edited.
+-- doc 58.
+--   sdk.board.set({deck = {graphic = {picture = "logo.png", columns = 4, rows = 4, fps = 15}}, truck_tightness = 0.3})
+sdk.board = { version = 1 }
+function sdk.board.set(options) submit{kind="board_set",options=options} end
+function sdk.board.reset() submit{kind="board_set"} end
+-- Asks for the board as shown now, all mods together: sdk.commands.result(key).value = {look, shown = {deck, trucks, wheels},
+-- truck_tightness, wheel_hardness}; shown = false while that part's files load or while it is the player's own.
+function sdk.board.read(key) sdk.engine.inspect(key, "board") end
 
 sdk.camera = { version = 2 }
 -- Persistent, render-rate camera. Does not write the body's pose or velocity.

@@ -1,7 +1,7 @@
 # Source checkout: convert the game files from your Skate 3 disc into data\ and point assets\ at them (the same setup
 # the release build runs on first start, without its window). Run from anywhere, after building bin\skate3rust.exe:
 #   powershell -ExecutionPolicy Bypass -File tools\setup-dev-assets.ps1 -Disc "C:\path\to\Skate 3.iso"
-# -Disc takes the .iso or an extracted disc's default.xex. Re-run it after converter changes to refresh what changed.
+# -Disc takes the .iso, an extracted disc's default.xex, or the file of a disc installed to an Xbox 360 USB stick. Re-run it after converter changes to refresh what changed.
 # Needs Python 3.13 (py -3.13); numpy and Pillow are installed into .local\venv-setup on the first run.
 param(
     [Parameter(Mandatory)][string]$Disc
@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 root = Path(sys.argv[1])
 sys.path.insert(0, str(root))
-from tools.asset_pipeline.customiser_setup import install
+from tools.asset_pipeline.disc_source import install
 install(Path(sys.argv[2]), root / 'data', root / 'bin' / 'skate3rust.exe', lambda *a, **k: print(*a, flush=True), refresh=sys.argv[3] == '1')
 "@ | Set-Content -Encoding ASCII $script
 try {

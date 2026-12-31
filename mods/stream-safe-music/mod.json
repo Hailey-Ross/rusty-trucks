@@ -1,6 +1,7 @@
 {
   "id": "stream-safe-music",
   "api": 2,
+  "game": "skate3",
   "name": "Stream-safe Music",
   "version": "0.1.0",
   "author": "Hails",

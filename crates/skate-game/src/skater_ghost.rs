@@ -131,6 +131,13 @@ pub(crate) struct GhostSaved<M: Material> {
     opacity: f32,
 }
 
+impl<M: Material> GhostSaved<M> {
+    /// The mesh's own material, whether `shown` is it or its faded copy.
+    pub(crate) fn own<'a>(saved: Option<&'a Self>, shown: &'a Handle<M>) -> &'a Handle<M> {
+        saved.filter(|s| s.copy.id() == shown.id()).map_or(shown, |s| &s.original)
+    }
+}
+
 pub(crate) fn present<M: GhostMaterial>(
     mut commands: Commands,
     ghosts: Res<SkaterGhosts>,

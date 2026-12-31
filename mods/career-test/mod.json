@@ -1,6 +1,7 @@
 {
   "id": "dev-career-test",
   "api": 2,
+  "game": "skate3",
   "name": "Career Test (dev)",
   "version": "0.1.0",
   "author": "Hails",

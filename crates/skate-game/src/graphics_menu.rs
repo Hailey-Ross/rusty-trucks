@@ -55,6 +55,8 @@ struct GraphicsSettings {
     frame_stats_right: bool,
     /// The session timer, under the frame-time counter (time since the game started, for reports; USER-ASKS 495). On by default.
     session_timer: bool,
+    /// The Discord status (`discord.rs`); on by default.
+    discord_status: bool,
     /// NPC draw distance multiplier (QoL, not retail): 1 = retail ranges.
     npc_draw_distance: f32,
     /// Particle Density, percent (not retail; doc 51 "Particle density setting"): 100 = retail, no cap.
@@ -98,6 +100,7 @@ impl Default for GraphicsSettings {
             frame_stats_simple: false,
             frame_stats_right: false,
             session_timer: true,
+            discord_status: true,
             npc_draw_distance: skate_core::living_world::DrawDistance::RETAIL,
             particle_density: skate_core::particles::Density::FULL.0,
             opt_ins: Default::default(),
@@ -211,6 +214,10 @@ impl Menu {
     pub(crate) fn frame_stats_right(&self) -> bool {
         self.settings.frame_stats_right
     }
+    /// The Discord status shows (saved).
+    pub(crate) fn discord_status(&self) -> bool {
+        self.settings.discord_status
+    }
     /// The session timer shows (graphics menu row, saved).
     pub(crate) fn session_timer_visible(&self) -> bool {
         self.settings.session_timer
@@ -283,7 +290,7 @@ const SECTIONS: &[(&str, &str, &str)] = &[
 const HEADERS: &[(usize, &str)] = &[
     (900, "Display"), (901, "World"), (902, "Audio"), (903, "Interface"), (904, "Difficulty"), (905, "Custom Tuning"),
     (906, "Camera"), (907, "Character"), (908, "Mods"), (909, "Controllers"), (910, "Teleport Spots"),
-    (912, "Game Files"),
+    (912, "Game Files"), (919, "Discord"),
     (911, "Living World"),
     (913, "Opt-In Features"),
     (914, "Water"),
@@ -379,7 +386,7 @@ impl Menu {
             2 => [0, 1, 2, 13, 16, 17, 18].into_iter().chain(self.mod_music.then_some(SKIP_SONG_ROW))
                 .chain([FRAME_STATS_ROW, FRAME_STATS_CORNER_ROW, SESSION_TIMER_ROW, TEXTURE_PATH_ROW, PARTICLE_DENSITY_ROW]).collect(),
             // Quitting is the rail's Close Game; Refresh Game Files only while the game files are out of date.
-            4 => [14, 19].into_iter().chain((!crate::setup::stale_groups().is_empty()).then_some(REFRESH_ROW)).collect(),
+            4 => [14, 19, DISCORD_ROW].into_iter().chain((!crate::setup::stale_groups().is_empty()).then_some(REFRESH_ROW)).collect(),
             // Every opt-in (off by default or not retail) in one place, in row order (user 2026-10-25, USER-ASKS 336).
             5 => [NPC_DRAW_DISTANCE_ROW, BETTER_WATER_ROW, MORE_AUDIBLE_ROW, EXTENDED_REPLAYS_ROW, REPLAY_LENGTH_ROW,
                 BETTER_MOVER_ROW, DEBUG_MENUS_ROW, FLY_CAM_ROW, PHYSICS_THREADS_ROW].into_iter().chain(OPT_IN_ROWS).collect(),
@@ -413,6 +420,7 @@ impl Menu {
                 (true, 4, 14) => Some(908),
                 (true, 4, 19) => Some(909),
                 (true, 4, REFRESH_ROW) => Some(912),
+                (true, 4, DISCORD_ROW) => Some(919),
                 (true, 0, id) if id >= 1_000_000 && page.last().is_none_or(|last| *last < 1_000_000) => Some(910),
                 _ => None,
             };
@@ -654,6 +662,9 @@ impl Menu {
             FRAME_STATS_CORNER_ROW => RowView::new(Kind::Enum { index: s.frame_stats_right as usize, count: 2, wrap: false },
                 "FPS Counter Position", if s.frame_stats_right { "Top Right" } else { "Top Left" },
                 "Which top corner the FPS counter sits in.").reset(),
+            DISCORD_ROW => RowView::new(Kind::Enum { index: s.discord_status as usize, count: 2, wrap: false },
+                "Discord Status", if s.discord_status { "On" } else { "Off" },
+                "Shows Rusty Trucks on your Discord profile while you play: what you're doing, the map and for how long.").reset(),
             SESSION_TIMER_ROW => RowView::new(Kind::Enum { index: s.session_timer as usize, count: 2, wrap: false },
                 "Session Timer", if s.session_timer { "On" } else { "Off" },
                 "A clock under the frame-time counter: the time since the game started, to name when something happened in a report.").reset(),
@@ -817,6 +828,8 @@ fn setup(
 const FRAME_STATS_ROW: usize = 28;
 const FRAME_STATS_CORNER_ROW: usize = 49;
 const SESSION_TIMER_ROW: usize = 58;
+/// Discord Status (doc 62).
+const DISCORD_ROW: usize = 62;
 /// Audio: Skip Song, only while a mod plays its own music (ask 675; not retail).
 const SKIP_SONG_ROW: usize = 59;
 /// GRAPHICS-section row (header "Performance"): Texture Path (`texture_path`).
@@ -1269,7 +1282,7 @@ pub(crate) fn interact(
         info!("PC_OVERLAY now {:?} = {:?}", now.label, now.value);
     }
     if let Some(row) = saved_row {
-        if ((row < 3 || row == FRAME_STATS_ROW || row == FRAME_STATS_CORNER_ROW || row == SESSION_TIMER_ROW || row == NPC_DRAW_DISTANCE_ROW || row == EXTENDED_REPLAYS_ROW || row == REPLAY_LENGTH_ROW || row == BETTER_MOVER_ROW || row == DEBUG_MENUS_ROW || row == FLY_CAM_ROW || row == PHYSICS_THREADS_ROW || row == PARTICLE_DENSITY_ROW || row == TEXTURE_PATH_ROW || OPT_IN_ROWS.contains(&row)) && !menu.multiplayer && !menu.daylight && !day_action) || (day_action && row < 3) {
+        if ((row < 3 || row == FRAME_STATS_ROW || row == FRAME_STATS_CORNER_ROW || row == SESSION_TIMER_ROW || row == DISCORD_ROW || row == NPC_DRAW_DISTANCE_ROW || row == EXTENDED_REPLAYS_ROW || row == REPLAY_LENGTH_ROW || row == BETTER_MOVER_ROW || row == DEBUG_MENUS_ROW || row == FLY_CAM_ROW || row == PHYSICS_THREADS_ROW || row == PARTICLE_DENSITY_ROW || row == TEXTURE_PATH_ROW || OPT_IN_ROWS.contains(&row)) && !menu.multiplayer && !menu.daylight && !day_action) || (day_action && row < 3) {
             let save = (|| -> Result<(), String> {
                 std::fs::create_dir_all(menu.path.parent().unwrap()).map_err(|e| e.to_string())?;
                 std::fs::write(
@@ -1457,6 +1470,7 @@ fn run_row(menu: &mut Menu, row: usize, direction: i32, r: RowResources) {
             FLY_CAM_ROW => menu.settings.fly_cam = !menu.settings.fly_cam,
             FRAME_STATS_CORNER_ROW => menu.settings.frame_stats_right = !menu.settings.frame_stats_right,
             SESSION_TIMER_ROW => menu.settings.session_timer = !menu.settings.session_timer,
+            DISCORD_ROW => menu.settings.discord_status = !menu.settings.discord_status,
             REPLAY_LENGTH_ROW => menu.settings.replay_seconds = cycle(REPLAY_LENGTHS, menu.settings.replay_seconds, direction),
             FRAME_STATS_ROW => {
                 // Off, Simple, Verbose (the original readout).
@@ -1527,6 +1541,7 @@ fn reset_row(menu: &mut Menu, row: usize, audio: &mut crate::game_audio::AudioSe
         FRAME_STATS_ROW => (s.frame_stats, s.frame_stats_simple) = (defaults.frame_stats, defaults.frame_stats_simple),
         FRAME_STATS_CORNER_ROW => s.frame_stats_right = defaults.frame_stats_right,
         SESSION_TIMER_ROW => s.session_timer = defaults.session_timer,
+        DISCORD_ROW => s.discord_status = defaults.discord_status,
         EXTENDED_REPLAYS_ROW => s.extended_replays = defaults.extended_replays,
         BETTER_MOVER_ROW => s.better_object_mover = defaults.better_object_mover,
         PHYSICS_THREADS_ROW => s.physics_threads_multi = defaults.physics_threads_multi,
@@ -1835,7 +1850,7 @@ mod tests {
         m.select_section(1);
         assert_eq!(m.page(), vec![904, 3, 906, CAMERA_ANGLE_ROW, 907, 8, 10]);
         m.select_section(4);
-        assert_eq!(m.page(), vec![908, 14, 909, 19]);
+        assert_eq!(m.page(), vec![908, 14, 909, 19, 919, DISCORD_ROW]);
         m.select_section(3);
         assert_eq!(m.page(), m.rows(), "no headers in the multiplayer pages");
         m.select_section(0);
@@ -1902,7 +1917,7 @@ mod tests {
             assert!(rows.contains(&menu.selected));
             assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
             // Audio, controller identity, and frame-time rows are spawned.
-            assert!(rows.iter().all(|id| *id < 20 || *id == FRAME_STATS_ROW || *id == FRAME_STATS_CORNER_ROW || *id == SESSION_TIMER_ROW || *id == NPC_DRAW_DISTANCE_ROW || *id == MORE_AUDIBLE_ROW || *id == BETTER_WATER_ROW || *id == EXTENDED_REPLAYS_ROW || *id == REPLAY_LENGTH_ROW || *id == BETTER_MOVER_ROW || *id == DEBUG_MENUS_ROW || *id == FLY_CAM_ROW || *id == PHYSICS_THREADS_ROW || *id == TEXTURE_PATH_ROW || *id == PARTICLE_DENSITY_ROW || OPT_IN_ROWS.contains(id) || *id >= 1000));
+            assert!(rows.iter().all(|id| *id < 20 || *id == FRAME_STATS_ROW || *id == FRAME_STATS_CORNER_ROW || *id == SESSION_TIMER_ROW || *id == DISCORD_ROW || *id == NPC_DRAW_DISTANCE_ROW || *id == MORE_AUDIBLE_ROW || *id == BETTER_WATER_ROW || *id == EXTENDED_REPLAYS_ROW || *id == REPLAY_LENGTH_ROW || *id == BETTER_MOVER_ROW || *id == DEBUG_MENUS_ROW || *id == FLY_CAM_ROW || *id == PHYSICS_THREADS_ROW || *id == TEXTURE_PATH_ROW || *id == PARTICLE_DENSITY_ROW || OPT_IN_ROWS.contains(id) || *id >= 1000));
         }
         menu.select_section(1);
         assert_eq!(menu.rows(),vec![3,CAMERA_ANGLE_ROW,8,10]);

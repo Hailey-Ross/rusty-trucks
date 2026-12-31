@@ -110,6 +110,28 @@ pub(crate) struct CharacterMaterial {
     mask: Option<Handle<Image>>,
     alpha: AlphaMode,
 }
+impl CharacterMaterial {
+    /// The same look as the created outfits' material, which a mod's board builds on.
+    pub(crate) fn to_skater(&self) -> crate::customiser_material::SkaterMaterial {
+        let tint = self.params.tint;
+        crate::customiser_material::SkaterMaterial {
+            base: StandardMaterial {
+                base_color: Color::linear_rgba(tint.x, tint.y, tint.z, tint.w),
+                base_color_texture: self.diffuse.clone(),
+                normal_map_texture: self.normal.clone(),
+                metallic: 0.,
+                perceptual_roughness: 0.6,
+                alpha_mode: self.alpha,
+                ..default()
+            },
+            extension: crate::customiser_material::SkinStamp {
+                retail: self.params.clone(),
+                retail_mask: self.mask.clone(),
+                ..default()
+            },
+        }
+    }
+}
 impl Material for CharacterMaterial {
     fn fragment_shader() -> ShaderRef {
         bevy::asset::AssetPath::from(bevy::asset::embedded_path!("retail_character.wgsl")).with_source("embedded").into()
@@ -467,7 +489,7 @@ fn update(
     }
 }
 
-fn customiser_retail_enabled(retail: &CharacterParams) -> bool {
+pub(crate) fn customiser_retail_enabled(retail: &CharacterParams) -> bool {
     // Warm stamps options.z = -1 for authored CAC rows; tint.w is also forced on.
     retail.options.z < 0. || retail.tint.w > 0.
 }

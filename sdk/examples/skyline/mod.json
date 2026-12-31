@@ -1,6 +1,7 @@
 {
   "id": "examples.skyline",
   "api": 2,
+  "game": "skate3",
   "name": "Skyline Physics",
   "version": "1.0.0",
   "author": "Skate3clone",

@@ -610,6 +610,28 @@ mod can hold 64 NPC skaters at once; the oldest is dropped beyond that. For a fa
 new weights each frame. Everything ends with the mod. Cutscenes play the faces of their
 own clips, and pedestrians and online players are not covered.
 
+## Custom boards (capability `board = 1`)
+
+    sdk.board.set({deck = {graphic = {picture = "logo.png", columns = 4, rows = 4, fps = 15}}, truck_tightness = 0.3})
+    sdk.board.read("board")                    -- the board as shown, in sdk.commands.result("board").value
+    sdk.board.reset()                          -- the player's own board
+
+Models, pictures, tints and the feel of the local player's skateboard. Each `set` replaces
+the mod's last one, a field left out keeps the player's own, and everything ends with the
+mod. All fields, the deck's texture layout and the bone names for models:
+[docs/hails-additions/58-custom-boards.md](../docs/hails-additions/58-custom-boards.md).
+
+## Custom props (capability `dropper_props = 1`)
+
+    sdk.dropper.add("wave", {name = "Wave", model = "wave.glb", collision = "wave_collision.glb",
+        surface = "wood", grind_edges = {{{-3, 2.6, -2}, {3, 2.6, -2}}}})
+    sdk.dropper.remove("wave")
+
+Adds the mod's own ramps and props to the Object Dropper's list, where the player places,
+moves, copies and deletes them like the game's. Without a `mass` they never move. They go
+when the mod stops; a saved skate.PARK keeps their places for when it is back. All fields:
+[docs/hails-additions/59-custom-props.md](../docs/hails-additions/59-custom-props.md).
+
 ### Native player overlap (capability `player_overlap = 1`)
 
 `sdk.physics.read(key).player_overlapping` reports whether the enabled native

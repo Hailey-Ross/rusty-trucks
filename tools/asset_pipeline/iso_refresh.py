@@ -45,17 +45,19 @@ def finish(source, assets):
     (assets/'private/customisation/customiser-availability.json').unlink(missing_ok=True)
 
 
-def install(iso, base, game_exe, report):
+def install(iso, base, game_exe, report, disc=None, whole=None):
+    """`disc` and `whole`: the opened disc and the full setup of a source that is not an .iso (disc_source.py)."""
     from . import install as core
     from .customiser_setup import install as full
     from .setup_state import setup_lock
     from .xiso import Xiso
+    full = whole or full
     selected = Path(iso).resolve()
     try:
         with setup_lock(base), tempfile.TemporaryDirectory(prefix='character-source-', dir=base.parent) as temp:
             source = Path(temp)/'disc'
-            report('Reading the checked files from the ISO')
-            if len(Xiso(selected).extract(CHECKED, source)) != len(CHECKED):
+            report('Reading the checked files from the disc image')
+            if len(Xiso(disc or selected).extract(CHECKED, source)) != len(CHECKED):
                 raise NeedsFullSource('a checked disc file is missing')
             (source/PARTIAL).write_text('only the files a refresh checks\n')
             return core._install(selected, base, game_exe, report, game_root=source, refresh=True,
@@ -63,5 +65,5 @@ def install(iso, base, game_exe, report):
     except NeedsFullSource as reason:
         report(f'Extracting the whole disc ({reason})')
     except ValueError:
-        report('Extracting the whole disc (the ISO could not be read directly)')
+        report('Extracting the whole disc (the disc image could not be read directly)')
     return full(selected, base, game_exe, report, refresh=True)

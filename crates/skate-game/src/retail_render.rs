@@ -578,6 +578,10 @@ pub(crate) struct RetailTone;
 #[derive(Component, ExtractComponent, Clone, Copy, Default, Debug)]
 pub(crate) struct ToneOnly;
 
+/// A [RetailTone] view that keeps what it did not draw see-through (a picture over another one).
+#[derive(Component, ExtractComponent, Clone, Copy, Default, Debug)]
+pub(crate) struct SeeThrough;
+
 // ---------------------------------------------------------------------------
 // Render classes
 // ---------------------------------------------------------------------------
@@ -1240,6 +1244,11 @@ pub(crate) struct MaterialTuning {
 }
 
 impl MaterialTuning {
+    /// The disc's `m_params` rows of one shader.
+    pub(crate) fn shader_rows(&self, shader: &str) -> Option<&[[f32; 4]]> {
+        self.rows.get(shader).map(Vec::as_slice)
+    }
+
     pub(crate) fn load(root: &std::path::Path) -> Self {
         let path = root.join("private/render-parameters.json");
         match std::fs::read(&path)
@@ -2804,6 +2813,7 @@ impl Plugin for RetailRenderPlugin {
                 crate::retail_character::CharacterLightingPlugin,
                 crate::living_world::vehicle_material::VehicleMaterialPlugin,
                 crate::living_world::ped_material::PedMaterialPlugin,
+                crate::custom_prop_material::PropMaterialPlugin,
                 crate::retail_exposure::RetailExposurePlugin,
                 // After the exposure plugin: its render graph edge needs the tone pass node.
                 crate::nis_fisheye::NisFisheyePlugin,

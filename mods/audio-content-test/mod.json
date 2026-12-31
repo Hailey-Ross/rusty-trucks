@@ -1,6 +1,7 @@
 {
   "id": "dev-audio-content-test",
   "api": 2,
+  "game": "skate3",
   "name": "Audio Content Test (dev)",
   "version": "0.1.0",
   "author": "Hails",

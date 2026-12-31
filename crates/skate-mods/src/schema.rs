@@ -2,11 +2,32 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// The games a mod can be for: `mod.json`'s `game` and its name for the player. A mod is for exactly one (doc 61).
+pub const GAMES: [(&str, &str); 3] = [("skate", "skate."), ("skate2", "Skate 2"), (SKATE3, "Skate 3")];
+/// The game of a [`crate::Manager`] that is told none. A mod that names none is invalid.
+pub const SKATE3: &str = "skate3";
+
+/// A game's name for the player; None for an unknown id.
+pub fn game_name(id: &str) -> Option<&'static str> {
+    GAMES.iter().find(|(g, _)| *g == id).map(|(_, n)| *n)
+}
+
+/// What decides whether a package is read at all. Lenient on purpose: another game's mod may use fields or an API
+/// this build does not know.
+#[derive(Deserialize)]
+pub(crate) struct Target {
+    #[serde(default)]
+    pub name: String,
+    pub game: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub id: String,
     pub api: u32,
+    /// The one game the mod is for, an id of [`GAMES`]. Required.
+    pub game: String,
     pub name: String,
     pub version: String,
     pub author: String,
@@ -70,10 +91,17 @@ pub fn valid_id(s: &str) -> bool {
         && s != ".."
 }
 
+pub(crate) fn unknown_game(id: &str) -> String {
+    format!("unknown game {id:?}; use one of {}", GAMES.map(|(g, _)| g).join(", "))
+}
+
 impl Manifest {
     pub fn validate(&self) -> Result<(), String> {
         if !valid_id(&self.id) || self.api != 2 {
             return Err("Invalid ID or unsupported API (expected 2)".into());
+        }
+        if game_name(&self.game).is_none() {
+            return Err(unknown_game(&self.game));
         }
         if self.name.is_empty()
             || self.name.len() > 120

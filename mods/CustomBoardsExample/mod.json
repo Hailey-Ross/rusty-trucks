@@ -1,0 +1,55 @@
+{
+  "id": "examples.customboards",
+  "api": 2,
+  "game": "skate3",
+  "name": "CustomBoardsExample",
+  "version": "1.0.0",
+  "author": "Hails",
+  "description": "An example mod: your own skateboard, with a new deck, cut griptape, trucks and wheels, a night sky underneath and a moving logo with drifting stars. Off by default. Read main.lua to see how to make your own board.",
+  "entry": "main.lua",
+  "enabled_by_default": false,
+  "settings": {
+    "background": {
+      "type": "choice",
+      "label": "Deck graphic",
+      "description": "What is on the bottom of your board. The three skies come with the moving logo.",
+      "default": "Nebula",
+      "choices": ["Nebula", "Deep space", "Stardust", "Leopard", "Camo", "Fire", "Graffiti", "Monster mouth", "Terminal", "X-ray", "Whale and squid"]
+    },
+    "tape": {
+      "type": "choice",
+      "label": "Griptape",
+      "description": "The color of the griptape on top.",
+      "default": "Black",
+      "choices": ["Black", "Gray", "White", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"]
+    },
+    "cut": {
+      "type": "choice",
+      "label": "Griptape cut",
+      "description": "A pattern cut through the griptape.",
+      "default": "Lightning",
+      "choices": ["None", "Lightning", "Bricks", "Shards", "Spiderweb", "Cross", "Leaf", "Slash", "Pinstripe", "Cracked glass", "Corner web", "Chain link", "Map lines", "Chevrons", "Checkers", "Barbed wire", "Torn strips", "Crossed slashes", "Circuit", "Dagger"]
+    },
+    "gap": {
+      "type": "choice",
+      "label": "Color in the cuts",
+      "description": "What shows where the griptape is cut: the wood of the board, or a second color of tape.",
+      "default": "Wood",
+      "choices": ["Wood", "Black", "Gray", "White", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"]
+    },
+    "bearings": {
+      "type": "choice",
+      "label": "Bearings",
+      "description": "The color of the shields inside your wheels.",
+      "default": "Standard",
+      "choices": ["Standard", "Red", "Black", "Bronze", "Purple", "Charcoal", "Red on black", "Blackout", "Slime"]
+    },
+    "bolts": {
+      "type": "choice",
+      "label": "Bolts",
+      "description": "The screws that hold your trucks on.",
+      "default": "Standard",
+      "choices": ["Standard", "Gold star screws"]
+    }
+  }
+}

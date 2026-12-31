@@ -1414,6 +1414,85 @@ unhandled: {:?}", game.calls, stage.unhandled());
         assert!(stage.draw(|key, movie| set.scene(key, movie)).is_ok());
     }
 
+    /// ObjectDropper (FE 53): the catalog lists its rows, lights the cursor's one, and every call is answered. Prints
+    /// what a step costs. Data-gated (a set with objectdropper/objectdropper).
+    #[test]
+    fn retail_object_dropper_lights_the_row_under_the_cursor() {
+        let Some(root) = crate::apt_imports::test_menu_set() else {
+            return;
+        };
+        let set = crate::retail_menu_movies::RetailMenuMovies::read(&root).unwrap();
+        let movies = set.movies.clone();
+        if !movies.contains_key("source/screens/objectdropper/objectdropper") {
+            eprintln!("skipped: menu set without objectdropper");
+            return;
+        }
+        let (data, loaded) = crate::retail_menus::read(&crate::apt_imports::main_checkout().join("assets"));
+        if !loaded {
+            eprintln!("skipped: no menu tables");
+            return;
+        }
+        let registry = crate::retail_menus::RetailMenus::new(data, true).registry;
+        let context = skate_core::menus::MenuContext::new("FreePlay");
+        let language = movies.get("source/screens/main/core_menu").map(|m| m.text_assets.language.clone()).unwrap_or_default();
+        let mut game = crate::crossbar_host::FrontEnd::new(&registry, &context, &language);
+        let view = |sub: usize, item: usize, in_items: bool| crate::object_dropper_host::DropperView {
+            tabs: vec!["ID_SKATEPARK_CATEGORY_PROPS".into()],
+            subs: (0..8).map(|i| (format!("#Group {i}"), 20)).collect(),
+            items: (0..22).map(|i| format!("#Item {i}")).collect(),
+            unlocked: vec![true; 22],
+            newly_unlocked: vec![false; 22],
+            sub,
+            item,
+            selecting_sub: !in_items,
+            ..Default::default()
+        };
+        game.dropper.view = Some(view(0, 0, false));
+        let mut stage = Stage::new(&game).unwrap();
+        stage.load_root("source/screens/main", &movies, &mut game).unwrap();
+        for _ in 0..4 {
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        stage.call_path("_global.ScreenManager.RegisterTemplate", vec![Value::Text("ObjectDropper".into())], &mut game).unwrap();
+        for (i, name) in crate::object_dropper::SCREEN_MODES.iter().enumerate() {
+            let args = vec![Value::Text(format!("FEObjectDropperScreenMode_{name}")), Value::Text(i.to_string())];
+            stage.call_path("_level0._root.RegisterChallengeEnum", args, &mut game).unwrap();
+        }
+        let args = ["source/screens/objectdropper/objectdropper.swf", "screen", "0", "ObjectDropper"].map(|a| Value::Text(a.into())).to_vec();
+        stage.call_path("_global.ScreenManager.OpenScreen", args, &mut game).unwrap();
+        for _ in 0..60 {
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        let id = game.calls.iter().find_map(|c| c.strip_prefix("Game.OnScreenLoaded(")).map(|c| c.trim_end_matches(')').to_owned()).expect("the movie loaded");
+        let mode = |name: &str| crate::object_dropper::SCREEN_MODES.iter().position(|m| *m == name).unwrap().to_string();
+        for (name, sub, item, in_items) in [
+            ("Catalog", 0, 0, false),
+            ("NextSubCategory", 1, 0, false),
+            ("NextSubCategory", 2, 0, false),
+            ("GotoItems", 2, 0, true),
+            ("NextItem", 2, 1, true),
+            ("NextItem", 2, 2, true),
+        ] {
+            game.dropper.view = Some(view(sub, item, in_items));
+            let from = std::time::Instant::now();
+            stage.call_path("_global.ScreenManager.SetScreenState", vec![Value::Text(id.clone()), Value::Text(mode(name))], &mut game).unwrap();
+            let state = from.elapsed();
+            let from = std::time::Instant::now();
+            stage.update(16.0, &movies, &mut game).unwrap();
+            let update = from.elapsed();
+            let from = std::time::Instant::now();
+            let draws = stage.draw(|key, movie| set.scene(key, movie)).unwrap();
+            eprintln!("DIAG {name}: state {state:?} update {update:?} draw {:?} ({} layers)", from.elapsed(), draws.len());
+        }
+        let unanswered: Vec<&String> = game.calls.iter().filter(|c| c.starts_with("SkatePark.") || c.starts_with("Game.OnMenu")).collect();
+        assert!(unanswered.is_empty(), "ObjectDropper calls nobody answered: {unanswered:?}");
+        let from = std::time::Instant::now();
+        for _ in 0..10 {
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        eprintln!("DIAG idle update {:?} each", from.elapsed() / 10);
+    }
+
     /// The loading screen (FE 52, template 131 TipsLoader): the movie loads, a picked panel's state reaches it and every
     /// `TipsLoader` call is answered. Data-gated (a set with screens/main/tiploader).
     #[test]
@@ -2183,6 +2262,9 @@ traces (last 40): {:?}", game.calls, &traces[traces.len().saturating_sub(40)..])
         }
         let text = |s: &str| Value::Text(s.into());
         stage.call_path("_global.ScreenManager.RegisterTemplate", vec![text("SignUp_Poster")], &mut game).unwrap();
+        for (name, i) in [("AptNext", "2"), ("AptPrevious", "3"), ("AptUp", "12"), ("AptDown", "13")] {
+            stage.call_path("_level0._root.RegisterAptInputEnum", vec![text(name), text(i)], &mut game).unwrap();
+        }
         let args = ["source/screens/challenge/challenge_signup.swf", "screen", "0", "SignUp_Poster"].map(text).to_vec();
         stage.call_path("_global.ScreenManager.OpenScreen", args, &mut game).unwrap();
         for _ in 0..40 {
@@ -2235,6 +2317,9 @@ traces (last 40): {:?}", game.calls, &traces[traces.len().saturating_sub(40)..])
         }
         let text = |s: &str| Value::Text(s.into());
         stage.call_path("_global.ScreenManager.RegisterTemplate", vec![text("TeammateUnlock")], &mut game).unwrap();
+        for (name, i) in [("AptNext", "2"), ("AptPrevious", "3"), ("AptUp", "12"), ("AptDown", "13")] {
+            stage.call_path("_level0._root.RegisterAptInputEnum", vec![text(name), text(i)], &mut game).unwrap();
+        }
         let args = ["source/screens/unlock/unlock_teammate.swf", "screen", "0", "TeammateUnlock"].map(text).to_vec();
         stage.call_path("_global.ScreenManager.OpenScreen", args, &mut game).unwrap();
         for _ in 0..40 {

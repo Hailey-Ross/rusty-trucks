@@ -361,6 +361,62 @@ function sdk.player.suspend(suspended) end
 function sdk.player.set_face(poses) end
 ---@return table<string, PlayerSnapshot>
 function sdk.player.skaters() end
+---@class BoardArea
+---@field picture string PNG in the mod's folder; more than one frame makes it a sprite sheet
+---@field columns? integer 1..64
+---@field rows? integer 1..64
+---@field frames? integer default columns * rows
+---@field fps? number above 0..120, default 12
+---@field tint? number[] {r, g, b}, 0..1, multiplied with the picture
+---@field cut? string PNG, white where the picture is cut away; not for moving pictures
+---@field gap? number[] {r, g, b}, 0..1, shown in the cuts
+---@field gap_picture? string PNG shown in the cuts, multiplied with gap; without both the deck shows
+---@class BoardPart
+---@field model? string GLB in the mod's folder, no rig
+---@field picture? string PNG in the part's texture layout
+---@field normal? string normal map PNG, green up
+---@field tint? number[] {r, g, b}, 0..1
+---@field metal? number 0..1
+---@field roughness? number 0..1
+---@field grip? BoardArea deck only
+---@field graphic? BoardArea deck only
+---@field edge? BoardArea deck only
+---@class BoardOptions
+---@field deck? BoardPart
+---@field trucks? BoardPart
+---@field wheels? BoardPart
+---@field truck_tightness? number 0..1, clamped
+---@field wheel_hardness? number 0..1, clamped
+sdk.board = { version = 1 }
+---The local player's skateboard while this mod runs (capability `board` = 1), in place of what it set before; a field left
+---out keeps the player's own. docs/hails-additions/58-custom-boards.md
+---@param options BoardOptions
+function sdk.board.set(options) end
+---The player's own board again.
+function sdk.board.reset() end
+---The board as shown, all mods together, as `sdk.commands.result(key).value`.
+---@param key string
+function sdk.board.read(key) end
+---@class DropperProp
+---@field name string shown in the list, 1..40 characters
+---@field model string GLB in the mod's folder: meters, y up, the origin on the ground
+---@field collision? string GLB with the solid shape, at most 4096 triangles; default: the model
+---@field scale? number 0.25..4 (1), for the model, the solid shape and the grind edges
+---@field mass? number kg, 0.5..20000: a loose prop
+---@field fixed? boolean never moves; default true without mass
+---@field grind_edges? Vec3[][] up to 32 lines of 2..32 points
+---@field surface? string|integer "asphalt", "concrete" (default), "wood", "metal" or an audio tag 0..127
+---@field like? string a catalog item whose hit sounds, surface and (when loose) weight it takes
+---@field cost? integer places in the object budget, 1..47 (1)
+---@field category? string a sub-category's key; default: Custom props
+sdk.dropper = { version = 1 }
+---A prop of this mod in the Object Dropper's list (capability `dropper_props` = 1), in place of the one with this id.
+---docs/hails-additions/59-custom-props.md
+---@param id string stays the same between versions: saved parks use it
+---@param options DropperProp
+function sdk.dropper.add(id, options) end
+---@param id string
+function sdk.dropper.remove(id) end
 ---@param id string|number
 ---@return PlayerSnapshot|nil
 function sdk.player.skater(id) end
@@ -942,6 +998,10 @@ function sdk.graphs.set_enabled(graph, target, index, enabled) end
 ---`command_results`, `player_physics`, `menus`, `camera`, `volumes`, `capture`.
 ---@type table<string, integer>
 sdk.capabilities = {}
+
+---The game this mod runs in, the same as `game` in its mod.json: "skate", "skate2" or "skate3".
+---@type string
+sdk.game = "skate3"
 
 -- Audio extension 1 (capability `audio`): the mod's own sounds. Keys and files belong to the calling
 -- mod. Files: mod-relative PCM16 WAV (`.wav`, no `..`, `\`, `:`, `#`, `?`), 1–2 channels, 8–48 kHz,

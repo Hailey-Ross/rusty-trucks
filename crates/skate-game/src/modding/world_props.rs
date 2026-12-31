@@ -35,20 +35,21 @@ pub(super) fn spawn(
     if state.props.keys().filter(|(o, _)| o == owner).count() >= MAX_PROPS_PER_MOD || state.props.len() >= MAX_PROPS_TOTAL {
         return Err("world_spawn_prop: prop limit reached".into());
     }
-    let mut physics = world.get_resource_mut::<crate::physics::GamePhysics>().ok_or("world_spawn_prop: no physics")?;
     let (mut spec, surface) = match catalog {
-        Some(name) => physics.dropper_spec(name).ok_or_else(|| format!("world_spawn_prop: unknown catalog prop {name}"))?,
-        None => physics.runtime_copy_of(from).ok_or_else(|| format!("world_spawn_prop: unknown prop {from}"))?,
+        Some(name) => crate::object_dropper::prop_spec(world, name).map_err(|e| format!("world_spawn_prop: {e}"))?,
+        None => world.get_resource::<crate::physics::GamePhysics>().ok_or("world_spawn_prop: no physics")?
+            .runtime_copy_of(from).ok_or_else(|| format!("world_spawn_prop: unknown prop {from}"))?,
     };
     let (s, c) = yaw.sin_cos();
     spec.origin = Vector3::new(position[0], position[1], position[2]);
     spec.basis = Basis3 { columns: [[c, 0., -s], [0., 1., 0.], [s, 0., c]] };
     spec.linear_velocity = Vector3::new(velocity[0], velocity[1], velocity[2]);
     spec.angular_velocity = Vector3::new(spin[0], spin[1], spin[2]);
+    let mut physics = world.get_resource_mut::<crate::physics::GamePhysics>().ok_or("world_spawn_prop: no physics")?;
     let id = physics.spawn_runtime_prop(&spec, surface).ok_or("world_spawn_prop: no body")?;
     let entity = match catalog {
-        Some(name) => crate::object_dropper::clone_template(world, name, id),
-        None => clone_model(world, from, id),
+        Some(name) => crate::object_dropper::show_model(world, name, id),
+        None => crate::custom_props::spawn_model(world, &spec.template, id).or_else(|| clone_model(world, from, id)),
     };
     world.resource_mut::<ModProps>().props.insert((owner.to_string(), key), (id, entity));
     Ok(())
@@ -101,6 +102,18 @@ pub(super) fn remove(world: &mut World, owner: &str, key: &str) {
         if let Ok(e) = world.get_entity_mut(entity) {
             e.despawn();
         }
+    }
+}
+
+/// Remove every mod's props made from these names (their mod ended).
+pub(crate) fn remove_props_of(world: &mut World, names: &std::collections::BTreeSet<String>) {
+    let Some(state) = world.get_resource::<ModProps>() else { return };
+    let Some(dynamics) = world.get_resource::<crate::physics::GamePhysics>().and_then(|p| p.prop_dynamics()) else { return };
+    let gone: Vec<Key> = state.props.iter()
+        .filter(|(_, (id, _))| dynamics.template_of(*id).is_some_and(|t| names.contains(t)))
+        .map(|(key, _)| key.clone()).collect();
+    for (owner, key) in gone {
+        remove(world, &owner, &key);
     }
 }
 

@@ -1127,6 +1127,7 @@ fn stock_outfit(
 fn preferences(
     state: Res<Customiser>,
     models: Res<crate::custom_models::CustomModels>,
+    board: Option<Res<crate::board_look::BoardLook>>,
     mut physics: ResMut<crate::physics::GamePhysics>,
     mut skater: ResMut<crate::physics::SkaterRuntime>,
 ) {
@@ -1139,6 +1140,11 @@ fn preferences(
         let physics = physics.bypass_change_detection();
         let animation = &mut skater.bypass_change_detection().animation;
         apply_preferences(state.player_look(), physics, animation);
+        if let Some(board) = board.filter(|b| b.active()) {
+            let (truck, wheel, _) = physics.preferences();
+            let (truck, wheel) = board.equipment(truck, wheel);
+            physics.set_equipment_preferences(truck, wheel);
+        }
         if let Some(style) = models.native_style() {
             animation.motion.playback_context.pro_skater = skate_core::animation::skeleton_input::name::encode(style.as_bytes());
             animation.motion.animation.posture.set_profile(0);

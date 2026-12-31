@@ -1,6 +1,7 @@
 {
   "id": "simon.says",
   "api": 2,
+  "game": "skate3",
   "name": "Simon Says",
   "version": "2.0.0",
   "author": "you",

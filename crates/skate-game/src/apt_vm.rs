@@ -1,5 +1,6 @@
 //! APT's compact ActionScript instruction stream. All execution is bounded;
 //! native callbacks are supplied by the HUD owner, never by extracted scripts.
+use std::sync::Arc;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -73,6 +74,9 @@ pub struct Parameter {
     pub register: usize,
     pub name: String,
 }
+fn shared_code<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Arc<Vec<Instruction>>, D::Error> {
+    Vec::deserialize(d).map(Arc::new)
+}
 #[derive(Clone, Debug, Deserialize)]
 pub struct Instruction {
     pub offset: u32,
@@ -84,8 +88,9 @@ pub struct Instruction {
     pub target: Option<u32>,
     #[serde(default)]
     pub values: Vec<Constant>,
-    #[serde(default)]
-    pub body: Vec<Instruction>,
+    /// Shared: a call or a function definition must not copy the code.
+    #[serde(default, deserialize_with = "shared_code")]
+    pub body: Arc<Vec<Instruction>>,
     #[serde(default)]
     pub flags: u32,
     #[serde(default)]
@@ -157,8 +162,8 @@ impl std::fmt::Debug for Fields {
 }
 #[derive(Clone, Debug)]
 struct Function {
-    code: Instruction,
-    constants: Vec<Value>,
+    code: Arc<Instruction>,
+    constants: Arc<Vec<Value>>,
 }
 
 struct Scope {
@@ -555,7 +560,7 @@ impl Vm {
         self.execute(
             code,
             &mut vec![Value::Undefined; 256],
-            &mut Vec::new(),
+            &mut Arc::default(),
             &mut Scope {
                 this: object,
                 local_definitions: false,
@@ -815,7 +820,7 @@ impl Vm {
         &mut self,
         code: &[Instruction],
         regs: &mut Vec<Value>,
-        constants: &mut Vec<Value>,
+        constants: &mut Arc<Vec<Value>>,
         scope: &mut Scope,
         host: &mut impl Host,
     ) -> Result<Value, String> {
@@ -907,11 +912,7 @@ impl Vm {
                         .ok_or("APT register store on empty stack")?;
                 }
                 0x88 => {
-                    *constants = i
-                        .values
-                        .iter()
-                        .map(Constant::value)
-                        .collect::<Result<_, _>>()?;
+                    *constants = Arc::new(i.values.iter().map(Constant::value).collect::<Result<_, _>>()?);
                 }
                 0x96 => {
                     for c in &i.values {
@@ -1130,7 +1131,7 @@ impl Vm {
                 0x8e | 0x9b => {
                     let index = self.functions.len();
                     self.functions.push(Function {
-                        code: i.clone(),
+                        code: Arc::new(i.clone()),
                         constants: constants.clone(),
                     });
                     let object = self.object(ObjectKind::Function(index));
@@ -1398,7 +1399,7 @@ mod tests {
             operand,
             target: None,
             values: vec![],
-            body: vec![],
+            body: Arc::default(),
             flags: 0,
             parameters: vec![],
             name: String::new(),

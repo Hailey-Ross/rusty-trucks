@@ -962,7 +962,7 @@ impl App {
             item("Game folder", format!("{}{keeps} (one version with its build takes about 15 to 45 GB). {free}", now(root.clone(), "not set")), Action::Wizard("storage_root".into())),
             item("Space for builds", format!("{}Press to change. Before a build would go over it, the launcher deletes the build cache of the version built longest ago. {free}",
                 now(if cap > 0 { format!("{cap} GB") } else { "no limit".into() }, "")), Action::Wizard("build_cap_gb".into())),
-            item("Skate 3 disc", format!("{}Your Xbox 360 Skate 3 ISO or default.xex. The first play converts the game files from it once.", now(get("disc"), "not set")), Action::Wizard("disc".into())),
+            item("Skate 3 disc", format!("{}Your Xbox 360 Skate 3 ISO or default.xex, or the file your Xbox 360 made when it installed the disc to a USB stick (on the stick: Content, 0000000000000000, 454108E6). The first play converts the game files from it once.", now(get("disc"), "not set")), Action::Wizard("disc".into())),
             item("Skate 3 Recompiled", format!("{}The skate3recomp game folder (with skate3.exe). Adds the Recomp entries.", now(get("recomp.working_dir"), "not set (optional)")), Action::Wizard("recomp".into())),
             item("RPCS3", format!("{}rpcs3.exe, to play retail Skate 3 (PS3) for comparison.", now(get("rpcs3.exe"), "not set (optional)")), Action::Wizard("rpcs3.exe".into())),
             item("RPCS3 Skate 3 game", format!("{}The folder of your Skate 3 PS3 game (the one with PS3_GAME or EBOOT.BIN).", now(get("rpcs3.game"), "not set (optional)")), Action::Wizard("rpcs3.game".into())),
@@ -989,7 +989,7 @@ impl App {
                 let next = steps.iter().position(|s| *s == cur).map_or(steps[1], |i| steps[(i + 1) % steps.len()]);
                 self.wizard_set("build_cap_gb", next.to_string());
             }
-            "disc" => if let Some(p) = crate::pick::file("Your Skate 3 ISO or default.xex", "Skate 3 disc|*.iso;default.xex|All files|*.*") { self.wizard_set("disc", p.display().to_string()) },
+            "disc" => if let Some(p) = crate::pick::file("Your Skate 3 ISO, default.xex or the file from the USB stick", "Skate 3 disc|*.iso;default.xex|File from an Xbox 360 USB stick|*.*") { self.wizard_set("disc", p.display().to_string()) },
             "recomp" => if let Some(p) = crate::pick::folder("The Skate 3 Recompiled folder") {
                 let exe = Some(p.join("skate3.exe")).filter(|x| x.exists()).or_else(|| find_file(&p, "skate3.exe", 6))
                     .or_else(|| crate::pick::file("Choose the recomp's skate3.exe", "skate3.exe|skate3.exe|Programs|*.exe"));

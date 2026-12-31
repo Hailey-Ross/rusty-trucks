@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn dmo_names_map_through_the_model_id_to_the_dropper_item() {
         let item = |name: &str, arena: &str| crate::object_dropper::Item {
-            piece: "0".into(), name: name.into(), comp: "DMO_Misc".into(), arena: arena.into(), fps_cost: None, unlock: None, size: None,
+            piece: "0".into(), name: name.into(), comp: "DMO_Misc".into(), arena: arena.into(), fps_cost: None, unlock: None, size: None, text: None,
         };
         let mut catalog = crate::object_dropper::Catalog::default();
         catalog.items = vec![item("ag_DMO_glbl_Pylon", "0000AA6403E38707"), item("other", "1")];

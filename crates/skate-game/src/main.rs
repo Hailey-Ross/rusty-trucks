@@ -131,6 +131,9 @@ mod splash {
 }
 mod modding;
 mod customiser;
+mod board_look;
+mod custom_prop_material;
+mod custom_props;
 mod customiser_parts;
 mod dirt;
 mod customiser_material;
@@ -229,6 +232,8 @@ mod grind_world;
 mod park_layout;
 mod my_parks_host;
 mod park_setup;
+mod discord;
+mod dropper_preview;
 mod object_dropper;
 mod object_dropper_host;
 mod piece_look;

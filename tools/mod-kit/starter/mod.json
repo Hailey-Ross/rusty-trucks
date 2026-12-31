@@ -1,0 +1,18 @@
+{
+  "id": "mymods.starter",
+  "api": 2,
+  "game": "skate3",
+  "name": "STARTER_NAME",
+  "version": "1.0.0",
+  "author": "Your name",
+  "description": "What the mod does, in one or two sentences.",
+  "entry": "main.lua",
+  "settings": {
+    "greeting": {
+      "type": "string",
+      "label": "Greeting",
+      "description": "What the mod says when it loads.",
+      "default": "Hello, skaters!"
+    }
+  }
+}

@@ -38,7 +38,7 @@ fn public_engine_wrappers_emit_valid_commands_and_read_scoped_observations() {
         sdk.minimap.show(false)
       end}
     "#).unwrap();
-    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.engine", "api":2,"name":"Engine API","version":"1.0.0","author":"test","description":"Generic wrappers","entry":"main.lua"})).unwrap();
+    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.engine", "api":2,"game":"skate3","name":"Engine API","version":"1.0.0","author":"test","description":"Generic wrappers","entry":"main.lua"})).unwrap();
     let snapshot=json!({"player":{"landing_seq":8,"landed_trick":"Kickflip"},"skaters":{"42":{"name":"Rider"}},"session":{"authority":"42"},"volumes":{"tests.engine":{"zone":{"inside":["42"]}},"another.mod":{"private":{"inside":["42"]}}}});
     let mut vm=Vm::new(&root,&manifest,&BTreeMap::new(),&snapshot).unwrap();
     let commands=vm.call("on_load",json!({}),&snapshot).unwrap();
@@ -86,7 +86,7 @@ fn challenge_wrappers_read_the_snapshot_and_emit_commands() {
         sdk.challenges.configure('ots_a')
       end}
     "#).unwrap();
-    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.challenges", "api":2,"name":"Challenges","version":"1.0.0","author":"test","description":"Challenge wrappers","entry":"main.lua"})).unwrap();
+    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.challenges", "api":2,"game":"skate3","name":"Challenges","version":"1.0.0","author":"test","description":"Challenge wrappers","entry":"main.lua"})).unwrap();
     let snapshot=json!({"challenges":{"list":[{"id":"ots_a","high_score":1200}],"run":{"id":"ots_a","points":300}}});
     let mut vm=Vm::new(&root,&manifest,&BTreeMap::new(),&snapshot).unwrap();
     let commands=vm.call("on_load",json!({}),&snapshot).unwrap();
@@ -143,7 +143,7 @@ fn career_wrappers_read_the_snapshot_and_emit_commands() {
         sdk.career.set_teammate_preset(4, 'preset07')
       end}
     "#).unwrap();
-    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.career", "api":2,"name":"Career","version":"1.0.0","author":"test","description":"Career wrappers","entry":"main.lua"})).unwrap();
+    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.career", "api":2,"game":"skate3","name":"Career","version":"1.0.0","author":"test","description":"Career wrappers","entry":"main.lua"})).unwrap();
     let snapshot=json!({"career":{"on":true,"board_sales":15000}});
     let mut vm=Vm::new(&root,&manifest,&BTreeMap::new(),&snapshot).unwrap();
     let commands=vm.call("on_load",json!({}),&snapshot).unwrap();
@@ -194,7 +194,7 @@ fn career_stats_team_picks_and_map_rules_wrappers() {
         sdk.career.skip_start()
       end}
     "#).unwrap();
-    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.career-stats", "api":2,"name":"Career","version":"1.0.0","author":"test","description":"Career stats","entry":"main.lua"})).unwrap();
+    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.career-stats", "api":2,"game":"skate3","name":"Career","version":"1.0.0","author":"test","description":"Career stats","entry":"main.lua"})).unwrap();
     let snapshot=json!({"career_stats":{"totals":[1.0,4.5],"total_names":["a","b"],"bests":[7.0],"best_names":["air_time"],"moved":[0.0,3.0]}});
     let mut vm=Vm::new(&root,&manifest,&BTreeMap::new(),&snapshot).unwrap();
     let commands=vm.call("on_load",json!({}),&snapshot).unwrap();

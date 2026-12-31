@@ -61,6 +61,25 @@ pub(crate) fn describe_owner(owner: u64) -> String {
     }
 }
 
+/// Rails with a placement's axis scale folded in, for a body whose triangles carry it already.
+pub(crate) fn scaled(rails: &std::sync::Arc<[PropRail]>, scale: skate_core::math::Vector3) -> std::sync::Arc<[PropRail]> {
+    let s = [scale.x, scale.y, scale.z];
+    if s.iter().all(|v| (v - 1.0).abs() < 1e-5) {
+        return rails.clone();
+    }
+    let point = |p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| p[i] * s[i]) };
+    let end = |p: [f32; 4]| [p[0] * s[0], p[1] * s[1], p[2] * s[2], p[3]];
+    rails.iter().map(|rail| PropRail {
+        guids: rail.guids,
+        segments: rail.segments.iter()
+            .map(|g| {
+                let (a, b) = (point(g.min), point(g.max));
+                PropSegment { start: end(g.start), end: end(g.end), min: std::array::from_fn(|i| a[i].min(b[i])), max: std::array::from_fn(|i| a[i].max(b[i])) }
+            })
+            .collect(),
+    }).collect()
+}
+
 /// One prop's rails at one pose: origin, basis columns and the body's axis scale (the grab-spline frame:
 /// world = origin + basis * (point * scale)), from the last completed physics step.
 #[derive(Clone, Debug)]

@@ -1,6 +1,7 @@
 {
   "id": "examples.bettercars",
   "api": 2,
+  "game": "skate3",
   "name": "BetterCarsExample",
   "version": "1.0.0",
   "author": "Hails",
