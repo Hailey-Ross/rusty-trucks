@@ -817,6 +817,44 @@ mod tests {
         assert!(without.is_empty(), "no camera: {without:?}");
     }
 
+    /// SKATE3_ASSET_ROOT=<install>\assets: every scene a challenge asks for is in the table and has an actor or a camera.
+    #[test]
+    #[ignore]
+    fn the_installed_challenges_scenes_all_play() {
+        fn names(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+            if v["type"] == "NIS" {
+                out.extend(v["args"][0].as_str().map(str::to_owned));
+            }
+            match v {
+                serde_json::Value::Array(a) => a.iter().for_each(|v| names(v, out)),
+                serde_json::Value::Object(o) => o.values().for_each(|v| names(v, out)),
+                _ => {}
+            }
+        }
+        let assets = PathBuf::from(std::env::var("SKATE3_ASSET_ROOT").expect("SKATE3_ASSET_ROOT"));
+        let root = assets.join("private/hud/scene");
+        let scenes = load_scenes(&root).expect("scene table");
+        let challenges = serde_json::from_slice(&std::fs::read(assets.join("private/challenges.json")).unwrap()).unwrap();
+        let mut wanted = Default::default();
+        names(&challenges, &mut wanted);
+        let (mut camera_only, mut missing, mut silent) = (Vec::new(), Vec::new(), Vec::new());
+        for name in &wanted {
+            let Some(scene) = scenes.get(name) else {
+                missing.push((name, scenes.keys().find(|k| k.eq_ignore_ascii_case(name))));
+                continue;
+            };
+            match (actor_clip(&root, scene).is_some(), cameras(&root, scene).0.is_empty()) {
+                (false, true) => silent.push(name),
+                (false, false) => camera_only.push(name),
+                _ => {}
+            }
+        }
+        println!("SCENES wanted {} camera only {} {camera_only:?}", wanted.len(), camera_only.len());
+        println!("SCENES missing {missing:?}");
+        println!("SCENES neither {silent:?}");
+        assert!(silent.is_empty(), "{silent:?}");
+    }
+
     /// SKATE3_ASSET_ROOT=<install>\assets: the team intro shows both team cards (research b1224). Prints every scene's.
     #[test]
     #[ignore]

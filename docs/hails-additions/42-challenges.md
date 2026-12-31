@@ -2425,8 +2425,8 @@ course from the split centers).
   billboard celebrations; Defer: tut_skpk_univ_01 meet_photographers, ftl_univ_03). The tut_sksc_01 pass run starts
   none of them, so the wait is not seen in game yet (needs a photo billboard or tut_skpk_univ_01); it ends Owned,
   the callout hides with -20 at completion, save restored identical.
-- Open: the 827CFC58 flag; the career's callout / sim-rate states only reach the HUD while a tutorial runs
-  (`take_callout` and the rate posts sit in the tutorial branch).
+- Open: the 827CFC58 flag. Callouts reach the HUD whatever runs (`hud_challenge::show_callouts`, since 2026-12-31;
+  before, only in lessons and races, so the University contests' tips after their flyovers never showed).
 
 <a id="trick-done-and-began"></a>
 
@@ -4251,7 +4251,13 @@ after it (`ShowTutorialCalloutHUD`). No round has `RoundPresentationEvents`. A m
 through its presentation events (`NIS`).
 
 Seen in game (street_dwtn_01 round 1): the flyover plays 16.67 s, the round is set up 1.5 s after it, the countdown
-runs 3 s. Test: `the_installed_round_flyovers_have_a_camera` (installed data).
+runs 3 s; A skips the flyover; round 2 plays its own. Test: `the_installed_round_flyovers_have_a_camera` (installed data).
+
+**Every other challenge kind.** The challenge rows name 186 scenes; 150 are a camera without actors and ended at once
+before this change: contest rounds, film, photo and Hall of Meat intros, lot sign-ups, one ups, park lessons
+(`the_installed_challenges_scenes_all_play`). Seen in game: film_dwtn_01, photo_dwtn_01, otl_dwtn_01's first activity,
+1up_bbpk_01. Six names are not in the scene table: four DLC lots (`DLC_DWay_otl_dwmc_01`, `_02`,
+`DLC_Maloof_otl_mmcn_01`, `_02`), `Otl_artg_01` and the row text "No NIS scenes from Rosetta loaded".
 
 ## Round fades
 

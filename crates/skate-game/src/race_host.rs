@@ -1209,13 +1209,11 @@ fn objectives(
     mut races: ResMut<Races>,
     mut skater: ResMut<crate::physics::SkaterRuntime>,
     challenges: Res<crate::challenges::Challenges>,
-    mut hud: ResMut<ChallengeHudState>,
     mut entered: MessageReader<crate::trigger_volumes::TriggerEntered>,
     mut exited: MessageReader<crate::trigger_volumes::TriggerExited>,
     time: Res<Time>,
     pad: Option<Res<crate::input::ControllerInput>>,
     physics: Option<Res<crate::physics::GamePhysics>>,
-    guide: Option<Res<crate::trick_guide_host::TrickGuideData>>,
     mut presenter: ResMut<crate::presentation_run::Presenter>,
     mut looks: Option<ResMut<crate::screen_looks::ScreenLooks>>,
 ) {
@@ -1297,11 +1295,6 @@ fn objectives(
             }
         }
     }
-    if let Ok(mut c) = presenter.callout.lock() {
-        c.goofy = !skater.animation.regular_stance();
-        c.switch = skater.animation.riding_switch();
-    }
-    crate::hud_challenge::take_callout(&mut hud, &presenter, guide.as_deref());
 }
 
 pub(crate) fn install(app: &mut App) {
