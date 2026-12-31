@@ -263,6 +263,20 @@ pub(crate) struct CalloutHud {
     pub sent: u32,
 }
 
+/// Every frame, whatever runs: the presenter's callout states reach the HUD in the player's stance
+/// (PlayerStance_IsRegular 826635A0: the natural stance, CAS byte +120).
+pub(crate) fn show_callouts(presenter: Res<crate::presentation_run::Presenter>, skater: Option<Res<crate::physics::SkaterRuntime>>,
+    guide: Option<Res<crate::trick_guide_host::TrickGuideData>>, mut hud: ResMut<ChallengeHudState>) {
+    if let (Some(skater), Ok(mut c)) = (skater, presenter.callout.lock()) {
+        c.goofy = !skater.animation.regular_stance();
+        c.switch = skater.animation.riding_switch();
+        if c.states.is_empty() {
+            return;
+        }
+    }
+    take_callout(&mut hud, &presenter, guide.as_deref());
+}
+
 /// Move the callout states the presenter produced into the HUD state, with the text and gestures they show.
 pub(crate) fn take_callout(hud: &mut ChallengeHudState, presenter: &crate::presentation_run::Presenter, guide: Option<&crate::trick_guide_host::TrickGuideData>) {
     let Ok(mut c) = presenter.callout.lock() else { return };

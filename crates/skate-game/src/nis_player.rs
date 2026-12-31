@@ -60,7 +60,8 @@ struct Player {
 
 struct Running {
     scene: Scene,
-    clip: Arc<SceneClip>,
+    /// `None`: a flyover, a camera without actors.
+    clip: Option<Arc<SceneClip>>,
     /// The clip's own actor's face (`None`: no face bones, the face rests).
     face: Option<ClipFace>,
     time: f32,
@@ -273,20 +274,25 @@ fn drive(world: &mut World, mut player: Local<Player>) {
         let root = scene_root(world);
         let scenes = player.scenes.get_or_insert_with(|| load_scenes(&root)).clone();
         let scene = scenes.as_ref().and_then(|s| s.get(&name)).cloned();
-        match scene.as_ref().map(|s| (s, actor_clip(&root, s))) {
-            Some((scene, Some((actor, clip, face)))) => {
+        let takes = scene.as_ref().map(|s| cameras(&root, s));
+        match scene.as_ref().zip(takes).map(|(s, takes)| (s, takes, actor_clip(&root, s))) {
+            Some((scene, takes, led)) if led.is_some() || !takes.0.is_empty() => {
+                let (actor, clip, face) = led.map_or((usize::MAX, None, None), |(actor, clip, face)| (actor, Some(clip), face));
                 // A `dynamic` actor with a submitted slot wears that competitor's own look (NISMan_FindDynamicPlayerEntry
                 // 82823F88: actor i takes cast[i], research b1082); slot 0 is the player (offline, inferred).
-                let character = match (scene.actors[actor].kind.as_str(), cast.get(actor)) {
-                    ("dynamic", Some(0)) => "current_player".to_string(),
-                    _ => scene.actors[actor].character.clone(),
+                let character = match (scene.actors.get(actor), cast.get(actor)) {
+                    (None, _) => "current_player".to_string(),
+                    (Some(a), Some(0)) if a.kind == "dynamic" => "current_player".to_string(),
+                    (Some(a), _) => a.character.clone(),
                 };
-                let hips = clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
-                let at = crate::trick_guide_scene::pose(&clip, 0.0).map(|g| crate::animation::native_matrix(g[hips]).w_axis.truncate());
-                info!("NIS play {name}: {:.2} s, actor {character} ({}), clip {} frames at {} fps, hips at {at:?}, player at {:?}",
-                    scene.length(), scene.actors[actor].kind, clip.frames.len(), clip.fps,
+                let at = clip.as_ref().and_then(|clip| {
+                    let hips = clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
+                    crate::trick_guide_scene::pose(clip, 0.0).map(|g| crate::animation::native_matrix(g[hips]).w_axis.truncate())
+                });
+                info!("NIS play {name}: {:.2} s, actor {character} ({}), clip {:?} (frames, fps), hips at {at:?}, player at {:?}",
+                    scene.length(), scene.actors.get(actor).map_or("camera only", |a| a.kind.as_str()), clip.as_ref().map(|c| (c.frames.len(), c.fps)),
                     world.get::<GlobalTransform>(rig).map(|t| t.translation()));
-                let (tracks, edit, focus, fisheye, posts, overlays, bloom, channels, looks, speech, freezes) = cameras(&root, scene);
+                let (tracks, edit, focus, fisheye, posts, overlays, bloom, channels, looks, speech, freezes) = takes;
                 let (edit, end) = edit.unwrap_or_else(|| (Vec::new(), scene.length()));
                 let first = tracks.first().and_then(|t| t.sample(0.0)).map(|s| ([s.eye[1], s.eye[2], s.eye[0]], [s.look[1], s.look[2], s.look[0]]));
                 info!("NIS {name} camera: {} takes, edit {edit:?} ending at {end:.2} s, first eye / look {first:?}, actor hips in the map {:?}",
@@ -326,8 +332,8 @@ fn drive(world: &mut World, mut player: Local<Player>) {
                     pause.push(skate_core::pause_man::mode::NIS);
                 }
             }
-            Some((scene, None)) => {
-                info!("NIS {name}: no actor clip ({} actors): done at once", scene.actors.len());
+            Some((scene, ..)) => {
+                info!("NIS {name}: no actor clip ({} actors) and no camera: done at once", scene.actors.len());
                 report_finished(world);
             }
             None => {
@@ -342,7 +348,7 @@ fn drive(world: &mut World, mut player: Local<Player>) {
     }
     let skins = world.query::<&bevy::mesh::skinning::SkinnedMesh>().iter(world).count();
     if running.bindings.is_none() || running.skins != skins {
-        running.bindings = crate::trick_guide_scene::bind(world, rig, &running.clip);
+        running.bindings = running.clip.as_ref().and_then(|clip| crate::trick_guide_scene::bind(world, rig, clip));
         running.skins = skins;
     }
     // 8282BA80 advances the scene by the rate its take set last frame (828F1B38); a hold counts real time (8281EC58).
@@ -388,12 +394,18 @@ fn drive(world: &mut World, mut player: Local<Player>) {
     show_card(world, player.running.as_mut().unwrap());
     pose_extras(world, player.running.as_mut().unwrap());
     let Some(running) = player.running.as_mut() else { return };
-    let Some(globals) = crate::trick_guide_scene::pose(&running.clip, running.source.min(running.clip.duration())) else { return };
+    let Some(clip) = running.clip.as_ref() else {
+        if trace_tick(running.time, running.step) {
+            info!("NIS_TRACE t {:.2} take {} camera {:?}", running.time, running.take, running.aim);
+        }
+        return;
+    };
+    let Some(globals) = crate::trick_guide_scene::pose(clip, running.source.min(clip.duration())) else { return };
     // The clip is in the scene frame (record floats 0..6), drawn through the player rig.
     let root = world.get::<GlobalTransform>(rig).copied().unwrap_or_default().to_matrix();
     let place = root.inverse() * running.frame;
     if trace_tick(running.time, running.step) {
-        let hips = running.clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
+        let hips = clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
         let at = globals.get(hips).map(|g| running.frame.transform_point3(crate::animation::native_matrix(*g).w_axis.truncate()));
         let off = at.zip(running.aim).map(|(at, (eye, look))| (look - eye).angle_between(at - eye).to_degrees());
         info!("NIS_TRACE t {:.2} actor {} hips {at:?} rig at {:?} camera off the actor {off:?} deg", running.time,
@@ -780,6 +792,67 @@ mod tests {
             let plays: Vec<u32> = posts.iter().flatten().filter(|p| p.command == 2).map(|p| p.id).collect();
             assert!(plays.contains(&id), "{name}: {posts:?}");
         }
+    }
+
+    /// SKATE3_ASSET_ROOT=<install>\assets: every contest round's flyover has camera takes (doc 42 "Contest round start").
+    #[test]
+    #[ignore]
+    fn the_installed_round_flyovers_have_a_camera() {
+        let root = PathBuf::from(std::env::var("SKATE3_ASSET_ROOT").expect("SKATE3_ASSET_ROOT")).join("private/hud/scene");
+        let scenes = load_scenes(&root).expect("scene table");
+        let round = |n: &str| ["_r1", "_r2", "_r3"].iter().any(|e| n.ends_with(e)) || n.starts_with("contest_") || n.contains("Flythrough");
+        let mut names: Vec<_> = scenes.keys().filter(|n| round(n)).cloned().collect();
+        names.sort();
+        let mut without = Vec::new();
+        for name in &names {
+            let scene = &scenes[name];
+            let takes = cameras(&root, scene);
+            println!("FLYOVER {name}: kind {:?} length {:.2} actors {:?} clip {} takes {} edit {:?}", scene.kind, scene.length(),
+                scene.actors.iter().map(|a| (&a.character, &a.kind, &a.clip)).collect::<Vec<_>>(), actor_clip(&root, scene).is_some(), takes.0.len(), takes.1);
+            if takes.0.is_empty() {
+                without.push(name.clone());
+            }
+        }
+        assert!(names.len() > 50, "{names:?}");
+        assert!(without.is_empty(), "no camera: {without:?}");
+    }
+
+    /// SKATE3_ASSET_ROOT=<install>\assets: every scene a challenge asks for is in the table and has an actor or a camera.
+    #[test]
+    #[ignore]
+    fn the_installed_challenges_scenes_all_play() {
+        fn names(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+            if v["type"] == "NIS" {
+                out.extend(v["args"][0].as_str().map(str::to_owned));
+            }
+            match v {
+                serde_json::Value::Array(a) => a.iter().for_each(|v| names(v, out)),
+                serde_json::Value::Object(o) => o.values().for_each(|v| names(v, out)),
+                _ => {}
+            }
+        }
+        let assets = PathBuf::from(std::env::var("SKATE3_ASSET_ROOT").expect("SKATE3_ASSET_ROOT"));
+        let root = assets.join("private/hud/scene");
+        let scenes = load_scenes(&root).expect("scene table");
+        let challenges = serde_json::from_slice(&std::fs::read(assets.join("private/challenges.json")).unwrap()).unwrap();
+        let mut wanted = Default::default();
+        names(&challenges, &mut wanted);
+        let (mut camera_only, mut missing, mut silent) = (Vec::new(), Vec::new(), Vec::new());
+        for name in &wanted {
+            let Some(scene) = scenes.get(name) else {
+                missing.push((name, scenes.keys().find(|k| k.eq_ignore_ascii_case(name))));
+                continue;
+            };
+            match (actor_clip(&root, scene).is_some(), cameras(&root, scene).0.is_empty()) {
+                (false, true) => silent.push(name),
+                (false, false) => camera_only.push(name),
+                _ => {}
+            }
+        }
+        println!("SCENES wanted {} camera only {} {camera_only:?}", wanted.len(), camera_only.len());
+        println!("SCENES missing {missing:?}");
+        println!("SCENES neither {silent:?}");
+        assert!(silent.is_empty(), "{silent:?}");
     }
 
     /// SKATE3_ASSET_ROOT=<install>\assets: the team intro shows both team cards (research b1224). Prints every scene's.

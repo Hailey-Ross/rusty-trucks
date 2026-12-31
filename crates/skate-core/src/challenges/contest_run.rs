@@ -192,6 +192,10 @@ impl ContestRun {
     pub fn round(&self) -> usize {
         self.round
     }
+    /// The SoloRun attempt within the round, from 1.
+    pub fn attempt(&self) -> u32 {
+        self.run as u32
+    }
     pub fn round_scores(&self) -> &[f32] {
         &self.round_scores
     }

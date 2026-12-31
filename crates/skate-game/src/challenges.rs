@@ -989,12 +989,12 @@ fn update(
     mut career: MessageWriter<crate::career::ChallengeResult>,
     mut markers: MessageReader<crate::ui_audio::SessionMarkerEvent>,
     config: Res<crate::config::Config>,
-    extras: (Option<Res<crate::input::ControllerInput>>, Option<Res<crate::physics::GamePhysics>>, Option<Res<crate::trick_guide_host::TrickGuideData>>, Option<ResMut<crate::camera::CameraRuntime>>, ResMut<crate::presentation_run::Presenter>, Option<Res<crate::living_world::LivingWorldSettings>>),
+    extras: (Option<Res<crate::input::ControllerInput>>, Option<Res<crate::physics::GamePhysics>>, Option<ResMut<crate::camera::CameraRuntime>>, ResMut<crate::presentation_run::Presenter>, Option<Res<crate::living_world::LivingWorldSettings>>),
     mut end_dialog: ResMut<crate::end_dialog_host::EndDialogScreen>,
     reel_res: (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>, Option<Res<crate::ftl_host::ChallengeTuning>>,
         Option<ResMut<crate::screen_looks::ScreenLooks>>, Option<Res<crate::world_script_runtime::WorldScriptSnapshot>>),
 ) {
-    let (pad, physics, guide, mut camera, mut presenter, living) = extras;
+    let (pad, physics, mut camera, mut presenter, living) = extras;
     let (mut replay, mut pause, tuning, mut looks, world_scripts) = reel_res;
     use crate::ui_audio::SessionMarkerAction;
     let marker_flags: Vec<bool> = markers.read().filter_map(|m| match m.action {
@@ -1081,11 +1081,6 @@ fn update(
             bail: challenges.last_bail,
             live: crate::challenge_objectives::live_facts(&skater, &raw),
             end_choice: end_dialog.choice.take() };
-        // PlayerStance_IsRegular (826635A0): the player's natural stance, CAS byte +120.
-        if let Ok(mut c) = presenter.callout.lock() {
-            c.goofy = !skater.animation.regular_stance();
-            c.switch = skater.animation.riding_switch();
-        }
         if let Some(w) = world_scripts.as_deref() {
             tutorial.world.clone_from(&w.0);
         }
@@ -1093,7 +1088,6 @@ fn update(
         if std::mem::take(&mut tutorial.objective_completed) {
             crate::screen_looks::post(looks.as_deref_mut(), crate::screen_looks::Look::ObjectiveComplete);
         }
-        crate::hud_challenge::take_callout(&mut hud, &presenter, guide.as_deref());
         // TeleportLocalPlayer: the locator from the tutorial's export; done once the move is no longer pending (the
         // transition end, 8257A7D8). A name the export did not resolve is logged and done at once.
         if let Ok(mut t) = presenter.teleport.lock() {
@@ -1423,6 +1417,7 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(Update, fill_map_cards.before(crate::retail_menu_stage::MenuStageSet).run_if(opted_in))
         .add_systems(Update, (sign_up.after(crate::teleporters::prompt).before(crate::retail_menu_stage::MenuStageSet), update.after(crate::trigger_volumes::TriggerSet).in_set(CareerResultSet)).chain().run_if(opted_in))
         .add_systems(Update, (crate::presentation_run::tick, crate::presentation_run::play_sfx, crate::presentation_run::apply_sim_control).chain().after(CareerResultSet).run_if(opted_in))
+        .add_systems(Update, crate::hud_challenge::show_callouts.after(crate::presentation_run::tick).before(crate::retail_menu_stage::MenuStageSet))
         .add_systems(Update, crate::presentation_run::captions.after(crate::presentation_run::tick).before(crate::retail_menu_stage::MenuStageSet))
         .add_systems(Startup, crate::presentation_run::load_speech);
 }
