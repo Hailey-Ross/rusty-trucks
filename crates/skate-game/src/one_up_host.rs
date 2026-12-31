@@ -49,6 +49,9 @@ pub(crate) struct OneUpData {
     /// C.HighlightDefinition: the reel of the player's best line (every disc row: highlight_generic_left).
     #[serde(default)]
     pub highlight: Option<crate::challenge_objectives::HighlightJson>,
+    /// `SetManualAndWalkAsConnector` and its volumes (manual_connector.rs); exports before 2026-12-30 lack them (on).
+    #[serde(flatten)]
+    pub connector: crate::manual_connector::ConnectorRow,
 }
 
 #[derive(Deserialize)]
@@ -103,6 +106,8 @@ pub(crate) struct OneUpState {
     /// Lua controller's fade is the presentation's is not read]; FadeIn / FadeOut = modes 1 / 2 [inferred from the names].
     fade: skate_core::presentation_fade::Fade,
     fade_carry: f32,
+    /// What its last tick posted (`Presenter::set_graph_fade`).
+    fade_posted: Option<f32>,
     /// The highlight group and its reel.
     reel: crate::ftl_host::ReelState,
     /// PlaySkaterSpeech's speaker (NPCSpeechID, the first pro): its characters_marquee record's eSk8Characters
@@ -111,6 +116,12 @@ pub(crate) struct OneUpState {
 }
 
 impl OneUpState {
+    /// The pause menu's Restart (else Quit).
+    pub(crate) fn menu_request(&mut self, restart: bool) {
+        let commands = self.run.handle(if restart { Event::Restart } else { Event::Abandon });
+        self.queued.extend(commands);
+    }
+
     /// Messages of a fade start or tick as the graph's events.
     fn fade_events(msgs: Vec<skate_core::presentation_fade::FadeMsg>) -> impl Iterator<Item = Event> {
         use skate_core::presentation_fade::{FadeMode, FadeMsg};
@@ -122,7 +133,7 @@ impl OneUpState {
     }
 
     fn advance_fade(&mut self, seconds: f32) -> Vec<Event> {
-        advance_fade(&mut self.fade, &mut self.fade_carry, seconds)
+        advance_fade(&mut self.fade, &mut self.fade_carry, &mut self.fade_posted, seconds)
     }
 
     pub(crate) fn player_pinned(&self) -> bool {
@@ -130,15 +141,21 @@ impl OneUpState {
     }
 }
 
-/// The fade's 60 Hz ticks for `seconds` of game time (at most 60 a frame); returns the finishes as events.
-fn advance_fade(fade: &mut skate_core::presentation_fade::Fade, carry: &mut f32, seconds: f32) -> Vec<Event> {
+/// The fade's 60 Hz ticks for `seconds` of game time (at most 60 a frame); returns the finishes as events and keeps
+/// the last tick's amount in `posted`.
+fn advance_fade(fade: &mut skate_core::presentation_fade::Fade, carry: &mut f32, posted: &mut Option<f32>, seconds: f32) -> Vec<Event> {
     *carry += seconds.max(0.0);
     let step = fade.params.step.max(1e-4);
     let mut events = Vec::new();
     let mut n = 0;
     while *carry >= step && n < 60 {
         *carry -= step;
-        events.extend(OneUpState::fade_events(fade.tick()));
+        let msgs = fade.tick();
+        *posted = msgs.iter().rev().find_map(|m| match m {
+            skate_core::presentation_fade::FadeMsg::Alpha(a) => Some(*a),
+            _ => None,
+        });
+        events.extend(OneUpState::fade_events(msgs));
         n += 1;
     }
     if n == 60 {
@@ -236,12 +253,12 @@ fn arm(mut ftl: ResMut<crate::ftl_host::FollowTheLeader>, config: Res<crate::con
         .map(|b| crate::living_world::npc_voices(&b)).unwrap_or_default();
     let voice = rows.first().and_then(|r| looks.get(r)).and_then(|l| voices.get(&l.look).copied());
     ftl.one_up = Some(OneUpState { data, run, ai, carry: 0.0, names, queued, course_wait: Some(0.0), dialog_open: false, was_bailing: false, began: vec![false; n],
-        player_active: false, pinned: vec![true; n], intro_group: None, watching: 0, fade: Default::default(), fade_carry: 0.0, reel: Default::default(), voice });
+        player_active: false, pinned: vec![true; n], intro_group: None, watching: 0, fade: Default::default(), fade_carry: 0.0, fade_posted: None, reel: Default::default(), voice });
 }
 
 /// Graph Challenges for a one up: the run on `1up`, or None (opt-in off, data missing, a mod changed the row); every
 /// reason but the opt-in is logged.
-fn one_up_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
+fn one_up_graph_run(cache: &mut crate::challenge_graph_runtime::GraphCache, graph_assets: Option<&std::path::Path>,
     challenges: Option<&crate::challenges::Challenges>, data: &OneUpData) -> Option<crate::challenge_graph_one_up::GraphOneUp> {
     let assets = graph_assets?;
     let id = &data.id;
@@ -252,6 +269,18 @@ fn one_up_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Lo
     let loaded = crate::challenges::graph_data(cache, assets, crate::challenge_graph_one_up::GRAPH, "SKATE_GRAPH_ONEUP")?;
     crate::challenge_graph_one_up::GraphOneUp::for_challenge(id, loaded, data.competitors.len() as u32)
         .map_err(|e| warn!("SKATE_GRAPH_ONEUP {e}; the hand port runs it")).ok()
+}
+
+/// The machine answers a line with the score DPO only when the line counted: the runner's objective completed.
+fn counted_line(out: Vec<Command>, looks: Option<&mut crate::screen_looks::ScreenLooks>) -> Vec<Command> {
+    if counted(&out) {
+        crate::screen_looks::post(looks, crate::screen_looks::Look::ObjectiveComplete);
+    }
+    out
+}
+
+fn counted(out: &[Command]) -> bool {
+    out.iter().any(|c| matches!(c, Command::Dpo { .. }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -277,8 +306,12 @@ fn update(
     (mut watch, tuning): (ResMut<crate::camera::CameraWatch>, Option<Res<crate::ftl_host::ChallengeTuning>>),
     (mut replay, mut pause, config): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
         Res<crate::config::Config>),
+    mut looks: Option<ResMut<crate::screen_looks::ScreenLooks>>,
 ) {
     let npc_list: Vec<crate::living_world::npc_skaters::NpcSkaterEvent> = npc_events.read().cloned().collect();
+    if let Some(p) = presenter.as_deref() {
+        p.set_graph_fade(ftl.one_up.as_ref().and_then(|s| s.fade_posted));
+    }
     let Some(state) = ftl.one_up.as_mut() else {
         // cleanup_challenge: SwitchCamera back to the local player.
         if watch.0.is_some() {
@@ -334,7 +367,7 @@ fn update(
                 info!("SKATE_ONEUP {id} player line {} began before the run: not counted", s.score);
                 continue;
             }
-            commands.extend(state.run.handle(Event::Sequence { competitor: 0, score: s.score as f32 }));
+            commands.extend(counted_line(state.run.handle(Event::Sequence { competitor: 0, score: s.score as f32 }), looks.as_deref_mut()));
         }
         let bailing = skater.physical_state_id() == 300;
         if bailing && !state.was_bailing {
@@ -359,7 +392,7 @@ fn update(
                 } else {
                     let biased = *score as f32 * state.run.port.multiplier();
                     info!("SKATE_ONEUP {id} pro line {score} x {} = {biased}", state.run.port.multiplier());
-                    commands.extend(state.run.handle(Event::Sequence { competitor: c, score: biased }));
+                    commands.extend(counted_line(state.run.handle(Event::Sequence { competitor: c, score: biased }), looks.as_deref_mut()));
                 }
             }
         }
@@ -625,6 +658,12 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_counted_line_completes_the_objective() {
+        assert!(counted(&[Command::Dpo { score: 100.0, target: None, title: Some(0) }, Command::HighlightBestLine]));
+        assert!(!counted(&[]), "a line after a bail or by the waiting skater");
+    }
+
     /// setup_run's FadeOut 0.5: the graph hears effectfinished only once the fade ran its time (82D5BEB0 / 82D5BB80
     /// at 60 Hz), at any frame rate; FadeIn the same.
     #[test]
@@ -632,20 +671,22 @@ mod tests {
         use skate_core::presentation_fade::{Fade, FadeMode};
         for fps in [30.0f32, 144.0] {
             let mut fade = Fade::default();
-            let mut carry = 0.0;
+            let (mut carry, mut posted) = (0.0, None);
             assert!(OneUpState::fade_events(fade.start(FadeMode::Out, 0.5)).next().is_none());
             let mut at = None;
             for frame in 1..=(fps as usize) {
-                if super::advance_fade(&mut fade, &mut carry, 1.0 / fps).contains(&Event::FadeOutDone) {
+                if super::advance_fade(&mut fade, &mut carry, &mut posted, 1.0 / fps).contains(&Event::FadeOutDone) {
                     at = Some(frame as f32 / fps);
                     break;
                 }
             }
             let at = at.expect("the fade out finishes within a second");
             assert!((0.45..=0.6).contains(&at), "{fps} fps: {at}");
+            assert_eq!(posted, Some(1.0), "covered");
             OneUpState::fade_events(fade.start(FadeMode::In, 0.5)).for_each(drop);
-            let events: Vec<Event> = (0..fps as usize).flat_map(|_| super::advance_fade(&mut fade, &mut carry, 1.0 / fps)).collect();
+            let events: Vec<Event> = (0..fps as usize).flat_map(|_| super::advance_fade(&mut fade, &mut carry, &mut posted, 1.0 / fps)).collect();
             assert_eq!(events.iter().filter(|e| **e == Event::FadeInDone).count(), 1, "{fps} fps");
+            assert_eq!(posted, None, "clear again: nothing posts");
         }
     }
 }

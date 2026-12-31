@@ -14,23 +14,54 @@ const LAYER: usize = 25;
 /// The asset name `GetTeamData` gives the movie for the player's photo (the menu stage maps it to the picture).
 pub(crate) const PHOTO_ASSET: &str = "skater_photo_0";
 /// Slot 0 of the photo setup (class 569B02CE038D028A `team_profile_00`, b1013): size, field of view, backdrop.
-/// NOT RETAIL YET: CameraPosition / CameraLookAt's reference frame is not decoded (b1013 open 1): a framing of the
-/// whole skater instead.
 const SIZE: [u32; 2] = [128, 256];
-const FOV_DEGREES: f32 = 45.0;
 const BACKDROP: &str = "image/fe/source/images/photo/team_profile_background_0";
-const DISTANCE: f32 = 2.8;
-const EYE_HEIGHT: f32 = 0.9;
+const HIPS: &str = "HIPS";
+/// The hips over the skater's root when no pose clip gives them.
+const HIPS_HEIGHT: f32 = 0.95;
+/// The backdrop's distance from the camera.
+const BACKDROP_DISTANCE: f32 = 4.3;
 /// Frames the photo camera renders before the picture is kept (its own pipeline variants compile first).
 const FRAMES: u8 = 20;
 /// Slot 0's pose row (cac_body `CAS_Single_Pose_5`, b1013), a clip of the CAS animator's bank `cac_edit_<gender>`,
-/// held at 0.1 s (pose row field 165367CDE7FF6727 [inferred]).
+/// held at its last frame.
 const POSE_CLIP: &str = "CAS_Single_Pose_5";
-const POSE_TIME: f32 = 0.1;
 /// Frames the worn outfit matches the look before the photo starts.
 const SETTLED_FRAMES: u8 = 2;
 /// The clip's forward (+X) turned to the camera.
 const POSE_YAW_DEGREES: f32 = 90.0;
+
+/// The photo's camera (skater_photo row `team_profile_00`): seen from the hips, x is depth's left / right offset, y the
+/// distance and z how far below them (docs/hails-additions/43-career.md "The photo's camera").
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PhotoCamera {
+    pub position: [f32; 3],
+    pub look_at: [f32; 3],
+    pub fov_degrees: f32,
+}
+
+impl Default for PhotoCamera {
+    fn default() -> Self {
+        Self { position: [-0.06, 2.1, 0.16], look_at: [-0.062, 2.8, 0.2], fov_degrees: 45.0 }
+    }
+}
+
+impl PhotoCamera {
+    /// Where the camera stands, looks and has its up, for the hips' world matrix (8278F788).
+    fn view(&self, hips: Mat4) -> (Vec3, Vec3, Vec3) {
+        let local = |v: [f32; 3]| Vec3::new(-v[2], v[1], v[0]);
+        let (eye, behind) = (local(self.position), local(self.look_at));
+        (hips.transform_point3(eye), hips.transform_vector3(eye - behind).normalize_or(Vec3::NEG_Z), hips.transform_vector3(Vec3::X))
+    }
+
+    fn fov(&self) -> f32 {
+        skate_core::camera_track::projected_fov(self.fov_degrees.to_radians())
+    }
+}
+
+fn pose_time(clip: &skate_data::scene_clip::SceneClip) -> f32 {
+    clip.frames.len().saturating_sub(1) as f32 / clip.fps
+}
 
 #[derive(Resource, Default)]
 pub(crate) struct SkaterPhoto {
@@ -123,13 +154,18 @@ fn drive(world: &mut World) {
     if !open {
         let saved = world.resource_mut::<SkaterPhoto>().previews.saved.take();
         if let (Some(saved), Some(mut c)) = (saved, world.get_resource_mut::<crate::customiser::Customiser>()) {
-            c.draft = saved;
+            c.put_look(0, saved);
         }
         let mut photo = world.resource_mut::<SkaterPhoto>();
         if !photo.previews.photos.is_empty() || !photo.previews.missing.is_empty() {
             photo.previews.photos.clear();
             photo.previews.missing.clear();
         }
+    }
+    // A teammate's look is on the skater (the creator): the player's photo waits.
+    if world.get_resource::<crate::customiser::Customiser>().is_some_and(|c| c.guest().is_some()) {
+        world.resource_mut::<SkaterPhoto>().settled = 0;
+        return;
     }
     // Not while the start is still loading: the scene's pipelines are not compiled yet and nothing would draw.
     let loading = world.get_resource::<crate::startup_loading::StartupLoading>().is_some_and(|s| !s.done());
@@ -222,22 +258,34 @@ fn start(world: &mut World, shot: Shot) {
             }
         }
     }
-    let eye = root.transform_point(Vec3::new(0.0, EYE_HEIGHT, DISTANCE));
-    let look = root.transform_point(Vec3::new(0.0, EYE_HEIGHT - 0.05, 0.0));
+    // The slot's pose clip on the skater (the world can be held under the boot flow: nothing else animates it).
+    let male = world.get_resource::<crate::customiser::Customiser>().is_none_or(|c| c.draft["gender"].as_str() != Some("female"));
+    let clip = pose_clip(world, male);
+    let character = Mat4::from_rotation_translation(root.rotation() * Quat::from_rotation_y(POSE_YAW_DEGREES.to_radians()), root.translation());
+    let setup = world.get_resource::<PhotoCamera>().copied().unwrap_or_default();
+    let hips = clip.as_ref().and_then(|c| {
+        let bone = c.bone_names.iter().position(|n| n.eq_ignore_ascii_case(HIPS))?;
+        let globals = crate::trick_guide_scene::pose(c, pose_time(c))?;
+        Some(character * crate::animation::native_matrix(*globals.get(bone)?))
+    });
+    let (eye, ahead, up) = hips.map_or_else(|| {
+        let at = |y, z| root.transform_point(Vec3::new(0.0, y, z));
+        let eye = at(HIPS_HEIGHT - setup.position[2], setup.position[1]);
+        (eye, (at(HIPS_HEIGHT, 0.0) - eye).normalize(), Vec3::Y)
+    }, |hips| setup.view(hips));
     let camera = world.spawn((
         Camera3d::default(),
         Camera { order: -6, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
         RenderTarget::Image(image.clone().into()),
-        Projection::Perspective(PerspectiveProjection { fov: FOV_DEGREES.to_radians(), near: 0.01, far: 200.0, ..default() }),
+        Projection::Perspective(PerspectiveProjection { fov: setup.fov(), near: 0.01, far: 200.0, ..default() }),
         Tonemapping::None,
         Msaa::Off,
         RenderLayers::from_layers(&[LAYER, 28]),
-        Transform::from_translation(eye).looking_at(look, Vec3::Y),
+        Transform::from_translation(eye).looking_to(ahead, up),
     )).id();
     let backdrop = backdrop_image(world).map(|texture| {
-        let behind = DISTANCE + 1.5;
-        let at = eye + (look - eye).normalize() * behind;
-        let height = 2.0 * (FOV_DEGREES.to_radians() * 0.5).tan() * behind * 1.02;
+        let at = eye + ahead * BACKDROP_DISTANCE;
+        let height = 2.0 * (setup.fov() * 0.5).tan() * BACKDROP_DISTANCE * 1.02;
         let mesh = world.resource_mut::<Assets<Mesh>>().add(Rectangle::new(height * SIZE[0] as f32 / SIZE[1] as f32, height));
         let material = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial {
             base_color_texture: Some(texture),
@@ -246,16 +294,12 @@ fn start(world: &mut World, shot: Shot) {
             ..default()
         });
         world.spawn((Mesh3d(mesh), MeshMaterial3d(material), RenderLayers::layer(LAYER),
-            Transform::from_translation(at).looking_at(at + (at - eye), Vec3::Y))).id()
+            Transform::from_translation(at).looking_to(ahead, up))).id()
     });
     if backdrop.is_none() {
         warn!("SKATER_PHOTO backdrop {BACKDROP} not in this install (Refresh Game Files adds it)");
     }
-    // The slot's pose clip on the skater (the world can be held under the boot flow: nothing else animates it).
-    let male = world.get_resource::<crate::customiser::Customiser>().is_none_or(|c| c.draft["gender"].as_str() != Some("female"));
-    let clip = pose_clip(world, male);
     let bindings = clip.as_ref().and_then(|c| crate::trick_guide_scene::bind(world, player, c));
-    let character = Mat4::from_rotation_translation(root.rotation() * Quat::from_rotation_y(POSE_YAW_DEGREES.to_radians()), root.translation());
     let mut parts: Vec<String> = layers.iter().filter_map(|(e, _)| {
         let mut at = *e;
         loop {
@@ -271,7 +315,7 @@ fn start(world: &mut World, shot: Shot) {
         .and_then(|c| c.draft["selections"].as_object().map(|s| s.values().filter_map(|v| v["asset_id"].as_str().map(str::to_owned)).collect()))
         .unwrap_or_default();
     wanted.sort();
-    info!("SKATER_PHOTO start {shot:?}: {} meshes, eye {eye:?}, pose {}, parts {parts:?}, look {wanted:?}", layers.len(), bindings.is_some());
+    info!("SKATER_PHOTO start {shot:?}: {} meshes, eye {eye:?}, ahead {ahead:?}, up {up:?}, pose {}, parts {parts:?}, look {wanted:?}", layers.len(), bindings.is_some());
     let mut photo = world.resource_mut::<SkaterPhoto>();
     photo.pose = clip.zip(bindings).map(|(c, b)| (c, b, character));
     if shot == Shot::Player {
@@ -309,7 +353,7 @@ fn hold_pose(world: &mut World) {
     let poses = {
         let photo = world.resource::<SkaterPhoto>();
         let Some((clip, bindings, character)) = &photo.pose else { return };
-        let Some(globals) = crate::trick_guide_scene::pose(clip, POSE_TIME) else { return };
+        let Some(globals) = crate::trick_guide_scene::pose(clip, pose_time(clip)) else { return };
         let place = root.inverse() * *character;
         let matrices: Vec<Mat4> = globals.iter().map(|g| place * crate::animation::native_matrix(*g)).collect();
         bindings.pose_transforms(&matrices)
@@ -355,6 +399,18 @@ fn finish(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_photo_camera_looks_at_the_hips_from_below() {
+        // Upright hips: x up, y to the front, at 1 m.
+        let hips = Mat4::from_cols(Vec4::Y, Vec4::Z, Vec4::X, Vec4::new(0.0, 1.0, 0.0, 1.0));
+        let camera = PhotoCamera::default();
+        let (eye, ahead, up) = camera.view(hips);
+        assert!(eye.distance(Vec3::new(-0.06, 0.84, 2.1)) < 1e-5, "{eye}");
+        let at_hips = eye + ahead * (2.1 / -ahead.z);
+        assert!((at_hips.y - 0.96).abs() < 1e-3 && ahead.y > 0.0 && up == Vec3::Y, "{at_hips}");
+        assert!((camera.fov().to_degrees() - 53.13).abs() < 0.01);
+    }
 
     #[test]
     fn a_pick_keeps_its_look_and_retakes_the_player_photo() {

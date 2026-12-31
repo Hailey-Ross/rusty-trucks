@@ -66,6 +66,40 @@ pub fn first_page(text: &str) -> Option<&str> {
     (!page.is_empty()).then_some(page)
 }
 
+/// An auto-timed line (825E0F60 / 825D8B50): each page stays its own `[ms]`, or 45 ms a byte plus a second.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedLine {
+    page: String,
+    rest: String,
+    left_ms: f32,
+}
+
+impl TimedLine {
+    /// The line on its first page; `None` when it has no text to show.
+    pub fn new(text: &str) -> Option<Self> {
+        let page = first_page(text)?;
+        let mut head = text.strip_prefix('#').unwrap_or(text);
+        let mut left_ms = head.len() as f32 * 45.0 + 1000.0;
+        if let Some((number, after)) = head.strip_prefix('[').and_then(|t| t.split_once(']')) {
+            if number.bytes().all(|b| b.is_ascii_digit()) {
+                left_ms = number.parse().unwrap_or(0.0);
+                head = after;
+            }
+        }
+        Some(Self { page: page.to_owned(), rest: head[page.len()..].to_owned(), left_ms })
+    }
+
+    pub fn page(&self) -> &str {
+        &self.page
+    }
+
+    /// The line `ms` later: `None` once its last page is over.
+    pub fn after(mut self, ms: f32) -> Option<Self> {
+        self.left_ms -= ms;
+        if self.left_ms > 0.0 { Some(self) } else { Self::new(&self.rest) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +124,21 @@ mod tests {
         let subs: Subtitles = serde_json::from_str(json).unwrap();
         assert_eq!(subs.cues("French", "02_prochallenge_cardiel").unwrap(), &[cue(43, Some("X")), cue(62, None)]);
         assert!(subs.cues("English", "intro_movie").is_none());
+    }
+
+    #[test]
+    fn a_timed_line_turns_its_pages_and_ends() {
+        let line = TimedLine::new("[6500]One [7000]Two").unwrap();
+        assert_eq!(line.page(), "One ");
+        let line = line.after(6400.0).unwrap();
+        assert_eq!(line.page(), "One ");
+        let line = line.after(200.0).unwrap();
+        assert_eq!(line.page(), "Two");
+        assert_eq!(line.clone().after(6999.0).unwrap().page(), "Two");
+        assert_eq!(line.after(7000.0), None);
+        let plain = TimedLine::new("Nice one!").unwrap();
+        assert!(plain.clone().after(1404.0).is_some() && plain.after(1405.0).is_none());
+        assert_eq!(TimedLine::new("#"), None);
     }
 
     #[test]

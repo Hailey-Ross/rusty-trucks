@@ -77,11 +77,17 @@ pub struct Injuries {
     accumulated: [f32; BONES],
     peak: [f32; BONES],
     pub level: [i8; BONES],
+    break_ticks: u32,
 }
+
+/// The first level that counts as broken.
+const BROKEN_LEVEL: i8 = 4;
+/// How long a break shows in the physical output (82DAF1D8).
+const BREAK_PULSE_TICKS: u32 = 30;
 
 impl Default for Injuries {
     fn default() -> Self {
-        Self { accumulated: [0.0; BONES], peak: [0.0; BONES], level: [-1; BONES] }
+        Self { accumulated: [0.0; BONES], peak: [0.0; BONES], level: [-1; BONES], break_ticks: 0 }
     }
 }
 
@@ -106,7 +112,9 @@ impl Injuries {
                 self.add(tuning, i, impact, i);
             }
         }
+        let mut broke = false;
         for i in 0..BONES {
+            let before = self.level[i];
             self.level[i] = (0..LEVELS)
                 .rev()
                 .find(|&k| {
@@ -114,8 +122,10 @@ impl Injuries {
                     threshold > 0.0 && self.peak[i] > threshold
                 })
                 .map_or(-1, |k| k as i8);
+            broke |= before < BROKEN_LEVEL && self.level[i] >= BROKEN_LEVEL;
             self.accumulated[i] *= tuning.decay.powf(ticks);
         }
+        self.break_ticks = if broke { BREAK_PULSE_TICKS } else { self.break_ticks.saturating_sub(1) };
     }
 
     /// 0x82DAE6F0: add to the bone, keep the peak, pass factor x impact to each link but the one it came from.
@@ -143,6 +153,11 @@ impl Injuries {
             }
         }
         c
+    }
+
+    /// A bone broke in the last 30 ticks.
+    pub fn breaking(&self) -> bool {
+        self.break_ticks > 0
     }
 
     /// Row 4: a level on bone 0 or 23 (the head's two channels); row 5: on bone 24 (groin).
@@ -369,6 +384,122 @@ pub struct BailScore {
     pub hits: u32,
 }
 
+/// The points of a scorer's distinct entities and how many are new this tick (list and +0x80 of 0x82DAF948 / 0x82DAFFA0).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HitPoints {
+    points: Vec<u32>,
+    new: usize,
+}
+
+impl HitPoints {
+    pub fn begin_tick(&mut self) {
+        self.new = 0;
+    }
+
+    /// `counted` false keeps the entry out of the tick's count (a prop worth no points).
+    pub fn add(&mut self, points: u32, counted: bool) {
+        self.points.push(points);
+        self.new += usize::from(counted);
+    }
+
+    /// What the HUD reads: the last `new` entries (0x82774828).
+    pub fn fresh(&self) -> &[u32] {
+        &self.points[self.points.len() - self.new..]
+    }
+}
+
+/// One bail tick as the score HUD reads it (doc 42 "Hall of Meat score HUD"). The hits and the tweak are this tick's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BailHud {
+    pub total: u32,
+    /// m/s.
+    pub start_speed: f32,
+    /// The largest fall (m) and time (s) of a finished air.
+    pub max_fall: f32,
+    pub max_air: f32,
+    /// Time in bail, s.
+    pub duration: f32,
+    /// Degrees.
+    pub rotation: f32,
+    pub speed_points: u32,
+    pub fall_points: u32,
+    pub air_points: u32,
+    pub time_points: u32,
+    pub rotation_points: u32,
+    pub vehicles: Vec<u32>,
+    pub props: Vec<u32>,
+    pub peds: Vec<u32>,
+    pub tweak: Option<u32>,
+}
+
+impl BailHud {
+    fn has_hits(&self) -> bool {
+        self.tweak.is_some() || !(self.vehicles.is_empty() && self.props.is_empty() && self.peds.is_empty())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum HudEvent {
+    /// A bail tick; `opened` on the bail's first.
+    Bail { opened: bool, values: BailHud },
+    /// The skater is up again.
+    Clear,
+}
+
+/// The bail ticks on their way to the HUD.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HudFeed {
+    events: Vec<HudEvent>,
+    open: bool,
+}
+
+impl HudFeed {
+    /// A tick joins the one before it unless both have hits: the movie adds up each refresh's hits.
+    pub fn bail(&mut self, opened: bool, mut values: BailHud) {
+        self.open = true;
+        if let Some(HudEvent::Bail { values: last, .. }) = self.events.last_mut().filter(|_| !opened)
+            && !(last.has_hits() && values.has_hits())
+        {
+            if last.has_hits() {
+                values.vehicles = std::mem::take(&mut last.vehicles);
+                values.props = std::mem::take(&mut last.props);
+                values.peds = std::mem::take(&mut last.peds);
+                values.tweak = last.tweak;
+            }
+            *last = values;
+            return;
+        }
+        self.events.push(HudEvent::Bail { opened, values });
+    }
+
+    /// Clears the HUD once after a bail.
+    pub fn clear(&mut self) {
+        if std::mem::take(&mut self.open) {
+            self.events.push(HudEvent::Clear);
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    pub fn take(&mut self) -> Vec<HudEvent> {
+        std::mem::take(&mut self.events)
+    }
+}
+
+/// The skater is up after a bail (0x82DA3DD8): on the ground with a wheel down, grinding or off board.
+pub fn hud_clears(filtered_category: u32, wheels: u32) -> bool {
+    use crate::physics::filtered_state::FilteredCategory as C;
+    (filtered_category == C::Ground as u32 && wheels > 0)
+        || filtered_category == C::Grind as u32
+        || filtered_category == C::Offboard as u32
+}
+
 /// One BodyTweak element (`scoring_wipeouts` `Hash_5717CFCCCA59BD47`): the pose slot, its stick direction, the held
 /// ticks that count a tweak and its points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -426,6 +557,8 @@ pub struct Poses {
     pub longest: [f32; 4],
     pub tweaks: u32,
     pub points: u32,
+    /// A tweak counted this tick, with its points (M+0x8BA, M+0x80C).
+    pub counted: Option<u32>,
 }
 
 impl Poses {
@@ -443,6 +576,7 @@ impl Poses {
     /// retail does). `dt` replaces the 1/60 s tick.
     pub fn air_tick(&mut self, table: &PoseTable, stick: [f32; 2], total: f32, frozen: bool, dt: f32) {
         let previous = self.current.take();
+        self.counted = None;
         match table.matching(stick) {
             Some(e) => {
                 self.current = Some(e.pose);
@@ -458,10 +592,12 @@ impl Poses {
                 } else {
                     self.rotation_mark = total;
                     self.held = 0;
+                    self.counted = frozen.then_some(0);
                 }
                 if self.held == e.frames {
                     self.points += e.points;
                     self.tweaks += 1;
+                    self.counted = Some(e.points);
                 }
             }
             None => self.held = 0,
@@ -546,12 +682,30 @@ mod tests {
     }
 
     #[test]
+    fn a_break_shows_for_thirty_ticks() {
+        let (t, mut s) = (tuning(), Injuries::default());
+        let mut hit = [0.0; BONES];
+        hit[0] = 6.0;
+        s.tick(&t, &hit, 1.0);
+        assert!(!s.breaking());
+        hit[0] = 20.0; // 30 > 21
+        s.tick(&t, &hit, 1.0);
+        assert!(s.level[0] == 4 && s.breaking());
+        for _ in 0..29 {
+            s.tick(&t, &[0.0; BONES], 1.0);
+        }
+        assert!(s.breaking());
+        s.tick(&t, &hit, 1.0);
+        assert!(!s.breaking(), "a broken bone breaks once");
+    }
+
+    #[test]
     fn a_small_impact_counts_nothing() {
         let mut s = Injuries::default();
         let mut hit = [0.0; BONES];
         hit[0] = 0.05; // 0.075 under the floor
         s.tick(&tuning(), &hit, 1.0);
-        assert_eq!(s, Injuries { accumulated: [0.0; BONES], peak: [0.0; BONES], level: [-1; BONES] });
+        assert_eq!(s, Injuries::default());
     }
 
     fn table() -> PoseTable {
@@ -573,6 +727,38 @@ mod tests {
         // Inside the dead zone: no pose, the hold resets.
         p.air_tick(&t, [0.3, 0.3], 170.0, false, 1.0 / 60.0);
         assert!(!p.judo() && p.held == 0);
+    }
+
+    #[test]
+    fn the_feed_keeps_every_hit_and_the_newest_values() {
+        let quiet = |total| BailHud { total, ..Default::default() };
+        let hit = |total, points| BailHud { peds: vec![points], ..quiet(total) };
+        let mut f = HudFeed::default();
+        f.bail(true, quiet(1));
+        f.bail(false, hit(2, 500));
+        f.bail(false, quiet(3));
+        f.bail(false, hit(4, 700));
+        f.clear();
+        f.clear();
+        assert_eq!(
+            f.take(),
+            [
+                HudEvent::Bail { opened: true, values: hit(3, 500) },
+                HudEvent::Bail { opened: false, values: hit(4, 700) },
+                HudEvent::Clear,
+            ]
+        );
+        f.bail(true, quiet(5));
+        f.bail(true, quiet(6));
+        assert_eq!(f.take().len(), 2, "each bail opens on its own");
+    }
+
+    #[test]
+    fn the_hud_clears_once_the_skater_is_up() {
+        use crate::physics::filtered_state::FilteredCategory as C;
+        assert!(hud_clears(C::Ground as u32, 1) && hud_clears(C::Grind as u32, 0) && hud_clears(C::Offboard as u32, 0));
+        assert!(!hud_clears(C::Ground as u32, 0), "no wheel down yet");
+        assert!(!hud_clears(C::Wipeout as u32, 4) && !hud_clears(C::Teleport as u32, 4) && !hud_clears(C::Air as u32, 4));
     }
 
     #[test]

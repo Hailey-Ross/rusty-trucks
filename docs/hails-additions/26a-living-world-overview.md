@@ -97,7 +97,12 @@ Spawn tables and car models are the `vehicles` domain, a mod's own roads the `ro
 `challenges` domain holds the distance meter and highlight reel values (doc 42), and `sdk.world.pause_simulation`
 holds a mod's own pause of the world step (doc 42 "Paused simulation"). Since 2026-12-25 the `rumble` domain holds the
 controller rumble values (doc 23 [Rumble](23-input-controllers.md#rumble)), the `car_props` domain which props traffic cars stop for (doc 26h [Props in the look-ahead](26h-living-world-traffic.md#props-in-the-look-ahead)) and the `rails` domain the grind rail query
-rules (doc 26i). Not exposed yet: road district selection for mod
+rules (doc 26i). The `cloth` domain holds the garment cloth values (doc 54 [Mods](54-cloth.md#mods)), the `bloom` domain
+the bloom row (doc 55), the `oob_static` domain the look of the out-of-bounds static (doc 42 "Out-of-bounds static") and
+the `hud_meters` domain the trick analyzer and manual meter switches (doc 31
+[Trick analyzer](31-retail-menus.md#trick-analyzer)), the `dirt` domain the dirt after bails (doc 57
+[Mods](57-dirt-after-bails.md#mods)), the `cutscenes` domain the camera channels' constants (doc 43
+[Cutscene values for mods](43-career.md#cutscene-values-for-mods)). Not exposed yet: road district selection for mod
 maps (the loader picks the district by map name), per-field census range overrides (`range_scale` and `pool` per kind cover the ring, cull and limit), joining a mod road to
 the map's own junctions, behavior overrides. The ped mirrored-animation fix has no values.
 
@@ -191,7 +196,7 @@ Ped navigation (`skate_core::living_world::peds::wander`): `steer_rate` deg/s (m
 
 ### Ped obstacle fields
 
-Ped obstacle rules (`skate_core::living_world::peds::ObstacleParams`; retail: on, 0.2 m minimum half extent, no cut above 0.4 m/s, re-cut after 0.25 x the smallest half extent; ours: 0.1 m detour margin, 0 m step height). `held_is_obstacle`: a prop held by Move Object (or an attached mod body) stays an obstacle (retail true). `moving_solid`: a moving object blocks a ped's step (NOT RETAIL YET stand-in for NavPower's moving avoider; default true).
+Ped obstacle rules (`skate_core::living_world::peds::ObstacleParams`; retail: on, 0.2 m minimum half extent, no cut above 0.4 m/s, re-cut after 0.25 x the smallest half extent; ours: 0.1 m detour margin, 0 m step height). `held_is_obstacle`: a prop held by Move Object (or an attached mod body) stays an obstacle (retail true). `moving_solid`: a moving object blocks a ped's step (NOT RETAIL YET stand-in for NavPower's moving avoider; default true). `contact_body` 0.25 m, `contact_band` 0.05 m, `contact_push` {3, 10} m/s^2 and `contact_damping` 0.7: how a moving body pushes a ped beside it aside ([26f](26f-living-world-peds.md#contact-push)).
 
 ### Skater line chain fields
 
@@ -349,7 +354,7 @@ fails or reloads). Domains:
   target. A higher reading lowers the exposure.
 'ghost': the skater fades in after every placement (checkpoint respawn, teleport, session marker
   return, spawn). enabled (default false); fade_in_seconds (retail 1.0, 0..60, 0 = no fade): seconds from
-  placement to fully solid; hold_alpha (retail 0.68, 0..1): the opacity retail waits at while its hold
+  placement to fully solid; hold_alpha (retail 0.5, 0..1): the opacity retail waits at while its hold
   condition is set (not decoded yet, so it has no effect now).
 'decals': opacity (retail 1.0, 0..1): strength of every world decal (stains, wear, graphics) over its
   surface. Retail blends each decal at its own texture alpha; lower values fade them. Applies at once.

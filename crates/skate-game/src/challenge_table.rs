@@ -12,7 +12,7 @@ use skate_core::challenges::graph_vm::VmError;
 use skate_data::attrib_hash::hash;
 
 const FORMAT: &str = "skate3rust.challenge-table";
-const DATA: &str = "data.json";
+pub(crate) const DATA: &str = "data.json";
 const MAX_CHAIN: usize = 64;
 
 #[derive(Deserialize)]
@@ -180,7 +180,7 @@ impl ChallengeTable {
             if doc.format != FORMAT || doc.version != 1 {
                 return Err(format!("{}: format {} version {}", dir.display(), doc.format, doc.version));
             }
-            let path = dir.join(&doc.bins);
+            let path = crate::challenge_graphs::inside(dir, &doc.bins)?;
             let bins = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let (base, offset) = (t.vaults.len(), t.bins.len());
             for v in &doc.vaults {

@@ -47,6 +47,25 @@ def finger_rig(skeleton,body_parents):
         if finger in skeleton.bind and rx2.get(finger) in names:names.append(finger);parents.append(names.index(rx2[finger]))
     return names,parents
 
+# The face joints of the retail head models, parents first (the skater face rig, doc 56).
+FACE=('FACE','OFFSET_JAW','JAW','OFFSET_CHIN','CHIN','TONGUE','TONGUETIP','LOWERLIP','UPPERLIP')+tuple(side+bone
+    for side in ('LEFT','RIGHT') for bone in ('LOWERLIP','CHEEK','CREASE','EYE','INNEREYEBROW','LOWEYELID','MOUTH','NOSE',
+    'OUTEREYEBROW','UPCHEEK','UPEYELID','UPPERLIP'))
+
+def face_rig(skeleton,names,parents):
+    """The rig plus each face bone the parts themselves carry. A part may store its face bones without a parent
+    (eyes, glasses): another part's parent counts, else the bone hangs on the head."""
+    names=list(names);parents=list(parents);carried={}
+    for _,_,bones,_ in skeleton.models:
+        by_index={bone.get('index',-1):bone for bone in bones}
+        for bone in bones:
+            name=(bone.get('name') or '').upper();parent=by_index.get(bone.get('parent',-1))
+            if name in FACE:carried[name]=carried.get(name) or (parent and (parent.get('name') or '').upper()) or None
+    for bone in FACE:
+        parent=carried.get(bone) or 'HEAD'
+        if bone in carried and bone in skeleton.bind and parent in names:names.append(bone);parents.append(names.index(parent))
+    return names,parents
+
 def convert(models,private,recipe,*,stock=None,output=None,materials=None,live_morphs=False,geometry_only=False,reference_models=None,
             source=None,reference_skeleton=None,parsed_models=None,decoded_morphs=None):
     source=source or AnimSource((stock or private/'stock')/'data/anim/OnBoard.abin')
@@ -55,7 +74,7 @@ def convert(models,private,recipe,*,stock=None,output=None,materials=None,live_m
         reference_skeleton=reference_skeleton or SkeletonSet(str(reference_models))
         skeleton.bind={**reference_skeleton.bind,**skeleton.bind}
     if skeleton.errors:raise ValueError(str(skeleton.errors))
-    names,parents=finger_rig(skeleton,source.parents)
+    names,parents=face_rig(skeleton,*finger_rig(skeleton,source.parents))
     mapping=skeleton.index_map(names,parents)
     worlds={mapping[n]:m for n,m in skeleton.bind.items() if n in mapping}
     reference={}
@@ -137,8 +156,14 @@ def convert(models,private,recipe,*,stock=None,output=None,materials=None,live_m
                     'WEIGHTS_0':glb.accessor(weights,'VEC4')}
         if live_morphs and 'uvs2' in raw:
             attributes['TEXCOORD_1']=glb.accessor(raw['uvs2'],'VEC2')
+        particle=np.asarray(raw.get('position_w',[]),dtype=np.int64)
+        if len(particle)==len(positions) and len(particle) and particle.min()>=0:
+            attributes['_ROPA_PARTICLE']=glb.accessor(particle,'SCALAR',5125)
+        extras={'rx2':Path(mesh['name']).stem}
+        cloth=recipe.get('cloth_files',{}).get(extras['rx2'].lower().removeprefix('0x'))
+        if cloth:extras['ropa']=cloth
         primitives.append({'attributes':attributes,'indices':glb.accessor(np.asarray(mesh['tris']).ravel(),'SCALAR',5125),
-                           'material':len(glb.doc['materials'])-1})
+                           'material':len(glb.doc['materials'])-1,'extras':extras})
         if live_morphs:
             names_morph=recipe['morph_assembly'].get('live_targets',['fat','thin']+recipe['morph_assembly']['face_targets'])
             zero=glb.accessor(np.zeros_like(positions),'VEC3',bounds=True)

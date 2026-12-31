@@ -23,11 +23,11 @@ fn view_scene_has_the_21_trick_guide_tracks() {
         assert!(track.keys.windows(2).all(|w| w[0].time <= w[1].time));
         assert!(track.keys.iter().all(|k| (10.0..=500.0).contains(&k.lens_mm)));
     }
-    // Track 0 (trickguide_default): constant low side view of the torso, 58.8 mm.
+    // Track 0 (trickguide_default): constant low side view of the torso, 58.5 mm (raw 51).
     let k = tracks[0].keys[0];
     assert!((k.eye[0] + 1.619).abs() < 1e-3 && (k.eye[1] - 4.465).abs() < 1e-3 && (k.eye[2] - 0.241).abs() < 1e-3);
     assert!((k.look[2] - 1.054).abs() < 1e-3);
-    assert!((k.lens_mm - 58.8).abs() < 0.1);
+    assert!((k.lens_mm - 58.548).abs() < 0.01);
     // Track 3 (trickguide_airs): one interior key at 32782/65535 of 3.6 s.
     assert_eq!(tracks[3].keys.len(), 3);
     assert!((tracks[3].keys[1].time - 1.8008).abs() < 1e-3);
@@ -71,6 +71,33 @@ fn a_takes_focus_band_becomes_the_cameras_dof_inputs() {
     assert_eq!((c.focus, c.range, c.falloff, c.blur), (4.0, 4.0, 0.5, 1.5));
     assert_eq!(take.camera(0.8).blur, 3.0, "the photo edit adds before the clamp");
     assert_eq!(take.camera(-1.0).blur, 0.0);
+    // 82676778: a relative band sits around the look point and keeps its width.
+    assert_eq!(take.looking(20.0), take);
+    let c = skate_data::ice_camera::TakeFocus { relative: true, ..take }.looking(20.0).camera(0.0);
+    assert_eq!((c.focus, c.range), (20.0, 4.0));
+}
+
+/// SKATE3_ICE: takes whose focus band moves while its override is on.
+#[test]
+#[ignore = "needs the disc's ice_000.bin (SKATE3_ICE)"]
+fn the_discs_takes_move_their_focus() {
+    let Some(bytes) = ice() else { panic!("set SKATE3_ICE") };
+    let ice_path = PathBuf::from(std::env::var_os("SKATE3_ICE").unwrap());
+    let table = std::fs::read(ice_path.with_file_name("scene_000.bin")).expect("scene_000.bin beside ice_000.bin");
+    let (mut keyed, mut moving) = (0, 0);
+    for s in skate_data::scene_table::parse(&table).unwrap() {
+        let Ok(focus) = skate_data::ice_camera::take_focus(&bytes, s.hash) else { continue };
+        let tracks = scene_tracks(&bytes, s.hash).unwrap_or_default();
+        for (f, t) in focus.iter().zip(&tracks) {
+            let Some(f) = f else { continue };
+            let seen: Vec<_> = (0..=60).filter_map(|i| f.at(t.length * i as f32 / 60.0)).collect();
+            assert!(seen.iter().all(|v| v.near.is_finite() && v.far.is_finite()));
+            keyed += usize::from(!seen.is_empty());
+            moving += usize::from(seen.windows(2).any(|w| w[0] != w[1]));
+        }
+    }
+    println!("{keyed} takes with a focus band, {moving} move it");
+    assert!(moving > 0 && moving <= keyed);
 }
 
 #[test]
@@ -79,7 +106,7 @@ fn the_trick_guide_takes_read_their_focus_lanes() {
     let Some(bytes) = ice() else { panic!("set SKATE3_ICE") };
     let focus = skate_data::ice_camera::take_focus(&bytes, VIEW_SCENE).unwrap();
     assert_eq!(focus.len(), 21);
-    println!("takes with RAWFOCUS_OVERRIDE: {:?}", focus.iter().enumerate().filter_map(|(i, f)| f.map(|f| (i, f))).collect::<Vec<_>>());
+    println!("takes with RAWFOCUS_OVERRIDE: {:?}", focus.iter().enumerate().filter_map(|(i, f)| Some((i, f.as_ref()?.at(0.0)?))).collect::<Vec<_>>());
 }
 
 #[test]
@@ -117,7 +144,7 @@ fn scenes_with_depth_of_field_takes() {
     let mut with = Vec::new();
     for s in &scenes {
         let Ok(focus) = skate_data::ice_camera::take_focus(&bytes, s.hash) else { continue };
-        let on: Vec<_> = focus.iter().enumerate().filter_map(|(i, f)| f.map(|f| (i, f))).collect();
+        let on: Vec<_> = focus.iter().enumerate().filter_map(|(i, f)| Some((i, f.as_ref()?.at(0.0)?))).collect();
         if !on.is_empty() {
             with.push((s.name.clone(), on));
         }
@@ -165,13 +192,35 @@ fn scenes_with_fisheye_keys() {
     // The film enders switch it off.
     let ender = take("08_Film_Ender_Outro");
     assert_eq!(ender[0].as_ref().unwrap().strength(1.0), Some(0.0));
-    // A race start with three takes cut at hard keys: records 0, 2, 4 and raw multipliers 54, 36, 40 of 256.
+    // A race start with three takes cut at hard keys: records 0, 2, 4 and raw multipliers 54, 36, 40 of 255.
     let slap = take("Sk3_RaceStarts_2_Slap_02");
     let slap = slap[0].as_ref().unwrap();
     assert_eq!(slap.records, [0, 2, 4]);
     for (k, raw) in [54.0f32, 36.0, 40.0].into_iter().enumerate() {
         let t = 0.5 * (slap.bounds[k] + slap.bounds[k + 1]);
-        let want = raw / 256.0 * skate_data::ice_camera::FISHEYE_MULTIPLIER_SCALE;
+        let want = raw / 255.0 * skate_data::ice_camera::FISHEYE_MULTIPLIER_SCALE;
         assert!((slap.strength(t).unwrap() - want).abs() < 1e-4, "segment {k}: {:?}", slap.strength(t));
     }
+}
+
+/// SKATE3_ICE: the takes whose camera sits in SPACE 0 or 2 (an actor's frame or place), with their AVATARs.
+#[test]
+#[ignore = "needs the disc's ice_000.bin (SKATE3_ICE)"]
+fn takes_in_an_actors_space() {
+    let Some(bytes) = ice() else { panic!("set SKATE3_ICE") };
+    let ice_path = PathBuf::from(std::env::var_os("SKATE3_ICE").unwrap());
+    let table = std::fs::read(ice_path.with_file_name("scene_000.bin")).expect("scene_000.bin beside ice_000.bin");
+    let mut found = 0;
+    for s in skate_data::scene_table::parse(&table).unwrap() {
+        for (i, t) in scene_tracks(&bytes, s.hash).unwrap_or_default().iter().enumerate() {
+            let spaces: std::collections::BTreeSet<_> = t.segments.iter()
+                .map(|g| (g.eye_space.mode, g.eye_space.avatar, g.look_space.mode, g.look_space.avatar))
+                .filter(|g| matches!(g.0, 0 | 2) || matches!(g.2, 0 | 2)).collect();
+            if !spaces.is_empty() {
+                found += 1;
+                println!("{} take {i}: {spaces:?} actors {:?}", s.name, s.actors.iter().map(|a| (a.character.as_str(), a.kind.as_str())).collect::<Vec<_>>());
+            }
+        }
+    }
+    assert!(found > 0);
 }

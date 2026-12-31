@@ -502,11 +502,15 @@ def _decode_vertices(d: bytes, vb: int, count: int, vdesc: dict) -> dict:
         fmt, off = e["format_name"], e["offset"]
         vals: list = []
         if e["usage_name"] == "POSITION" and fmt == "SHORT4":
+            ws = []
             for v in range(count):
-                x, y, z = struct.unpack_from(">3h", d, vb + v * stride + off)
+                x, y, z, w = struct.unpack_from(">4h", d, vb + v * stride + off)
                 vals.append((x * POS_SCALE + POS_BIAS[0],
                              y * POS_SCALE + POS_BIAS[1],
                              z * POS_SCALE + POS_BIAS[2]))
+                ws.append(w)
+            # The 4th short is the cloth particle index on ROPA garments (docs/hails-additions/54-cloth.md).
+            out["position_w"] = ws
         elif fmt == "PACKED11_11_10N":
             for v in range(count):
                 vals.append(_dec_11_11_10(_u32(d, vb + v * stride + off)))

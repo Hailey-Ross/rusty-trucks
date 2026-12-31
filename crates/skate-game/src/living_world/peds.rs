@@ -34,6 +34,8 @@ pub(crate) struct PedData {
     /// The stock ped AI graph on the shared graph runtime (behavior runtime; `None` when the
     /// install has none).
     pub graph: Option<Arc<super::ped_graph::PedGraph>>,
+    /// The other AI graphs ped types name (marquee, photographer), by compiled path.
+    pub entity_graphs: BTreeMap<String, Arc<super::ped_graph::PedGraph>>,
     /// The stock mood tables and each entity type's reaction set (`ped_mood`).
     pub mood: Option<Arc<skate_core::living_world::peds::mood::MoodTables>>,
     pub reaction_sets: Arc<BTreeMap<String, String>>,
@@ -76,6 +78,14 @@ impl PedData {
             set.entries.get(skate_core::living_world::peds::anim::names::IDLE).is_some_and(|l| !l.is_empty() && l.iter().all(|c| self.clips.contains_key(&c.clip)))
         };
         self.anim_sets.get_key_value(name).filter(|(_, s)| playable(s)).or_else(|| self.anim_sets.get_key_value("default").filter(|(_, s)| playable(s)))
+    }
+
+    /// The AI graph `entity` runs. `None`: its own graph is not loaded; it never runs the pedestrian one instead.
+    pub(crate) fn graph_of(&self, entity: &str) -> Option<&super::ped_graph::PedGraph> {
+        match self.catalog.entities.get(entity).and_then(|e| e.ai_graph.as_deref()).map(super::ped_graph::stategraph_path) {
+            Some(path) if path != super::ped_graph::AI_GRAPH => self.entity_graphs.get(&path).map(|g| &**g),
+            _ => self.graph.as_deref(),
+        }
     }
 
     pub(crate) fn ready(&self) -> bool {
@@ -365,6 +375,8 @@ pub(crate) struct PluginMotionRun {
     pub hand_prop_taken: bool,
     /// A hand prop throw clip the brain asked for (`82E3E648` plays it on the ped, blend 0.2) and its blend.
     pub throw_clip: Option<(&'static str, f32)>,
+    /// The asked throw clip went onto the channel: the release waits for its time left (`82E3ED50`).
+    pub throw_playing: bool,
     /// A tazer clip the brain asked for (`ChaseRequest::TazerClip`), and the last one the channel took with whether
     /// the ped's set had it (read by `ped_hand_props::sync_hand_props` for `PedBrain::update_tazer_clip`).
     pub tazer_clip: Option<&'static str>,
@@ -493,6 +505,8 @@ pub(crate) enum PedEvent {
         /// Who touched the ped (the brain's contact record `+3184`; players: `PLAYER_TARGET_BASE + n`).
         toucher: u64,
     },
+    /// A ped attempting a takedown (`toucher`) knocked this ped down on touch (`82E39974`).
+    Tackled { id: LivingWorldId, toucher: u64 },
     /// A contact during the ped's takedown attempt (not by its target): stored, not played (`82E38FB8` stores the
     /// reaction; the attempt has no Colliding transition); it plays at the ped's next Colliding (b326).
     ContactStored {
@@ -587,7 +601,7 @@ pub(crate) fn skater_hit(
 
 /// A ped touching the ped at `ped` (retail `sub_82E38FB8` kind 5 with a ped toucher): `toucher` stood there and moved
 /// at `velocity` relative to the ped. NOT RETAIL YET: the ped body speed after the contact (retail: the Havok solve) is
-/// the closing speed along the line between the two.
+/// the closing speed along the line between the two. `forced`: the toucher is attempting a takedown (`82E3D968`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ped_hit(
     ped: Vec3,
@@ -597,6 +611,7 @@ pub(crate) fn ped_hit(
     rules: &skate_core::living_world::peds::skater_contact::CollisionRules,
     ignore_standing: bool,
     zombie: bool,
+    forced: bool,
 ) -> Option<(skate_core::living_world::peds::skater_contact::ReactionKind, skate_core::living_world::peds::skater_contact::ReactionDirection, f32)> {
     use skate_core::living_world::peds::skater_contact::{ped_reaction, reaction_direction};
     let d = [ped.x - toucher[0], ped.z - toucher[2]];
@@ -609,7 +624,7 @@ pub(crate) fn ped_hit(
     if closing <= 0.0 {
         return None;
     }
-    let kind = ped_reaction([closing, 0.0], [0.0, 0.0], rules, ignore_standing, zombie, false)?;
+    let kind = ped_reaction([closing, 0.0], [0.0, 0.0], rules, ignore_standing, zombie, forced)?;
     Some((kind, reaction_direction(n, [heading.sin(), heading.cos()]), closing))
 }
 
@@ -617,10 +632,15 @@ pub(crate) fn ped_hit(
 /// toucher on its next step.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PedContact {
-    touched: LivingWorldId,
-    toucher: LivingWorldId,
-    toucher_at: [f32; 3],
-    velocity: [f32; 3],
+    pub(crate) touched: LivingWorldId,
+    pub(crate) toucher: LivingWorldId,
+    pub(crate) toucher_at: [f32; 3],
+    pub(crate) velocity: [f32; 3],
+}
+
+/// A ped attempting a takedown knocked the touched ped down: `brain+3248` of the touched ped counts it (`82E399A4`).
+pub(crate) fn tackled(pending: &[PedContact], touched: LivingWorldId, toucher: u64, attempting: &std::collections::BTreeSet<LivingWorldId>, can_knock_down: bool) -> bool {
+    can_knock_down && pending.iter().any(|c| c.touched == touched && c.toucher.to_u64() == toucher && attempting.contains(&c.toucher))
 }
 
 impl PedClips for PedData {
@@ -740,6 +760,18 @@ pub(crate) fn prepare(asset_root: &std::path::Path, map_name: &str, rules: &NavR
                 pending.keys().cloned().collect::<Vec<_>>().join(", ")
             );
             loaded.graph = Some(Arc::new(graph));
+            // The marquee types' graphs (standing pros, photographers).
+            let marquee = |e: &skate_core::living_world::peds::PedEntity| e.model.as_ref().and_then(|m| loaded.catalog.models.get(m)).is_some_and(|m| m.category == Some(1));
+            let paths: std::collections::BTreeSet<String> = loaded.catalog.entities.values().filter(|e| marquee(e)).filter_map(|e| e.ai_graph.as_deref()).map(super::ped_graph::stategraph_path).filter(|p| p != super::ped_graph::AI_GRAPH).collect();
+            for path in paths {
+                match super::ped_graph::PedGraph::load(asset_root, &path) {
+                    Ok(g) => {
+                        info!("PED_GRAPH {path}: {} behaviours, {} conditions; not ported yet: {:?}", g.behaviors.len(), g.conditions.len(), g.pending().keys().collect::<Vec<_>>());
+                        loaded.entity_graphs.insert(path, Arc::new(g));
+                    }
+                    Err(error) => warn!("PED_GRAPH {path} not loaded (these peds only stand): {error}"),
+                }
+            }
             match super::ped_graph::PedGraph::load(asset_root, super::ped_graph::CONVERSATION_GRAPH) {
                 Ok(g) => {
                     info!("PED_GRAPH conversation plugin: {} behaviours, {} conditions; not ported yet: {:?}", g.behaviors.len(), g.conditions.len(), g.pending().keys().collect::<Vec<_>>());
@@ -988,6 +1020,8 @@ pub(crate) fn advance_peds(
     let mut neighbours: Vec<Neighbour> = list.iter().map(|(p, b, ..)| Neighbour { order: id_order(p.id), position: b.position.to_array() }).collect();
     let ids: Vec<LivingWorldId> = list.iter().map(|(p, ..)| p.id).collect();
     let pending = std::mem::take(&mut *ped_contacts);
+    // SetAttemptingTakedown (`82E3D920`, attack.xml): on from the attack until the attempt is decided.
+    let tacklers: std::collections::BTreeSet<LivingWorldId> = list.iter().filter(|(.., m)| m.is_some_and(|m| m.brain.takedown_active)).map(|(p, ..)| p.id).collect();
     // Skater touchers (`IActor` owners, contact kind 5 with the skater thresholds): the players, then the NPC skaters
     // in id order (the user, 2026-10-16: NPC skaters knock peds over in retail).
     let mut actors: Vec<(u64, [f32; 3], [f32; 3])> = observers.observers.iter().enumerate().map(|(i, o)| (PLAYER_TARGET_BASE + i as u64, o.position, o.velocity)).collect();
@@ -1025,7 +1059,8 @@ pub(crate) fn advance_peds(
             // weights pick the upper body, b99), played once over locomotion; it replaces the carry pose, which comes back
             // once the slot is free and the prop is still held.
             if let Some((clip, blend)) = body.plugin_motion.throw_clip.take() {
-                if !body.player.channel_request(set, clip, blend, blend) {
+                body.plugin_motion.throw_playing = body.player.channel_request(set, clip, blend, blend);
+                if !body.plugin_motion.throw_playing {
                     info!("PED_HAND_PROP ped=#{} no clip {clip} tick={tick}", ped.id.serial);
                 }
             }
@@ -1064,7 +1099,7 @@ pub(crate) fn advance_peds(
                     let step = skate_core::living_world::peds::skater_contact::ReactionStep { anim: avoid.clip, mirror: avoid.mirror, blend: 0.1, cycle: false };
                     if body.player.react(set, vec![step], 0.0) {
                         // Avoid's StopChannel.
-                        body.player.channel_stop_own();
+                        body.player.channel_stop(settings.ped_brain.values.stop_channel_fade);
                     } else {
                         warn!("PED_AVOID ped=#{} {} not in the anim set", ped.id.serial, avoid.clip);
                     }
@@ -1098,7 +1133,7 @@ pub(crate) fn advance_peds(
                 let steps = skate_core::living_world::peds::skater_contact::reaction_steps(r.kind, r.direction);
                 if body.player.react(set, steps, set.collision.ground_seconds) {
                     // Entering Collision stops the upper-body channel (`StopChannel`, motiongraph_collision.xml).
-                    body.player.channel_stop_own();
+                    body.player.channel_stop(settings.ped_brain.values.stop_channel_fade);
                     if r.kind == skate_core::living_world::peds::skater_contact::ReactionKind::Knockdown {
                         body.player.begin_knockdown(r.direction);
                     }
@@ -1162,11 +1197,12 @@ pub(crate) fn advance_peds(
                 let skater = if body_in_solve { solve_hit().or(skater) } else { skater };
                 let touched = || pending.iter()
                     .filter(|c| c.touched == ped.id && ignored != Some(c.toucher.to_u64()))
-                    .find_map(|c| ped_hit(body.position, body.heading, c.toucher_at, c.velocity, &rules, ignore_standing, settings.zombie).map(|h| (h, c.toucher.to_u64())));
+                    .find_map(|c| ped_hit(body.position, body.heading, c.toucher_at, c.velocity, &rules, ignore_standing, settings.zombie, tacklers.contains(&c.toucher)).map(|h| (h, c.toucher.to_u64())));
                 // A takedown under way stores contacts instead of reacting (82E38FB8, 826A4BE8, 826A4E50, b317 / b326): docs/hails-additions/26f-living-world-peds.md#takedown-contact-handling
                 let attempting = mind.is_some_and(|m| m.brain.takedown_active);
                 let attacking = |toucher: u64| attempting && mind.is_some_and(|m| m.brain.takedown_target == Some(toucher));
                 let contact = skater.or_else(touched).filter(|(_, t)| !attacking(*t));
+                let was_tackled = contact.is_some_and(|(_, t)| tackled(&pending, ped.id, t, &tacklers, rules.can_knock_down));
                 if knocked_down {
                     if let Some(((kind, direction, closing), toucher)) = contact {
                         use skate_core::living_world::peds::anim::KnockdownContact;
@@ -1179,6 +1215,9 @@ pub(crate) fn advance_peds(
                             info!("PED_COLLIDING ped=#{} by={toucher} {what} kind={} closing={closing:.2} tick={tick}", ped.id.serial, kind.name());
                             if matches!(result, KnockdownContact::ReHit(..)) {
                                 events.write(PedEvent::Hit { id: ped.id, kind, direction, closing, toucher });
+                                if was_tackled {
+                                    events.write(PedEvent::Tackled { id: ped.id, toucher });
+                                }
                             }
                         }
                     }
@@ -1186,6 +1225,9 @@ pub(crate) fn advance_peds(
                     // Stored, not played (the attempt states have no Colliding transition); the latest contact wins.
                     if mind.is_some_and(|m| m.brain.pending_reaction.is_none()) {
                         info!("PED_SKATER_CONTACT_STORED ped=#{} by={toucher} kind={} direction={} closing={closing:.2} tick={tick}", ped.id.serial, kind.name(), direction.name());
+                        if was_tackled {
+                            events.write(PedEvent::Tackled { id: ped.id, toucher });
+                        }
                     }
                     events.write(PedEvent::ContactStored { id: ped.id, kind, direction, closing, toucher });
                 } else if let Some(((kind, direction, closing), toucher)) = contact {
@@ -1207,12 +1249,15 @@ pub(crate) fn advance_peds(
                         body.player.react(set, steps, set.collision.ground_seconds)
                     };
                     if started {
-                        body.player.channel_stop_own();
+                        body.player.channel_stop(settings.ped_brain.values.stop_channel_fade);
                         if kind == skate_core::living_world::peds::skater_contact::ReactionKind::Knockdown {
                             body.player.begin_knockdown(direction);
                         }
                         info!("PED_SKATER_CONTACT ped=#{} by={toucher} kind={} direction={} closing={closing:.2} at=[{:.2}, {:.2}, {:.2}] tick={tick}", ped.id.serial, kind.name(), direction.name(), body.position.x, body.position.y, body.position.z);
                         events.write(PedEvent::Hit { id: ped.id, kind, direction, closing, toucher });
+                        if was_tackled {
+                            events.write(PedEvent::Tackled { id: ped.id, toucher });
+                        }
                     }
                 }
             }
@@ -1519,6 +1564,8 @@ pub(crate) struct PedPuppet {
     lod: u8,
     /// Bone-local basis of this GLB's joint frames relative to the rig's ([`ped_bone_basis`]).
     basis: Mat4,
+    /// The model is a roster character ([`look_path`]): its rig carries a board the ped rig does not have.
+    roster: bool,
 }
 
 fn render_basis() -> Mat4 {
@@ -1528,6 +1575,25 @@ fn render_basis() -> Mat4 {
 /// GLB path of a ped look (mod override first).
 pub(crate) fn glb_path(looks: &PedLooks, recipe: &str) -> String {
     looks.glb.get(recipe).cloned().unwrap_or_else(|| format!("private/living_world/models/{recipe}.glb"))
+}
+
+/// The roster rig's bones that the ped rig does not have; they keep their bind pose.
+const ROSTER_BONES: [&str; 11] = [
+    "SKATEBOARD_ROOT", "TRUCK_FRONT", "RIGHT_WHEELFRONT", "LEFT_WHEELFRONT", "TRUCK_BACK", "LEFT_WHEELBACK", "RIGHT_WHEELBACK",
+    "RIGHTTOEBASE_REPARENTED", "LEFTTOEBASE_REPARENTED", "LEFTHAND_REPARENTED", "RIGHTHAND_REPARENTED",
+];
+
+/// The model a ped loads and whether it is a roster character: a mod's look or the ped export first; the marquee people
+/// are not in the ped export, their roster model stands in.
+fn look_path(looks: &PedLooks, models: Option<&crate::custom_models::CustomModels>, asset_root: Option<&std::path::Path>, recipe: &str) -> (String, bool) {
+    let path = glb_path(looks, recipe);
+    if looks.glb.contains_key(recipe) || asset_root.is_none_or(|r| r.join(&path).is_file()) {
+        return (path, false);
+    }
+    match models.and_then(|m| m.recipe_path(recipe)) {
+        Some(roster) => (roster, true),
+        None => (path, false),
+    }
 }
 
 /// Load the GLB and bind its joints to the ped rig by name.
@@ -1545,12 +1611,14 @@ pub(crate) fn present_ped_looks(
     instances: Query<&bevy::scene::SceneInstance>,
     spawner: Res<SceneSpawner>,
     bindposes: Res<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
+    models: Option<Res<crate::custom_models::CustomModels>>,
+    config: Option<Res<crate::config::Config>>,
 ) {
     for (e, ped, puppet) in &mut peds {
         let Some(mut puppet) = puppet else {
-            let path = glb_path(&looks, &ped.recipe);
+            let (path, roster) = look_path(&looks, models.as_deref(), config.as_deref().map(|c| c.asset_root.as_path()), &ped.recipe);
             let scene = commands.spawn((SceneRoot(server.load(GltfAssetLabel::Scene(0).from_asset(path))), Transform::default(), Visibility::Hidden, ChildOf(e))).id();
-            commands.entity(e).insert(PedPuppet { scene: Some(scene), ..Default::default() });
+            commands.entity(e).insert(PedPuppet { scene: Some(scene), roster, ..Default::default() });
             continue;
         };
         let Some(scene) = puppet.scene else { continue };
@@ -1558,8 +1626,19 @@ pub(crate) fn present_ped_looks(
             continue;
         }
         let _event = super::timing::event(super::timing::EV_PED_BIND);
-        match crate::animation::AnimationStatus::for_scene(scene, &data.rig.names, &skins, &nodes, &parents) {
+        let mut bones = std::borrow::Cow::Borrowed(&data.rig.names);
+        if puppet.roster {
+            let extra: Vec<String> = ROSTER_BONES.iter().filter(|n| !bones.iter().any(|b| b.eq_ignore_ascii_case(n))).map(|n| n.to_string()).collect();
+            bones.to_mut().extend(extra);
+        }
+        match crate::animation::AnimationStatus::for_scene(scene, &bones, &skins, &nodes, &parents) {
             Ok(b) => {
+                // The roster board has no pose here: hidden (NOT RETAIL YET: the pros' prop).
+                if puppet.roster {
+                    for (n, _) in named.iter().filter(|(n, name)| name.as_str() == ROSTER_BONES[0] && parents.iter_ancestors(*n).any(|p| p == scene)) {
+                        commands.entity(n).insert(Transform::from_scale(Vec3::ZERO));
+                    }
+                }
                 // GLB bind globals per rig bone from the skin's inverse bind matrices.
                 let mut glb_bind: BTreeMap<usize, Mat4> = BTreeMap::new();
                 for (mesh, skin) in &skins {
@@ -2076,6 +2155,7 @@ pub(crate) fn install(app: &mut App) {
         .init_resource::<PedChaseGroups>()
         .init_resource::<PedConversations>()
         .init_resource::<PedPluginProps>()
+        .init_resource::<super::ped_plugins::PedClosedVolumes>()
         .add_message::<crate::hud_central::CentralMessage>()
         .init_resource::<super::ped_alerts::PedAlerts>()
         .add_systems(PostStartup, super::ped_alerts::load_alert_textures)
@@ -2356,9 +2436,8 @@ pub(crate) fn post_chase_messages(
 /// Obstacle / want target ids of the players (above every living-world id).
 pub(crate) const PLAYER_TARGET_BASE: u64 = u64::MAX - 64;
 
-/// The camera's SkaterIsUnderThreat (826B4288, research b1125): the local player has chasers (+0x18A0). NOT RETAIL
-/// YET: retail also counts peds warning the player (+0x18A4, ChannelWarnWantTarget); the jack flag (+0x18BC bit 7)
-/// stays clear, as no stock graph jacks.
+/// The camera's SkaterIsUnderThreat (826B4288): the local player has chasers (+0x18A0). The warnings (+0x18A4) are open:
+/// docs/hails-additions/26f-living-world-peds.md#the-security-chase-camera-2026-12-24
 fn publish_threat(groups: Res<PedChaseGroups>, camera: Option<ResMut<crate::camera::CameraRuntime>>) {
     let Some(mut camera) = camera else { return };
     let threat = groups.0.get(&PLAYER_TARGET_BASE).is_some_and(|g| !g.chasers.is_empty());
@@ -2392,7 +2471,7 @@ pub(crate) fn think_peds(
     mut events: ResMut<bevy::ecs::message::Messages<PedEvent>>,
     mut cursor: Local<Option<bevy::ecs::message::MessageCursor<PedEvent>>>,
     mut touchers: Local<BTreeMap<u64, u64>>,
-    (mut traffic_events, cars, mut plugin_props, physics, linked_props, skater, mut scatter, traffic, mut recognizers): (MessageReader<super::vehicles::TrafficEvent>, Query<(&super::vehicles::TrafficCar, &super::vehicles::CarMotion)>, ResMut<PedPluginProps>, Option<Res<crate::physics::GamePhysics>>, Query<&super::ped_hand_props::ReleasedHandProp>, Option<Res<crate::physics::SkaterRuntime>>, Local<(f32, Option<u64>, bool)>, Option<Res<super::vehicles::TrafficState>>, Local<Vec<u64>>),
+    (mut traffic_events, cars, mut plugin_props, physics, linked_props, skater, mut scatter, traffic, mut recognizers, closed_volumes): (MessageReader<super::vehicles::TrafficEvent>, Query<(&super::vehicles::TrafficCar, &super::vehicles::CarMotion)>, ResMut<PedPluginProps>, Option<Res<crate::physics::GamePhysics>>, Query<&super::ped_hand_props::ReleasedHandProp>, Option<Res<crate::physics::SkaterRuntime>>, Local<(f32, Option<u64>, bool)>, Option<Res<super::vehicles::TrafficState>>, Local<Vec<u64>>, Option<Res<super::ped_plugins::PedClosedVolumes>>),
 ) {
     let _span = super::timing::span(super::timing::THINK_PEDS);
     // The world's recognizer list (b88 §5): peds that left go (End `826A2E40` erases them).
@@ -2425,7 +2504,9 @@ pub(crate) fn think_peds(
     let mut seat_carry: Vec<(u64, [f32; 3])> = Vec::new();
     // Horn kind 2 at a ped (`sub_82E3C3D0`: the honker id into brain `+3232`; the last car wins).
     let honked: BTreeMap<u64, u64> = traffic_events.read().filter_map(|e| match e { super::vehicles::TrafficEvent::HonkedAt { id, ped } => Some((*ped, id.to_u64())), _ => None }).collect();
-    let Some(graph) = data.graph.as_deref() else { return };
+    if data.graph.is_none() {
+        return;
+    }
     // The honking cars' pose for RunFromHonker (`826A1358` looks the car up every frame): position and forward.
     let car_pose: BTreeMap<u64, ([f32; 3], [f32; 3])> = cars.iter().map(|(c, m)| (c.id.to_u64(), (m.curr.translation.to_array(), (m.curr.rotation * Vec3::Z).to_array()))).collect();
     // Skater contact collisions (`PedEvent::Hit`) broadcast; non-hit peds record `nearbycollision`: docs/hails-additions/26f-living-world-peds.md#ped-collision-broadcast
@@ -2435,6 +2516,7 @@ pub(crate) fn think_peds(
     // (a non-interruptible chase, a plugin with the collision override) posts nothing yet.
     let (mut hits, mut collisions) = (Vec::<u64>::new(), Vec::<(u64, Option<u64>)>::new());
     let mut stored = Vec::<(u64, skate_core::living_world::peds::skater_contact::StoredReaction)>::new();
+    let mut tackles = Vec::<u64>::new();
     for e in cursor.read(&events) {
         match e {
             PedEvent::Hit { id, toucher, .. } => {
@@ -2445,6 +2527,7 @@ pub(crate) fn think_peds(
                 stored.push((id.to_u64(), skate_core::living_world::peds::skater_contact::StoredReaction { kind: *kind, direction: *direction, closing: *closing, toucher: Some(*toucher) }));
                 touchers.insert(id.to_u64(), *toucher);
             }
+            PedEvent::Tackled { id, .. } => tackles.push(id.to_u64()),
             PedEvent::Colliding { id } => collisions.push((id.to_u64(), touchers.remove(&id.to_u64()))),
             _ => {}
         }
@@ -2452,7 +2535,6 @@ pub(crate) fn think_peds(
     if settings.net_role == super::NetRole::Client || !settings.ped_brain.enabled {
         return;
     }
-    let program = &graph.graph.runtime.program;
     let dt = tick_seconds(state.world.clock().hz);
     let tick = state.world.tick();
     // The scatter alarm (`sub_826C1348` once per world step, copied to every ped by `sub_826BDB50`; b654): raised while
@@ -2526,6 +2608,7 @@ pub(crate) fn think_peds(
         // think they follow the body from its authored pose, so a moved bench takes its seats along.
         if let (Some(authored), Some(dynamics)) = (pp.key.as_ref().and_then(|k| data.plugins.placed.get(&k.0)), physics.as_ref().and_then(|p| p.prop_dynamics())) {
             let pose = |(o, b): (skate_core::math::Vector3, skate_core::math::Basis3)| ([o.x, o.y, o.z], b.columns);
+            let closed = closed_volumes.as_deref().map(super::ped_plugins::PedClosedVolumes::all).unwrap_or_default();
             for (prop, original) in pp.props.iter_mut().zip(authored) {
                 let body = prop.id as u32;
                 let (Some(spawn), Some(now)) = (dynamics.spawn_pose(body), dynamics.pose(body)) else { continue };
@@ -2549,15 +2632,14 @@ pub(crate) fn think_peds(
                     }
                     (w.position, w.facing) = (position, facing);
                 }
-                // DMO plugin check 82C56DB0 (b136 / b137); when retail runs it is open (NOT RETAIL YET): docs/hails-additions/26f-living-world-peds.md#dmo-plugin-check
-                use skate_core::living_world::peds::plugins::{check_prop, seats_in_water, PropCheck, ROTATION_EPSILON};
+                // DMO plugin check 82C56DB0 (b136 / b137), here every think: docs/hails-additions/26f-living-world-peds.md#dmo-plugin-check
+                use skate_core::living_world::peds::plugins::{seats_in_water, ROTATION_EPSILON};
                 let moved = (0..3).any(|k| (now.0[k] - spawn.0[k]).abs() > 1e-3)
                     || (0..3).any(|c| (0..3).any(|r| (now.1[c][r] - spawn.1[c][r]).abs() > ROTATION_EPSILON));
                 // The per-seat pavement probe (`82C539A8`) is not applied yet: our probe fails 10-23% of untouched
                 // authored seats (test `living_world_authored_plugin_seats_pass_the_pavement_probe`), so it is not
                 // retail's yet; a moved, upright prop keeps its seats as before.
-                let tipped = moved && dynamics.plugin_check_limits(body)
-                    .is_some_and(|(tolerance, max_distance)| check_prop(spawn, now, tolerance, max_distance) == PropCheck::DisableAll);
+                let checked_off = super::ped_plugins::switched_off(dynamics.plugin_check_limits(body), spawn, now, &closed);
                 // NOT RETAIL (ours, user 2026-10-18: a seat stops being offered once its bench is in the water): a moved
                 // prop with a seat in water is off too; asked again only when a seat moved (or first seen moved).
                 let wet = if !moved {
@@ -2597,10 +2679,10 @@ pub(crate) fn think_peds(
                             pp.settings.water_above, pp.settings.water_max_depth);
                     }
                 }
-                let off = tipped || wet;
+                let off = checked_off || wet;
                 if off != prop.disabled {
                     prop.disabled = off;
-                    let why = if off && wet { "disabled (a seat in water), occupants evicted" } else if off { "disabled (moved / tipped), occupants evicted" } else { "enabled again" };
+                    let why = if off && wet { "disabled (a seat in water), occupants evicted" } else if off && !moved { "disabled (closed volume), occupants evicted" } else if off { "disabled (moved / tipped / closed volume), occupants evicted" } else { "enabled again" };
                     info!("PED_PLUGIN_PROP {} {:016X} {why} tick={tick}", prop.class, prop.id);
                 }
             }
@@ -2739,6 +2821,8 @@ pub(crate) fn think_peds(
     // Still-ped reports queue: at most this many full reports per tick, the rest wait their turn.
     let mut still_budget = STILL_REPORTS_PER_TICK;
     for (entity_id, ped, mut body, mut mind) in list {
+        let Some(graph) = data.graph_of(&ped.entity) else { continue };
+        let program = &graph.graph.runtime.program;
         let mind = &mut *mind;
         let body = &mut *body;
         let me = ped.id.to_u64();
@@ -2870,6 +2954,7 @@ pub(crate) fn think_peds(
                 mind.brain.pending_reaction = Some(r);
                 mind.brain.begin_colliding = true;
             }
+            mind.brain.takedowns += tackles.iter().filter(|t| **t == me).count() as u32;
             if hits.contains(&me) {
                 mind.brain.begin_colliding = true;
                 mind.brain.colliding = true;
@@ -2996,7 +3081,7 @@ pub(crate) fn think_peds(
         mind.last_at = Some(at);
         // The takedown contact (`82E38FB8` sets the controller's begin-colliding byte +8 and records the touched entity
         // at brain +0xC70; `826A4BE8` succeeds when that entity is the target, b317): our skater cylinder against the
-        // ped while the takedown plays. `takedowns` is our own count (brain+3248 counts ped-on-ped chase touches).
+        // ped while the takedown plays. `takedowns` also counts these touches (ours: brain+3248 counts only a tackle by another ped, `82E399A4`).
         if mind.brain.takedown_active && !mind.brain.takedown_contact {
             let ped_radius = data.nav.as_deref().map_or(super::vehicle_contacts::FALLBACK_PED_RADIUS, |m| m.agent[1]);
             if let Some(p) = mind.brain.takedown_target.filter(|t| *t >= PLAYER_TARGET_BASE).and_then(|t| target(t)) {
@@ -3629,6 +3714,7 @@ pub(crate) fn think_peds(
                     }
                     ChaseRequest::HandPropClip { clip } => {
                         body.plugin_motion.throw_clip = Some((clip, settings.ped_brain.values.hand_prop.clip_blend));
+                        body.plugin_motion.throw_playing = false;
                         info!("PED_HAND_PROP ped=#{} throw clip {clip} target={:?} tick={tick}", ped.id.serial, mind.brain.hand_prop.throw.map(|t| t.target));
                         continue;
                     }

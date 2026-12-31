@@ -1144,7 +1144,8 @@ fn follow_volume(
     mut sinks: Query<&mut AudioSink, With<NativeOutput>>,
     voices: Option<ResMut<super::Voices>>,
     mut listeners: Query<&mut SpatialListener, With<super::GameAudioListener>>,
-    music: Option<Res<super::music::Music>>,
+    music: Option<ResMut<super::music::Music>>,
+    time: Res<Time<Real>>,
 ) {
     let Some(settings) = settings else { return };
     // rodio 0.20's spatial source gives the ear FARTHER from the source the larger factor
@@ -1164,6 +1165,9 @@ fn follow_volume(
     // is paused: the output keeps running with the world's layers at 0, so only the music is heard.
     let menu_music = silenced && music.as_ref().is_some_and(|m| m.menu_playing());
     let silenced = silenced && !menu_music;
+    // The output runs on with the world at 0 until the music is out (doc 11 "Which playlist plays").
+    let fading = music.is_some_and(|mut m| m.menu_fade.step(silenced && !super::movie_playing(), time.delta_secs())) && silenced && !super::movie_playing();
+    let (silenced, menu_music) = (silenced && !fading, menu_music || fading);
     let volume = settings.master().clamp(0.0, 1.0);
     // The measured world layers (zone beds, location sets, crossfades) are tuned at measured retail
     // level × RETAIL_SCALE; against the native voices (retail level) they play at the measured

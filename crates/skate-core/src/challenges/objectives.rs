@@ -87,6 +87,50 @@ pub const MASK_BYTES: usize = 14;
 /// Entries kept in each per-objective list; the oldest drops first.
 pub const LIST_MAX: usize = 32;
 
+/// Which objectives a list shows (82C6D5E8; docs/hails-additions/42-challenges.md "Which goals are listed"). The masks
+/// hold [`State`] bits. The default is the disc's default parameter row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listing {
+    /// Group +104: the states listed.
+    pub states: u32,
+    /// Group +108: the states listed while the objective's change lingers.
+    pub linger_states: u32,
+    /// Group +112: armed and active objectives stay listed while another one lingers.
+    pub keep_open: bool,
+    /// Group updates (60 per second) a state change lingers for (82C73FC8).
+    pub linger_updates: u32,
+}
+
+impl Default for Listing {
+    fn default() -> Self {
+        Self { states: u32::MAX, linger_states: 0, keep_open: true, linger_updates: 60 }
+    }
+}
+
+/// What the list rule reads of one objective.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListRow {
+    pub state: State,
+    pub linger: u32,
+    /// DisplayInHUD.
+    pub displayed: bool,
+    pub master: bool,
+}
+
+impl Listing {
+    /// The indices of the listed rows, in row order (82C6D5E8).
+    pub fn listed(&self, rows: &[ListRow]) -> Vec<usize> {
+        let lingers = |r: &ListRow| self.linger_states & r.state as u32 != 0 && r.linger != 0;
+        let hide_open = !self.keep_open && rows.iter().any(|r| r.displayed && lingers(r));
+        rows.iter().enumerate()
+            .filter(|(_, r)| r.displayed && !r.master
+                && !(hide_open && matches!(r.state, State::Armed | State::Active))
+                && (self.states & r.state as u32 != 0 || lingers(r)))
+            .map(|(i, _)| i)
+            .collect()
+    }
+}
+
 /// One objective's row data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Definition {
@@ -156,6 +200,18 @@ pub struct Objective {
     pub records: Records,
     /// Points this objective accumulated (`+0x2BC`; GetAccumulatedPoints).
     pub points: i32,
+    /// Group updates left of the last state change's linger (`+0x4FC`).
+    pub linger: u32,
+}
+
+impl Objective {
+    /// 82C73FC8: a new state starts the linger, the same state leaves it.
+    fn set_state(&mut self, state: State, linger_updates: u32) {
+        if self.state != state {
+            self.linger = linger_updates;
+        }
+        self.state = state;
+    }
 }
 
 /// What a condition sees besides its objective (the evaluation context block, b841 §1).
@@ -236,6 +292,7 @@ pub struct Group {
     pub master: Option<usize>,
     /// WipeoutOver adds the bail's score (group `+0x218`: the challenge's playlist field 0x02B828CCDB4785E4 == 0x1F).
     pub wipeout_points: bool,
+    pub listing: Listing,
     inside: Vec<u64>,
     all_reported: bool,
 }
@@ -283,8 +340,8 @@ impl UniqueTricks {
 impl Group {
     pub fn new(definitions: impl IntoIterator<Item = Definition>) -> Self {
         let objectives = definitions.into_iter()
-            .map(|definition| Objective { definition, state: State::Inactive, records: Records::default(), points: 0 }).collect();
-        Self { objectives, requirement: 0, hints: true, unique: UniqueTricks::default(), flow: [0, 1], master: None, wipeout_points: false, inside: Vec::new(), all_reported: false }
+            .map(|definition| Objective { definition, state: State::Inactive, records: Records::default(), points: 0, linger: 0 }).collect();
+        Self { objectives, requirement: 0, hints: true, unique: UniqueTricks::default(), flow: [0, 1], master: None, wipeout_points: false, listing: Listing::default(), inside: Vec::new(), all_reported: false }
     }
 
     /// GetGroupAccumulatedPoints (82C65188).
@@ -305,7 +362,7 @@ impl Group {
         match o.definition.activation {
             Activation::Immediate => self.make_active(i, out),
             Activation::Volume { volume, .. } if self.inside.contains(&volume) => self.make_active(i, out),
-            _ => o.state = State::Armed,
+            _ => o.set_state(State::Armed, self.listing.linger_updates),
         }
     }
 
@@ -359,7 +416,7 @@ impl Group {
     fn make_active(&mut self, i: usize, out: &mut Vec<Event>) {
         let inside = self.inside.clone();
         let o = &mut self.objectives[i];
-        o.state = State::Active;
+        o.set_state(State::Active, self.listing.linger_updates);
         o.records.entered.clear();
         for v in inside {
             push(&mut o.records.entered, v);
@@ -370,7 +427,14 @@ impl Group {
     /// Flow.DeactivateObjective: armed or active -> inactive.
     pub fn deactivate(&mut self, i: usize) {
         if let Some(o) = self.objectives.get_mut(i).filter(|o| matches!(o.state, State::Armed | State::Active)) {
-            o.state = State::Inactive;
+            o.set_state(State::Inactive, self.listing.linger_updates);
+        }
+    }
+
+    /// The countdown each group update ends with (82C75D30), `updates` of them.
+    pub fn advance_linger(&mut self, updates: u32) {
+        for o in &mut self.objectives {
+            o.linger = o.linger.saturating_sub(updates);
         }
     }
 
@@ -382,7 +446,8 @@ impl Group {
         o.records = Records::default();
         o.points = 0;
         if reactivate && o.state != State::Inactive {
-            o.state = if o.definition.activation == Activation::Immediate { State::Active } else { State::Armed };
+            let state = if o.definition.activation == Activation::Immediate { State::Active } else { State::Armed };
+            o.set_state(state, self.listing.linger_updates);
         }
         self.all_reported = false;
     }
@@ -395,7 +460,7 @@ impl Group {
         }
         for o in &mut self.objectives {
             o.records = Records::default();
-            o.state = State::Inactive;
+            o.set_state(State::Inactive, self.listing.linger_updates);
             o.points = 0;
         }
         self.all_reported = false;
@@ -476,12 +541,12 @@ impl Group {
                     if let (State::Active, Activation::Volume { volume: v, fail_on_exit }) = (o.state, o.definition.activation) {
                         if v == volume {
                             if fail_on_exit {
-                                o.state = State::Failed;
+                                o.set_state(State::Failed, self.listing.linger_updates);
                                 out.push(Event::LeftScoringBoundary(i));
                                 out.push(Event::Failed(i));
                             } else {
                                 o.records = Records::default();
-                                o.state = State::Armed;
+                                o.set_state(State::Armed, self.listing.linger_updates);
                             }
                         }
                     }
@@ -555,6 +620,9 @@ impl Group {
                     o.records.used_marker = false;
                     o.records.set_marker = false;
                 }
+                if message == (Message::Tick { gated: false }) {
+                    self.advance_linger(1);
+                }
             }
             _ => {}
         }
@@ -585,7 +653,7 @@ impl Group {
     fn mode_reset(&mut self, mode: Activation) {
         for o in self.objectives.iter_mut().filter(|o| o.definition.activation == mode && o.state == State::Active) {
             o.records.tricks.clear();
-            o.state = State::Armed;
+            o.set_state(State::Armed, self.listing.linger_updates);
         }
     }
 
@@ -613,13 +681,13 @@ impl Group {
                 if o.definition.completes_group {
                     for j in (0..self.objectives.len()).filter(|&j| j != i) {
                         if self.objectives[j].state != State::Complete {
-                            self.objectives[j].state = State::Complete;
+                            self.objectives[j].set_state(State::Complete, self.listing.linger_updates);
                             out.push(Event::Completed(j));
                             completed.push(j);
                         }
                     }
                 }
-                self.objectives[i].state = State::Complete;
+                self.objectives[i].set_state(State::Complete, self.listing.linger_updates);
                 out.push(Event::Completed(i));
                 completed.push(i);
             } else if !o.definition.failure_first {
@@ -667,6 +735,63 @@ mod tests {
             mask[b] = true;
         }
         Definition { activation, mask, failure_first: false, completes_group: false }
+    }
+
+    fn list_row(state: State, linger: u32) -> ListRow {
+        ListRow { state, linger, displayed: true, master: false }
+    }
+
+    #[test]
+    fn a_list_shows_its_states_and_what_lingers() {
+        use State::*;
+        let rows = [list_row(Inactive, 0), list_row(Armed, 5), list_row(Active, 0), list_row(Complete, 5), list_row(Complete, 0), list_row(Failed, 0)];
+        assert_eq!(Listing::default().listed(&rows), [0, 1, 2, 3, 4, 5]);
+        let drops_done = Listing { states: 0x16, linger_states: 0x1E, ..Default::default() };
+        assert_eq!(drops_done.listed(&rows), [1, 2, 3, 5], "Hall of Meat: a finished goal stays only while it lingers");
+        let mut left_out = rows;
+        left_out[2].displayed = false;
+        left_out[3].master = true;
+        assert_eq!(drops_done.listed(&left_out), [1, 5]);
+    }
+
+    #[test]
+    fn a_lingering_goal_hides_the_open_ones_unless_they_are_kept() {
+        use State::*;
+        let lesson = Listing { states: 0x6, linger_states: 0xE, keep_open: false, ..Default::default() };
+        let rows = |linger| [list_row(Armed, 0), list_row(Active, 0), list_row(Complete, linger)];
+        assert_eq!(lesson.listed(&rows(1)), [2]);
+        assert_eq!(lesson.listed(&rows(0)), [0, 1]);
+        assert_eq!(Listing { keep_open: true, ..lesson }.listed(&rows(1)), [0, 1, 2]);
+        assert_eq!(lesson.listed(&[list_row(Active, 60), list_row(Armed, 0)]), Vec::<usize>::new(), "a goal that just opened hides itself too");
+        let mut hidden = rows(1);
+        hidden[2].displayed = false;
+        assert_eq!(lesson.listed(&hidden), [0, 1], "a row off the HUD does not linger");
+        let mut master = rows(1);
+        master[2].master = true;
+        assert_eq!(lesson.listed(&master), Vec::<usize>::new(), "the first pass counts the master row");
+    }
+
+    #[test]
+    fn a_state_change_lingers_for_60_group_updates() {
+        let mut g = Group::new([def(Activation::Immediate, &[12]), def(Activation::Immediate, &[])]);
+        assert_eq!(g.objectives[0].linger, 0);
+        g.activate_all(&mut Vec::new());
+        g.advance_linger(60);
+        assert_eq!((g.objectives[0].linger, g.objectives[1].linger), (0, 0));
+        g.handle(Message::Tick { gated: false }, &mut |_, _| true);
+        assert_eq!((g.objectives[0].state, g.objectives[0].linger), (State::Complete, 59), "the update it completes in counts");
+        assert_eq!(g.objectives[1].linger, 0);
+        g.handle(Message::Tick { gated: true }, &mut |_, _| false);
+        assert_eq!(g.objectives[0].linger, 59, "one countdown per update");
+        for _ in 0..59 {
+            g.handle(Message::Tick { gated: false }, &mut |_, _| false);
+        }
+        assert_eq!(g.objectives[0].linger, 0);
+        g.start_active(1);
+        assert_eq!(g.objectives[1].linger, 0, "the same state again does not linger");
+        g.listing.linger_updates = 10;
+        g.reset_all();
+        assert_eq!(g.objectives[0].linger, 10);
     }
 
     /// 82C6D168 (b934): mode 1 keeps a window of rows the activation accepts (finished rows do not use it up) and

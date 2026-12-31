@@ -6,6 +6,7 @@ struct SkinStamp {
     enabled: vec4<f32>,
     row_x: vec4<f32>,
     row_y: vec4<f32>,
+    dirt: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var stamp_texture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var stamp_sampler: sampler;
@@ -27,9 +28,11 @@ struct SkinStamp {
 #else
 #import skate_character_lighting::{CharacterParams, shade_character, character_normal, character_albedo}
 #import bevy_pbr::pbr_bindings
+#import bevy_pbr::mesh_functions::get_tag
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var retail_mask: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var retail_mask_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var<uniform> retail: CharacterParams;
+@group(#{MATERIAL_BIND_GROUP}) @binding(108) var dirt_texture: texture_2d<f32>;
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -115,6 +118,28 @@ fn fragment(
     let base = pbr_input.material.base_color.rgb;
     let stamped = select(base * mix(vec3<f32>(1.0), decal.rgb, opacity), mix(base, decal.rgb, opacity), stamp.enabled.w > 0.0);
     pbr_input.material.base_color = vec4<f32>(stamped, pbr_input.material.base_color.a);
+#endif
+
+#ifndef PREPASS_PIPELINE
+    // decal2 (cloth, skin) / decal (face), after the stamp: lerp to the unsquared dirt by its alpha x i_params.
+    let dirt = textureSample(dirt_texture, pbr_bindings::base_color_sampler, in.uv);
+    let soiled = mix(pbr_input.material.base_color.rgb, dirt.rgb, dirt.a * stamp.dirt.x);
+    pbr_input.material.base_color = vec4<f32>(soiled, pbr_input.material.base_color.a);
+
+    // An NPC fade (vendor/README.md "Fade alpha in MeshTag"): the blocks above put the outfit's own alpha back.
+#ifndef MESHLET_MESH_MATERIAL_PASS
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    let fade_tag = get_tag(in.instance_index);
+    if fade_tag != 0u {
+        let fade = bitcast<f32>(fade_tag ^ 0x80000000u);
+        var own = retail_albedo.a;
+#ifdef VERTEX_UVS_B
+        own = mix(own, hair_alpha, stamp.enabled.y);
+#endif
+        pbr_input.material.base_color.a = select(own * fade, -fade, fade < 0.0);
+    }
+#endif
+#endif
 #endif
 
     // alpha discard

@@ -366,6 +366,7 @@ pub(super) fn advance(
     super::respawn::observe(physics, skater)?;
     publish_output(physics, skater, tick)?;
     camera_output::advance(physics, skater, &feedback, camera)?;
+    super::context_sets::update(physics, skater, teleported);
     let deck = physics.board.bodies()[BodyId::Deck.index()];
     let score = &skater.animation.motion.score_packet;
     let deck_frame = physics.board.part_transforms()[BodyId::Deck.index()];
@@ -396,12 +397,14 @@ pub(super) fn advance(
         reverting:skater.player_input.physical.state.flag_66 != 0,
         revert_exited:skater.player_input.physical.state.flag_70 != 0,
         metrics_124:true,
+        hips:std::array::from_fn(|i|skater.skeleton.record.pose[23][3][i]),
+        ground:Some(skater.player_input.player.hips_line_test_1488).filter(|t|t.valid!=0).map(|t|t.surface),
         pump_acceleration:skater.ground.pumping.pump_acceleration,
         wheels:skater.player_input.physical.collision.wheel_count_0 as i32,
+        over:skater.air_context.over,
     });
     crate::frame_timing::hitch::add_phase(crate::frame_timing::hitch::PHASE_SCORING, scoring_started);
     scoring?;
-    super::context_sets::update(physics, skater, teleported);
     super::climbing::approach::advance(physics, skater, controls);
     skater.animation_input.finish_output_publication();
     skater.player_input.player.update_count_1316 =

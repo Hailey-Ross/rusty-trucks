@@ -22,6 +22,15 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 /// The running mods' strings (modding/text.rs), laid over the language and the engine strings.
 static MOD_TEXT: std::sync::RwLock<BTreeMap<String, String>> = std::sync::RwLock::new(BTreeMap::new());
 
+/// The disc's English text, from the menu movie set (retail_menu_movies.rs).
+static ENGLISH: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
+
+pub(crate) fn set_english(table: Option<&serde_json::Value>) {
+    let Some(table) = table.and_then(serde_json::Value::as_object).filter(|t| !t.is_empty()) else { return };
+    *ENGLISH.write().unwrap_or_else(|e| e.into_inner()) =
+        table.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect();
+}
+
 #[derive(serde::Deserialize)]
 struct Setting {
     language: String,
@@ -90,16 +99,28 @@ pub(crate) fn load(asset_root: &Path, name: &str) -> Active {
     active
 }
 
-/// Picks and loads the start language (first call wins).
-pub(crate) fn init(asset_root: &Path) {
-    let setting = std::fs::read(crate::user_settings::file(asset_root, "language.json"))
-        .ok()
+/// The language a start would pick (`asset_root`: the installation, none before the first setup).
+pub(crate) fn wanted(asset_root: Option<&Path>) -> &'static str {
+    let setting = asset_root.and_then(|root| std::fs::read(crate::user_settings::file(root, "language.json")).ok())
         .and_then(|d| serde_json::from_slice::<Setting>(&d).ok())
         .map(|s| s.language);
     let env = std::env::var("SKATE_LANGUAGE").ok();
     let system = (env.is_none() && setting.is_none()).then(system_language).flatten();
-    let name = choose(env.as_deref(), setting.as_deref(), system);
-    let active = load(asset_root, name);
+    choose(env.as_deref(), setting.as_deref(), system)
+}
+
+/// The voices a language is heard with: the disc has French and German speech, everything else is English.
+pub(crate) fn voices(language: &str) -> &'static str {
+    match language {
+        "french" => "french",
+        "german" => "german",
+        _ => "english",
+    }
+}
+
+/// Picks and loads the start language (first call wins).
+pub(crate) fn init(asset_root: &Path) {
+    let active = load(asset_root, wanted(Some(asset_root)));
     bevy::log::info!("language {} ({} strings)", active.name, active.strings.len());
     let mut slot = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
     if slot.is_some() {
@@ -146,10 +167,10 @@ pub(crate) fn overlay_mods(map: &mut BTreeMap<String, String>) {
     }
 }
 
-/// A string of the chosen language (a mod's text over it); None when neither has it (the caller's English applies).
+/// A string of the chosen language, a mod's text over it, the disc's English under it; None when none has it.
 pub(crate) fn string(id: &str) -> Option<String> {
     let mods = MOD_TEXT.read().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
-    mods.or_else(|| active().strings.get(id).cloned())
+    mods.or_else(|| active().strings.get(id).cloned()).or_else(|| ENGLISH.read().unwrap_or_else(|e| e.into_inner()).get(id).cloned())
 }
 
 /// The language's name as FELanguage.GetLanguage gives it (825AA7F0: the table entry's name, capitalized).
@@ -211,6 +232,14 @@ mod tests {
         let missing = load(&dir, "dutch");
         assert_eq!(missing.name, "english", "a language without its file falls back to English");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn english_text_answers_when_no_other_language_has_the_string() {
+        set_english(Some(&serde_json::json!({"ID_TEST_ENGLISH_ONLY": "Km/h"})));
+        set_english(Some(&serde_json::json!({})));
+        assert_eq!(string("ID_TEST_ENGLISH_ONLY").as_deref(), Some("Km/h"), "an empty set changes nothing");
+        assert_eq!(string("ID_TEST_NOWHERE"), None);
     }
 
     #[test]

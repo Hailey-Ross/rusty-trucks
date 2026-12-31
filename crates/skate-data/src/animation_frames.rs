@@ -22,6 +22,9 @@ pub struct ClipFrames {
     /// LEFTHAND and RIGHTHAND pose keys of the clip record (doc 53); empty when it keys none.
     #[serde(default)]
     pub hand_keys: [Vec<(i16, i16)>; 2],
+    /// FACE pose keys of the clip record (doc 56); empty when it keys none.
+    #[serde(default)]
+    pub face_keys: Vec<(i16, i16)>,
 }
 
 #[derive(Debug, Deserialize)]

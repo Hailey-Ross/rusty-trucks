@@ -85,8 +85,8 @@ pub enum ActionCue {
 /// Release values with retail defaults (mod-overridable).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandPropSettings {
-    /// The light throw (ThrowHandPropAtTrashBin, `82E3E648` attack 0): launch speed (`0x821F1790` 5.0) and the time
-    /// to the release (`0x82063BE0` 0.91667 s).
+    /// The light throw (ThrowHandPropAtTrashBin, `82E3E648` attack 0): launch speed (`0x821F1790` 5.0) and how much of
+    /// its clip is left at the release (`0x82063BE0` 0.91667 s; `82D1D5F8`).
     pub light_speed: f32,
     pub light_release_seconds: f32,
     /// The attack throw (ThrowHandPropAtWantTarget): 10.0 (`0x82063BF0`) and 0.8333 s (`0x82063BE4`).
@@ -94,8 +94,8 @@ pub struct HandPropSettings {
     pub attack_release_seconds: f32,
     /// The attack aim's look-ahead for the target and the ped (`82E3E960`, `0x82063BE4` 0.8333 s).
     pub attack_lead_seconds: f32,
-    /// The intercept solve's epsilon (`sub_82E15CD0`); the image word at `0x82195100` does not read as a float, the
-    /// value is [inferred] (1.19e-7, the constant the same code uses elsewhere, b93 B1).
+    /// The intercept solve's epsilon (`sub_82E15CD0`, `0x8219B100` 1e-5): the dominant flat distance and the closing
+    /// speed must exceed it.
     pub intercept_epsilon: f32,
     /// The aim jitter's length range, meters (`sub_82E17508`: `0x82165A10` 0.0, `0x820C6D98` 0.25).
     pub jitter_min: f32,
@@ -139,7 +139,7 @@ impl Default for HandPropSettings {
             attack_speed: 10.0,
             attack_release_seconds: 0.833_3,
             attack_lead_seconds: 0.833_3,
-            intercept_epsilon: 1.19e-7,
+            intercept_epsilon: 1.0e-5,
             jitter_min: 0.0,
             jitter_max: 0.25,
             aim_lift: 1.0,
@@ -162,6 +162,8 @@ impl Default for HandPropSettings {
 pub struct HandPropThrow {
     pub target: Vec3,
     pub speed: f32,
+    /// `+3256`: the prop leaves the hand once this much of the throw clip is left, seconds.
+    pub release_left: f32,
 }
 
 /// The launch solve `sub_82E16AB0` [code]: the horizontal speed is `speed`, the flight time is the flat distance over
@@ -429,7 +431,7 @@ impl PedBrain {
             return None;
         }
         self.hand_prop.linked = true;
-        self.hand_prop.throw = Some(HandPropThrow { target, speed: settings.light_speed });
+        self.hand_prop.throw = Some(HandPropThrow { target, speed: settings.light_speed, release_left: settings.light_release_seconds });
         self.set_timer(THROW_TIMER, settings.light_release_seconds);
         Some(light_throw_clip(flat_angle(heading, position, target)))
     }
@@ -442,7 +444,7 @@ impl PedBrain {
             return None;
         }
         self.hand_prop.linked = true;
-        self.hand_prop.throw = Some(HandPropThrow { target, speed: settings.attack_speed });
+        self.hand_prop.throw = Some(HandPropThrow { target, speed: settings.attack_speed, release_left: settings.attack_release_seconds });
         self.set_timer(THROW_TIMER, settings.attack_release_seconds);
         Some(attack_throw_clip(flat_angle(heading, aim.position, target)))
     }
@@ -460,10 +462,15 @@ impl PedBrain {
         Some([0.0; 3])
     }
 
-    /// Per-ped release step (82E3ED50): pending throw releases when timer 34 runs out; returns the release velocity.
-    pub fn update_hand_prop_release(&mut self, settings: &HandPropSettings, prop_position: Vec3) -> Option<Vec3> {
+    /// Per-ped release step (82E3ED50), returns the release velocity. `clip_left`: seconds left on the channel (0 once it
+    /// is free), None while the throw clip has not started: docs/hails-additions/26g-living-world-ped-interactions.md#hand-prop-release
+    pub fn update_hand_prop_release(&mut self, settings: &HandPropSettings, prop_position: Vec3, clip_left: Option<f32>) -> Option<Vec3> {
         let throw = self.hand_prop.throw?;
-        if !self.hand_prop.holding || self.timer(THROW_TIMER) > 0.0 {
+        let waiting = match clip_left {
+            Some(left) => left > throw.release_left,
+            None => self.timer(THROW_TIMER) > 0.0,
+        };
+        if !self.hand_prop.holding || waiting {
             return None;
         }
         let (velocity, time) = launch(prop_position, throw.target, throw.speed, settings.half_gravity).unwrap_or(([0.0; 3], -1.0));
@@ -535,9 +542,9 @@ mod tests {
         assert_eq!(b.start_light_throw(&s, 0.0, [0.0; 3], [0.0, 0.5, 2.0]), Some("HandPropThrowLightForward"));
         let hand = [0.2, 1.2, 0.3];
         b.tick_timers(0.5);
-        assert_eq!(b.update_hand_prop_release(&s, hand), None, "before the release time");
+        assert_eq!(b.update_hand_prop_release(&s, hand, None), None, "before the release time");
         b.tick_timers(0.5);
-        let v = b.update_hand_prop_release(&s, hand).expect("released");
+        let v = b.update_hand_prop_release(&s, hand, None).expect("released");
         let (expected, time) = launch(hand, [0.0, 0.5, 2.0], 5.0, 4.9).unwrap();
         assert_eq!(v, expected);
         assert!((b.timer(THROW_REACTION_TIMER) - time).abs() < 1e-6);
@@ -561,6 +568,12 @@ mod tests {
         assert_eq!(intercept([4.0, 0.0, 4.0], [0.0; 3], [0.0; 3], 10.0, eps), None);
         assert_eq!(intercept([8.0, 0.0, 3.0], [0.0; 3], [0.0; 3], 0.0, eps), None);
         assert_eq!(intercept([8.0, 0.0, 0.0], [20.0, 0.0, 0.0], [0.0; 3], 10.0, eps), None);
+        // The dominant flat distance must exceed 1e-5 (`0x8219B100`), on either axis.
+        assert_eq!(eps, 1.0e-5);
+        for (near, far) in [([9.0e-6, 1.0, 0.0], [1.1e-5, 1.0, 0.0]), ([0.0, 1.0, 9.0e-6], [0.0, 1.0, 1.1e-5])] {
+            assert_eq!(intercept(near, [0.0; 3], [0.0; 3], 10.0, eps), None);
+            assert!(intercept(far, [0.0; 3], [0.0; 3], 10.0, eps).is_some());
+        }
     }
 
     /// `sub_82E17508`: a horizontal offset of length in [lo, hi).
@@ -601,12 +614,37 @@ mod tests {
         assert_eq!(b.start_attack_throw(&s, 0.0, still), None, "nothing held");
         b.hand_prop.holding = true;
         assert_eq!(b.start_attack_throw(&s, 6.0f32.atan2(1.0), still), Some("HandPropAttackThrow"), "facing the target");
-        assert_eq!(b.hand_prop.throw, Some(HandPropThrow { target: [6.0, 1.5, 1.0], speed: 10.0 }));
+        assert_eq!(b.hand_prop.throw, Some(HandPropThrow { target: [6.0, 1.5, 1.0], speed: 10.0, release_left: s.attack_release_seconds }));
         b.tick_timers(0.8);
-        assert_eq!(b.update_hand_prop_release(&s, [0.2, 1.2, 0.3]), None);
+        assert_eq!(b.update_hand_prop_release(&s, [0.2, 1.2, 0.3], None), None);
         b.tick_timers(0.05);
-        let v = b.update_hand_prop_release(&s, [0.2, 1.2, 0.3]).expect("released");
+        let v = b.update_hand_prop_release(&s, [0.2, 1.2, 0.3], None).expect("released");
         assert!(((v[0] * v[0] + v[2] * v[2]).sqrt() - 10.0).abs() < 1e-4);
+    }
+
+    /// `82E3ED50` with `82D1D5F8`: the release waits for the clip's time left, not for the time since the start, and a
+    /// clip that was stopped (a knockdown) has none left, so the prop goes at once.
+    #[test]
+    fn a_throw_releases_by_the_clips_time_left() {
+        let s = HandPropSettings::default();
+        let hand = [0.2, 1.2, 0.3];
+        let throwing = || {
+            let mut b = PedBrain::default();
+            b.hand_prop.holding = true;
+            b.start_light_throw(&s, 0.0, [0.0; 3], [0.0, 0.5, 2.0]).expect("throws");
+            b
+        };
+        let mut b = throwing();
+        b.tick_timers(0.3);
+        assert_eq!(b.update_hand_prop_release(&s, hand, Some(1.2)), None);
+        b.tick_timers(0.3);
+        assert!(b.timer(THROW_TIMER) > 0.0);
+        assert!(b.update_hand_prop_release(&s, hand, Some(0.9)).is_some(), "0.6 s into the 1.5 s clip");
+        assert!(!b.hand_prop.holding && b.hand_prop.throw.is_none());
+        assert!(throwing().update_hand_prop_release(&s, hand, Some(0.0)).is_some(), "the clip was stopped");
+        let mut late = throwing();
+        late.tick_timers(2.0);
+        assert_eq!(late.update_hand_prop_release(&s, hand, Some(1.0)), None, "the timer does not count while the clip plays");
     }
 
     /// DropHandProp releases in place with zero velocity.

@@ -261,8 +261,7 @@ pub(super) fn play(world: &mut World, mods: &Mods, owner: &str, key: String, opt
         }
         let handle = ensure_clip(world, &mut audio, owner, root, &opts.path)?;
         remove_voice(world, &mut audio, &slot);
-        let paused = opts.paused || mods.manager.snapshot["paused"].as_bool().unwrap_or(true)
-            || mods.manager.snapshot["replay"].as_bool().unwrap_or(false);
+        let paused = opts.paused || super::paused_now(world);
         let initial_gain = if opts.fade_in > 0.0 { 0.0 } else { opts.volume };
         let settings = PlaybackSettings {
             mode: if opts.looping { PlaybackMode::Loop } else { PlaybackMode::Once },
@@ -381,11 +380,7 @@ fn sync(world: &mut World) {
     // The spatial listener (shared with game audio) follows the camera in game_audio.
     let camera = world.query_filtered::<&Transform, With<crate::camera::GameplayCamera>>()
         .iter(world).next().copied();
-    let paused = {
-        let mods = world.resource::<Mods>();
-        camera.is_none() || mods.manager.snapshot["paused"].as_bool().unwrap_or(true)
-            || mods.manager.snapshot["replay"].as_bool().unwrap_or(false)
-    };
+    let paused = camera.is_none() || super::paused_now(world);
     world.resource_scope(|world, mut audio: Mut<ModAudio>| {
         // Native voices: the resolved position (a body, or the position + offset); gone when the
         // voice ended in the mixer or its body is gone.

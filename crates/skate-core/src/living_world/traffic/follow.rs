@@ -598,7 +598,7 @@ pub fn step(net: &RoadNetwork, signals: &SignalClock, cars: &mut [Car], dt: f32,
             }
         }
         if let (super::manoeuvre::Pending::LaneChange { lane: target }, Place::Lane { segment, lane }) = (decider.pending, me.cursor.place) {
-            let ext = me.length * 0.5;
+            let ext = me.length;
             let pass = ext * p.passage_factor + me.speed;
             let h = 0.5 * pass;
             let d = me.cursor.distance;
@@ -717,8 +717,8 @@ pub fn step(net: &RoadNetwork, signals: &SignalClock, cars: &mut [Car], dt: f32,
     events
 }
 
-/// `sub_82E14928` for car `i` onto `lane` of `segment`: ext = half the car's length (inferred, b71), the cars on
-/// that lane (incl. those changing into it) by distance.
+/// `sub_82E14928` for car `i` onto `lane` of `segment`: ext = the car's full length (interface vt+172 = 82E0BE68, the
+/// Z of the body bounds' max - min, 82C4DA40), the cars on that lane (incl. those changing into it) by distance.
 fn lane_change_gap(net: &RoadNetwork, cars: &[Car], i: usize, segment: usize, lane: u8) -> bool {
     let me = &cars[i];
     let seg = &net.segments[segment];
@@ -729,7 +729,7 @@ fn lane_change_gap(net: &RoadNetwork, cars: &[Car], i: usize, segment: usize, la
         .map(|(_, c)| super::spots::LaneCar { distance: c.cursor.distance, length: c.length, speed: c.speed })
         .collect();
     list.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    super::spots::gap_free(seg.length, seg.lanes >= 2 && lane < seg.lanes, me.cursor.distance, me.length * 0.5, me.speed, &list, &me.params.spots)
+    super::spots::gap_free(seg.length, seg.lanes >= 2 && lane < seg.lanes, me.cursor.distance, me.length, me.speed, &list, &me.params.spots)
 }
 
 #[cfg(test)]

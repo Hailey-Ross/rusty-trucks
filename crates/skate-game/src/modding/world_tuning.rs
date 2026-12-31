@@ -6,7 +6,13 @@ use serde_json::{json, Value};
 use skate_core::math::Vector3;
 use skate_mods::world_tuning::{parse, CarryPatch, LivingWorldPatch, Merge, Patch, PropTuningPatch, PropsPatch, DOMAINS};
 
+use crate::cloth_runtime::ClothSettings;
+use crate::hud_analyser::{Analyzer, Meter, Rules};
 use crate::living_world::LivingWorldSettings;
+use crate::nis_camera::{FlashRamp, NisCameraTuning, NisFlashTuning};
+use crate::nis_looks::NisLookTuning;
+use crate::oob_static::StaticLook;
+use crate::presentation_run::Presenter;
 use crate::physics::respawn::RespawnSettings;
 use crate::retail_backdrop::BackdropSettings;
 use crate::retail_exposure::ExposureMeter;
@@ -34,6 +40,44 @@ impl WorldTuning {
         }
         out.unwrap_or_default()
     }
+}
+
+/// Per meter a mod holds: the switch before the mod, and the value the mod set.
+#[derive(Resource, Default)]
+pub(crate) struct MeterHolds([Option<(bool, bool)>; 2]);
+
+const MOD_METERS: [Meter; 2] = [Meter::Analyzer, Meter::Manual];
+
+impl MeterHolds {
+    /// The switch without a mod's value: what the player's settings save.
+    pub(crate) fn player(&self, meter: Meter, now: bool) -> bool {
+        MOD_METERS.iter().position(|m| *m == meter).map_or(now, |i| before_mod(self.0[i], now))
+    }
+}
+
+/// A switch that no longer has the mod's value was changed by the player since.
+fn before_mod(hold: Option<(bool, bool)>, now: bool) -> bool {
+    hold.filter(|(_, set)| *set == now).map_or(now, |(before, _)| before)
+}
+
+/// docs/hails-additions/31-retail-menus.md#trick-analyzer
+fn apply_hud_meters(world: &mut World, want: [Option<bool>; 2]) {
+    let Some(meters) = world.get_resource::<Presenter>().map(|p| p.meters.clone()) else { return };
+    let mut holds = world.get_resource_or_insert_with(MeterHolds::default);
+    let Ok(mut meters) = meters.lock() else { return };
+    for ((meter, want), hold) in MOD_METERS.into_iter().zip(want).zip(&mut holds.0) {
+        let now = meters.on(meter);
+        let before = before_mod(*hold, now);
+        *hold = want.map(|v| (before, v));
+        meters.set(meter, want.unwrap_or(before));
+    }
+}
+
+/// Rebuild `domain` from its engine defaults and the current patches (after those defaults changed, e.g. a new map).
+pub(crate) fn refresh(world: &mut World, domain: &str) {
+    let t = world.remove_resource::<WorldTuning>().unwrap_or_default();
+    rebuild(world, &t, domain);
+    world.insert_resource(t);
 }
 
 /// Set (or with `None` remove) `owner`'s patch of `domain`, then rebuild that domain.
@@ -131,6 +175,9 @@ fn rebuild(world: &mut World, t: &WorldTuning, domain: &str) {
                 prop.floor = p.prop_floor.unwrap_or(floor);
                 prop.window = p.prop_window.unwrap_or(window);
             }
+            if let Some(mut bias) = world.get_resource_mut::<crate::retail_render::SunSelfBias>() {
+                bias.heights = p.self_bias.or(bias.retail);
+            }
         }
         "backdrop" => {
             let p = t.merged(domain, |p| if let Patch::Backdrop(p) = p { Some(p) } else { None });
@@ -176,6 +223,104 @@ fn rebuild(world: &mut World, t: &WorldTuning, domain: &str) {
                 None => world.insert_resource(s),
             }
         }
+        "bloom" => {
+            let p = t.merged(domain, |p| if let Patch::Bloom(p) = p { Some(p) } else { None });
+            let base = world.get_resource::<crate::retail_bloom::BloomBase>().map(|b| b.0.clone()).unwrap_or_default();
+            let s = crate::retail_bloom::BloomSettings {
+                enabled: p.enabled.unwrap_or(base.enabled),
+                threshold: p.threshold.unwrap_or(base.threshold),
+                saturation: p.saturation.unwrap_or(base.saturation),
+                gains: p.gains.map_or(base.gains, Vec3::from_array),
+                ghosts: p.ghosts.map_or(base.ghosts, |g| g.map(Vec4::from_array)),
+                c: p.radial_blur.unwrap_or(base.c),
+            };
+            match world.get_resource_mut::<crate::retail_bloom::BloomSettings>() {
+                Some(mut r) => *r = s,
+                None => world.insert_resource(s),
+            }
+        }
+        "oob_static" => {
+            let p = t.merged(domain, |p| if let Patch::OobStatic(p) = p { Some(p) } else { None });
+            let d = StaticLook::default();
+            let s = StaticLook {
+                enabled: p.enabled.unwrap_or(d.enabled),
+                texture_size: p.texture_size.unwrap_or(d.texture_size),
+                threshold: p.threshold.unwrap_or(d.threshold),
+                steps_per_second: p.steps_per_second.unwrap_or(d.steps_per_second),
+                phase_steps: p.phase_steps.unwrap_or(d.phase_steps),
+                tilings: p.tilings.unwrap_or(d.tilings),
+                gain: p.gain.unwrap_or(d.gain),
+                offset: p.offset.unwrap_or(d.offset),
+            };
+            match world.get_resource_mut::<StaticLook>() {
+                Some(mut r) => *r = s,
+                None => world.insert_resource(s),
+            }
+        }
+        "cloth" => {
+            let p = t.merged(domain, |p| if let Patch::Cloth(p) = p { Some(p) } else { None });
+            let d = ClothSettings::default();
+            let s = ClothSettings {
+                enabled: p.enabled.unwrap_or(d.enabled),
+                max_per_character: p.max_per_character.map_or(d.max_per_character, |v| v as usize),
+                params: skate_core::cloth::ClothParams {
+                    gravity: p.gravity.unwrap_or(d.params.gravity),
+                    slack: p.slack.unwrap_or(d.params.slack),
+                    iterations: p.iterations.unwrap_or(d.params.iterations),
+                    squash_y: p.squash_y.unwrap_or(d.params.squash_y),
+                    squash_n: p.squash_n.unwrap_or(d.params.squash_n),
+                    driver_keep: p.driver_keep.unwrap_or(d.params.driver_keep),
+                    dt_frames: p.dt_frames.map_or(d.params.dt_frames, |v| v as usize),
+                    wind_phase: p.wind_phase.unwrap_or(d.params.wind_phase),
+                    wind_amplitude: p.wind_amplitude.unwrap_or(d.params.wind_amplitude),
+                    wind_frequency: p.wind_frequency.unwrap_or(d.params.wind_frequency),
+                    wind_axes: p.wind_axes.unwrap_or(d.params.wind_axes),
+                },
+            };
+            match world.get_resource_mut::<ClothSettings>() {
+                Some(mut r) => *r = s,
+                None => world.insert_resource(s),
+            }
+        }
+        "hud_meters" => {
+            let p = t.merged(domain, |p| if let Patch::HudMeters(p) = p { Some(p) } else { None });
+            apply_hud_meters(world, [p.trick_analyzer, p.manual_meter]);
+            if let Some(mut analyzer) = world.get_resource_mut::<Analyzer>() {
+                let d = Rules::default();
+                analyzer.rules = Rules {
+                    hold_ticks: p.trace_hold_ticks.unwrap_or(d.hold_ticks),
+                    scale: p.trace_scale.unwrap_or(d.scale),
+                    half_width: p.trace_half_width.unwrap_or(d.half_width),
+                    still_distance: p.trace_still_distance.unwrap_or(d.still_distance),
+                    still_limit: p.trace_still_limit.unwrap_or(d.still_limit),
+                };
+            }
+        }
+        "cutscenes" => {
+            let p = t.merged(domain, |p| if let Patch::Cutscenes(p) = p { Some(p) } else { None });
+            let (camera, flash, look) = (NisCameraTuning::default(), NisFlashTuning::default(), NisLookTuning::default());
+            let ramps = |f: [[f32; 4]; 3]| f.map(|[to, rise, hold, fall]| FlashRamp { to, rise, hold, fall });
+            world.insert_resource(NisCameraTuning {
+                slowest: p.slowest.unwrap_or(camera.slowest),
+                fastest: p.fastest.unwrap_or(camera.fastest),
+                shake_view_degrees: p.shake_view_degrees.unwrap_or(camera.shake_view_degrees),
+            });
+            world.insert_resource(NisFlashTuning {
+                photo: p.photo_flash.map_or(flash.photo, ramps),
+                restart: p.restart_flash.map_or(flash.restart, ramps),
+            });
+            world.insert_resource(NisLookTuning {
+                sun_center: p.sun_center.map_or(look.sun_center, Vec3::from_array),
+                sun_scale: p.sun_scale.map_or(look.sun_scale, Vec3::from_array),
+                shadow_levels: p.shadow_levels.unwrap_or(look.shadow_levels),
+                fade_colors: p.fade_colors.map_or(look.fade_colors, |c| c.map(Vec3::from_array)),
+                fade_scale: p.fade_scale.unwrap_or(look.fade_scale),
+            });
+        }
+        "dirt" => {
+            let p = t.merged(domain, |p| if let Patch::Dirt(p) = p { Some(p) } else { None });
+            world.get_resource_or_init::<crate::dirt::SkaterDirt>().tuning = p;
+        }
         "exposure" => {
             let p = t.merged(domain, |p| if let Patch::Exposure(p) = p { Some(p) } else { None });
             let retail = ExposureMeter::default();
@@ -215,6 +360,7 @@ fn rebuild(world: &mut World, t: &WorldTuning, domain: &str) {
             if let Some(mut o) = world.get_resource_mut::<crate::living_world::vehicles::VehicleOverrides>() {
                 o.models = p.models.clone();
                 o.glbs = p.glbs.clone();
+                o.shapes = p.shapes.iter().map(|(k, s)| (k.clone(), crate::living_world::vehicle_shapes::CarShape::from_patch(k, s, crate::living_world::vehicle_shapes::read_mod_file))).collect();
                 o.bases = p.entities.clone();
                 o.paint_gain = p.paint_gain;
             }
@@ -242,6 +388,12 @@ fn rebuild(world: &mut World, t: &WorldTuning, domain: &str) {
             }
             if let Some(v) = p.reel_transition_seconds {
                 s.reel_transition_seconds = v;
+            }
+            if let Some(v) = p.park_axis_cosine {
+                s.park.axis_cosine = v;
+            }
+            if let Some(v) = p.park_height {
+                s.park.height = v;
             }
             match world.get_resource_mut::<crate::ftl_host::ChallengeTuning>() {
                 Some(mut r) => *r = s,
@@ -367,6 +519,10 @@ pub(crate) fn apply_living_world(s: &mut LivingWorldSettings, p: &LivingWorldPat
         c.avoid_crossing_dot = f.avoid_crossing_dot.map_or(c.avoid_crossing_dot, |v| v.clamp(-1.0, 1.0));
         c.avoider_extent = f.avoider_extent.map_or(c.avoider_extent, |v| v.max(0.0));
         c.avoider_extent_tail = f.avoider_extent_tail.map_or(c.avoider_extent_tail, |v| v.max(0.0));
+        c.contact_body = f.contact_body.map_or(c.contact_body, |v| v.max(0.0));
+        c.contact_band = f.contact_band.map_or(c.contact_band, |v| v.max(0.0));
+        c.contact_push = f.contact_push.map_or(c.contact_push, |v| v.map(|x| x.max(0.0)));
+        c.contact_damping = f.contact_damping.map_or(c.contact_damping, |v| v.max(0.0));
         for (to, from) in [(&mut c.path_turn_accel, f.path_turn_accel), (&mut c.path_turn_full_deg, f.path_turn_full_deg), (&mut c.path_turn_boost_deg, f.path_turn_boost_deg), (&mut c.path_turn_boost_rate, f.path_turn_boost_rate), (&mut c.path_turn_boost_max, f.path_turn_boost_max), (&mut c.path_turn_radius, f.path_turn_radius), (&mut c.controller_step, f.controller_step), (&mut c.contact_slow_fraction, f.contact_slow_fraction), (&mut c.contact_max_speed, f.contact_max_speed), (&mut c.brake_decel, f.brake_decel), (&mut c.brake_goal_radius, f.brake_goal_radius), (&mut c.brake_body_radius, f.brake_body_radius), (&mut c.brake_away_fraction, f.brake_away_fraction)] {
             *to = from.map_or(*to, |v| v.max(0.0));
         }
@@ -493,6 +649,7 @@ pub(crate) fn apply_living_world(s: &mut LivingWorldSettings, p: &LivingWorldPat
         t.reduce = f.push_reduce.unwrap_or(t.reduce);
         t.fast_speed = f.push_fast_speed.unwrap_or(t.fast_speed);
         t.downhill_slope = f.push_downhill_slope.unwrap_or(t.downhill_slope);
+        t.slope_frames = f.push_slope_frames.unwrap_or(t.slope_frames);
         t.max_heading_error = f.push_max_heading_deg.map_or(t.max_heading_error, f32::to_radians);
         t.right_foot = f.push_right_foot.map(Some).unwrap_or(t.right_foot);
         t.auto_pump = f.auto_pump.unwrap_or(t.auto_pump);
@@ -536,6 +693,7 @@ pub(crate) fn apply_living_world(s: &mut LivingWorldSettings, p: &LivingWorldPat
         b.values.scatter_seconds = f.scatter_seconds.unwrap_or(b.values.scatter_seconds);
         b.values.scatter_arrival_radius = f.scatter_arrival_radius.unwrap_or(b.values.scatter_arrival_radius);
         b.values.scatter_channel_fade = f.scatter_channel_fade.unwrap_or(b.values.scatter_channel_fade);
+        b.values.stop_channel_fade = f.stop_channel_fade.unwrap_or(b.values.stop_channel_fade);
         b.scatter_hold = f.scatter_hold.unwrap_or(b.scatter_hold);
         b.values.reach_check_seconds = f.reach_check_seconds.unwrap_or(b.values.reach_check_seconds);
         b.values.warn_speech = f.warn_speech.unwrap_or(b.values.warn_speech);
@@ -803,10 +961,10 @@ pub(crate) fn read(world: &World, domain: &str) -> Value {
             let nb = &s.npc_simulated.navmesh;
             let npc_walk_back = fields!(nb; plan_path_h, plan_path_v, goal_locate_radius, start_locate_radius, plan_direct_h, plan_direct_v, arrive_h, arrive_v, arrive_heading, line_up_h, line_up_v, leg_h, leg_v, leg_epsilon_sq, steer_full_lock, steer_gain, throttle_gain, slow_along, slow_gain, throttle_floor, floor_along, stall_steer, magnitude_cap, move_step_sq, move_anchor_sq, turn_step, turn_anchor, stall_ticks, push_period, stuck_waypoint_ticks, stuck_stall_ticks, stall_recovery_ticks);
             let po = &s.ped_obstacles;
-            let ped_obstacles = fields!(po; enabled, min_half_extent, moving_speed, recut_fraction, detour_margin, target_snap, step_height, held_is_obstacle, moving_solid, skaters, skater_half_extents, contact_slide, contact_slide_dot, avoid_horizon, avoid_ray_scale, avoid_accel, avoid_scale, avoid_head_on_dot, avoid_crossing_dot, avoider_extent, avoider_extent_tail, path_turn_accel, path_turn_full_deg, path_turn_boost_deg, path_turn_boost_rate, path_turn_boost_max, path_turn_max_deg, path_turn_radius, controller_step, contact_slow_fraction, contact_max_speed, brake_decel, brake_goal_radius, brake_body_radius, brake_away_fraction);
+            let ped_obstacles = fields!(po; enabled, min_half_extent, moving_speed, recut_fraction, detour_margin, target_snap, step_height, held_is_obstacle, moving_solid, skaters, skater_half_extents, contact_slide, contact_slide_dot, avoid_horizon, avoid_ray_scale, avoid_accel, avoid_scale, avoid_head_on_dot, avoid_crossing_dot, avoider_extent, avoider_extent_tail, contact_body, contact_band, contact_push, contact_damping, path_turn_accel, path_turn_full_deg, path_turn_boost_deg, path_turn_boost_rate, path_turn_boost_max, path_turn_max_deg, path_turn_radius, controller_step, contact_slow_fraction, contact_max_speed, brake_decel, brake_goal_radius, brake_body_radius, brake_away_fraction);
             let lc = &s.npc_simulated.controller;
             let npc_line_controller = fields!(lc; wipe_out, safe_slope, stuck_clear_distance, stuck_start_fraction, stuck_start_approach, reposition_ahead, reposition_past, remembered_window, reposition_interval, safe_jump_frames, safe_flag_frames, safe_run, stuck_clear_ticks, stuck_hold_ticks, stuck_gate_ticks, resnap_frames, stuck_limits);
-            let ped_brain = json!({"enabled": s.ped_brain.enabled, "mood": s.ped_brain.mood, "wander_speed": s.ped_brain.values.wander_speed, "warn_seconds": s.ped_brain.values.warn_seconds, "know_about_seconds": s.ped_brain.values.know_about_seconds, "mood_want_memory_seconds": s.ped_brain.values.mood_want_memory_seconds, "conversation_turn_seconds": s.ped_brain.values.conversation_turn_seconds, "conversation_gather_seconds": s.ped_brain.values.conversation_gather_seconds, "unreachable_radius": s.ped_brain.values.unreachable_radius, "reach_check_seconds": s.ped_brain.values.reach_check_seconds, "reach_snap_window": s.ped_brain.values.reach_snap_window, "scatter_seconds": s.ped_brain.values.scatter_seconds, "scatter_arrival_radius": s.ped_brain.values.scatter_arrival_radius, "scatter_channel_fade": s.ped_brain.values.scatter_channel_fade, "scatter_hold": s.ped_brain.scatter_hold, "run_from_honker_distance": s.ped_brain.run_from_honker.side_distance, "run_from_honker_speed": s.ped_brain.run_from_honker.run_speed, "warn_speech": s.ped_brain.values.warn_speech, "water_disables_seats": s.ped_brain.plugins.water_disables_seats, "water_max_depth": s.ped_brain.plugins.water_max_depth, "water_above": s.ped_brain.plugins.water_above});
+            let ped_brain = json!({"enabled": s.ped_brain.enabled, "mood": s.ped_brain.mood, "wander_speed": s.ped_brain.values.wander_speed, "warn_seconds": s.ped_brain.values.warn_seconds, "know_about_seconds": s.ped_brain.values.know_about_seconds, "mood_want_memory_seconds": s.ped_brain.values.mood_want_memory_seconds, "conversation_turn_seconds": s.ped_brain.values.conversation_turn_seconds, "conversation_gather_seconds": s.ped_brain.values.conversation_gather_seconds, "unreachable_radius": s.ped_brain.values.unreachable_radius, "reach_check_seconds": s.ped_brain.values.reach_check_seconds, "reach_snap_window": s.ped_brain.values.reach_snap_window, "scatter_seconds": s.ped_brain.values.scatter_seconds, "scatter_arrival_radius": s.ped_brain.values.scatter_arrival_radius, "scatter_channel_fade": s.ped_brain.values.scatter_channel_fade, "stop_channel_fade": s.ped_brain.values.stop_channel_fade, "scatter_hold": s.ped_brain.scatter_hold, "run_from_honker_distance": s.ped_brain.run_from_honker.side_distance, "run_from_honker_speed": s.ped_brain.run_from_honker.run_speed, "warn_speech": s.ped_brain.values.warn_speech, "water_disables_seats": s.ped_brain.plugins.water_disables_seats, "water_max_depth": s.ped_brain.plugins.water_max_depth, "water_above": s.ped_brain.plugins.water_above});
             let npc_simulated = json!({"enabled": s.npc_simulated.enabled, "radius": s.npc_simulated.radius, "max": s.npc_simulated.max, "respawn_seconds": s.npc_simulated.respawn_seconds, "respawn_min": s.npc_simulated.respawn_min, "respawn_max": s.npc_simulated.respawn_max, "placement_hold_seconds": s.npc_simulated.placement_hold_seconds, "respawn_hold_seconds": s.npc_simulated.respawn_hold_seconds, "anticipation_distance": s.npc_simulated.signals.anticipation_distance, "anticipation_frames": s.npc_simulated.signals.anticipation_frames, "max_crossed_nodes": s.npc_simulated.signals.max_crossed_nodes, "walk_back": s.npc_simulated.walk_back, "walk_arrive_distance": s.npc_simulated.navmesh.arrive_h, "walk_stuck_ticks": s.npc_simulated.navmesh.stuck_waypoint_ticks, "board_yaw": s.npc_simulated.board_yaw_on, "board_yaw_dead_zone": s.npc_simulated.board_yaw.dead_zone, "manual_value": s.npc_simulated.signals.manual_value, "board_yaw_mag_scale": s.npc_simulated.board_yaw.mag_scale, "air_steer": s.npc_simulated.air_steer_on, "air_steer_dead_zone_deg": s.npc_simulated.air_steer.dead_zone_deg, "air_steer_full_deg": s.npc_simulated.air_steer.full_deg, "avoid_anchor_ticks": s.npc_simulated.ground_steer.avoid_anchor_ticks, "bump": s.npc_simulated.bump});
             let mut out = json!({
                 "npc_walk_back": npc_walk_back,
@@ -909,7 +1067,8 @@ pub(crate) fn read(world: &World, domain: &str) -> Value {
         }),
         "shadows" => world.get_resource::<WorldShadowSettings>().map_or(Value::Null, |s| {
             let prop = world.get_resource::<crate::retail_render::PropWorldShadow>().copied().unwrap_or_default();
-            json!({"world_floor": s.floor.to_array(), "prop_floor": prop.floor, "prop_window": prop.window})
+            let bias = world.get_resource::<crate::retail_render::SunSelfBias>().copied().unwrap_or_default();
+            json!({"world_floor": s.floor.to_array(), "prop_floor": prop.floor, "prop_window": prop.window, "self_bias": bias.heights})
         }),
         "backdrop" => world.get_resource::<BackdropSettings>().map_or(Value::Null, |s| json!({"visible": s.visible, "proxy_terrain": s.proxy_terrain})),
         "respawn" => world.get_resource::<RespawnSettings>().map_or(Value::Null, |s| json!({"air_timeout_ticks": s.air_timeout_ticks})),
@@ -928,8 +1087,47 @@ pub(crate) fn read(world: &World, domain: &str) -> Value {
         }
         "challenges" => world.get_resource::<crate::ftl_host::ChallengeTuning>().map_or(Value::Null, |s| json!({
             "meter_red_fraction": s.meter.red_fraction, "meter_refresh_ticks": s.meter.refresh_ticks, "reel_enabled": s.reel_enabled,
-            "reel_slots": s.reel_slots, "reel_transition_seconds": s.reel_transition_seconds, "wait_step_off_seconds": s.wait_step_off_seconds})),
+            "reel_slots": s.reel_slots, "reel_transition_seconds": s.reel_transition_seconds, "wait_step_off_seconds": s.wait_step_off_seconds,
+            "park_axis_cosine": s.park.axis_cosine, "park_height": s.park.height})),
         "exposure" => world.get_resource::<ExposureMeter>().map_or(Value::Null, |s| json!({"meter_weights": s.weights.to_array(), "meter_scale": s.scale})),
+        "bloom" => world.get_resource::<crate::retail_bloom::BloomSettings>().map_or(Value::Null, |s| json!({
+            "enabled": s.enabled, "threshold": s.threshold, "saturation": s.saturation, "gains": s.gains.to_array(),
+            "ghosts": s.ghosts.map(|g| g.to_array()), "radial_blur": s.c})),
+        "oob_static" => world.get_resource::<StaticLook>().map_or(Value::Null, |s| json!({
+            "enabled": s.enabled, "texture_size": s.texture_size, "threshold": s.threshold, "steps_per_second": s.steps_per_second,
+            "phase_steps": s.phase_steps, "tilings": s.tilings, "gain": s.gain, "offset": s.offset})),
+        "cloth" => world.get_resource::<ClothSettings>().map_or(Value::Null, |s| {
+            let p = &s.params;
+            json!({"enabled": s.enabled, "max_per_character": s.max_per_character, "gravity": p.gravity, "slack": p.slack,
+                "iterations": p.iterations, "squash_y": p.squash_y, "squash_n": p.squash_n, "driver_keep": p.driver_keep,
+                "dt_frames": p.dt_frames, "wind_phase": p.wind_phase, "wind_amplitude": p.wind_amplitude,
+                "wind_frequency": p.wind_frequency, "wind_axes": p.wind_axes})
+        }),
+        "hud_meters" => world.get_resource::<Presenter>().and_then(|p| p.meters.lock().ok().map(|m| *m)).map_or(Value::Null, |m| {
+            let mut out = json!({"trick_analyzer": m.on(Meter::Analyzer), "manual_meter": m.on(Meter::Manual)});
+            if let Some(r) = world.get_resource::<Analyzer>().map(|a| &a.rules) {
+                out["trace_hold_ticks"] = json!(r.hold_ticks);
+                out["trace_scale"] = json!(r.scale);
+                out["trace_half_width"] = json!(r.half_width);
+                out["trace_still_distance"] = json!(r.still_distance);
+                out["trace_still_limit"] = json!(r.still_limit);
+            }
+            out
+        }),
+        "cutscenes" => {
+            let camera = world.get_resource::<NisCameraTuning>().copied().unwrap_or_default();
+            let flash = world.get_resource::<NisFlashTuning>().copied().unwrap_or_default();
+            let look = world.get_resource::<NisLookTuning>().cloned().unwrap_or_default();
+            let ramps = |f: [FlashRamp; 3]| f.map(|r| [r.to, r.rise, r.hold, r.fall]);
+            json!({"slowest": camera.slowest, "fastest": camera.fastest, "shake_view_degrees": camera.shake_view_degrees,
+                "photo_flash": ramps(flash.photo), "restart_flash": ramps(flash.restart), "sun_center": look.sun_center.to_array(),
+                "sun_scale": look.sun_scale.to_array(), "shadow_levels": look.shadow_levels,
+                "fade_colors": look.fade_colors.map(|c| c.to_array()), "fade_scale": look.fade_scale})
+        }
+        "dirt" => world.get_resource::<crate::dirt::SkaterDirt>().map_or(Value::Null, |s| {
+            let v = s.values(world.get_resource::<crate::physics::GamePhysics>().map(|p| p.settings.dirt));
+            json!({"enabled": s.enabled(), "rise": v.rise, "full": v.full, "fade": v.fade})
+        }),
         "decals" => world.get_resource::<DecalSettings>().map_or(Value::Null, |s| json!({"opacity": s.opacity})),
         "prop_sounds" => world.get_resource::<crate::game_audio::prop_sounds::PropSoundSettings>().map_or(Value::Null, |s| json!({
             "enabled": !s.disabled, "types": serde_json::to_value(&s.types).unwrap_or(Value::Null)})),
@@ -939,7 +1137,7 @@ pub(crate) fn read(world: &World, domain: &str) -> Value {
         "vehicles" => {
             let tables = world.get_resource::<crate::living_world::PopulationState>().and_then(|s| s.vehicles.as_ref()).map(|c| json!(c.categories));
             world.get_resource::<crate::living_world::vehicles::VehicleOverrides>().map_or(Value::Null, |o| json!({
-                "spawn_tables": tables, "entities": o.bases, "models": o.models, "glbs": o.glbs, "paint_gain": o.paint_gain.unwrap_or(1.0)}))
+                "spawn_tables": tables, "entities": o.bases, "models": o.models, "glbs": o.glbs, "shapes": o.shapes.iter().map(|(k, s)| (k.clone(), json!({"base": s.base, "bounds": s.bounds, "wheel_radius": s.wheel_radius, "collision_triangles": s.collision.as_ref().map(|c| c.triangles.len())}))).collect::<serde_json::Map<_, _>>(), "paint_gain": o.paint_gain.unwrap_or(1.0)}))
         }
         "roads" => world.get_resource::<crate::living_world::PopulationState>().map_or(Value::Null, |s| json!({
             "segments": s.roads.as_ref().map_or(0, |r| r.segments.len()), "junctions": s.roads.as_ref().map_or(0, |r| r.junctions.len()),
@@ -963,6 +1161,7 @@ mod tests {
         w.init_resource::<BackdropSettings>();
         w.init_resource::<RespawnSettings>();
         w.init_resource::<ExposureMeter>();
+        w.init_resource::<crate::retail_bloom::BloomSettings>();
         w.init_resource::<GhostTuning>();
         w.init_resource::<DecalSettings>();
         w.init_resource::<VideoScreenSettings>();
@@ -1032,7 +1231,7 @@ mod tests {
     #[test]
     fn ghost_fade_defaults_off_set_and_reset_on_disable() {
         let mut w = world();
-        assert_eq!(read(&w, "ghost"), json!({"enabled": false, "fade_in_seconds": 1.0f32, "hold_alpha": 0.68f32}));
+        assert_eq!(read(&w, "ghost"), json!({"enabled": false, "fade_in_seconds": 1.0f32, "hold_alpha": 0.5f32}));
         set(&mut w, "dev.a", "ghost", Some(json!({"fade_in_seconds": 2.5}))).unwrap();
         set(&mut w, "dev.b", "ghost", Some(json!({"fade_in_seconds": 0.5, "enabled": true}))).unwrap();
         let g = w.resource::<GhostTuning>().0;
@@ -1045,6 +1244,149 @@ mod tests {
         assert_eq!(w.resource::<GhostTuning>().0.fade_in_seconds, 0.5);
         clear_all(&mut w);
         assert_eq!(*w.resource::<GhostTuning>(), GhostTuning::default(), "mod disable restores the default");
+    }
+
+    #[test]
+    fn bloom_patches_the_disc_row_and_resets_on_disable() {
+        let mut w = world();
+        let disc = crate::retail_bloom::BloomSettings::from_rows(Some(&[[0.0, 0.0, 0.4, 0.0], [3.0, 0.1, 0.5, 0.0]]), Some(&[[0.2, 0.0, 0.0, 0.8]; 6]));
+        w.insert_resource(crate::retail_bloom::BloomBase(disc.clone()));
+        set(&mut w, "dev.a", "bloom", Some(json!({"threshold": 0.6, "gains": [1.0, 0.0, 0.0]}))).unwrap();
+        let s = w.resource::<crate::retail_bloom::BloomSettings>().clone();
+        assert_eq!((s.threshold, s.gains, s.ghosts), (0.6, Vec3::new(1.0, 0.0, 0.0), disc.ghosts));
+        assert_eq!(read(&w, "bloom")["threshold"], json!(0.6f32));
+        set(&mut w, "dev.b", "bloom", Some(json!({"threshold": 0.1, "ghosts": vec![[1.0, 1.0, 1.0, 2.0]; 6], "radial_blur": 0.5}))).unwrap();
+        let s = w.resource::<crate::retail_bloom::BloomSettings>().clone();
+        assert_eq!((s.threshold, s.ghosts, s.c), (0.6, [Vec4::new(1.0, 1.0, 1.0, 2.0); 6], 0.5));
+        clear_owner(&mut w, "dev.b");
+        let park = crate::retail_bloom::BloomSettings { saturation: 1.0, ..disc.clone() };
+        w.insert_resource(crate::retail_bloom::BloomBase(park));
+        refresh(&mut w, "bloom");
+        let s = w.resource::<crate::retail_bloom::BloomSettings>();
+        assert_eq!((s.threshold, s.saturation), (0.6, 1.0), "a new map keeps the patch");
+        w.insert_resource(crate::retail_bloom::BloomBase(disc.clone()));
+        set(&mut w, "dev.a", "bloom", None).unwrap();
+        assert_eq!(*w.resource::<crate::retail_bloom::BloomSettings>(), disc, "mod disable restores the disc row");
+    }
+
+    #[test]
+    fn oob_static_patches_retails_look_and_resets_on_disable() {
+        let mut w = world();
+        w.init_resource::<StaticLook>();
+        let d = StaticLook::default();
+        set(&mut w, "dev.a", "oob_static", Some(json!({"gain": 4.0, "phase_steps": [0.1, 0.2]}))).unwrap();
+        set(&mut w, "dev.b", "oob_static", Some(json!({"gain": 1.0, "texture_size": 128, "enabled": false}))).unwrap();
+        let s = *w.resource::<StaticLook>();
+        assert_eq!((s.gain, s.phase_steps, s.texture_size, s.enabled), (4.0, [0.1, 0.2], 128, false), "first writer wins per field");
+        assert_eq!((s.threshold, s.steps_per_second, s.tilings, s.offset), (d.threshold, d.steps_per_second, d.tilings, d.offset), "unset fields keep retail's value");
+        assert_eq!(read(&w, "oob_static")["tilings"], json!([[10.0, 5.625], [11.0, 6.625]]));
+        assert!(set(&mut w, "dev.a", "oob_static", Some(json!({"texture_size": 0}))).is_err());
+        clear_owner(&mut w, "dev.a");
+        let s = *w.resource::<StaticLook>();
+        assert_eq!((s.gain, s.phase_steps), (1.0, d.phase_steps));
+        set(&mut w, "dev.b", "oob_static", None).unwrap();
+        assert_eq!(*w.resource::<StaticLook>(), d, "mod disable restores retail");
+    }
+
+    #[test]
+    fn dirt_patches_the_disc_values_and_resets_on_disable() {
+        let mut w = world();
+        set(&mut w, "dev.a", "dirt", Some(json!({"fade": 0.5}))).unwrap();
+        set(&mut w, "dev.b", "dirt", Some(json!({"fade": 2.0, "full": 50.0, "enabled": false}))).unwrap();
+        assert_eq!(read(&w, "dirt"), json!({"enabled": false, "rise": 1.0f32, "full": 50.0f32, "fade": 0.5f32}), "first writer wins per field");
+        assert!(set(&mut w, "dev.a", "dirt", Some(json!({"full": 0.0}))).is_err());
+        clear_owner(&mut w, "dev.a");
+        assert_eq!(read(&w, "dirt")["fade"], json!(2.0f32));
+        clear_all(&mut w);
+        assert_eq!(w.resource::<crate::dirt::SkaterDirt>().tuning, Default::default(), "mod disable restores retail");
+    }
+
+    #[test]
+    fn cloth_patches_the_defaults_and_resets_on_disable() {
+        let mut w = world();
+        w.init_resource::<ClothSettings>();
+        let d = ClothSettings::default();
+        set(&mut w, "dev.a", "cloth", Some(json!({"gravity": -5.0, "wind_axes": [true, false, false]}))).unwrap();
+        set(&mut w, "dev.b", "cloth", Some(json!({"gravity": -1.0, "iterations": 3, "enabled": false}))).unwrap();
+        let s = w.resource::<ClothSettings>().clone();
+        assert_eq!((s.params.gravity, s.params.iterations, s.enabled), (-5.0, 3, false), "first writer wins per field");
+        assert_eq!((s.params.slack, s.max_per_character), (d.params.slack, d.max_per_character), "unset fields keep the default");
+        assert_eq!(read(&w, "cloth")["wind_axes"], json!([true, false, false]));
+        assert!(set(&mut w, "dev.a", "cloth", Some(json!({"iterations": 0}))).is_err());
+        clear_owner(&mut w, "dev.a");
+        assert_eq!(w.resource::<ClothSettings>().params.gravity, -1.0);
+        clear_all(&mut w);
+        assert_eq!(*w.resource::<ClothSettings>(), d, "mod disable restores the defaults");
+    }
+
+    #[test]
+    fn hud_meters_set_one_switch_and_go_back_on_disable() {
+        let mut w = world();
+        w.init_resource::<Presenter>();
+        let meters = w.resource::<Presenter>().meters.clone();
+        let on = || MOD_METERS.map(|m| meters.lock().unwrap().on(m));
+        meters.lock().unwrap().set(Meter::Manual, true);
+        set(&mut w, "dev.a", "hud_meters", Some(json!({"trick_analyzer": true}))).unwrap();
+        assert_eq!(on(), [true, true], "the other switch is left alone");
+        assert_eq!(read(&w, "hud_meters"), json!({"trick_analyzer": true, "manual_meter": true}));
+        set(&mut w, "dev.a", "hud_meters", Some(json!({"trick_analyzer": true, "manual_meter": false}))).unwrap();
+        assert_eq!(on(), [true, false]);
+        let holds = w.resource::<MeterHolds>();
+        assert_eq!((holds.player(Meter::Analyzer, true), holds.player(Meter::Manual, false)), (false, true), "the player's own switches");
+        assert!(!holds.player(Meter::Analyzer, false), "changed since: the player's value");
+        assert!(holds.player(Meter::Pump, true), "no mod holds the pump meter");
+        clear_owner(&mut w, "dev.a");
+        assert_eq!(on(), [false, true], "both go back to what they were");
+        set(&mut w, "dev.a", "hud_meters", Some(json!({"trick_analyzer": true}))).unwrap();
+        clear_all(&mut w);
+        assert_eq!(on(), [false, true]);
+    }
+
+    #[test]
+    fn the_stick_traces_rules_follow_the_owner() {
+        let mut w = world();
+        w.init_resource::<Presenter>();
+        w.init_resource::<Analyzer>();
+        set(&mut w, "dev.a", "hud_meters", Some(json!({"trace_hold_ticks": 600, "trace_scale": 80.0}))).unwrap();
+        let r = w.resource::<Analyzer>().rules.clone();
+        assert_eq!((r.hold_ticks, r.scale, r.half_width), (600, 80.0, Rules::default().half_width));
+        assert_eq!(read(&w, "hud_meters")["trace_hold_ticks"], json!(600));
+        assert!(set(&mut w, "dev.a", "hud_meters", Some(json!({"trace_still_limit": 0}))).is_err());
+        clear_owner(&mut w, "dev.a");
+        let (r, d) = (w.resource::<Analyzer>().rules.clone(), Rules::default());
+        assert_eq!((r.hold_ticks, r.scale), (d.hold_ticks, d.scale));
+    }
+
+    #[test]
+    fn cutscenes_patch_retails_constants_and_reset_on_disable() {
+        let mut w = world();
+        let retail = read(&w, "cutscenes");
+        set(&mut w, "dev.a", "cutscenes", Some(json!({"fastest": 2.0, "photo_flash": vec![[0.5, 0.1, 0.2, 0.3]; 3]}))).unwrap();
+        set(&mut w, "dev.b", "cutscenes", Some(json!({"fastest": 3.0, "shadow_levels": [2.0, 8.0, 32.0], "fade_scale": 0.02}))).unwrap();
+        let (camera, flash) = (*w.resource::<NisCameraTuning>(), *w.resource::<NisFlashTuning>());
+        assert_eq!((camera.fastest, camera.slowest), (2.0, NisCameraTuning::default().slowest), "first writer wins per field");
+        assert_eq!((flash.photo[2], flash.restart), (FlashRamp { to: 0.5, rise: 0.1, hold: 0.2, fall: 0.3 }, NisFlashTuning::default().restart));
+        assert_eq!((w.resource::<NisLookTuning>().shadow_levels, read(&w, "cutscenes")["fade_scale"].clone()), ([2.0, 8.0, 32.0], json!(0.02f32)));
+        assert!(set(&mut w, "dev.a", "cutscenes", Some(json!({"slowest": 0.0}))).is_err());
+        clear_owner(&mut w, "dev.a");
+        assert_eq!((w.resource::<NisCameraTuning>().fastest, *w.resource::<NisFlashTuning>()), (3.0, NisFlashTuning::default()));
+        clear_all(&mut w);
+        assert_eq!(read(&w, "cutscenes"), retail, "mod disable restores retail");
+    }
+
+    #[test]
+    fn a_meter_the_player_changed_since_stays() {
+        let mut w = world();
+        w.init_resource::<Presenter>();
+        let meters = w.resource::<Presenter>().meters.clone();
+        let on = || MOD_METERS.map(|m| meters.lock().unwrap().on(m));
+        set(&mut w, "dev.a", "hud_meters", Some(json!({"trick_analyzer": false}))).unwrap();
+        meters.lock().unwrap().toggle_row(0);
+        clear_owner(&mut w, "dev.a");
+        assert_eq!(on(), [true, false], "the player's row wins over the mod's cleanup");
+        set(&mut w, "dev.a", "hud_meters", Some(json!({"trick_analyzer": false}))).unwrap();
+        set(&mut w, "dev.a", "hud_meters", None).unwrap();
+        assert_eq!(on(), [true, false], "nil gives the player's choice back");
     }
 
     #[test]
@@ -1088,7 +1430,9 @@ mod tests {
         let mut w = world();
         w.init_resource::<crate::pause_man::ThePauseMan>();
         set(&mut w, "dev.a", "challenges", Some(json!({"reel_slots": 8, "reel_transition_seconds": 0.5, "meter_red_fraction": 0.9}))).unwrap();
-        set(&mut w, "dev.b", "challenges", Some(json!({"reel_slots": 2, "reel_enabled": false}))).unwrap();
+        set(&mut w, "dev.b", "challenges", Some(json!({"reel_slots": 2, "reel_enabled": false, "park_axis_cosine": 0.9, "park_height": 0.5}))).unwrap();
+        let park = w.resource::<crate::ftl_host::ChallengeTuning>().park;
+        assert_eq!((park.axis_cosine, park.height, read(&w, "challenges")["park_height"].clone()), (0.9, 0.5, json!(0.5)));
         let t = w.resource::<crate::ftl_host::ChallengeTuning>().clone();
         assert_eq!((t.reel_slots, t.reel_transition_seconds, t.meter.red_fraction, t.reel_enabled), (8, 0.5, 0.9, false));
         assert_eq!(read(&w, "challenges")["reel_slots"], json!(8));
@@ -1210,6 +1554,19 @@ mod tests {
     }
 
     #[test]
+    fn sun_self_bias_takes_mod_values_and_restores_the_disc() {
+        use crate::retail_render::SunSelfBias;
+        let mut w = world();
+        let disc = SunSelfBias { retail: Some([0.03, 0.06, 0.144]), heights: Some([0.03, 0.06, 0.144]) };
+        w.insert_resource(disc);
+        set(&mut w, "dev.a", "shadows", Some(json!({"self_bias": [0.1, 0.2, 0.3]}))).unwrap();
+        assert_eq!(w.resource::<SunSelfBias>().heights, Some([0.1, 0.2, 0.3]));
+        assert!(set(&mut w, "dev.b", "shadows", Some(json!({"self_bias": [-1.0, 0.0, 0.0]}))).is_err());
+        clear_all(&mut w);
+        assert_eq!(*w.resource::<SunSelfBias>(), disc, "mod disable restores the disc values");
+    }
+
+    #[test]
     fn ped_vehicle_contact_is_mod_reachable_and_reset_on_disable() {
         let mut w = world();
         let retail = LivingWorldSettings::default().ped_vehicle_contact;
@@ -1303,6 +1660,22 @@ mod tests {
         assert!(set(&mut w, "dev.b", "living_world", Some(json!({"npc_simulated": {"avoid_anchor_ticks": -1.0}}))).is_err());
         clear_owner(&mut w, "dev.a");
         assert_eq!(w.resource::<LivingWorldSettings>().npc_simulated.ground_steer.avoid_anchor_ticks, 15.0);
+    }
+
+    #[test]
+    fn ped_contact_push_is_mod_reachable_and_reset_on_disable() {
+        let mut w = world();
+        let values = |w: &World| {
+            let o = &w.resource::<LivingWorldSettings>().ped_obstacles;
+            (o.contact_body, o.contact_band, o.contact_push, o.contact_damping)
+        };
+        assert_eq!(values(&w), (0.25, 0.05, [3.0, 10.0], 0.7));
+        set(&mut w, "dev.a", "living_world", Some(json!({"ped_obstacles": {"contact_body": 0.5, "contact_push": [-1.0, 4.0], "contact_damping": 0.25}}))).unwrap();
+        assert_eq!(values(&w), (0.5, 0.05, [0.0, 4.0], 0.25), "a negative push is none");
+        assert_eq!(read(&w, "living_world")["ped_obstacles"]["contact_push"], json!([0.0, 4.0]));
+        assert!(set(&mut w, "dev.b", "living_world", Some(json!({"ped_obstacles": {"contact_push": [1.0]}}))).is_err());
+        clear_owner(&mut w, "dev.a");
+        assert_eq!(values(&w), (0.25, 0.05, [3.0, 10.0], 0.7));
     }
 
     #[test]

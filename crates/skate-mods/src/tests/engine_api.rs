@@ -172,3 +172,44 @@ fn career_wrappers_read_the_snapshot_and_emit_commands() {
     let bad_teammate:Command=serde_json::from_value(json!({"kind":"career_teammate_name","n":0,"name":"x"})).unwrap();
     assert!(!bad_teammate.validate());
 }
+
+#[test]
+fn career_stats_team_picks_and_map_rules_wrappers() {
+    let root=std::env::temp_dir().join(format!("skate-career-stats-api-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.lua"),r#"
+      return {on_load=function()
+        assert(sdk.career.stat(1) == 4.5 and sdk.career.stat('b') == 4.5)
+        assert(sdk.career.stat('nope') == nil and sdk.career.stat(99) == nil)
+        assert(sdk.career.best(0) == 7 and sdk.career.best('air_time') == 7)
+        local s = sdk.career.stats()
+        assert(#s.totals == 2 and s.totals[2].row == 1 and s.totals[2].name == 'b' and s.totals[2].value == 4.5)
+        assert(s.bests[1].name == 'air_time' and s.moved[2] == 3)
+        sdk.career.set_team_picks('street_dwtn_01', {'teammate_02', 'teammate_01'})
+        sdk.career.clear_team_picks('street_dwtn_01')
+        sdk.career.set_map_rules({sign_up_only={}, sign_up_labels={[1]='ID_ONE', [9]='ID_X'}, never_ask={19, 31}})
+        sdk.career.set_map_rules(nil)
+      end, on_unload=function()
+        assert(sdk.career.stat(0) == nil and #sdk.career.stats().totals == 0)
+        sdk.career.skip_start()
+      end}
+    "#).unwrap();
+    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.career-stats", "api":2,"name":"Career","version":"1.0.0","author":"test","description":"Career stats","entry":"main.lua"})).unwrap();
+    let snapshot=json!({"career_stats":{"totals":[1.0,4.5],"total_names":["a","b"],"bests":[7.0],"best_names":["air_time"],"moved":[0.0,3.0]}});
+    let mut vm=Vm::new(&root,&manifest,&BTreeMap::new(),&snapshot).unwrap();
+    let commands=vm.call("on_load",json!({}),&snapshot).unwrap();
+    assert_eq!(commands.len(),4);
+    assert!(commands.iter().all(Command::validate));
+    assert!(matches!(&commands[0],Command::CareerTeamPicks{id,characters:Some(c)} if id=="street_dwtn_01" && *c==["teammate_02","teammate_01"]));
+    assert!(matches!(&commands[1],Command::CareerTeamPicks{characters:None,..}));
+    assert!(matches!(&commands[2],Command::CareerMapRules{options:Some(r)} if r.sign_up_only==Some(vec![]) && r.sign_up_labels["1"]=="ID_ONE"
+        && r.sign_up_labels["9"]=="ID_X" && r.never_ask==Some(vec![19,31]) && r.replay_tab.is_none()));
+    assert!(matches!(&commands[3],Command::CareerMapRules{options:None}));
+    assert_eq!(vm.call("on_unload",json!({}),&json!({})).unwrap().len(),1,"no stats: empty reads");
+    drop(vm);
+    std::fs::remove_dir_all(&root).unwrap();
+    let twice:Command=serde_json::from_value(json!({"kind":"career_team_picks","id":"c","characters":["a","a"]})).unwrap();
+    assert!(!twice.validate());
+    let bad_type:Command=serde_json::from_value(json!({"kind":"career_map_rules","options":{"sign_up_labels":{"x":"ID_X"}}})).unwrap();
+    assert!(!bad_type.validate());
+}

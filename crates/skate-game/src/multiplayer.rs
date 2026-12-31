@@ -670,6 +670,7 @@ fn receive(mut net: ResMut<Multiplayer>) {
 pub(crate) fn prepare(net: Res<Multiplayer>, mut physics: ResMut<GamePhysics>, skater: Res<SkaterRuntime>, mods: Option<Res<crate::modding::Mods>>) {
     physics.network_active = net.active();
     physics.network_contacts = 0;
+    physics.passing.clear();
     let mut proxies = std::mem::take(&mut physics.network_proxies);
     proxies.bodies.clear();
     proxies.volumes.clear();

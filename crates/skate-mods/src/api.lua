@@ -392,7 +392,7 @@ function sdk.audio.frontend(name) submit{kind="audio_frontend",name=name} end
 function sdk.audio.teleport_effect(amount) submit{kind="audio_teleport_effect",amount=amount} end
 
 -- World tuning (capability world_tuning): patch the living world ("living_world": npc_draw_distance, npc_grind_disttocog,
--- skater_fade, skater_line_chain, skater_path, ped_fade, skater_clips, skater_blend_seconds, skater_stance, skater_stance_events, ped_obstacles, npc_skater_props, ped_vehicle_contact, npc_tricks, skater_trick_profiles, npc_simulated, skaters, pedestrians, vehicles = {enabled, density 0..4, pool 0..64 (peds / cars: most alive at once), range_scale 0.25..4 (peds / cars: spawn ring and cull together)}, ambient_skaters, free_play), challenge presentation ("challenges": meter_red_fraction 0..1 (0.6), meter_refresh_ticks 1..60 (5), reel_enabled (true), reel_slots 1..16 (4), reel_transition_seconds 0..5 (1.0)), dynamic props ("props": default / by_template prop tuning, collision_box)
+-- skater_fade, skater_line_chain, skater_path, ped_fade, skater_clips, skater_blend_seconds, skater_stance, skater_stance_events, ped_obstacles, npc_skater_props, ped_vehicle_contact, npc_tricks, skater_trick_profiles, npc_simulated, skaters, pedestrians, vehicles = {enabled, density 0..4, pool 0..64 (peds / cars: most alive at once), range_scale 0.25..4 (peds / cars: spawn ring and cull together)}, ambient_skaters, free_play), challenge presentation ("challenges": meter_red_fraction 0..1 (0.6), meter_refresh_ticks 1..60 (5), reel_enabled (true), reel_slots 1..16 (4), reel_transition_seconds 0..5 (1.0); the park tutorials' goals: park_axis_cosine -1..1 (0.999), park_height 0..100 m (0.15)), dynamic props ("props": default / by_template prop tuning, collision_box)
 -- or prop carrying ("carry": grab_bit, placement_bit, grab_range, push_speed, pull_speed, side_speed,
 -- turn_rate, grip_reach, linear_clamp, yaw_clamp, relatch, slew_per_tick, yaw_rate_feedback, linear_controller, yaw_controller,
 -- lever_rotation, lever_yaw, mass_speed, inertia_yaw_gain, let_go_distance, drop_board, follow_step, hold_angle_limit, hold_max_angle_to_horizontal, hold_box_extents,
@@ -402,7 +402,10 @@ function sdk.audio.teleport_effect(amount) submit{kind="audio_teleport_effect",a
 -- maximum_linear_velocity, maximum_angular_velocity, inertia_scale, inertia_offset})
 -- or the traffic cars ("vehicles": entities = {new = existing} adds a car type copied from an existing one,
 -- spawn_tables = {category = {entity, ...}} replaces what a census category spawns ({} = none), models = {entity =
--- livingworld_models record}, glbs = {model record = GLB path}, paint_gain, retail 1; names as in vehicles.json,
+-- livingworld_models record}, glbs = {model record = GLB path ("mods://<folder>/car.glb")}, shapes = {model record =
+-- {base = existing record, bounds = {min, max}, wheel_radius, collision = "mods://<folder>/body.glb", grab_edge =
+-- {points}, grind_edges = {{points}, ...}, colors = {{r, g, b}, ...},
+-- finishes = {0 matte .. 1 glossy, ...} (one per car, repeat one to see it more)}}, paint_gain, retail 1; names as in vehicles.json,
 -- sdk.engine.inspect(key, "world_tuning:vehicles") lists the live tables; cars already on the road keep theirs)
 -- or the mod's own roads ("roads": roads = {name = {from = node, to = node, points = {{x, y, z}, ...} 2..256,
 -- lanes 1..4 each way (1), lane_width 2..8 m (3.5), speed_limit 1..60 m/s (11), two_way (true), traffic =
@@ -415,13 +418,19 @@ function sdk.audio.teleport_effect(amount) submit{kind="audio_teleport_effect",a
 -- network; sdk.engine.inspect(key, "world_tuning:roads") gives the segment and junction counts)
 -- or the dynamic shadow floor on the baked world ("shadows": world_floor =
 -- {r, g, b}, each 0..1, retail {0.05, 0.09, 0.13}; prop_floor 0..1, how dark props get in a building's shade,
--- and prop_window, meters around the camera, both from the disc, retail 0.06 and 28.8) or the district backdrop ("backdrop": visible,
+-- and prop_window, meters around the camera, both from the disc, retail 0.06 and 28.8; self_bias = {near, mid, far}, the sun shadow's bias per cascade as a height in meters, retail 0.03, 0.06, 0.144) or the district backdrop ("backdrop": visible,
 -- retail true: Industrial's sea, far sea planes, tree walls; proxy_terrain, retail true: the far-proxy hills
 -- under Industrial's south tree wall) or the checkpoint respawn ("respawn": air_timeout_ticks, retail 300 =
 -- 5 s of 1/60 s ticks in the air before the skater is sent to the last checkpoint, 1..216000) or the
--- auto-exposure meter ("exposure": meter_weights, retail {0.3, 0.4, 0.3}; meter_scale, retail 2.515) or the skater
+-- auto-exposure meter ("exposure": meter_weights, retail {0.3, 0.4, 0.3}; meter_scale, retail 2.515) or the bloom
+-- ("bloom": enabled; threshold, disc 0.4, -1..1; saturation, disc 0, -1..4; gains, disc {3.0, 0.1, 0.5}, each 0..16; ghosts, the
+-- six lens ghosts from the disc, {{r, g, b, scale}, ...}, each 0..16; radial_blur, 0, 0..1, a camera scene sets its own) or the
+-- out-of-bounds static ("oob_static": enabled, default true; texture_size, retail 64, 1..512; threshold, retail 128,
+-- 0..255: a random byte above it is white; steps_per_second, 30, 0..240; phase_steps, retail {0.045, 0.06}, each 0..4;
+-- tilings, retail {{10, 5.625}, {11, 6.625}}, each 0..256; gain, retail 2, and offset, retail -2, each -16..16:
+-- speck = gain * noise + offset, clamped to 0..1) or the skater
 -- fade-in after every placement ("ghost": enabled, default false; fade_in_seconds, retail 1.0, 0..60; hold_alpha,
--- retail 0.68, 0..1) or the world decals ("decals": opacity, retail 1.0, 0..1: strength of every decal over
+-- retail 0.5, 0..1) or the world decals ("decals": opacity, retail 1.0, 0..1: strength of every decal over
 -- its surface, applied at once) or the park videoscreens' live feed ("video_screens": enabled, default true;
 -- width / height in pixels, 16..2048; rate_hz, 1..240; max_distance in m, 1..10000) or the props' impact sounds
 -- ("prop_sounds": enabled, retail true; types = { [prop type key, e.g. "dumpster"] = { material / secondary 0..143,
@@ -439,6 +448,33 @@ sdk.world = { version = 1 }
 function sdk.world.set_tuning(domain, patch) submit{kind="world_set_tuning",domain=domain,patch=patch} end
 -- Read a domain as the game uses it now: the value arrives as sdk.commands.result(key).value.
 function sdk.world.tuning(key, domain) sdk.engine.inspect(key, "world_tuning:" .. domain) end
+-- Four more set_tuning domains:
+-- "hud_meters" (sdk.capabilities.hud_meters >= 1): trick_analyzer, manual_meter (true / false), the pause menu's
+-- On-Screen Help meters. A field left out is not touched; the player can still switch them. When the mod stops, a
+-- meter goes back to what it was unless it no longer holds the mod's value. doc 31, Trick analyzer.
+--   sdk.world.set_tuning("hud_meters", {manual_meter = true})
+-- With sdk.capabilities.hud_meters >= 2 also the trick analyzer's stick trace: trace_hold_ticks 1..36000 (180: how long
+-- it stays, 1/60 s), trace_scale 0..1000 (50), trace_half_width 0..100 (2), trace_still_distance 0..2 (0.01) and
+-- trace_still_limit 1..200 (5: that many still samples end it).
+-- "cloth" (sdk.capabilities.cloth >= 1): enabled, max_per_character 0..16 (4), gravity -100..100 (-2), slack 0..10
+-- (0.057), iterations 1..16 (1), squash_y / squash_n 0.01..100 (0.375 / 1.5), driver_keep 0..1 (1; 0 = rigid),
+-- dt_frames 1..240 (30), wind_phase / wind_frequency (each -1000..1000), wind_amplitude (each -1..1) and wind_axes,
+-- all {x, y, z}, no wind by default. doc 54, Mods.
+--   sdk.world.set_tuning("cloth", {gravity = -5, wind_axes = {true, false, false}})
+-- "dirt" (sdk.capabilities.dirt >= 1), the dirt a bail leaves on the player and on NPC skaters in created looks: enabled
+-- (true; false = always clean), rise per 1/60 s after an injury, 0.001..10000 (1), full, the amount that covers everything,
+-- 1..10000 (100), fade per 1/60 s outside a bail, 0..10000 (0.01; 0 = it stays). doc 57, Mods.
+--   sdk.world.set_tuning("dirt", {rise = 5, fade = 0})
+-- "cutscenes" (sdk.capabilities.cutscenes >= 1), what a scene's camera channels are read with: slowest / fastest
+-- 0.001..10 (0.01 / 1, the clock's rate), shake_view_degrees 1..179 (60), photo_flash / restart_flash = {brightness,
+-- contrast, saturation}, each {to -16..16, rise, hold, fall 0..60 s}, sun_center {90, 0, 90} (degrees), sun_scale
+-- {1/90, 1/180, 1/90}, shadow_levels (three, rising, 0.01..1000: {1, 4, 16}), fade_colors (five {r, g, b}, 0..1: black,
+-- white, red, green, blue), fade_scale 0..1 (0.01). doc 43, Cutscene values for mods.
+--   sdk.world.set_tuning("cutscenes", {fade_colors = {{0.1, 0, 0.2}, {1, 1, 1}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}})
+-- The face of one NPC skater (`id` of its living_world events; at most 64 at once per mod) or of the player and every NPC
+-- skater, as sdk.player.set_face.
+function sdk.world.set_npc_face(id, poses) submit{kind="face_set",target="npc",id=id,poses=poses} end
+function sdk.world.set_all_faces(poses) submit{kind="face_set",target="everyone",poses=poses} end
 -- Reset one dynamic prop (stable map id) to its authored pose, at rest; its saved layout entry is
 -- dropped (retail cMsgResetDMO; refused for the held prop). doc 27, Object Dropper and reset.
 function sdk.world.reset_prop(id) submit{kind="world_reset_prop",id=id} end
@@ -450,6 +486,31 @@ function sdk.world.reset_moved_props() submit{kind="world_reset_moved_props"} en
 -- skater, props, the living world and every mod's on_fixed_update stand still while any mod holds one, as during
 -- a film's PauseSimulation; on_update, the camera, HUD and sound keep running. Released when the mod stops.
 function sdk.world.pause_simulation(on) submit{kind="world_pause_simulation",on=on ~= false} end
+-- Start a timed screen look (sdk.capabilities.world_looks >= 1): "objective_complete" (1 s), "challenge_success" or
+-- "challenge_failed" (3 s). The disc's curves change only the bloom gains, visible in the skate parks.
+function sdk.world.play_look(look) submit{kind="world_play_look",look=look} end
+-- Keep areas of the loaded map closed to peds (sdk.capabilities.ped_areas >= 1): at most 32 boxes {center = {x, y, z},
+-- size = {w, h, d}, yaw? (radians)}. No new ped appears inside and the benches, bins and other props there are not used;
+-- peds already there walk on. Each call replaces this mod's areas; nil or {} opens them, as do the mod's end and a map
+-- change (call it again on world_changed). A challenge has its own: living_world in sdk.challenges.add.
+function sdk.world.close_to_peds(areas) submit{kind="world_close_to_peds",areas=areas} end
+-- The placed skate.PARK pieces (sdk.capabilities.park_pieces >= 1): change = {color = {r, g, b} (0..1 each), style = "downtown"
+-- (the Object Dropper's style names, or the ending of the piece's own name)}, one or both. Ends with the mod. doc 31.
+function sdk.world.set_park_piece(id, change) submit{kind="world_set_park_piece",id=id,color=change.color,style=change.style} end
+function sdk.world.reset_park_piece(id) submit{kind="world_reset_park_piece",id=id} end
+-- Asks for the loaded park's pieces: sdk.commands.result(key).value = {{id, template, position, color?, style?}, ...}; color
+-- and style only once the Object Dropper opened or a mod changed a piece.
+function sdk.world.park_pieces(key) sdk.engine.inspect(key, "park_pieces") end
+-- The player's saved parks (sdk.capabilities.saved_parks >= 1): sdk.commands.result(key).value = {{id, name, layout, pieces,
+-- objects, loaded}, ...}. save_park keeps the park the player stands in as a new one (a taken name is an error; a mod never
+-- overwrites or deletes a park). load_park travels there; unsaved changes need opts.discard = true. Event: on_event
+-- {name="park_saved", id, park_name, layout}, also for the player's own saves. doc 39.
+function sdk.world.saved_parks(key) sdk.engine.inspect(key, "saved_parks") end
+-- Asks for the traffic cars on the road (sdk.capabilities.traffic_cars >= 1): sdk.commands.result(key).value =
+-- {{id, type, model, position, forward, velocity, bounds, gloss, drawn}, ...} (drawn = where it is on screen this frame). doc 26h.
+function sdk.world.traffic_cars(key) sdk.engine.inspect(key, "traffic_cars") end
+function sdk.world.save_park(name) submit{kind="world_save_park",name=name} end
+function sdk.world.load_park(id, opts) submit{kind="world_load_park",id=id,discard=(opts or {}).discard} end
 -- Create a dynamic prop mid-game: a copy of map prop `from` (stable map id: model, collision,
 -- physics) at opts.position {x, y, z}, turned opts.yaw radians, thrown at opts.velocity {x, y, z}
 -- m/s with opts.spin {x, y, z} rad/s (arrays). The same key again replaces it; the mod's props go on disable.
@@ -560,6 +621,10 @@ end
 
 sdk.player = {}
 function sdk.player.suspend(suspended) submit{kind="player_suspend",suspended=suspended} end
+-- Faces (sdk.capabilities.faces >= 1): replace the expression the animations give a skater. poses = {{index, weight}, ...}:
+-- at most 16, index 0..127 (retail's characters have poses 0..29, 0 = at rest), weight 0..1, blended by their share. nil gives
+-- the face back. The newest call that covers a skater wins; everything ends with the mod. Cutscenes keep their own faces.
+function sdk.player.set_face(poses) submit{kind="face_set",target="player",poses=poses} end
 function sdk.player.physics() return as_table(sdk.snapshot.player_physics) or {} end
 function sdk.player.contacts() return sdk.player.physics().contacts or {} end
 function sdk.player.joints() return sdk.player.physics().joints or {} end
@@ -591,6 +656,9 @@ end
 function sdk.camera.clear() sdk.camera.clear_follow() end
 function sdk.camera.follow(body, offset) submit{kind="camera_follow",body=body,offset=offset or {0,2.5,-6}} end
 function sdk.camera.clear_follow() submit{kind="camera_follow",body=nil,offset={0,2.5,-6}} end
+-- Follow a traffic car (id from sdk.world.traffic_cars) as smoothly as it is drawn (sdk.capabilities.camera >= 5).
+-- offset = {left, up, forward} from the car, turning with it; nil id releases the camera. It is released when the car is gone.
+function sdk.camera.follow_car(id, offset) submit{kind="camera_follow_car",car=id ~= nil and tostring(id) or nil,offset=offset or {0,2.5,-6}} end
 function sdk.camera.set(position, look_at) submit{kind="camera_set",position=position,look_at=look_at} end
 -- Lock the gameplay camera onto a multiplayer skater. nil restores the native camera.
 function sdk.camera.watch(peer) submit{kind="camera_watch",peer=peer ~= nil and tostring(peer) or nil} end
@@ -713,20 +781,46 @@ function sdk.challenges.configure(id, options) submit{kind="challenge_configure"
 -- loaded map), boundary = {center = {x, y, z}, size = {w, h, d}, yaw? (radians)}, spot = box (where lines score),
 -- scoring? = box (default the spot), start = {position = {x, y, z}, yaw?}, sign_up? = place (default the start),
 -- sign_up_radius? (10), discovery_radius? (100), owned_points? (1000), killed_points? (1500), out_of_bounds_time? (5 s),
--- owned_display_time?, killed_display_time?}. Its id in sdk.challenges.list() / start() is "mod:<your id>/<id>";
+-- owned_display_time?, killed_display_time?, manuals_connect? (true: a manual joins tricks into one line),
+-- connector_volumes? = {box, ...} (at most 32: where it does with manuals_connect = false), living_world? (challenge_add
+-- >= 2) = {{operation = "clear_all"}, {operation = "clear", area = box}, {operation = "close", area = box}, ...} (at most 32,
+-- in order at the start: every ped and car goes, those in the box go, those in the box go and it stays closed to peds until
+-- the challenge ends)}. Its id in sdk.challenges.list() / start() is "mod:<your id>/<id>";
 -- it is discovered, signed up for, run, scored and saved like a disc challenge, and goes when the mod stops.
 function sdk.challenges.add(id, definition) submit{kind="challenge_add",id=id,definition=definition} end
 function sdk.challenges.remove(id) submit{kind="challenge_remove",id=id} end
+-- The pros standing at the challenge spots in free skate (sdk.capabilities.challenge_hosts >= 1). A host is known by its
+-- challenge id and element (0, 1, ...). host = {entity (a livingworld_entities record), map? (the loaded map),
+-- position = {x, y, z}, yaw? (radians), flag? (while its own challenge runs: 0 leaves, 1 stays (default), 2 moves to
+-- challenge_spot), challenge_spot? = {position = {x, y, z}, yaw?}}. It stands while that challenge is available and the
+-- player is near. Every change ends with the mod.
+function sdk.challenges.set_host(challenge, element, host)
+    local c = {}
+    for k, v in pairs(host) do c[k] = v end
+    c.kind, c.challenge, c.element = "challenge_host_set", challenge, element or 0
+    submit(c)
+end
+function sdk.challenges.remove_host(challenge, element) submit{kind="challenge_host_remove",challenge=challenge,element=element or 0} end
+-- Undo this mod's own set_host / remove_host.
+function sdk.challenges.reset_host(challenge, element) submit{kind="challenge_host_reset",challenge=challenge,element=element or 0} end
+-- Asks for the loaded map's hosts: sdk.commands.result(key).value = {{challenge, element, entity, map, position, yaw, flag,
+-- challenge_spot?, standing}, ...}.
+function sdk.challenges.hosts(key) sdk.engine.inspect(key, "challenge_hosts") end
 
 -- Career (with the Challenges opt-in): board sales, money, milestones, armed actions, flags, team and achievements.
 -- Changes stay with the career when the mod stops; flags a mod sets go under "<mod id>:<name>" unless the career
 -- already has that flag. Events in on_event: {name="career_paid"|"career_action_fired"|"career_milestone"|
--- "career_teammate"|"career_tier"|"career_achievement"|"career_team_name"|"career_teammate_name"|"career_teammate_look", ...}.
+-- "career_teammate"|"career_tier"|"career_achievement"|"career_team_name"|"career_teammate_name"|"career_teammate_look"|"career_teammate_creator"|
+-- "career_teammate_choice", ...}.
 -- docs/hails-additions/43-career.md.
 sdk.career = { version = 1 }
 local function career_snapshot() return as_table(sdk.snapshot.career) or {} end
 function sdk.career.on() return career_snapshot().on == true end
 function sdk.career.get() return career_snapshot() end
+-- The new teammate's card while it is up, else nil: {n, name (typed on it, "" before), choice (the picked row's text id),
+-- naming (the keyboard is up), away (the creator or preset list is up), rows = {{id, enabled}, ...}}. A pick sends
+-- {name="career_teammate_choice", n, row (0, 1, 2), choice}.
+function sdk.career.teammate_card() return as_table(career_snapshot().teammate_card) end
 function sdk.career.add_sales(amount, reason) submit{kind="career_add_sales",amount=amount,reason=reason} end
 function sdk.career.add_money(amount) submit{kind="career_add_money",amount=amount} end
 function sdk.career.arm_action(id) submit{kind="career_arm_action",id=id} end
@@ -741,6 +835,43 @@ function sdk.career.set_team_name(name) submit{kind="career_team_name",name=name
 function sdk.career.set_teammate_name(n, name) submit{kind="career_teammate_name",n=n,name=name} end
 function sdk.career.set_teammate_preset(n, id) submit{kind="career_teammate_preset",n=n,id=id} end
 function sdk.career.set_teammate_look(n, profile) submit{kind="career_teammate_look",n=n,profile=profile} end
+-- Career stats and Personal Bests, read only: rows by retail row number (from 0) or name.
+local function stat_value(values, names, row)
+    local s = as_table(sdk.snapshot.career_stats) or {}
+    if type(row) == 'number' then return (s[values] or {})[row + 1] end
+    for i, name in ipairs(s[names] or {}) do if name == row then return s[values][i] end end
+    return nil
+end
+local function stat_rows(values, names)
+    local rows = {}
+    for i, name in ipairs(names or {}) do rows[i] = {row=i - 1, name=name, value=values[i]} end
+    return rows
+end
+function sdk.career.stat(row) return stat_value('totals', 'total_names', row) end
+function sdk.career.best(row) return stat_value('bests', 'best_names', row) end
+function sdk.career.stats()
+    local s = as_table(sdk.snapshot.career_stats) or {}
+    return {totals=stat_rows(s.totals, s.total_names), bests=stat_rows(s.bests, s.best_names), moved=s.moved or {}}
+end
+-- Who rides beside the player in a team challenge when the player picked nobody; dropped when the mod stops.
+function sdk.career.set_team_picks(challenge_id, characters) submit{kind="career_team_picks",id=challenge_id,characters=characters} end
+function sdk.career.clear_team_picks(challenge_id) submit{kind="career_team_picks",id=challenge_id} end
+-- The Challenge Map's option rules {sign_up_only, sign_up_labels, replay_tab, never_ask}; nil restores.
+function sdk.career.set_map_rules(rules)
+    local copy
+    if rules ~= nil then
+        copy = {}
+        for k, v in pairs(rules) do copy[k] = v end
+        if type(copy.sign_up_labels) == 'table' then
+            local labels = {}
+            for t, label in pairs(copy.sign_up_labels) do
+                labels[type(t) == 'number' and string.format('%d', t) or t] = label
+            end
+            copy.sign_up_labels = labels
+        end
+    end
+    submit{kind="career_map_rules",options=copy}
+end
 
 sdk.input = {}
 -- Mapped gameplay action IDs by stable key (retail input.cfg GP_* order, see
@@ -843,6 +974,7 @@ function sdk.commands.request(key, command)
     submit{kind="request",key=key,token=command_serial,command=command}
     return command_serial
 end
+-- The answer to the latest request with this key; nil until it is there. In a loop, read it before asking again.
 function sdk.commands.result(key)
     local result=((sdk.snapshot.command_results or {})[sdk.mod_id] or {})[key]
     if result and result.token==command_pending[key] then return result end

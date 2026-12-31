@@ -612,6 +612,13 @@ impl PedNav {
         if a != [0.0, 0.0] {
             *sv = [sv[0] + a[0] * dt, sv[1] + a[1] * dt];
         }
+        // Touching a moving body: docs/hails-additions/26f-living-world-peds.md#contact-push
+        let speed = velocity[0].hypot(velocity[1]);
+        if let Some(o) = obstacles.filter(|_| !braking && speed >= 1e-4) {
+            let base = forward(heading + error);
+            let push = o.contact_push(position, base, [base[0] * speed + sv[0], base[1] * speed + sv[1]], ignore);
+            *sv = [sv[0] + push[0] * dt, sv[1] + push[1] * dt];
+        }
         // Retail's path turn term pulls it back every tick, also while the side-step pushes (research b716).
         if let Some(o) = obstacles {
             *sv = o.path_turn(*sv, forward(heading + error), velocity[0].hypot(velocity[1]), dt);

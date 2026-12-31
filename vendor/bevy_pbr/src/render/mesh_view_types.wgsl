@@ -26,6 +26,7 @@ struct DirectionalCascade {
     clip_from_world: mat4x4<f32>,
     texel_size: f32,
     far_bound: f32,
+    depth_bias: f32,
 }
 
 struct DirectionalLight {

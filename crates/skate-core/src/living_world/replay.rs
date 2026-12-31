@@ -673,8 +673,7 @@ impl BranchContext<'_> {
 pub struct BodyGate {
     /// The projected body point (`sub_82467FC8`): the branch score and the rejoin node are taken from it.
     pub point: Vec3,
-    /// The handler's gate: on-board steering, not airborne (Air+0x1B6), trick category not 1 / 2 / 5 (perform, grind /
-    /// slide). False = no branch this node.
+    /// The handler's gate ([`may_branch`]). False = no branch this node.
     pub may_branch: bool,
     /// The heading the branch and line-end scores take (`sub_8246C3C0`): the effective deck forward (`82592A00`) and
     /// the skater frame's up row, the axis the angle is measured about (`824536C8`, research b706). `None`: the
@@ -684,6 +683,12 @@ pub struct BodyGate {
 
 /// The trick categories in which `sub_8246BEE0` takes no branch (b674; data a mod may change).
 pub const NO_BRANCH_CATEGORIES: [u8; 3] = [1, 2, 5];
+
+/// The gate of `sub_8246BEE0` for a simulated skater; `trick_ahead` is last tick's
+/// [`super::ai_signals::trick_ahead`]: docs/hails-additions/26e-living-world-skater-ai.md#upcoming-trick-window
+pub fn may_branch(airborne: bool, on_foot: bool, category: u8, trick_ahead: bool) -> bool {
+    !airborne && !on_foot && !NO_BRANCH_CATEGORIES.contains(&category) && !trick_ahead
+}
 
 /// Signed angle from `a` to `b` about +Y (radians), like `sub_824536C8` with the up axis.
 fn yaw_angle(a: Vec3, b: Vec3) -> f32 {
@@ -1504,3 +1509,20 @@ pub fn project_on_line(line: &ReplayLine, from: u32, p: Vec3, max_distance: f32)
 #[cfg(test)]
 #[path = "replay_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod may_branch_tests {
+    use super::may_branch;
+
+    #[test]
+    fn a_trick_ahead_the_air_walking_or_an_open_trick_refuse_a_line_switch() {
+        assert!(may_branch(false, false, 0, false));
+        assert!(may_branch(false, false, 8, false), "a manual does not refuse it");
+        assert!(!may_branch(false, false, 0, true));
+        assert!(!may_branch(true, false, 0, false));
+        assert!(!may_branch(false, true, 0, false));
+        for category in super::NO_BRANCH_CATEGORIES {
+            assert!(!may_branch(false, false, category, false));
+        }
+    }
+}

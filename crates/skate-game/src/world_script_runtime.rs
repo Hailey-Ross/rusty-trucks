@@ -323,6 +323,9 @@ fn follow(rt: &mut WorldScriptRuntime, dt: f32) -> Followed {
 /// pose when called (retail copies the transform into the entry, 82D4F0B0; the manager has no later move call), gone
 /// with the target (82D4F220) or the challenge.
 fn apply_world(world: &mut World) {
+    let dmos = std::mem::take(&mut world.resource_mut::<WorldScriptRuntime>().dmos);
+    let dmos = crate::object_dropper::park_tutorial::share_script_props(world, dmos);
+    world.resource_mut::<WorldScriptRuntime>().dmos = dmos;
     let (pending, clear) = {
         let mut rt = world.resource_mut::<WorldScriptRuntime>();
         (std::mem::take(&mut rt.world_pending), std::mem::take(&mut rt.dmo_clear))
@@ -380,10 +383,12 @@ fn apply_world(world: &mut World) {
                 }
             }
             Request::ShowIndicator { handle, indicator, color, value } => {
-                let Some(matrix) = world.resource::<WorldScriptRuntime>().poses.get(&handle).copied() else {
+                let Some(mut matrix) = world.resource::<WorldScriptRuntime>().poses.get(&handle).copied() else {
                     warn!("WORLD_SCRIPT show {indicator} {color}: handle {handle} has no spawned target");
                     continue;
                 };
+                // 828A5A90: the value lifts the icon.
+                matrix[3][1] += value as f32;
                 let placement = crate::visual_indicators::Placement {
                     key: indicator.clone(),
                     locator: String::new(),
@@ -478,7 +483,8 @@ mod tests {
         let item = |name: &str, arena: &str| crate::object_dropper::Item {
             piece: "0".into(), name: name.into(), comp: "DMO_Misc".into(), arena: arena.into(), fps_cost: None, unlock: None, size: None,
         };
-        let catalog = crate::object_dropper::Catalog { items: vec![item("ag_DMO_glbl_Pylon", "0000AA6403E38707"), item("other", "1")], ..Default::default() };
+        let mut catalog = crate::object_dropper::Catalog::default();
+        catalog.items = vec![item("ag_DMO_glbl_Pylon", "0000AA6403E38707"), item("other", "1")];
         let models = std::collections::BTreeMap::from([("pylon_dmo".to_string(), "0000AA6403E38707".to_string()), ("lost_dmo".into(), "99".into())]);
         let t = super::dmo_templates(&models, Some(&catalog));
         assert_eq!(t.get("pylon_dmo").map(String::as_str), Some("ag_DMO_glbl_Pylon"));

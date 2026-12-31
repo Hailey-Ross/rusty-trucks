@@ -4,10 +4,10 @@ from .marquee_hosts import CHALLENGE_CLASS, HOSTS_FIELD, hosts
 from .vlt import hash64
 
 
-def element(entity, pointer, flag):
+def element(entity, pointer, flag, second=0):
     raw = bytearray(40)
     struct.pack_into('>2Q', raw, 0, 0x60D703C77CAB1631, entity)
-    struct.pack_into('>2I', raw, 24, pointer, flag)
+    struct.pack_into('>3I', raw, 24, pointer, flag, second)
     return raw.hex().upper()
 
 
@@ -33,6 +33,16 @@ class MarqueeHostTests(unittest.TestCase):
         self.assertEqual((rows[0]['map'], rows[0]['matrix']), ('DownTown', matrix))
         # Retail hashes the raw bytes: a name that differs in case stays unplaced (pending).
         self.assertEqual((rows[1]['flag'], rows[1]['matrix']), (2, None))
+
+    def test_the_challenge_spot_comes_from_the_second_name(self):
+        first = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [5, 6, 7, 1]]
+        second = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [8, 6, 7, 1]]
+        locators = {'spot_a': [{'map': 'DownTown', 'matrix': first}],
+                    'spot_b': [{'map': 'DownTown', 'matrix': second}]}
+        rows = hosts([record('a', element(9, 1, 2, 8), element(9, 1, 2, 15), element(9, 1, 0))],
+                     b'\0spot_a\0spot_b\0none\0', locators)
+        self.assertEqual([(r['challenge_locator'], r['challenge_matrix']) for r in rows],
+                         [('spot_b', second), ('none', None), (None, None)])
 
     def test_a_name_with_two_different_spots_is_rejected(self):
         a = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]

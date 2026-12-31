@@ -2,7 +2,8 @@
 
 Retail (research b129, b96, b828): the challenge system's CharacterManager (`sub_82553DD0`, its vtable 822FEC10 slot
 22, -> `sub_825543E0`) walks each challenge record's `tGlobalSpawnCharacterInfo` array (field 555C505A36C3353A, 40-byte elements: +0 class key
-`livingworld_entities`, +8 entity key, +24 locator name pointer, +28 flag) and places the host at the named
+`livingworld_entities`, +8 entity key, +24 locator name pointer, +28 flag,
++32 the locator name while the host's own challenge runs, for flag 2) and places the host at the named
 locator: `sub_8296EA10` hashes the raw name, the LocationManager registry finds the record and `sub_82911008`
 returns its +48 vector (matrix row 3). A name the registry does not hold stays in a pending list (`sub_82557228`),
 so it is exported with no matrix. Names match exactly (the hash is case-sensitive on the bytes).
@@ -23,15 +24,16 @@ VERSION = 1
 
 
 def elements(field):
-    """The 40-byte elements of a `tGlobalSpawnCharacterInfo` array: (entity key, name pointer, flag)."""
+    """The 40-byte elements of a `tGlobalSpawnCharacterInfo` array: (entity key, name pointer, flag,
+    challenge name pointer)."""
     out = []
     for item in field.get('array', {}).get('items', []):
         raw = bytes.fromhex(''.join(item.split()))
         if len(raw) < ELEMENT_SIZE:
             raise ValueError('Short challenge host element')
         entity, = struct.unpack_from('>Q', raw, 8)
-        pointer, flag = struct.unpack_from('>2I', raw, 24)
-        out.append((entity, pointer, flag))
+        pointer, flag, challenge = struct.unpack_from('>3I', raw, 24)
+        out.append((entity, pointer, flag, challenge))
     return out
 
 
@@ -44,7 +46,7 @@ def hosts(records, binary, locators, entities=()):
     for record in records:
         if record['class'] != CHALLENGE_CLASS or HOSTS_FIELD not in record['fields']:
             continue
-        for index, (entity, pointer, flag) in enumerate(elements(record['fields'][HOSTS_FIELD])):
+        for index, (entity, pointer, flag, second) in enumerate(elements(record['fields'][HOSTS_FIELD])):
             name = cstring(binary, pointer).decode('utf-8') if pointer else ''
             if not name:
                 continue  # Base templates (`contests`, `photos`, ...) carry an empty name.
@@ -56,6 +58,10 @@ def hosts(records, binary, locators, entities=()):
                    'locator': name, 'flag': flag, 'map': None, 'matrix': None}
             if matches:
                 row.update(map=matches[0]['map'], matrix=matches[0]['matrix'])
+            # The spot during the host's own challenge (flag 2, `sub_825563A0`); none when no single record matches.
+            row['challenge_locator'] = (cstring(binary, second).decode('utf-8') if second else '') or None
+            spots = [m for m in locators.get(row['challenge_locator'], []) if m['map'] == row['map']]
+            row['challenge_matrix'] = spots[0]['matrix'] if len({json.dumps(m['matrix']) for m in spots}) == 1 else None
             rows.append(row)
     rows.sort(key=lambda r: (r['challenge'], r['element']))
     return rows

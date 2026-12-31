@@ -651,7 +651,7 @@ reports):
   place-skater handler `sub_825926F8` sets it to 0 and counts the placement (+1864); the
   component constructor `sub_82590DC0` starts it at 0, so a new skater fades in too.
 - Each tick `sub_82594488(owner, dt)` publishes the opacity: timer < 1.0 -> clamp(timer, 0, 1),
-  except that the timer stays put above 0.68 while state byte 71 is set; then timer += dt. A
+  except that the timer stays put above 0.5 (`0x8209975C`) while state byte 71 is set; then timer += dt. A
   fade-out timer (+1872) starts at FLT_MAX (off).
 - The opacity goes into the 208-byte per-skater render record (+190 = opacity * 255) and reaches
   the character shaders as `i_params.x`, which scales the output alpha.
@@ -674,13 +674,13 @@ Change:
   frames draw exactly the materials they drew before. The retail character binding uses the
   original material when a mesh is bound mid fade.
 - Moddable: world tuning domain `ghost` {`enabled`, `fade_in_seconds`, `hold_alpha`}, retail
-  defaults true / 1.0 / 0.68, validated (0..60 s, 0..1), first writer wins, reset when the mod
+  defaults true / 1.0 / 0.5, validated (0..60 s, 0..1), first writer wins, reset when the mod
   stops; documented in `api.lua` and `sdk/skate.lua`.
 - Multiplayer-ready: fades are kept per stable player id and driven only by placement messages;
   render-only, no networking.
 
 NOT RETAIL yet:
-- The hold condition (state byte 71, opacity waits at 0.68) is undecoded; it is never set here.
+- The hold condition (state byte 71, opacity waits at 0.5) is undecoded; it is never set here.
 - The render-side smoother `sub_8278C4D8` (15/s up, 5/s down toward the published opacity) is
   not ported; the 1 s ramp is slower than it, so the drawn value follows the published one.
 - NPC skaters use the same retail component, but in our engine they do not go through the

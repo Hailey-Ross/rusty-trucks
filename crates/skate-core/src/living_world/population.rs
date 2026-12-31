@@ -157,6 +157,8 @@ pub struct TickInputs<'a> {
     pub world_ready: bool,
     /// Mods' roads that ask for their own cars (ours; [`ModTraffic`]).
     pub mod_traffic: &'a [ModTraffic],
+    /// No census ped spawns at a point inside one of these (`82E22F30`); cars have no such test (`82C36300`).
+    pub closed_to_peds: &'a [crate::triggers::OrientedBox],
 }
 
 /// A mod road's own traffic (ours, not retail: retail places cars only where the census allows them; doc 26h
@@ -186,6 +188,7 @@ impl<'a> TickInputs<'a> {
             ambient_skater_override: None,
             world_ready: true,
             mod_traffic: &[],
+            closed_to_peds: &[],
         }
     }
 }
@@ -349,6 +352,12 @@ impl LivingWorld {
         out
     }
 
+    /// Remove the census peds and cars that `hit` names, in id order (`826BEB68`, `826BEBC8`): docs/hails-additions/26g-living-world-ped-interactions.md#a-challenge-start-clears-peds-and-cars
+    pub fn clear_ambient(&mut self, hit: &dyn Fn(&Live) -> bool) -> Vec<Decision> {
+        let ids: Vec<LivingWorldId> = [Kind::Pedestrian, Kind::Vehicle].into_iter().flat_map(|k| self.live(k)).filter(|l| hit(l)).map(|l| l.id).collect();
+        ids.into_iter().filter_map(|id| self.despawn(id, DespawnReason::External)).collect()
+    }
+
     /// A new world (map change): empty rosters, initial populate armed again. Serials keep
     /// counting so an id never repeats within a session.
     /// Spawn a challenge AI skater on `line` (its start) as competitor `slot`: a spawn decision like an ambient
@@ -392,6 +401,10 @@ impl LivingWorld {
         let ids: Vec<LivingWorldId> =
             self.placed.values().filter(|l| matches!(&l.choice, SpawnChoice::Placed { owner: o, .. } if *o == owner)).map(|l| l.id).collect();
         ids.into_iter().filter_map(|id| self.despawn_placed(id)).collect()
+    }
+
+    pub fn is_placed(&self, id: LivingWorldId) -> bool {
+        self.placed.contains_key(&id)
     }
 
     pub fn placed_count(&self) -> usize {
@@ -555,6 +568,9 @@ pub(crate) fn census_pass(cfg: &CensusKindConfig, st: &mut KindState, inputs: &T
         let Some(category) = census::pick_category(&mut st.rng, record) else { continue };
         if cfg.pool.is_some_and(|p| count >= p) {
             continue; // the factory has no free entity
+        }
+        if st.kind == Kind::Pedestrian && inputs.closed_to_peds.iter().any(|v| super::peds::plugins::volume_covers(v, point)) {
+            continue;
         }
         let choice = SpawnChoice::Census { record: record_name.to_string(), category: category.name.clone() };
         out.push(Decision::Spawn(st.spawn(seed, tick, point, heading, initial, choice)));

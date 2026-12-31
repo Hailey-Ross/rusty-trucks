@@ -6,7 +6,8 @@ use crate::{
 };
 use skate_core::animation::{output::Sqt, pose_add::add, raw::RawDecoder};
 
-fn sqt(w: SampleWords) -> Sqt {
+/// Stored words (scale, rotation, translation) as a transform.
+pub fn sqt(w: SampleWords) -> Sqt {
     let [sx, sy, sz, x, y, z, w, tx, ty, tz] = w.map(f32::from_bits);
     Sqt { scale: [sx, sy, sz, 1.0], rotation: [x, y, z, w], translation: [tx, ty, tz, 1.0] }
 }

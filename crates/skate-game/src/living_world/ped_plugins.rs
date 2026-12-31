@@ -5,7 +5,35 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::Value;
-use skate_core::living_world::peds::plugins::{Descriptor, PluginProp, PluginWaypoint, Transfer};
+use skate_core::living_world::peds::plugins::{check_prop, volume_covers, Descriptor, PluginProp, PluginWaypoint, PropCheck, Transfer};
+use skate_core::triggers::OrientedBox;
+
+/// Volumes closed to peds: their plugin props (benches, bins) are off and no census ped spawns inside:
+/// docs/hails-additions/26g-living-world-ped-interactions.md#plugin-prop-check
+#[derive(bevy::prelude::Resource, Clone, Debug, Default)]
+pub(crate) struct PedClosedVolumes {
+    /// The running challenge's (`living_world_operations`, operation 2): set at its start, emptied at its end.
+    pub challenge: Vec<OrientedBox>,
+    /// Per owner mod; a mod's entry goes with the mod.
+    pub mods: BTreeMap<String, Vec<OrientedBox>>,
+}
+
+impl PedClosedVolumes {
+    pub(crate) fn all(&self) -> Vec<OrientedBox> {
+        self.challenge.iter().chain(self.mods.values().flatten()).cloned().collect()
+    }
+}
+
+type PropPose = ([f32; 3], [[f32; 3]; 3]);
+
+/// `82C56DB0` for one prop: off by its limits (rotation tolerance, distance) or because a closed volume covers it. A prop
+/// without exported limits is only asked about the volumes.
+pub(crate) fn switched_off(limits: Option<([f32; 3], f32)>, spawn: PropPose, now: PropPose, closed: &[OrientedBox]) -> bool {
+    match limits {
+        Some((tolerance, max_distance)) => check_prop(spawn, now, tolerance, max_distance, closed) == PropCheck::DisableAll,
+        None => closed.iter().any(|v| volume_covers(v, now.0)),
+    }
+}
 
 /// One prop class (`livingworld_props.<class>`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -219,6 +247,24 @@ mod tests {
         assert_eq!(p["DownTown"][0].id, 0x99FA4D88899F3731);
         assert_eq!(p["DownTown"][0].class, "waypoint_vendingmachine");
         assert_eq!(p["DownTown"][0].waypoints[0].position, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_closed_volume_switches_an_unmoved_prop_off_until_it_is_emptied() {
+        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let bench = ([2.0, 0.5, 2.0], identity);
+        let limits = Some(([2.5, 15.0, 2.5], 5.0));
+        let mut closed = PedClosedVolumes::default();
+        assert!(!switched_off(limits, bench, bench, &closed.all()));
+        closed.challenge = vec![OrientedBox::axis_aligned([0.0, 0.0, 0.0], [4.0, 2.0, 4.0])];
+        assert!(switched_off(limits, bench, bench, &closed.all()));
+        assert!(switched_off(None, bench, bench, &closed.all()), "without exported limits too");
+        closed.challenge.clear();
+        assert!(!switched_off(limits, bench, bench, &closed.all()) && !switched_off(None, bench, bench, &closed.all()));
+        closed.mods.insert("quiet_plaza".into(), vec![OrientedBox::axis_aligned([1.0, 0.0, 1.0], [3.0, 1.0, 3.0])]);
+        assert!(switched_off(limits, bench, bench, &closed.all()));
+        closed.mods.remove("quiet_plaza");
+        assert!(!switched_off(limits, bench, bench, &closed.all()));
     }
 
     #[test]

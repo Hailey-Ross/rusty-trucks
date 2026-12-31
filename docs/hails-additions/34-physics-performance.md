@@ -229,6 +229,9 @@ Change:
   PBR fragment and prepass discard (`vendor/README.md` "Fade alpha in MeshTag"). PedMaterial has no prepass fragment
   shader, so its shadow pass never read the alpha (`prepass/mod.rs` `fragment_required`); StandardMaterial's blended
   shadows discard below 0.05 alpha, so the prepass gets the same substitution.
+- Created looks (2026-12-30): teammates in a created outfit (`SkaterMaterial`) had no `present_fade`, so they did not fade
+  before a bail respawn. They have it now; `customiser_stamp.wgsl` puts the fade on after the outfit's own alpha (texture
+  or hair opacity), and a replay ghost keeps the copies. Not seen in game yet.
 - Opaque sources (2026-11-08, ask 540): a StandardMaterial that drew opaque sends its fade negated
   (`FadeMaterial::fade_opaque`); both PBR shaders take the absolute value and, after the base color texture, set the
   alpha to the fade alone. Before, the blended copy multiplied the fade by the texture's alpha, which opaque retail

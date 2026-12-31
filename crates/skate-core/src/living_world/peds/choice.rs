@@ -21,6 +21,8 @@ pub struct PedModel {
     /// 55 m, `peds::fade`); the second replaces it only when its third float is larger.
     pub lod_near: Option<[f32; 2]>,
     pub lod_far: Option<[f32; 2]>,
+    /// eLivingWorldModelCategory (`F6897CC7B637850C`): 1 = marquee (82554698 reads it).
+    pub category: Option<u32>,
 }
 
 /// `livingworld_entities` record (the fields M2 uses).
@@ -34,6 +36,8 @@ pub struct PedEntity {
     /// `livingworld_entity_headtracking` record (its on / off byte).
     pub postadjust: Option<String>,
     pub head_tracking: Option<String>,
+    /// The AI graph source (`state/livingworldentities/...xml`).
+    pub ai_graph: Option<String>,
 }
 
 /// The tables the choice reads, keyed by retail record names.

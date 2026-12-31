@@ -20,9 +20,17 @@ fn main() {
     for id in 1..=4 {
         m.set_input(keys::MASTER, id, 32767);
     }
+    // The game holds these three open.
+    for id in [1, 2, 5] {
+        m.set_input(keys::MUSIC, id, 32767);
+    }
     settle(&mut m, 120);
     let base = levels(&m);
     println!("all volumes full:      {base:?}");
+    // The output each kind of music takes (824A02E0, 824D17F0).
+    for (name, id) in [("chase", 0), ("race", 1), ("state 8", 2), ("DJ zone", 3), ("song zone", 25), ("Music Player", 4), ("Music Player, mode 7", 5), ("challenge", 18), ("park", 21)] {
+        println!("  {name}: out{id} = {:.4}", m.level(keys::MUSIC, id) as f32 / 32767.0);
+    }
     m.set_input(keys::MASTER, 1, 0);
     settle(&mut m, 120);
     println!("Music option 0:        {:?}", levels(&m));

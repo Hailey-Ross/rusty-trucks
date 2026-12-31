@@ -226,7 +226,8 @@ pub(crate) fn sync_hand_props(
                 .map(|bone| Transform::from_matrix(ped_transform.to_matrix() * bone * h.local));
             let at = pose.map(|p| p.translation.to_array());
             // A throw's release, or a litter drop (`82E3ED50`: timer 34 after HandPropLitter).
-            let thrown = at.and_then(|at| mind.brain.update_hand_prop_release(&s, at)).or_else(|| mind.brain.update_litter());
+            let clip_left = body.plugin_motion.throw_playing.then(|| body.player.channel_remaining(&*data));
+            let thrown = at.and_then(|at| mind.brain.update_hand_prop_release(&s, at, clip_left)).or_else(|| mind.brain.update_litter());
             if let Some(velocity) = thrown.or(mind.hand_prop_release.take()) {
                 commands.entity(e).remove::<HeldHandProp>();
                 // The held frames keep their hand-space track on a hidden copy; the dropped prop starts its own (b453).

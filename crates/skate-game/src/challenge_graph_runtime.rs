@@ -3,6 +3,7 @@
 //! game events go in as graph messages, the graph's engine requests come out as `Action`s. teleporters.rs keeps
 //! drawing the prompt and placing the skater, so the arrival (near / far) is the same code either way.
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -200,26 +201,78 @@ pub(crate) struct Loaded {
     pub(crate) table: Arc<ChallengeTable>,
 }
 
-fn load(assets: &std::path::Path) -> Result<Loaded, String> {
-    load_graph(assets, GRAPH)
+/// The running mods' `challenge_graphs` folders in mod id order, and a count that moves with every change.
+static MOD_FOLDERS: std::sync::RwLock<(Vec<PathBuf>, u64)> = std::sync::RwLock::new((Vec::new(), 0));
+
+/// The mods or their content changed: runs already started keep their graph, the next ones load again.
+pub(crate) fn set_mod_folders(folders: Vec<PathBuf>) {
+    let mut m = MOD_FOLDERS.write().unwrap_or_else(|e| e.into_inner());
+    if m.0.is_empty() && folders.is_empty() {
+        return;
+    }
+    *m = (folders, m.1 + 1);
 }
 
-/// One graph with the challenge table and the retail natives and enums.
+fn mod_folders() -> (Vec<PathBuf>, u64) {
+    MOD_FOLDERS.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// One graph's data for the mods it was loaded with.
+#[derive(Default)]
+pub(crate) struct GraphCache(Option<(u64, Result<Loaded, String>)>);
+
+impl GraphCache {
+    pub(crate) fn get(&mut self, assets: &std::path::Path, graph: &str, tag: &str) -> Option<&Loaded> {
+        let revision = mod_folders().1;
+        if self.0.as_ref().is_none_or(|(r, _)| *r != revision) {
+            let loaded = load_graph(assets, graph);
+            if let Err(e) = &loaded {
+                warn!("{tag} off, the graph data did not load: {e}");
+            }
+            self.0 = Some((revision, loaded));
+        }
+        self.0.as_ref()?.1.as_ref().ok()
+    }
+}
+
+/// One graph with the challenge table and the retail natives and enums: the disc's, with each mod folder that loads
+/// laid over it.
 pub(crate) fn load_graph(assets: &std::path::Path, name: &str) -> Result<Loaded, String> {
-    // Mods have no challenge graph folder yet (b1114 section 5): the install's folder only.
-    let folders = [GraphLibrary::retail_folder(assets)];
-    let library = GraphLibrary::load(&folders)?;
-    let graph = Arc::new(library.graph(name)?);
-    let table = Arc::new(ChallengeTable::load(&folders)?);
+    let mut folders = vec![GraphLibrary::retail_folder(assets)];
+    let mut loaded = load_folders(&folders, name)?;
+    for folder in mod_folders().0 {
+        folders.push(folder);
+        match load_folders(&folders, name) {
+            Ok(l) => loaded = l,
+            Err(e) => {
+                warn!("SKATE_GRAPH mod challenge graphs skipped: {e}");
+                folders.pop();
+            }
+        }
+    }
+    Ok(loaded)
+}
+
+fn load_folders(folders: &[PathBuf], name: &str) -> Result<Loaded, String> {
+    let has = |file: &str| folders.iter().filter(|f| f.join(file).is_file()).cloned().collect::<Vec<_>>();
+    // A mod may bring graphs, challenge data or both; the disc's folder must have both.
+    let retail = folders.first().ok_or("no challenge graph folder")?;
+    let (graphs, tables) = (has("index.json"), has(crate::challenge_table::DATA));
+    if graphs.first() != Some(retail) || tables.first() != Some(retail) {
+        return Err(format!("{}: index.json or {} is missing (Refresh Game Files)", retail.display(), crate::challenge_table::DATA));
+    }
+    let graph = Arc::new(GraphLibrary::load(&graphs)?.graph(name)?);
+    let table = Arc::new(ChallengeTable::load(&tables)?);
     let mut natives = NativeRegistry::retail();
-    natives.load_enums(&folders)?;
+    natives.load_enums(folders)?;
     Ok(Loaded { graph, graph_key: hash(name), natives, table })
 }
 
 #[derive(Resource, Default)]
 pub(crate) struct GraphTeleporters {
-    key: Option<(u64, bool)>,
-    loaded: Option<Result<Loaded, String>>,
+    /// Map generation, opt-in, mod folders' revision.
+    key: Option<(u64, bool, u64)>,
+    loaded: GraphCache,
     pub(crate) runs: Vec<TeleportRun>,
     /// Trigger volumes the local skater is inside (kept while the opt-in is off, to seed runs started mid-play).
     inside: BTreeSet<String>,
@@ -272,9 +325,10 @@ fn run(
         s.inside.insert(e.volume.clone());
         events.push((e.volume.clone(), Input::Enter));
     }
-    if s.key != Some((map.generation, enabled)) {
-        let was_on = s.key.is_some_and(|(_, on)| on);
-        s.key = Some((map.generation, enabled));
+    let key = Some((map.generation, enabled, mod_folders().1));
+    if s.key != key {
+        let was_on = s.key.is_some_and(|(_, on, _)| on);
+        s.key = key;
         s.runs.clear();
         s.ticks = 0;
         teleporters.graph_driven.clear();
@@ -346,14 +400,7 @@ fn start_runs(
     popups: &mut crate::popup_host::PopupMods,
     used: &mut MessageWriter<TeleporterUsed>,
 ) {
-    if s.loaded.is_none() {
-        let loaded = load(assets);
-        if let Err(e) = &loaded {
-            warn!("SKATE_GRAPH_TELEPORT off, the graph data did not load: {e}");
-        }
-        s.loaded = Some(loaded);
-    }
-    let Some(Ok(data)) = &s.loaded else { return };
+    let Some(data) = s.loaded.get(assets, GRAPH, "SKATE_GRAPH_TELEPORT") else { return };
     let rows: Vec<Teleporter> = graph_rows(teleporters, path, data).into_iter().cloned().collect();
     for t in rows {
         let Ok(trigger) = u64::from_str_radix(&t.volume_id, 16) else {
@@ -453,6 +500,52 @@ mod tests {
     }
 
     #[test]
+    fn a_mods_index_names_files_in_its_own_folder_only() {
+        let dir = std::path::Path::new("mod");
+        assert_eq!(crate::challenge_graphs::inside(dir, "teleport.json"), Ok(dir.join("teleport.json")));
+        for file in ["", "../teleport.json", "/teleport.json", "a/../../b.json"] {
+            assert!(crate::challenge_graphs::inside(dir, file).is_err(), "{file}");
+        }
+    }
+
+    /// SKATE3_ASSET_ROOT=<install>\assets: a mod's graph replaces the disc's, a broken folder is skipped, and both leave
+    /// with their mod.
+    #[test]
+    #[ignore]
+    fn a_mod_folder_lays_its_graphs_over_the_installed_ones() {
+        let assets = PathBuf::from(std::env::var("SKATE3_ASSET_ROOT").expect("SKATE3_ASSET_ROOT"));
+        let retail = GraphLibrary::retail_folder(&assets);
+        let root = std::env::temp_dir().join(format!("skate-mod-graphs-{}", std::process::id()));
+        let (good, broken) = (root.join("good"), root.join("broken"));
+        std::fs::create_dir_all(&good).unwrap();
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join("index.json"), "{").unwrap();
+        // The disc's teleport graph with one state renamed.
+        let index: serde_json::Value = serde_json::from_slice(&std::fs::read(retail.join("index.json")).unwrap()).unwrap();
+        let entry = index["graphs"][GRAPH].clone();
+        let mut own = index.clone();
+        own["graphs"] = serde_json::json!({ GRAPH: entry.clone() });
+        std::fs::write(good.join("index.json"), own.to_string()).unwrap();
+        let (json, chunks) = (entry["json"].as_str().unwrap(), entry["chunks"].as_str().unwrap());
+        let mut graph: serde_json::Value = serde_json::from_slice(&std::fs::read(retail.join(json)).unwrap()).unwrap();
+        graph["states"][0]["name"] = "mod_state".into();
+        std::fs::write(good.join(json), graph.to_string()).unwrap();
+        std::fs::copy(retail.join(chunks), good.join(chunks)).unwrap();
+        let folders = |mods: &[&PathBuf]| std::iter::once(retail.clone()).chain(mods.iter().map(|m| (*m).clone())).collect::<Vec<_>>();
+        assert!(load_folders(&folders(&[&good]), GRAPH).is_ok());
+        assert!(load_folders(&folders(&[&broken]), GRAPH).is_err());
+        let mut cache = GraphCache::default();
+        assert!(cache.get(&assets, GRAPH, "TEST").is_some());
+        let first = cache.0.as_ref().unwrap().0;
+        set_mod_folders(vec![broken.clone(), good.clone()]);
+        assert!(cache.get(&assets, GRAPH, "TEST").is_some(), "the broken folder is skipped");
+        assert!(cache.0.as_ref().unwrap().0 > first, "loaded again");
+        set_mod_folders(Vec::new());
+        assert!(cache.get(&assets, GRAPH, "TEST").is_some());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn commands_map_to_actions() {
         assert_eq!(map_command(&cmd("HUD2.ShowTeleportHUD", vec![Arg::Num(2.0), Arg::Bool(true)]), None), Action::Prompt(true));
         assert_eq!(map_command(&cmd("HUD2.ShowTeleportHUD", vec![Arg::Num(2.0), Arg::Bool(false)]), None), Action::Prompt(false));
@@ -527,7 +620,7 @@ mod tests {
     fn retail_teleporters_run_prompt_confirm_and_teleport() {
         let Some(root) = std::env::var_os("SKATE3_ASSET_ROOT") else { test_skip!("SKATE3_ASSET_ROOT not set") };
         let assets = std::path::PathBuf::from(root);
-        let data = load(&assets).unwrap();
+        let data = load_graph(&assets, GRAPH).unwrap();
         let all = crate::teleporters::load(&assets).unwrap();
         assert!(!all.is_empty());
         let mut checked = 0;

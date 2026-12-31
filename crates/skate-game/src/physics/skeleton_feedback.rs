@@ -16,12 +16,13 @@ pub(super) fn publish(
     skater: &mut SkaterRuntime,
     request_partial_ragdoll: bool,
 ) {
-    let (reports, hits) = collect(physics, skater);
+    let (reports, hits, board_hits) = collect(physics, skater);
     let (ped_hits, vehicle_hits): (Vec<_>, Vec<_>) = hits.into_iter().partition(|h| crate::living_world::ped_body::proxy_serial(h.0).is_some());
     // Retail's ped reaction reads the part's own linear and angular speed after the skater's solve (`sub_82E38FB8`
     // kind 5), not the closing speed.
     let len = |v: &[f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     skater.vehicle_hits = vehicle_hits;
+    skater.vehicle_board_hits = board_hits;
     skater.ped_hits.clear();
     skater.ped_hits.extend(ped_hits.into_iter().map(|(id, at, closing)| {
         let after = physics.network_proxies.ped_after.iter().find(|p| p.0 == id);
@@ -125,8 +126,9 @@ fn publish_board_observations(
     frames.publish_centre_of_mass(physical_com, dt, flags_2472);
 }
 
-fn collect(physics: &GamePhysics, skater: &SkaterRuntime) -> (Vec<SkeletonContactReport>, Vec<(u64, [f32; 3], f32)>) {
+fn collect(physics: &GamePhysics, skater: &SkaterRuntime) -> (Vec<SkeletonContactReport>, Vec<(u64, [f32; 3], f32)>, Vec<(u64, [f32; 3], f32)>) {
     let mut vehicle_hits = Vec::new();
+    let mut board_hits = Vec::new();
     let rows = physics.board.solved_contacts();
     let mut storage: Vec<_> = rows
         .iter()
@@ -161,6 +163,14 @@ fn collect(physics: &GamePhysics, skater: &SkaterRuntime) -> (Vec<SkeletonContac
         }
         for (own, other, side_a) in [(a, b, true), (b, a, false)] {
             let CollisionBody::Attached(part) = own else {
+                // The board carries the skater's actor too (82C067F4), so the car's callback (82C3C150) treats both alike.
+                if let (CollisionBody::Board(_), CollisionBody::Attached(index)) = (own, other) {
+                    if let Some((_, solid)) = physics.network_proxies.solids.iter().find(|(i, s)| *i == index && s.contact_group == crate::physics::VEHICLE_GROUP) {
+                        let point: [f32; 4] = std::array::from_fn(|i| f32::from_bits(spy[12 + i]));
+                        let at = |id| resolve(id, physics, skater).map_or([0.0; 4], |b| linear_velocity_at_point(b, point));
+                        board_hits.push((solid.id, [point[0], point[1], point[2]], relative_speed(at(spy[24]), at(spy[25]))));
+                    }
+                }
                 continue;
             };
             if part >= 24 {
@@ -185,8 +195,7 @@ fn collect(physics: &GamePhysics, skater: &SkaterRuntime) -> (Vec<SkeletonContac
                     // The relative velocity at the contact (the car alarm's impact, `sub_82C3C150` m+48; VEHHIT).
                     let at = |id| resolve(id, physics, skater).map_or([0.0; 4], |b| linear_velocity_at_point(b, point));
                     let (va, vb) = (at(spy[24]), at(spy[25]));
-                    let speed = (0..3).map(|i| (va[i] - vb[i]) * (va[i] - vb[i])).sum::<f32>().sqrt();
-                    vehicle_hits.push((solid.id, [point[0], point[1], point[2]], speed));
+                    vehicle_hits.push((solid.id, [point[0], point[1], point[2]], relative_speed(va, vb)));
                 }
             }
             destination.push(SkeletonContactReport {
@@ -225,8 +234,13 @@ fn collect(physics: &GamePhysics, skater: &SkaterRuntime) -> (Vec<SkeletonContac
     // group; the physical solve above still receives EVERY contact.
     mod_reports.extend(reports);
     mod_reports.truncate(16);
-    (mod_reports, vehicle_hits)
+    (mod_reports, vehicle_hits, board_hits)
 }
+
+fn relative_speed(a: [f32; 4], b: [f32; 4]) -> f32 {
+    (0..3).map(|i| (a[i] - b[i]) * (a[i] - b[i])).sum::<f32>().sqrt()
+}
+
 fn is_mod_solid_contact(id: u32, physics: &GamePhysics) -> bool {
     matches!(
         CollisionBody::from_contact_id(id),

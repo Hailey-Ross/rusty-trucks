@@ -14,6 +14,8 @@ struct Overlay {
     pcm: Pcm,
     resampler: Resampler,
     gain: f32,
+    /// Output frames until it starts.
+    delay: usize,
 }
 
 /// One queued segment: where it starts in the stream and its frames (stereo; a mono segment plays on both sides).
@@ -33,6 +35,8 @@ pub struct MusicPlayer {
     resampler: Resampler,
     /// Linear gain on the stream (the host's music volume, ducking, zone volume).
     pub gain: f32,
+    /// Linear gain on the stings.
+    pub sting_gain: f32,
     scratch: Vec<f32>,
     /// Segments that started playing since the host last took them (ids in order).
     started: Vec<u32>,
@@ -45,17 +49,26 @@ pub struct MusicPlayer {
 
 impl MusicPlayer {
     pub fn new() -> Self {
-        Self { gain: 1.0, ..Self::default() }
+        Self { gain: 1.0, sting_gain: 1.0, ..Self::default() }
     }
 
-    /// Plays a sting once over the stream (scaled by its `gain` and the stream's).
-    pub fn overlay(&mut self, pcm: Pcm, gain: f32) {
+    /// Plays a sting once over the stream, at its `gain` and [`Self::sting_gain`] (the stream's own gain does not change it).
+    /// It starts `delay_ms` from now.
+    pub fn overlay(&mut self, pcm: Pcm, gain: f32, delay_ms: u32) {
         if pcm.rate > 0 && pcm.channels.first().is_some_and(|c| !c.is_empty()) {
-            self.overlays.push(Overlay { pcm, resampler: Resampler::default(), gain });
+            self.overlays.push(Overlay { pcm, resampler: Resampler::default(), gain, delay: delay_ms as usize * crate::MIX_RATE as usize / 1000 });
         }
     }
 
     /// Stings still playing.
+    /// The segment heard now: (id, length, time left), both in ms.
+    pub fn heard(&self) -> Option<(u32, u32, u32)> {
+        let at = self.resampler.position;
+        let q = self.queue.iter().find(|q| at >= q.start && at < q.start + q.left.len() as u64)?;
+        let ms = |frames: u64| (frames * 1000 / u64::from(self.rate.max(1))) as u32;
+        Some((q.id, ms(q.left.len() as u64), ms(q.start + q.left.len() as u64 - at)))
+    }
+
     pub fn overlays_playing(&self) -> usize {
         self.overlays.len()
     }
@@ -131,15 +144,20 @@ impl MusicPlayer {
             let mut scratch = std::mem::take(&mut self.scratch);
             scratch.resize(BLOCK, 0.0);
             for o in &mut self.overlays {
+                if o.delay >= BLOCK {
+                    o.delay -= BLOCK;
+                    continue;
+                }
+                let skip = std::mem::take(&mut o.delay);
                 o.resampler.set_ratio(ratio(o.pcm.rate, 1.0));
                 for (side, out) in [(0usize, 0usize), (1, 2)] {
                     let channel = &o.pcm.channels[side.min(o.pcm.channels.len() - 1)];
-                    o.resampler.render(&mut scratch, |i| channel.get(i as usize).copied().unwrap_or(0.0));
-                    for (b, s) in bus[out].iter_mut().zip(&scratch) {
-                        *b += s * o.gain * self.gain;
+                    o.resampler.render(&mut scratch[skip..], |i| channel.get(i as usize).copied().unwrap_or(0.0));
+                    for (b, s) in bus[out][skip..].iter_mut().zip(&scratch[skip..]) {
+                        *b += s * o.gain * self.sting_gain;
                     }
                 }
-                o.resampler.advance(BLOCK);
+                o.resampler.advance(BLOCK - skip);
             }
             self.overlays.retain(|o| (o.resampler.position as usize) < o.pcm.channels[0].len());
             self.scratch = scratch;
@@ -187,13 +205,38 @@ mod tests {
     #[test]
     fn an_overlay_plays_once_over_a_silent_stream_and_leaves() {
         let mut m = MusicPlayer::new();
-        m.overlay(pcm(48_000, BLOCK + 10, 0.5), 2.0);
+        m.gain = 0.0;
+        m.overlay(pcm(48_000, BLOCK + 10, 0.5), 2.0, 0);
         let mut bus = [[0.0f32; BLOCK]; 6];
         m.add_to(&mut bus);
         assert!(bus[0].iter().all(|s| (*s - 1.0).abs() < 1e-3) && bus[2].iter().all(|s| (*s + 1.0).abs() < 1e-3));
         assert_eq!(m.overlays_playing(), 1);
         m.add_to(&mut [[0.0f32; BLOCK]; 6]);
         assert_eq!(m.overlays_playing(), 0);
+    }
+
+    #[test]
+    fn a_delayed_overlay_starts_inside_its_block() {
+        let mut m = MusicPlayer::new();
+        m.overlay(pcm(48_000, 2 * BLOCK, 0.5), 1.0, 10);
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            let mut bus = [[0.0f32; BLOCK]; 6];
+            m.add_to(&mut bus);
+            heard.extend(bus[0]);
+        }
+        assert_eq!(heard.iter().position(|s| *s != 0.0), Some(480), "10 ms at 48 kHz");
+    }
+
+    #[test]
+    fn the_heard_segment_tells_its_length_and_the_time_left() {
+        let mut m = MusicPlayer::new();
+        assert_eq!(m.heard(), None);
+        m.push(7, pcm(48_000, 48_000, 0.1)).unwrap();
+        m.push(8, pcm(48_000, 96_000, 0.1)).unwrap();
+        assert_eq!(m.heard(), Some((7, 1000, 1000)));
+        m.resampler.position = 60_000;
+        assert_eq!(m.heard(), Some((8, 2000, 1750)));
     }
 
     fn pcm(rate: u32, frames: usize, value: f32) -> Pcm {

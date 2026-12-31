@@ -1,7 +1,8 @@
 import struct
 import unittest
 import numpy as np
-from .teleports import language_table, location_records
+from .environment import key_hash
+from .teleports import language_table, location_records, menu_places
 from .test_dynamic_props import resource
 
 
@@ -29,6 +30,17 @@ class TeleportTests(unittest.TestCase):
         np.testing.assert_array_equal(rows[0]['matrix'], m)
         struct.pack_into('>I', payload, 136, 32)
         with self.assertRaisesRegex(ValueError, 'overlaps'): location_records(resource(0xEB0009, payload))
+
+    def test_the_park_tutorial_is_a_menu_place_when_its_locator_exists(self):
+        class Rows:
+            def resolve(self, cls, key):
+                stream = {key_hash('WorldStream'): {'data': 'DIST_StartPark'}}
+                return (stream if key == key_hash('dist_startpark_tutorialsignup') else {}), None
+        spot = {('dist_startpark', 'tut_park_01_challengelocator_01'): [{'matrix': [[1.0]], 'source': 'park.rx2'}]}
+        place, = menu_places(Rows(), spot)
+        self.assertEqual((place['id'], place['world'], place['matrix']),
+                         ('park_tutorial', 'dist_startpark_tutorialsignup', [[1.0]]))
+        self.assertEqual(menu_places(Rows(), {}), [])
 
     def test_bad_record_count_is_rejected(self):
         payload = bytearray(32)

@@ -367,15 +367,7 @@ pub(crate) fn publish_feedback(
     skater: &mut SkaterRuntime,
 ) -> PhysicalFeedback {
     // World8275F430 -> AirCollector82DA7888 publishes the complete mask.
-    // This host runs active gameplay with HoM and challenges outside its scope.
-    skater.player_input.physical.scoring.capabilities_204 =
-        skate_core::player::conditioner_capabilities::ConditionerCapabilityContext {
-            in_front_end: false,
-            hall_of_meat_enabled: false,
-            challenge_query_active: false,
-            challenge_configuration_enabled: false,
-        }
-        .capabilities();
+    skater.player_input.physical.scoring.capabilities_204 = skater.conditioner.capabilities();
     let p = &skater.player_input.processed;
     let deck = physics.board.part_transforms()[BodyId::Deck.index()];
     // ProcessOutput82DE53F0 resets the animation packet; CalcLandingQuality

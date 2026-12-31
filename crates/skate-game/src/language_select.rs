@@ -24,6 +24,36 @@ pub(crate) struct LanguageSelect {
     pub idle: f32,
     /// Opened once this run (the boot flow's step is done).
     pub done: bool,
+    /// The menu stage has the screen up.
+    pub shown: bool,
+}
+
+/// The start waits on the screen: retail's boot flow asks the language (826FDD70) before the logo movie (826FDEF0) and
+/// before the world loads. Set when the screen opens at start, cleared when it closes.
+static HOLDS_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn holds_start() -> bool {
+    HOLDS_START.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// True once, on the frame the screen that held the start is gone.
+pub(crate) fn released(select: Res<LanguageSelect>) -> bool {
+    !select.open && HOLDS_START.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Without a working menu stage the screen never shows: the start goes on after this long.
+const SHOW_WAIT: f32 = 5.0;
+
+fn give_up(time: Res<Time<Real>>, mut select: ResMut<LanguageSelect>, mut waited: Local<f32>) {
+    if !select.open || select.shown {
+        return;
+    }
+    // One long loading frame does not use up the wait.
+    *waited += time.delta_secs().min(0.1);
+    if *waited > SHOW_WAIT {
+        warn!("LANGUAGE_SELECT did not show in {SHOW_WAIT} s: skipped");
+        select.open = false;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,16 +117,36 @@ pub(crate) fn boot(mut select: ResMut<LanguageSelect>) {
         return;
     }
     select.open_on(crate::language::id());
+    HOLDS_START.store(true, std::sync::atomic::Ordering::Relaxed);
     info!("LANGUAGE_SELECT open on {}", crate::language::id());
 }
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<LanguageSelect>().add_systems(Startup, boot);
+    app.init_resource::<LanguageSelect>().add_systems(Startup, boot).add_systems(Update, give_up);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_that_never_shows_is_given_up_and_a_shown_one_is_not() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>().init_resource::<LanguageSelect>().add_systems(Update, give_up);
+        let mut run = |shown: bool, frames: usize| {
+            let mut s = app.world_mut().resource_mut::<LanguageSelect>();
+            s.open_on("english");
+            s.shown = shown;
+            for _ in 0..frames {
+                app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(20));
+                app.update();
+            }
+            app.world().resource::<LanguageSelect>().open
+        };
+        assert!(run(true, 80));
+        assert!(run(false, 10), "long loading frames do not use up the wait");
+        assert!(!run(false, 60));
+    }
 
     #[test]
     fn rows_wrap_a_picks_and_ten_idle_seconds_close() {

@@ -14,6 +14,7 @@ use std::path::Path;
 
 pub(crate) mod timing;
 pub(crate) mod dmo_stream;
+pub(crate) mod marquee_hosts;
 pub(crate) mod npc_avoid;
 pub(crate) mod npc_outfits;
 pub(crate) mod npc_sim;
@@ -32,6 +33,7 @@ pub(crate) mod peds;
 pub(crate) mod preload;
 pub(crate) mod vehicle_contacts;
 pub(crate) mod vehicle_material;
+pub(crate) mod vehicle_shapes;
 pub(crate) mod vehicles;
 
 #[cfg(test)]
@@ -482,6 +484,8 @@ pub(crate) struct PopulationState {
     /// The running contest's riders: at a line end each rides on to a line it has not done yet and never walks back
     /// (ours, the user's spec for contests; retail's chain would walk it to a far start, b1017).
     pub contest_riders: Vec<LivingWorldId>,
+    /// Every NPC skater's (id, line, node) after the last tick.
+    pub skater_lines: Vec<(LivingWorldId, [u8; 16], u32)>,
     /// Pinned riders that step off their board once at rest for the given ticks (a 1-Up's waiting pro: the user's
     /// account of retail, the code that does it is not found, research b1061 / b1066).
     pub wait_step_off: Vec<(LivingWorldId, u32)>,
@@ -515,6 +519,7 @@ impl Default for PopulationState {
             pending: Vec::new(),
             scripted_lines: None,
             contest_riders: Vec::new(),
+            skater_lines: Vec::new(),
             wait_step_off: Vec::new(),
         }
     }
@@ -553,6 +558,16 @@ impl PopulationState {
         if let Some(d) = self.world.despawn_scripted(id) {
             self.pending.push(d);
         }
+    }
+
+    /// A challenge's clear (826BEB68; with `volume` 826BEBC8): the ambient peds and cars go with the next step's records.
+    /// docs/hails-additions/26g-living-world-ped-interactions.md#a-challenge-start-clears-peds-and-cars
+    pub(crate) fn clear_ambient(&mut self, volume: Option<&skate_core::triggers::OrientedBox>, ped: &ped_body::PedProxy) -> usize {
+        let roads = self.roads.as_ref();
+        let gone = self.world.clear_ambient(&|l| volume.is_none_or(|v| skate_core::triggers::overlaps(&ambient_shape(l, roads, ped), v)));
+        let count = gone.len();
+        self.pending.extend(gone);
+        count
     }
 
     /// A new world: fresh population (seeded), new data.
@@ -807,12 +822,23 @@ pub(crate) struct LivingWorldObservers {
     /// Per observer: the skater is wiping out (Processed `+2468` bit 18, phys-out byte 59), what the chase group's
     /// vfn +88 (`825948B0`) answers for ChaseeIsWipedOut and CanAttemptTakeDownTargetable (b106).
     pub wiping: Vec<bool>,
+    /// Per observer: the skater reaches to grab the world (Processed `+2476` bit 22, phys-out `[+52]+55`): the traffic's
+    /// NEAR rule (82C414A8).
+    pub reaching: Vec<bool>,
+    /// Per observer: the effective deck forward (82592A00 row +32, flipped riding fakie), x / z; the skater scan's facing.
+    pub facing: Vec<[f32; 2]>,
     /// Per observer: the score the NPC reaction manager compares for trick seen (`scoring_runtime::reaction_score`).
     pub scores: Vec<i32>,
     /// Skater slots held by players (local + remote).
     pub player_slots: u32,
     pub online: bool,
 }
+
+/// Processed `+2476` bit 22: the grab world intent (82D3A388 copies it to the phys-out byte).
+const GRAB_WORLD_BIT: u32 = 0x0040_0000;
+
+/// Processed `+2468` bit 20: GetEffectiveTransform (82C01BF8) turns the deck around.
+const DECK_FLIP_BIT: u32 = 0x0010_0000;
 
 /// Speed squared at or below which the census focus velocity is zero (retail `sub_826BE870`
 /// compares |v|^2 against `0x8209BE90` = 1e-4 [code]).
@@ -846,6 +872,19 @@ pub(crate) fn report_due(tick: u64, last: &mut u64, period: u64) -> bool {
     true
 }
 
+/// The horizontal part of the effective deck forward.
+fn deck_facing(forward: [f32; 3], flipped: bool) -> [f32; 2] {
+    let sign = if flipped { -1.0 } else { 1.0 };
+    [forward[0] * sign, forward[2] * sign]
+}
+
+#[cfg(test)]
+#[test]
+fn riding_fakie_turns_the_deck_facing_around() {
+    assert_eq!(deck_facing([0.6, 0.0, 0.8], false), [0.6, 0.8]);
+    assert_eq!(deck_facing([0.6, 0.0, 0.8], true), [-0.6, -0.8]);
+}
+
 fn gather_observers(
     physics: Res<crate::physics::GamePhysics>,
     skater: Option<Res<crate::physics::SkaterRuntime>>,
@@ -868,6 +907,9 @@ fn gather_observers(
         warn!("LIVING_WORLD census focus is not finite (position {:?}, velocity {:?}); population held", observer.position, observer.velocity);
     }
     out.observers = vec![observer];
+    out.reaching = vec![skater.as_ref().is_some_and(|s| s.player_input.processed.flags_2476 & GRAB_WORLD_BIT != 0)];
+    let flipped = skater.as_ref().is_some_and(|s| s.player_input.processed.flags_2468 & DECK_FLIP_BIT != 0);
+    out.facing = vec![deck_facing(physics.board.part_transforms()[BodyId::Deck.index()].basis.columns[2], flipped)];
     out.wiping = vec![skater.as_ref().is_some_and(|s| s.player_input.processed.flags_2468 & super::living_world::npc_sim::WIPEOUT_BIT != 0)];
     out.scores = vec![skater.as_ref().map_or(0, |s| s.scoring.reaction_score())];
     let online = multiplayer.as_ref().is_some_and(|m| m.active());
@@ -972,6 +1014,20 @@ fn add_early_loads(app: &mut App) {
     );
 }
 
+/// The shape a clear's volume is tested against (ours): the ped's upright body A, or a cylinder along the car.
+fn ambient_shape(live: &skate_core::living_world::population::Live, roads: Option<&skate_core::living_world::traffic::RoadNetwork>, ped: &ped_body::PedProxy) -> skate_core::triggers::Cylinder {
+    let [x, y, z] = live.position;
+    let Some(lane) = live.lane else {
+        let half_height = ped.half_length + ped.radius;
+        return skate_core::triggers::Cylinder { center: [x, y + half_height, z], axis: [0.0, 1.0, 0.0], half_height, radius: ped.radius };
+    };
+    let axis = roads
+        .and_then(|net| Some(net.lane_frame(net.segment_index(lane.segment)?, lane.lane as f32, lane.distance).forward))
+        .unwrap_or([0.0, 0.0, 1.0]);
+    let radius = 0.5 * lane.width;
+    skate_core::triggers::Cylinder { center: [x, y + radius, z], axis, half_height: 0.5 * lane.length, radius }
+}
+
 /// Install the map's world unless it is installed already; true when it installed.
 fn install_for_map(
     config: &crate::config::Config,
@@ -1010,6 +1066,7 @@ pub(crate) fn step_population(
     mut spawns: MessageWriter<LivingWorldSpawn>,
     mut despawns: MessageWriter<LivingWorldDespawn>,
     slot_looks: Option<Res<npc_skaters::SaveSlotLooks>>,
+    closed: Option<Res<ped_plugins::PedClosedVolumes>>,
 ) {
     let _span = timing::span(timing::POPULATION);
     if settings.net_role == NetRole::Client {
@@ -1024,6 +1081,7 @@ pub(crate) fn step_population(
     let mut config = state.data_config.clone();
     settings.apply(&mut config);
     state.world.config = config;
+    let closed = closed.map(|c| c.all()).unwrap_or_default();
     let inputs = TickInputs {
         observers: &observers.observers,
         census: state.census.as_ref(),
@@ -1038,6 +1096,7 @@ pub(crate) fn step_population(
         ambient_skater_override: None,
         world_ready: true,
         mod_traffic: &state.mod_traffic,
+        closed_to_peds: &closed,
     };
     let mut decisions = std::mem::take(&mut state.pending);
     decisions.extend(state.world.advance(time.delta_secs_f64(), &inputs));
@@ -1090,12 +1149,13 @@ impl Plugin for LivingWorldPlugin {
             .init_resource::<npc_skaters::NpcScoreClips>()
             .init_resource::<LivingWorldObservers>()
             .init_resource::<dmo_stream::DmoStreamState>()
+            .init_resource::<marquee_hosts::MarqueeHosts>()
             .add_message::<LivingWorldSpawn>()
             .add_message::<LivingWorldDespawn>()
             .init_resource::<EarlyLoad>()
             .add_systems(
                 FixedUpdate,
-                (recheck_early_load, load_for_map, gather_observers, step_population, dmo_stream::stream_dmos).chain().after(crate::app::SimulationSet::Physics).distributive_run_if(crate::replay::world_live),
+                (recheck_early_load, load_for_map, gather_observers, marquee_hosts::step_hosts, step_population, dmo_stream::stream_dmos).chain().after(crate::app::SimulationSet::Physics).distributive_run_if(crate::replay::world_live),
             )
             .add_message::<crate::extras_host::CheatChanged>()
             .add_systems(Update, (apply_cheats, log_zombie_mode).chain())

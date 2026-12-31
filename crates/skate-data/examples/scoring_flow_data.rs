@@ -85,6 +85,9 @@ fn frame(
         wheels: 4,
         revert_exited: false,
         metrics_124: true,
+        hips: [0.; 3],
+        ground: None,
+        over: Default::default(),
     }
 }
 fn publish_hud(

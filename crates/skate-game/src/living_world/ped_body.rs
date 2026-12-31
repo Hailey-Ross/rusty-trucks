@@ -203,6 +203,13 @@ pub(crate) fn bone_world(position: Vec3, heading: f32, global: &Mat4) -> Vec3 {
     position + Quat::from_rotation_y(heading) * global.w_axis.truncate()
 }
 
+/// 827609F8: half a metre down the body from the hips, then the middle between head and hips. Ours: the body's line is
+/// head to hips (retail's is the hips' own up axis).
+fn passing_shape(head: Vec3, hips: Vec3) -> skate_core::challenges::context_set::PassingShape {
+    let up = (head - hips).normalize_or(Vec3::Y);
+    skate_core::challenges::context_set::PassingShape::Body([(hips - 0.5 * up).to_array(), ((head + hips) * 0.5).to_array()])
+}
+
 /// Add near peds' bodies to the skater solve each tick; they stay through reactions (b203): docs/hails-additions/26g-living-world-ped-interactions.md#ped-proxies-in-the-solve
 pub(crate) fn push_ped_proxies(
     mut peds: Query<(&Pedestrian, &mut PedBody)>,
@@ -212,6 +219,7 @@ pub(crate) fn push_ped_proxies(
     mut physics: ResMut<crate::physics::GamePhysics>,
     skater: Res<crate::physics::SkaterRuntime>,
     replay: Res<crate::replay::Replay>,
+    living: Res<super::PopulationState>,
 ) {
     let s = &settings.ped_body;
     // The last prop steps' body A displacements (sub_82E38FB8): sliding peds' roots follow them before body A is
@@ -270,8 +278,15 @@ pub(crate) fn push_ped_proxies(
     }
     list.sort_by_key(|(ped, ..)| ped.id.to_u64());
     let mut solids = Vec::new();
+    let ends = bone("Head").zip(bone("Hips"));
     for (ped, body) in list {
         let Some(globals) = super::peds::ped_globals(&data.rig, body, &*data, 0.0, &[]) else { continue };
+        if let Some((head, hips)) = ends.and_then(|(head, hips)| Some((globals.get(head)?, globals.get(hips)?))) {
+            let (head, hips) = (bone_world(body.position, body.heading, head), bone_world(body.position, body.heading, hips));
+            let entity = physics.entity_type(living.scoring.get(&ped.entity));
+            physics.passing.push(skate_core::challenges::context_set::Passing { group: skate_core::challenges::context_set::GROUP_PEDS,
+                id: ped.id.serial, entity, shape: passing_shape(head, hips) });
+        }
         for (index, (part, pair)) in s.parts.iter().zip(&bones).enumerate() {
             let Some((a, b)) = pair.and_then(|(a, b)| Some((globals.get(a)?, globals.get(b)?))) else { continue };
             let (a, b) = (bone_world(body.position, body.heading, a), bone_world(body.position, body.heading, b));

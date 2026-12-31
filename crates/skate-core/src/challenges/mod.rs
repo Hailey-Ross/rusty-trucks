@@ -14,6 +14,7 @@ pub mod graph_vm;
 pub mod highlights;
 pub mod hom_run;
 pub mod lots;
+pub mod park;
 pub mod path_filter;
 pub mod objectives;
 pub mod one_up_run;

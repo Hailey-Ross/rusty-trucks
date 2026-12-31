@@ -81,7 +81,7 @@ fn a_reel_clip_blooms_to_white_starts_at_the_peak_plays_under_the_clear_and_a_sk
         app.world_mut().run_schedule(Update);
     };
     let take = skate_core::camera_track::CameraTrack { length: 2.0, keys: Vec::new(), segments: Vec::new(), ..Default::default() };
-    app.world_mut().resource_mut::<Replay>().play_reel_clip(2.0, 6.0, Some(super::ReelTake { track: take, located: None, freezes: Vec::new(), colour: Default::default(), focus: None }));
+    app.world_mut().resource_mut::<Replay>().play_reel_clip(2.0, 6.0, Some(super::ReelTake { track: take, located: None, freezes: Vec::new(), colour: Default::default(), focus: None, lens: None }));
     for _ in 0..30 {
         tick(&mut app, 0);
     }
@@ -158,7 +158,7 @@ fn a_reel_shot_places_its_take_around_the_replayed_skater() {
     let track = |mode: u8| CameraTrack { length: 2.0, keys: vec![key(0.0, [2.0, 0.0, 1.0]), key(2.0, [2.0, 0.0, 1.0])],
         segments: vec![CameraSegment { eye_space: CameraSpace { mode, avatar: 4 }, look_space: CameraSpace { mode, avatar: 4 }, ..Default::default() }], ..Default::default() };
     let root = Transform::from_xyz(10.0, 0.0, 5.0).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
-    let shot = |mode: u8, located| ReelShot { track: track(mode), start: 1.0, end: 4.0, located, freezes: Vec::new(), colour: Default::default(), focus: None };
+    let shot = |mode: u8, located| ReelShot { track: track(mode), start: 1.0, end: 4.0, located, freezes: Vec::new(), colour: Default::default(), focus: None, lens: None };
     let eye = |s: &ReelShot| s.camera(2.0, &root).unwrap().0.translation;
     assert!(eye(&shot(2, None)).distance(Vec3::new(10.0, 1.0, 7.0)) < 1e-4, "SPACE 2: the skater's position, no rotation");
     assert!(eye(&shot(0, None)).distance(Vec3::new(12.0, 1.0, 5.0)) < 1e-4, "SPACE 0: the skater's frame");
@@ -167,6 +167,30 @@ fn a_reel_shot_places_its_take_around_the_replayed_skater() {
     let (pose, fov) = shot(2, None).camera(2.0, &root).unwrap();
     assert!((pose.forward().as_vec3() - (root.translation - pose.translation).normalize()).length() < 1e-4, "it looks at the skater");
     assert!(fov > 0.5 && fov < 1.5);
+}
+
+#[test]
+fn a_bungee_take_trails_the_skater_and_catches_up_by_its_end() {
+    use skate_core::camera_track::{CameraKey, CameraSegment, CameraSpace, CameraTrack};
+    let key = |time: f32| CameraKey { time, eye: [-2.0, 0.0, 0.0], look: [0.0; 3], lens_mm: 24.0, ..Default::default() };
+    let space = CameraSpace { mode: 0, avatar: 1 };
+    let track = CameraTrack { length: 2.0, keys: vec![key(0.0), key(2.0)],
+        segments: vec![CameraSegment { eye_space: space, look_space: space, bungee: true, ..Default::default() }], ..Default::default() };
+    let shot = ReelShot { track, start: 1.0, end: 4.0, located: None, freezes: Vec::new(), colour: Default::default(), focus: None, lens: None };
+    // 6 m/s along +Z, pitched: AVATAR 1 stays level.
+    let root = |t: f64| Transform::from_xyz(0.0, 0.0, 6.0 * t as f32).with_rotation(Quat::from_rotation_x(0.4));
+    let behind = |t: f64| {
+        let eye = shot.camera_turned(t, &root(t), [0.0; 2], |t| Some(root(t))).unwrap().0.translation;
+        assert!(eye.y.abs() < 1e-4 && eye.x.abs() < 1e-4, "{eye}");
+        root(t).translation.z - eye.z - 2.0
+    };
+    assert!(behind(1.0).abs() < 1e-4, "it starts on the skater");
+    // The first frame after: 0.2 m on, the eye's call closes 10.9 %, the calls of frame 0 had no gap.
+    assert!((behind(1.0 + 1.0 / 30.0) - 0.2 * (1.0 - skate_core::camera_track::bungee_share(1.0 / 90.0))).abs() < 1e-3);
+    assert!(behind(1.5) > behind(1.0 + 1.0 / 30.0) && behind(1.5) > behind(3.0));
+    assert!(behind(4.0).abs() < 1e-3, "locked on at the end");
+    let (a, b, c) = (behind(1.5), behind(1.5 + 1.0 / 60.0), behind(1.5 + 1.0 / 30.0));
+    assert!((b - (a + c) / 2.0).abs() < 1e-3, "smooth between retail frames");
 }
 
 #[test]
@@ -1200,7 +1224,7 @@ fn a_reel_clip_holds_at_each_freeze_point_and_counts_its_photo_shots() {
             skate_data::ice_camera::FreezePoint { at: 0.25, command: 4, frames: 10 },
             skate_data::ice_camera::FreezePoint { at: 0.5, command: 2, frames: 10 },
             skate_data::ice_camera::FreezePoint { at: 1.0, command: 1, frames: 3 },
-        ], colour: Default::default(), focus: None };
+        ], colour: Default::default(), focus: None, lens: None };
     let h = freeze_holds(&shot);
     assert_eq!(h.len(), 2, "command 2 stops the clock with no timed hold");
     assert_eq!((h[0].0, h[0].2), (11.0, true));
@@ -1230,7 +1254,7 @@ fn a_photo_nis_stays_up_at_its_end_and_shows_the_picked_shot() {
     };
     let point = |at: f32| skate_data::ice_camera::FreezePoint { at, command: 4, frames: 3 };
     let take = super::ReelTake { track: skate_core::camera_track::CameraTrack { length: 2.0, keys: Vec::new(), segments: Vec::new(), ..Default::default() },
-        located: None, freezes: vec![point(0.25), point(0.5), point(1.0)], colour: Default::default(), focus: None };
+        located: None, freezes: vec![point(0.25), point(0.5), point(1.0)], colour: Default::default(), focus: None, lens: None };
     {
         let mut r = app.world_mut().resource_mut::<Replay>();
         r.reel_keep_still = true;
@@ -1263,11 +1287,11 @@ fn the_photo_avatar_move_turns_the_camera_in_place_like_photo_anywhere() {
     let (eye_space, look_space) = (CameraSpace { mode: 2, avatar: 0 }, CameraSpace { mode: 2, avatar: 6 });
     let track = CameraTrack { length: 2.0, keys: vec![key(0.0, [-3.0, 0.0, 1.0], [0.0; 3]), key(2.0, [-3.0, 0.0, 1.0], [0.0; 3])],
         segments: vec![CameraSegment { eye_space, look_space, ..Default::default() }], ..Default::default() };
-    let shot = ReelShot { track, start: 0.0, end: 2.0, located: None, freezes: Vec::new(), colour: Default::default(), focus: None };
+    let shot = ReelShot { track, start: 0.0, end: 2.0, located: None, freezes: Vec::new(), colour: Default::default(), focus: None, lens: None };
     let root = Transform::from_xyz(5.0, 0.0, 0.0);
     let plain = shot.camera(1.0, &root).unwrap().0;
-    assert_eq!(shot.camera_turned(1.0, &root, [0.0; 2]).unwrap().0, plain, "no move: the take's camera");
-    let turned = shot.camera_turned(1.0, &root, [30.0, 0.0]).unwrap().0;
+    assert_eq!(shot.camera_turned(1.0, &root, [0.0; 2], |_| None).unwrap().0, plain, "no move: the take's camera");
+    let turned = shot.camera_turned(1.0, &root, [30.0, 0.0], |_| None).unwrap().0;
     assert!(turned.translation.distance(plain.translation) < 1e-4, "the eye stays");
     let flat = |t: Transform| { let f = *t.forward(); Vec3::new(f.x, 0.0, f.z).normalize() };
     let angle = flat(turned).dot(flat(plain)).clamp(-1.0, 1.0).acos().to_degrees();

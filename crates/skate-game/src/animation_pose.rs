@@ -36,6 +36,16 @@ impl skate_core::animation::hand_mix::HandSource for PoseEvaluator {
     }
 }
 
+impl skate_core::animation::face_mix::FaceSource for PoseEvaluator {
+    /// The clip's FACE keys at its phase (doc 56).
+    fn face(&self, clip: &str, time: f32) -> skate_core::animation::face_mix::FaceKeys {
+        use skate_core::animation::face_mix::{POSE_ZERO, sample_keys};
+        let Some(keys) = self.frames.clip(clip).ok().map(|c| &c.face_keys).filter(|k| !k.is_empty()) else { return POSE_ZERO };
+        let length = self.clip_length(clip).unwrap_or(0.0);
+        sample_keys(keys, if length > 0.0 { time / length } else { 0.0 })
+    }
+}
+
 impl PoseEvaluator {
     #[cfg(test)]
     pub fn load(asset_root: &Path) -> Result<Self, String> {

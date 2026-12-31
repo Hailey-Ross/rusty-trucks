@@ -4,7 +4,7 @@
 //! every further such contact restarts the time (recomp `sub_82C3C150`: alarm flag `+3424` bit
 //! 0x10 on, alarm timer `+3716` and parked timer `+3712` to 0; StopAlarming `sub_82C3A4D0` ends it
 //! after 8 s). Any collider counts; a moving car never alarms. Inputs: [`VehicleImpact`] from
-//! engine systems (none yet: the engine has no traffic) and mods (`sdk.world_audio.event(key,
+//! the skater's body and board (`vehicles::apply_vehicle_hits`) and mods (`sdk.world_audio.event(key,
 //! 'impact', {speed=...})`). Tuning: [`CarAlarmRule`] (setup export, then a mod's or the engine's
 //! override). Inert without impacts.
 use bevy::prelude::*;

@@ -166,6 +166,13 @@ pub fn valid_challenge_id(id: &str) -> bool {
         || id.strip_prefix("mod:").and_then(|r| r.split_once('/')).is_some_and(|(m, i)| crate::schema::valid_id(m) && crate::schema::valid_id(i))
 }
 
+/// Face poses one mix may name, and the highest pose index (retail's 7 bits).
+const MAX_FACE_POSES: usize = 16;
+const MAX_FACE_POSE: u32 = 127;
+
+/// Highest host element a mod may name.
+const MAX_CHALLENGE_HOST_ELEMENT: u32 = 255;
+
 /// A box of a mod's challenge: center, full size (m) and a turn about the up axis (radians).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -174,6 +181,35 @@ pub struct ChallengeBox {
     pub size: [f32; 3],
     #[serde(default)]
     pub yaw: f32,
+}
+
+impl ChallengeBox {
+    pub fn validate(&self) -> bool {
+        self.center.iter().chain([&self.yaw]).all(|v| v.is_finite() && v.abs() <= 100_000.0)
+            && self.size.iter().all(|s| (0.5..=2000.0).contains(s))
+    }
+}
+
+/// Most areas in one list of a mod.
+const MAX_AREAS: usize = 32;
+
+/// What a mod's challenge does to peds and cars: `clear_all` and `clear` take them away at its start, `close` also
+/// keeps peds from its area while it runs.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChallengeLivingWorld {
+    ClearAll {},
+    Clear { area: ChallengeBox },
+    Close { area: ChallengeBox },
+}
+
+impl ChallengeLivingWorld {
+    pub fn area(&self) -> Option<&ChallengeBox> {
+        match self {
+            Self::ClearAll {} => None,
+            Self::Clear { area } | Self::Close { area } => Some(area),
+        }
+    }
 }
 
 /// A place of a mod's challenge: where the player stands and faces (radians about the up axis).
@@ -207,12 +243,18 @@ pub struct ChallengeDefinition {
     pub out_of_bounds_time: Option<i32>,
     pub owned_display_time: Option<f32>,
     pub killed_display_time: Option<f32>,
+    /// Manuals connect tricks into one line (absent: on); when off, only inside `connector_volumes`.
+    pub manuals_connect: Option<bool>,
+    #[serde(default, deserialize_with = "crate::lua_list::list")]
+    pub connector_volumes: Vec<ChallengeBox>,
+    #[serde(default, deserialize_with = "crate::lua_list::list")]
+    pub living_world: Vec<ChallengeLivingWorld>,
 }
 
 impl ChallengeDefinition {
     pub fn validate(&self) -> bool {
         let finite = |v: &[f32]| v.iter().all(|x| x.is_finite() && x.abs() <= 100_000.0);
-        let boxed = |b: &ChallengeBox| finite(&b.center) && finite(&[b.yaw]) && b.size.iter().all(|s| s.is_finite() && (0.5..=2000.0).contains(s));
+        let boxed = ChallengeBox::validate;
         let place = |p: &ChallengePlace| finite(&p.position) && finite(&[p.yaw]);
         let radius = |r: Option<f32>| r.is_none_or(|r| r.is_finite() && (1.0..=1000.0).contains(&r));
         let options = ChallengeOptions { owned_points: self.owned_points, killed_points: self.killed_points, out_of_bounds_time: self.out_of_bounds_time,
@@ -221,6 +263,8 @@ impl ChallengeDefinition {
             && boxed(&self.boundary) && boxed(&self.spot) && self.scoring.as_ref().is_none_or(boxed)
             && place(&self.start) && self.sign_up.as_ref().is_none_or(place)
             && radius(self.sign_up_radius) && radius(self.discovery_radius) && options.validate()
+            && self.connector_volumes.len() <= MAX_AREAS && self.connector_volumes.iter().all(boxed)
+            && self.living_world.len() <= MAX_AREAS && self.living_world.iter().filter_map(ChallengeLivingWorld::area).all(boxed)
     }
 }
 
@@ -292,6 +336,35 @@ fn valid_career_id(id: &str) -> bool {
 fn valid_team_name(name: &str) -> bool {
     name.len() <= 64 && !name.chars().any(char::is_control)
 }
+
+/// Changes to the Challenge Map's option rules (`sdk.career.set_map_rules`); an absent field keeps retail's.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChallengeMapRules {
+    #[serde(default, deserialize_with = "opt_list")]
+    pub sign_up_only: Option<Vec<u32>>,
+    /// By challenge type; text keys, as the tagged command cannot read number keys.
+    #[serde(default)]
+    pub sign_up_labels: BTreeMap<String, String>,
+    #[serde(default)]
+    pub replay_tab: Option<String>,
+    #[serde(default, deserialize_with = "opt_list")]
+    pub never_ask: Option<Vec<u32>>,
+}
+
+impl ChallengeMapRules {
+    fn validate(&self) -> bool {
+        const MAX_TYPE: u32 = 255;
+        let types = |l: &Option<Vec<u32>>| l.as_ref().is_none_or(|l| l.len() <= 64 && l.iter().all(|t| *t <= MAX_TYPE));
+        types(&self.sign_up_only) && types(&self.never_ask) && self.replay_tab.as_deref().is_none_or(valid_career_id)
+            && self.sign_up_labels.len() <= 64
+            && self.sign_up_labels.iter().all(|(t, l)| t.parse::<u32>().is_ok_and(|t| t <= MAX_TYPE)
+                && !l.is_empty() && l.len() <= 128 && !l.chars().any(char::is_control))
+    }
+}
+
+/// The most teammates one pick lists (retail's poster has two slots).
+const MAX_TEAM_PICKS: usize = 8;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -554,6 +627,34 @@ pub enum Command {
     /// fixed step stand still while any mod holds one, as during a film's PauseSimulation; released when the mod
     /// stops.
     WorldPauseSimulation { on: bool },
+    /// Start a timed screen look: `objective_complete`, `challenge_success` or `challenge_failed`.
+    WorldPlayLook { look: String },
+    /// The areas this mod keeps closed to peds on the loaded map, in place of its last ones; absent or empty opens them.
+    WorldCloseToPeds {
+        #[serde(default, deserialize_with = "crate::lua_list::opt_list")]
+        areas: Option<Vec<ChallengeBox>>,
+    },
+    /// Color (0..1 each) and / or style, by name, of a placed skate.PARK piece while this mod runs.
+    WorldSetParkPiece {
+        id: u32,
+        #[serde(default)]
+        color: Option<[f32; 3]>,
+        #[serde(default)]
+        style: Option<String>,
+    },
+    /// Take this mod's changes to one piece back (absent: to all).
+    WorldResetParkPiece {
+        #[serde(default)]
+        id: Option<u32>,
+    },
+    /// Save the skate.PARK layout the player stands in as a new park; a taken name is an error, never overwritten.
+    WorldSavePark { name: String },
+    /// Travel to a saved park; with unsaved changes only when `discard` is set.
+    WorldLoadPark {
+        id: String,
+        #[serde(default)]
+        discard: bool,
+    },
     /// Reset one dynamic prop (stable map id) to its authored pose (retail cMsgResetDMO).
     WorldResetProp { id: u32 },
     /// Upright one dynamic prop (stable map id): retail cMsgUprightDMO, the 2 s self-righting
@@ -818,6 +919,13 @@ pub enum Command {
         #[serde(default = "cam_offset")]
         offset: [f32; 3],
     },
+    /// The camera rides beside a traffic car (its id from `traffic_cars`) on the pose it is drawn with; nil releases it.
+    CameraFollowCar {
+        #[serde(default)]
+        car: Option<String>,
+        #[serde(default = "cam_offset")]
+        offset: [f32; 3],
+    },
     CameraSet {
         position: [f32; 3],
         #[serde(default)]
@@ -872,6 +980,15 @@ pub enum Command {
     PlayerResetJoint { joint:usize },
     PlayerResetJoints {},
     PlayerSuspend { suspended: bool },
+    /// Replace the face the clips give a skater with a mix of face poses `(index, weight)`; absent poses give it back.
+    /// `target`: `player`, `everyone` or `npc` (with the NPC skater's living world `id`).
+    FaceSet {
+        target: String,
+        #[serde(default)]
+        id: Option<u32>,
+        #[serde(default)]
+        poses: Option<Vec<(u32, f32)>>,
+    },
     PlayerTeleport {
         options: TeleportOptions,
     },
@@ -1003,6 +1120,36 @@ pub enum Command {
     ChallengeRemove {
         id: String,
     },
+    /// Add or change the pro standing at a challenge in free skate (host `element` of `challenge`) while this mod runs.
+    /// `flag`, read while that challenge runs: 0 leaves, 1 stays, 2 moves to `challenge_spot`.
+    ChallengeHostSet {
+        challenge: String,
+        #[serde(default)]
+        element: u32,
+        entity: String,
+        /// Absent: the map loaded now.
+        #[serde(default)]
+        map: Option<String>,
+        position: [f32; 3],
+        #[serde(default)]
+        yaw: f32,
+        #[serde(default)]
+        flag: Option<u32>,
+        #[serde(default)]
+        challenge_spot: Option<ChallengePlace>,
+    },
+    /// Take a host away while this mod runs.
+    ChallengeHostRemove {
+        challenge: String,
+        #[serde(default)]
+        element: u32,
+    },
+    /// Undo this mod's own change to a host.
+    ChallengeHostReset {
+        challenge: String,
+        #[serde(default)]
+        element: u32,
+    },
     ChallengeConfigure {
         id: String,
         #[serde(default)]
@@ -1061,6 +1208,17 @@ pub enum Command {
         n: u32,
         #[serde(default)]
         profile: Option<serde_json::Map<String, Value>>,
+    },
+    /// Who rides beside the player in challenge `id` when the player picked nobody; absent clears it.
+    CareerTeamPicks {
+        id: String,
+        #[serde(default, deserialize_with = "opt_list")]
+        characters: Option<Vec<String>>,
+    },
+    /// The Challenge Map's option rules; absent clears this mod's changes.
+    CareerMapRules {
+        #[serde(default)]
+        options: Option<ChallengeMapRules>,
     },
     CameraCapture {
         key: String,
@@ -1149,7 +1307,7 @@ impl Command {
         match self {
             Self::RigPart {index,options} => *index<26 && options.as_ref().is_none_or(|o|o.validate()),
             Self::GraphGate {graph,target,index,..} => matches!(graph.as_str(),"action"|"motion") && matches!(target.as_str(),"state"|"transition"|"behavior") && *index<65536,
-            Self::EngineInspect {system} => matches!(system.as_str(),"graphs"|"scoring"|"audio_catalog"|"presentation") || crate::audio_tuning::valid_inspect(system) || crate::world_tuning::valid_inspect(system),
+            Self::EngineInspect {system} => matches!(system.as_str(),"graphs"|"scoring"|"audio_catalog"|"presentation"|"challenge_hosts"|"park_pieces"|"saved_parks"|"traffic_cars") || crate::audio_tuning::valid_inspect(system) || crate::world_tuning::valid_inspect(system),
             Self::Request {key,command,token} => *token<=9_007_199_254_740_991 && crate::schema::valid_id(key) && !matches!(**command,Self::Request{..}) && command.validate(),
             Self::InputOverride {action,value} => (64..=81).contains(action) && value.is_none_or(|v|v.is_finite() && (-1.0..=1.0).contains(&v)),
             Self::InputRumble {pad,channel,low,high,rate} => pad.is_none_or(|p|p<4) && *channel<1024
@@ -1207,6 +1365,17 @@ impl Command {
             Self::AudioSeed { .. } => true,
             Self::WorldResetMovedProps {} => true,
             Self::WorldPauseSimulation { .. } => true,
+            Self::WorldSetParkPiece { color, style, .. } => {
+                (color.is_some() || style.is_some())
+                    && color.is_none_or(|c| c.iter().all(|v| (0.0..=1.0).contains(v)))
+                    && style.as_ref().is_none_or(|s| !s.trim().is_empty() && s.len() <= 64 && !s.chars().any(char::is_control))
+            }
+            Self::WorldResetParkPiece { .. } => true,
+            Self::WorldSavePark { name: text } | Self::WorldLoadPark { id: text, .. } => {
+                !text.trim().is_empty() && text.len() <= 64 && !text.chars().any(char::is_control)
+            }
+            Self::WorldCloseToPeds { areas } => areas.as_ref().is_none_or(|a| a.len() <= MAX_AREAS && a.iter().all(ChallengeBox::validate)),
+            Self::WorldPlayLook { look } => matches!(look.as_str(), "objective_complete" | "challenge_success" | "challenge_failed"),
             Self::WorldResetProp { .. } => true,
             Self::WorldUprightProp { .. } => true,
             Self::WorldSpawnProp { key, catalog, position, yaw, velocity, spin, .. } => crate::schema::valid_id(key)
@@ -1433,6 +1602,7 @@ impl Command {
             Self::CameraFollow { body, offset } => {
                 body.as_ref().is_none_or(|b| crate::schema::valid_id(b)) && vec3(offset)
             }
+            Self::CameraFollowCar { car, offset } => car.as_ref().is_none_or(|c| c.parse::<u64>().is_ok()) && vec3(offset),
             Self::CameraSet { position, look_at } => {
                 point(position) && look_at.as_ref().is_none_or(|p| point(p))
             }
@@ -1454,6 +1624,13 @@ impl Command {
             Self::PlayerResetJoint {joint} => *joint < 22,
             Self::PlayerResetJoints {} => true,
             Self::PlayerSuspend { .. } => true,
+            Self::FaceSet { target, id, poses } => {
+                let known = matches!((target.as_str(), id), ("player" | "everyone", None) | ("npc", Some(_)));
+                known && poses.as_ref().is_none_or(|p| {
+                    p.len() <= MAX_FACE_POSES && p.iter().all(|&(pose, w)| pose <= MAX_FACE_POSE && (0.0..=1.0).contains(&w))
+                        && p.iter().any(|&(_, w)| w > 0.0)
+                })
+            }
             Self::PlayerTeleport { options } => options.validate(),
             Self::SessionClaim {} => true,
             Self::SessionTransfer { peer } => valid_peer(peer),
@@ -1498,8 +1675,22 @@ impl Command {
             Self::CareerTeammateLook { n, profile } => {
                 (1..=16).contains(n) && profile.as_ref().is_none_or(|p| serde_json::to_vec(p).is_ok_and(|v| v.len() <= 65536))
             }
+            Self::CareerTeamPicks { id, characters } => valid_challenge_id(id) && characters.as_ref().is_none_or(|c| {
+                c.len() <= MAX_TEAM_PICKS && c.iter().enumerate().all(|(i, k)| valid_career_id(k) && !c[..i].contains(k))
+            }),
+            Self::CareerMapRules { options } => options.as_ref().is_none_or(ChallengeMapRules::validate),
             Self::ChallengeAdd { id, definition } => crate::schema::valid_id(id) && definition.validate(),
             Self::ChallengeRemove { id } => crate::schema::valid_id(id),
+            Self::ChallengeHostSet { challenge, element, entity, map, position, yaw, flag, challenge_spot } => {
+                let name = |s: &str| !s.trim().is_empty() && s.len() <= 128 && !s.chars().any(char::is_control);
+                let place = |p: &[f32; 3], yaw: f32| p.iter().chain([&yaw]).all(|v| v.is_finite() && v.abs() <= 100_000.0);
+                valid_challenge_id(challenge) && *element <= MAX_CHALLENGE_HOST_ELEMENT && name(entity) && map.as_deref().is_none_or(name)
+                    && place(position, *yaw) && challenge_spot.as_ref().is_none_or(|p| place(&p.position, p.yaw))
+                    && flag.is_none_or(|f| f < 2 || (f == 2 && challenge_spot.is_some()))
+            }
+            Self::ChallengeHostRemove { challenge, element } | Self::ChallengeHostReset { challenge, element } => {
+                valid_challenge_id(challenge) && *element <= MAX_CHALLENGE_HOST_ELEMENT
+            }
             Self::ChallengeConfigure { id, options } => {
                 valid_challenge_id(id) && options.as_ref().is_none_or(ChallengeOptions::validate)
             }
@@ -1582,6 +1773,12 @@ fn command_kind(command: &Command) -> &'static str {
         Command::WorldSetTuning { .. } => "world_set_tuning",
         Command::WorldResetMovedProps {} => "world_reset_moved_props",
         Command::WorldPauseSimulation { .. } => "world_pause_simulation",
+        Command::WorldPlayLook { .. } => "world_play_look",
+        Command::WorldCloseToPeds { .. } => "world_close_to_peds",
+        Command::WorldSetParkPiece { .. } => "world_set_park_piece",
+        Command::WorldResetParkPiece { .. } => "world_reset_park_piece",
+        Command::WorldSavePark { .. } => "world_save_park",
+        Command::WorldLoadPark { .. } => "world_load_park",
         Command::WorldResetProp { .. } => "world_reset_prop",
         Command::WorldUprightProp { .. } => "world_upright_prop",
         Command::WorldSpawnProp { .. } => "world_spawn_prop",
@@ -1628,6 +1825,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::PlayerAttach { .. } => "player_attach",
         Command::PlayerDetach { .. } => "player_detach",
         Command::CameraFollow { .. } => "camera_follow",
+        Command::CameraFollowCar { .. } => "camera_follow_car",
         Command::CameraSet { .. } => "camera_set",
         Command::CameraWatch { .. } => "camera_watch",
         Command::CameraAngle { .. } => "camera_angle",
@@ -1641,6 +1839,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::PlayerResetJoint { .. } => "player_reset_joint",
         Command::PlayerResetJoints {} => "player_reset_joints",
         Command::PlayerSuspend { .. } => "player_suspend",
+        Command::FaceSet { .. } => "face_set",
         Command::PlayerTeleport { .. } => "player_teleport",
         Command::SessionClaim { .. } => "session_claim",
         Command::SessionTransfer { .. } => "session_transfer",
@@ -1669,6 +1868,9 @@ fn command_kind(command: &Command) -> &'static str {
         Command::ChallengeStart { .. } => "challenge_start",
         Command::ChallengeAdd { .. } => "challenge_add",
         Command::ChallengeRemove { .. } => "challenge_remove",
+        Command::ChallengeHostSet { .. } => "challenge_host_set",
+        Command::ChallengeHostRemove { .. } => "challenge_host_remove",
+        Command::ChallengeHostReset { .. } => "challenge_host_reset",
         Command::PresentationPlay { .. } => "presentation_play",
         Command::PresentationStop { .. } => "presentation_stop",
         Command::ChallengeAbort { .. } => "challenge_abort",
@@ -1690,6 +1892,8 @@ fn command_kind(command: &Command) -> &'static str {
         Command::CareerTeammateName { .. } => "career_teammate_name",
         Command::CareerTeammateLook { .. } => "career_teammate_look",
         Command::CareerTeammatePreset { .. } => "career_teammate_preset",
+        Command::CareerTeamPicks { .. } => "career_team_picks",
+        Command::CareerMapRules { .. } => "career_map_rules",
         Command::CameraCapture { .. } => "camera_capture",
         Command::MenuCategory { .. } => "menu_category",
         Command::MenuItem { .. } => "menu_item",
@@ -1975,10 +2179,12 @@ impl Vm {
             capabilities.set("action_ids", 1)?;
             capabilities.set("player_overlap", 1)?;
             capabilities.set("landed_details", 1)?;
-            capabilities.set("camera", 4)?;
+            capabilities.set("camera", 5)?;
             capabilities.set("water_look", 1)?;
             capabilities.set("nis_fisheye", 1)?;
             capabilities.set("player_control", 1)?;
+            // sdk.player.set_face, sdk.world.set_npc_face / set_all_faces.
+            capabilities.set("faces", 1)?;
             capabilities.set("session", 1)?;
             capabilities.set("volumes", 1)?;
             capabilities.set("triggers", 1)?;
@@ -2017,10 +2223,26 @@ impl Vm {
             capabilities.set("world_tuning", 1)?;
             // sdk.world.pause_simulation: a mod's own pause of the world step.
             capabilities.set("world_pause", 1)?;
+            capabilities.set("world_looks", 1)?;
+            // sdk.world.set_park_piece / reset_park_piece / park_pieces.
+            capabilities.set("park_pieces", 1)?;
+            // sdk.world.saved_parks / save_park / load_park, event park_saved.
+            capabilities.set("saved_parks", 1)?;
+            // sdk.world.traffic_cars.
+            capabilities.set("traffic_cars", 1)?;
+            // sdk.world.close_to_peds.
+            capabilities.set("ped_areas", 1)?;
+            // World tuning domains "cloth", "hud_meters" (2: the stick trace's fields), "dirt" and "cutscenes".
+            capabilities.set("cutscenes", 1)?;
+            capabilities.set("cloth", 1)?;
+            capabilities.set("hud_meters", 2)?;
+            capabilities.set("dirt", 1)?;
             // sdk.presentation: play groups of retail presentation events.
             capabilities.set("presentation", 1)?;
-            // sdk.challenges.add / remove: a mod's own own the spot challenges.
-            capabilities.set("challenge_add", 1)?;
+            // sdk.challenges.add / remove: a mod's own own the spot challenges. 2: `living_world` in the definition.
+            capabilities.set("challenge_add", 2)?;
+            // sdk.challenges.set_host / remove_host / reset_host / hosts: the pros standing at the challenges.
+            capabilities.set("challenge_hosts", 1)?;
         capabilities.set("replay", 1)?;
             capabilities.set("text", 1)?;
             // Retail menus (sdk.menus): edit the retail menu structure, handle any entry.
@@ -2176,6 +2398,17 @@ impl Vm {
         snapshot: &Value,
     ) -> Result<Vec<Command>, String> {
         self.call_shared(name,payload,&Arc::new(snapshot.clone()),None,&crate::SnapshotFields::default())
+    }
+
+    /// Whether the script has this callback now.
+    pub fn has_callback(&self, name: &str) -> bool {
+        matches!(self.callbacks.get::<mlua::Value>(name), Ok(mlua::Value::Function(_)))
+    }
+
+    /// Whether an `sdk.time.after` timer is waiting. An error counts as yes.
+    pub fn has_timers(&self) -> bool {
+        self.budget.store(LUA_BUDGET_UNITS, Ordering::Relaxed);
+        self.timers_due.call::<bool>(f64::INFINITY).unwrap_or(true)
     }
 
     pub fn call_shared(&mut self,name:&str,payload:Value,snapshot:&Arc<Value>,physics:Option<Value>,fields:&crate::SnapshotFields)->Result<Vec<Command>,String> {
@@ -2603,6 +2836,14 @@ mod model_collision_extension_tests {
 
     /// A real snapshot must survive completion untouched, so the default cannot
     /// mask live host state.
+    #[test]
+    fn a_car_camera_takes_a_car_id_and_a_finite_offset() {
+        let ok = |v: Value| serde_json::from_value::<Command>(v).is_ok_and(|c| c.validate());
+        assert!(ok(json!({"kind": "camera_follow_car", "car": "144115188075855873", "offset": [5.0, 3.0, -6.0]})));
+        assert!(ok(json!({"kind": "camera_follow_car"})), "releases it");
+        assert!(!ok(json!({"kind": "camera_follow_car", "car": "sedan"})));
+    }
+
     #[test]
     fn completion_preserves_host_supplied_fields() {
         let live = json!({
@@ -3243,13 +3484,253 @@ mod world_audio_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn challenge_hosts_validate_and_the_lua_calls_submit_them() {
+        for (value, ok) in [
+            (json!({"kind":"challenge_host_set","challenge":"ots_dwtn_01","entity":"ip_pro","position":[1.0,2.0,3.0]}), true),
+            (json!({"kind":"challenge_host_set","challenge":"mod:dev.a/plaza","element":1,"entity":"ip_pro","map":"DownTown","position":[1.0,2.0,3.0],"yaw":1.5,
+                "flag":2,"challenge_spot":{"position":[4.0,5.0,6.0],"yaw":0.5}}), true),
+            (json!({"kind":"challenge_host_set","challenge":"a","entity":"p","position":[0.0,0.0,0.0],"flag":2}), false),
+            (json!({"kind":"challenge_host_set","challenge":"a","entity":"p","position":[0.0,0.0,0.0],"flag":3}), false),
+            (json!({"kind":"challenge_host_set","challenge":"a","element":256,"entity":"p","position":[0.0,0.0,0.0]}), false),
+            (json!({"kind":"challenge_host_set","challenge":"a","entity":" ","position":[0.0,0.0,0.0]}), false),
+            (json!({"kind":"challenge_host_set","challenge":"a","entity":"p".repeat(129),"position":[0.0,0.0,0.0]}), false),
+            (json!({"kind":"challenge_host_set","challenge":"","entity":"p","position":[0.0,0.0,0.0]}), false),
+            (json!({"kind":"challenge_host_set","challenge":"a","entity":"p","map":"","position":[0.0,0.0,0.0]}), false),
+            (json!({"kind":"challenge_host_set","challenge":"a","entity":"p","position":[0.0,1.0e9,0.0]}), false),
+            (json!({"kind":"challenge_host_remove","challenge":"ots_dwtn_01"}), true),
+            (json!({"kind":"challenge_host_reset","challenge":"ots_dwtn_01","element":300}), false),
+            (json!({"kind":"engine_inspect","system":"challenge_hosts"}), true),
+        ] {
+            let c: Command = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(c.validate(), ok, "{value}");
+        }
+        for (position, yaw) in [([f32::NAN, 0.0, 0.0], 0.0), ([0.0; 3], f32::INFINITY)] {
+            let c = Command::ChallengeHostSet { challenge: "a".into(), element: 0, entity: "p".into(), map: None, position, yaw, flag: None, challenge_spot: None };
+            assert!(!c.validate(), "{c:?}");
+        }
+        assert!(serde_json::from_value::<Command>(json!({"kind":"challenge_host_set","challenge":"a","entity":"p","position":[0.0,0.0,0.0],"typo":1})).is_err());
+
+        let root = std::env::temp_dir().join(format!("skate-challenge-hosts-lua-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.lua"), r#"
+            local M = {}
+            function M.on_update()
+                assert(sdk.capabilities.challenge_hosts == 1, 'capability')
+                sdk.challenges.set_host('ots_dwtn_01', 1, {entity = 'ip_pro', position = {1, 2, 3}, yaw = 0.5, flag = 2, challenge_spot = {position = {4, 5, 6}}})
+                sdk.challenges.remove_host('ots_dwtn_01', 0)
+                sdk.challenges.reset_host('ots_dwtn_01')
+                sdk.challenges.hosts('h')
+            end
+            return M
+        "#).unwrap();
+        let manifest: Manifest = serde_json::from_value(json!({
+            "id":"tests.challenge-hosts","api":2,"name":"Challenge hosts","version":"1.0.0",
+            "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
+        let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
+        let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+        let kinds: Vec<_> = cmds.iter().map(command_kind).collect();
+        assert_eq!(kinds, ["challenge_host_set", "challenge_host_remove", "challenge_host_reset", "request"]);
+        assert!(cmds.iter().all(Command::validate));
+        assert!(matches!(&cmds[0], Command::ChallengeHostSet { challenge, element: 1, entity, map: None, position: [1.0, 2.0, 3.0], yaw: 0.5, flag: Some(2), challenge_spot: Some(p) }
+            if challenge == "ots_dwtn_01" && entity == "ip_pro" && p.position == [4.0, 5.0, 6.0]));
+        assert!(matches!(&cmds[2], Command::ChallengeHostReset { element: 0, .. }));
+    }
+
+    #[test]
+    fn park_pieces_validate_and_the_lua_calls_submit_them() {
+        for (value, ok) in [
+            (json!({"kind":"world_set_park_piece","id":7,"color":[0.0,0.5,1.0]}), true),
+            (json!({"kind":"world_set_park_piece","id":7,"style":"downtown"}), true),
+            (json!({"kind":"world_set_park_piece","id":7}), false),
+            (json!({"kind":"world_set_park_piece","id":7,"color":[0.0,0.5,1.5]}), false),
+            (json!({"kind":"world_set_park_piece","id":7,"style":" "}), false),
+            (json!({"kind":"world_set_park_piece","id":7,"style":"s".repeat(65)}), false),
+            (json!({"kind":"world_reset_park_piece"}), true),
+            (json!({"kind":"engine_inspect","system":"park_pieces"}), true),
+            (json!({"kind":"engine_inspect","system":"saved_parks"}), true),
+            (json!({"kind":"engine_inspect","system":"traffic_cars"}), true),
+            (json!({"kind":"world_save_park","name":"My line"}), true),
+            (json!({"kind":"world_save_park","name":" "}), false),
+            (json!({"kind":"world_load_park","id":"park-1"}), true),
+            (json!({"kind":"world_load_park","id":"p".repeat(65),"discard":true}), false),
+        ] {
+            let c: Command = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(c.validate(), ok, "{value}");
+        }
+        assert!(!Command::WorldSetParkPiece { id: 1, color: Some([f32::NAN, 0.0, 0.0]), style: None }.validate());
+        let root = std::env::temp_dir().join(format!("skate-park-pieces-lua-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.lua"), r#"
+            local M = {}
+            function M.on_update()
+                assert(sdk.capabilities.park_pieces == 1, 'capability')
+                sdk.world.set_park_piece(7, {color = {1, 0, 0}, style = 'plaza'})
+                sdk.world.reset_park_piece(7)
+                sdk.world.reset_park_piece()
+                sdk.world.park_pieces('p')
+                assert(sdk.capabilities.saved_parks == 1, 'saved parks')
+                sdk.world.saved_parks('s')
+                sdk.world.save_park('My line')
+                sdk.world.load_park('park-1', {discard = true})
+            end
+            return M
+        "#).unwrap();
+        let manifest: Manifest = serde_json::from_value(json!({
+            "id":"tests.park-pieces","api":2,"name":"Park pieces","version":"1.0.0",
+            "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
+        let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
+        let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+        let kinds: Vec<_> = cmds.iter().map(command_kind).collect();
+        assert_eq!(kinds, ["world_set_park_piece", "world_reset_park_piece", "world_reset_park_piece", "request", "request", "world_save_park",
+            "world_load_park"]);
+        assert!(cmds.iter().all(Command::validate));
+        assert!(matches!(&cmds[0], Command::WorldSetParkPiece { id: 7, color: Some([1.0, 0.0, 0.0]), style: Some(s) } if s == "plaza"));
+        assert!(matches!((&cmds[1], &cmds[2]), (Command::WorldResetParkPiece { id: Some(7) }, Command::WorldResetParkPiece { id: None })));
+    }
+
+    #[test]
+    fn ped_areas_validate_and_the_lua_calls_submit_them() {
+        let area = json!({"center":[0,0,0],"size":[10,4,10]});
+        let flat = json!({"center":[0,0,0],"size":[10,0,10]});
+        let parse = |v: Value| serde_json::from_value::<Command>(v).map_err(|e| e.to_string());
+        let add = |ops: Value| json!({"kind":"challenge_add","id":"plaza","definition":{"title":"Plaza","boundary":{"center":[0,0,0],"size":[60,20,60]},
+            "spot":area,"start":{"position":[0,0,-20]},"living_world":ops}});
+        let close = |areas: Value| json!({"kind":"world_close_to_peds","areas":areas});
+        for (value, ok) in [
+            (add(json!([{"operation":"clear_all"},{"operation":"clear","area":area},{"operation":"close","area":area}])), true),
+            (add(json!([{"operation":"close","area":flat}])), false),
+            (add(json!(vec![json!({"operation":"clear_all"}); 33])), false),
+            (close(json!([area])), true),
+            (close(json!([])), true),
+            (close(json!(null)), true),
+            (close(json!([flat])), false),
+            (close(json!(vec![area.clone(); 33])), false),
+        ] {
+            assert_eq!(parse(value.clone()).unwrap().validate(), ok, "{value}");
+        }
+        for (ops, message) in [(json!([{"operation":"close"}]), "area"), (json!([{"operation":"open"}]), "clear_all"), (json!([{"operation":"clear_all","area":area}]), "area")] {
+            assert!(parse(add(ops)).unwrap_err().contains(message));
+        }
+
+        let root = std::env::temp_dir().join(format!("skate-ped-areas-lua-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.lua"), r#"
+            local M = {}
+            function M.on_update()
+                assert(sdk.capabilities.ped_areas == 1 and sdk.capabilities.challenge_add == 2, 'capability')
+                local plaza = {center = {1, 2, 3}, size = {10, 4, 10}, yaw = 0.5}
+                sdk.world.close_to_peds({plaza})
+                sdk.world.close_to_peds({})
+                sdk.world.close_to_peds()
+                sdk.challenges.add('plaza', {title = 'Plaza', boundary = plaza, spot = plaza, start = {position = {0, 0, 0}}, connector_volumes = {},
+                    living_world = {{operation = 'clear_all'}, {operation = 'close', area = plaza}}})
+            end
+            return M
+        "#).unwrap();
+        let manifest: Manifest = serde_json::from_value(json!({
+            "id":"tests.ped-areas","api":2,"name":"Ped areas","version":"1.0.0",
+            "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
+        let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
+        let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+        let plaza = ChallengeBox { center: [1.0, 2.0, 3.0], size: [10.0, 4.0, 10.0], yaw: 0.5 };
+        assert!(cmds.iter().all(Command::validate));
+        assert!(matches!(&cmds[0], Command::WorldCloseToPeds { areas: Some(a) } if *a == [plaza.clone()]));
+        assert!(matches!(&cmds[1], Command::WorldCloseToPeds { areas: Some(a) } if a.is_empty()));
+        assert!(matches!(&cmds[2], Command::WorldCloseToPeds { areas: None }));
+        assert!(matches!(&cmds[3], Command::ChallengeAdd { definition, .. }
+            if definition.living_world == [ChallengeLivingWorld::ClearAll {}, ChallengeLivingWorld::Close { area: plaza.clone() }]));
+    }
+
+    #[test]
+    fn the_teammate_card_reads_from_the_snapshot() {
+        let root = std::env::temp_dir().join(format!("skate-teammate-card-lua-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.lua"), r#"
+            local M = {}
+            function M.on_update()
+                local card = sdk.career.teammate_card()
+                sdk.log(card and (card.n .. ' ' .. card.name .. ' ' .. tostring(card.choice)) or 'none')
+            end
+            return M
+        "#).unwrap();
+        let manifest: Manifest = serde_json::from_value(json!({
+            "id":"tests.teammate-card","api":2,"name":"Teammate card","version":"1.0.0",
+            "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
+        let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
+        let mut said = |card: Value| {
+            let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({"career": {"on": true, "teammate_card": card}})).unwrap();
+            match &cmds[0] {
+                Command::Log { text } => text.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(said(json!({"n": 2, "name": "Gerry", "choice": "ID_PRESET_LISTING_TITLE"})), "2 Gerry ID_PRESET_LISTING_TITLE");
+        assert_eq!(said(Value::Null), "none");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn faces_validate_and_the_lua_calls_submit_them() {
+        for (value, ok) in [
+            (json!({"kind":"face_set","target":"player","poses":[[9,1.0],[0,0.5]]}), true),
+            (json!({"kind":"face_set","target":"npc","id":7,"poses":[[127,1.0]]}), true),
+            (json!({"kind":"face_set","target":"everyone"}), true),
+            (json!({"kind":"face_set","target":"npc","poses":[[9,1.0]]}), false),
+            (json!({"kind":"face_set","target":"player","id":7}), false),
+            (json!({"kind":"face_set","target":"ped","id":7}), false),
+            (json!({"kind":"face_set","target":"player","poses":[]}), false),
+            (json!({"kind":"face_set","target":"player","poses":[[9,0.0]]}), false),
+            (json!({"kind":"face_set","target":"player","poses":[[128,1.0]]}), false),
+            (json!({"kind":"face_set","target":"player","poses":[[9,1.5]]}), false),
+            (json!({"kind":"face_set","target":"player","poses":[[9,-0.5],[1,1.0]]}), false),
+            (json!({"kind":"face_set","target":"player","poses":vec![(1, 0.5); 17]}), false),
+        ] {
+            let c: Command = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(c.validate(), ok, "{value}");
+        }
+        assert!(!Command::FaceSet { target: "player".into(), id: None, poses: Some(vec![(1, f32::NAN), (2, 1.0)]) }.validate());
+        // A ped's id has its kind in the top byte: not an NPC skater's.
+        assert!(serde_json::from_value::<Command>(json!({"kind":"face_set","target":"npc","id":(1u64 << 56) | 7})).is_err());
+        assert!(serde_json::from_value::<Command>(json!({"kind":"face_set","target":"player","poses":[[-1,1.0]]})).is_err());
+
+        let root = std::env::temp_dir().join(format!("skate-faces-lua-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.lua"), r#"
+            local M = {}
+            function M.on_update()
+                assert(sdk.capabilities.faces == 1, 'capability')
+                sdk.player.set_face({{9, 1}, {0, 0.5}})
+                sdk.player.set_face(nil)
+                sdk.world.set_npc_face(7, {{4, 1}})
+                sdk.world.set_all_faces({{26, 1}})
+            end
+            return M
+        "#).unwrap();
+        let manifest: Manifest = serde_json::from_value(json!({
+            "id":"tests.faces","api":2,"name":"Faces","version":"1.0.0",
+            "author":"test","description":"test","entry":"main.lua","settings":{}})).unwrap();
+        let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &Value::Null).unwrap();
+        let cmds = vm.call("on_update", json!({"dt": 0.016}), &json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(cmds.len(), 4);
+        assert!(cmds.iter().all(|c| command_kind(c) == "face_set" && c.validate()));
+        assert!(matches!(&cmds[0], Command::FaceSet { target, id: None, poses: Some(p) } if target == "player" && *p == [(9, 1.0), (0, 0.5)]));
+        assert!(matches!(&cmds[1], Command::FaceSet { target, poses: None, .. } if target == "player"));
+        assert!(matches!(&cmds[2], Command::FaceSet { target, id: Some(7), .. } if target == "npc"));
+        assert!(matches!(&cmds[3], Command::FaceSet { target, id: None, .. } if target == "everyone"));
+    }
+
     /// World tuning extension 1: `world_set_tuning` validates per domain, the Lua wrappers submit
     /// set / restore / read and `world_tuning` is advertised.
     #[test]
     fn world_tuning_commands_deserialize_and_validate() {
         for (value, ok) in [
             (json!({"kind":"world_set_tuning","domain":"living_world","patch":{"npc_draw_distance":2.0}}), true),
-            (json!({"kind":"world_set_tuning","domain":"carry"}), true), (json!({"kind":"world_pause_simulation","on":true}), true), (json!({"kind":"challenge_start","id":"mod:dev-challenge-test/plaza"}), true), (json!({"kind":"challenge_start","id":"mod:/plaza"}), false), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"Plaza","boundary":{"center":[0,0,0],"size":[60,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10],"yaw":0.5},"start":{"position":[0,0,-20]}}}), true), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"","boundary":{"center":[0,0,0],"size":[60,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10]},"start":{"position":[0,0,-20]}}}), false), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"x","boundary":{"center":[0,0,0],"size":[0,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10]},"start":{"position":[0,0,-20]}}}), false), (json!({"kind":"presentation_play","key":"intro","events":[["FadeOut","0.5"],["Wait","1"],["NIS","tut_sksc_01"],["FadeIn","0.5"]]}), true), (json!({"kind":"presentation_play","key":"intro","events":[]}), false), (json!({"kind":"presentation_play","key":"intro","events":[["Fade Out"]]}), false), (json!({"kind":"world_set_tuning","domain":"challenges","patch":{"reel_slots":6}}), true),
+            (json!({"kind":"world_set_tuning","domain":"carry"}), true), (json!({"kind":"world_pause_simulation","on":true}), true), (json!({"kind":"world_play_look","look":"challenge_failed"}), true), (json!({"kind":"world_play_look","look":"nope"}), false), (json!({"kind":"challenge_start","id":"mod:dev-challenge-test/plaza"}), true), (json!({"kind":"challenge_start","id":"mod:/plaza"}), false), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"Plaza","boundary":{"center":[0,0,0],"size":[60,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10],"yaw":0.5},"start":{"position":[0,0,-20]}}}), true), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"","boundary":{"center":[0,0,0],"size":[60,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10]},"start":{"position":[0,0,-20]}}}), false), (json!({"kind":"challenge_add","id":"plaza","definition":{"title":"x","boundary":{"center":[0,0,0],"size":[0,20,60]},"spot":{"center":[0,0,0],"size":[10,4,10]},"start":{"position":[0,0,-20]}}}), false), (json!({"kind":"presentation_play","key":"intro","events":[["FadeOut","0.5"],["Wait","1"],["NIS","tut_sksc_01"],["FadeIn","0.5"]]}), true), (json!({"kind":"presentation_play","key":"intro","events":[]}), false), (json!({"kind":"presentation_play","key":"intro","events":[["Fade Out"]]}), false), (json!({"kind":"world_set_tuning","domain":"challenges","patch":{"reel_slots":6}}), true),
             (json!({"kind":"engine_inspect","system":"world_tuning:props"}), true),
             (json!({"kind":"world_set_tuning","domain":"living_world","patch":{"nope":1}}), false),
             (json!({"kind":"world_set_tuning","domain":"living_world","patch":{"npc_tricks":{"mode":"recorded","min_air_frames":30},"skater_trick_profiles":{"default":{"regular":[{"trick":96,"weight":1.0}]}}}}), true),
@@ -3263,6 +3744,12 @@ mod world_audio_tests {
             (json!({"kind":"world_set_tuning","domain":"living_world","patch":{"skater_trick_profiles":{"default":{"regular":[{"trick":400,"weight":1.0}]}}}}), false),
             (json!({"kind":"world_set_tuning","domain":"living_world","patch":{"skater_trick_profiles":{"default":{"nollie":[{"trick":117,"weight":-1.0}]}}}}), false),
             (json!({"kind":"world_set_tuning","domain":"routes","patch":{}}), false),
+            (json!({"kind":"world_set_tuning","domain":"cloth","patch":{"gravity":-4.0,"iterations":2}}), true),
+            (json!({"kind":"world_set_tuning","domain":"cloth","patch":{"iterations":0}}), false),
+            (json!({"kind":"world_set_tuning","domain":"dirt","patch":{"fade":0.0,"full":50.0}}), true),
+            (json!({"kind":"world_set_tuning","domain":"dirt","patch":{"rise":0.0}}), false),
+            (json!({"kind":"world_set_tuning","domain":"hud_meters","patch":{"manual_meter":true}}), true),
+            (json!({"kind":"world_set_tuning","domain":"hud_meters","patch":{"pump_meter":true}}), false),
             (json!({"kind":"world_reset_moved_props"}), true),
             (json!({"kind":"world_reset_prop","id":7}), true),
             (json!({"kind":"world_upright_prop","id":7}), true),
@@ -3299,6 +3786,7 @@ mod world_audio_tests {
             local M = {}
             function M.on_update()
                 assert(sdk.capabilities.world_tuning == 1, 'capability')
+                assert(sdk.capabilities.cloth == 1 and sdk.capabilities.hud_meters == 2 and sdk.capabilities.dirt == 1 and sdk.capabilities.cutscenes == 1, 'tuning capabilities')
                 sdk.world.set_tuning('living_world', {skater_fade = {fade_seconds = 2}})
                 sdk.world.set_tuning('living_world', nil)
                 sdk.world.tuning('t', 'carry')

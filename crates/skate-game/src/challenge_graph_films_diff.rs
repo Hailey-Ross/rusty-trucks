@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use skate_core::challenges::film_run::{Command, Event, FilmRun, Kind, Params, State};
 use skate_core::challenges::timers::Timers;
+use skate_core::challenges::Completion;
 
 use crate::challenge_graph_films::{on_graph, FilmDriver, GraphFilm, Translated, GRAPH};
 use crate::challenge_graph_runtime::Loaded;
@@ -155,7 +156,7 @@ fn scenarios(p: &Params) -> Vec<Scenario> {
             ev(HighlightReelComplete), ev(Continue)]])),
         sc("wipeout_repairs_then_owned", cat(vec![to_run(p), vec![ev(Wipeout), Step::Ticks(Timers::ticks(p.wipeout_delay) + 1)],
             owned_to_end(p), vec![ev(Continue)]])),
-        sc("objective_failed_then_retry_and_quit", cat(vec![to_run(p), vec![ev(ObjectiveFailed),
+        sc("objective_failed_then_retry_and_quit", cat(vec![to_run(p), vec![ev(ObjectiveFailed { killed: false }),
             Step::Ticks(Timers::ticks(p.central_message_delay) + 1), ev(Retry)], rerun.clone(), vec![ev(Abandon)]])),
         sc("leaving_the_area_out_of_bounds", cat(vec![to_run(p), vec![ev(TriggerExit { volume: b }), Step::Ticks(60),
             ev(TriggerEnter { volume: b, competitor: 0 }), ev(TriggerExit { volume: b }),
@@ -366,4 +367,31 @@ fn the_offline_film_run_reaches_these_online_natives() {
         let expected = vec!["Online.GetLocalPlayerID", "SimulPlay.IsInSimulPlay", "FrontEnd.Results_SetNumPlayers"];
         assert_eq!(reached, expected, "{kind:?}");
     }
+}
+
+#[test]
+#[ignore = "needs the private install (SKATE3_ASSET_ROOT)"]
+fn retail_graph_judges_a_replay_on_its_killed_it_goals() {
+    let Some(d) = disc() else { test_skip!("SKATE3_ASSET_ROOT challenge_graphs missing") };
+    let row = d.films().into_iter().find(|r| crate::ftl_host::kind(r) == Kind::Film && !r.objectives.killed.is_empty() && d.sides(r).is_some())
+        .expect("a disc film with kill goals");
+    let p = Params { stored: Completion::Owned, killed_group: true, ..crate::ftl_host::params(row) };
+    let start = crate::challenge_graph_films::start_for(row, &p);
+    let mut side = GraphFilm::for_challenge(&row.id, &d.data, start, crate::challenge_graph_films::texts(row)).unwrap();
+    let mut port = FilmRun::new(p.clone());
+    let (mut errors, mut log) = (Vec::new(), Vec::new());
+    let mut steps = to_run(&p);
+    steps.extend([Step::Ev(Event::ObjectiveFailed { killed: false }), Step::Ev(Event::AllObjectivesComplete { killed: false }), Step::Ticks(60)]);
+    for step in steps {
+        graph_step(&mut side, step, &mut errors, &mut log);
+        port_step(&mut port, step);
+        assert_eq!(side.state(), snake(port.state()), "{step:?}");
+    }
+    assert_eq!(side.state(), "challenge_running", "the own goals neither fail nor end the replay");
+    for step in [Step::Ev(Event::AllObjectivesComplete { killed: true }), Step::Ticks(1)] {
+        graph_step(&mut side, step, &mut errors, &mut log);
+        port_step(&mut port, step);
+    }
+    assert_eq!((side.state(), errors.len()), (snake(port.state()).as_str(), 0));
+    assert_ne!(side.state(), "challenge_running");
 }

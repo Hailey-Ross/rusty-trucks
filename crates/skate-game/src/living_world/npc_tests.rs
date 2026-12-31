@@ -1485,7 +1485,7 @@ fn npc_frame_digest(posed_runtime: Option<crate::physics::SkaterRuntime>) -> (u6
         }
         a.update();
         let mut q = a.world_mut().query::<(&NpcSkater, &NpcReplay, Option<&NpcPuppetClip>, &Transform, Option<&NpcPuppet>)>();
-        let mut rows: Vec<_> = q.iter(a.world()).map(|(n, r, c, t, p)| (n.id, without_trick_since(&format!("{r:?}{c:?}").replace(", body_gate: None", "").replace(", tree: None", "").replace(", respawn: false", "").replace(", hold_at_end: false", "")), bits(t), p.map(|p| p.joints()).unwrap_or_default())).collect();
+        let mut rows: Vec<_> = q.iter(a.world()).map(|(n, r, c, t, p)| (n.id, without_trick_since(&format!("{r:?}{c:?}").replace(", body_gate: None", "").replace(", trick_ahead: false", "").replace(", trick_ahead: true", "").replace(", tree: None", "").replace(", respawn: false", "").replace(", hold_at_end: false", "")), bits(t), p.map(|p| p.joints()).unwrap_or_default())).collect();
         rows.sort_by_key(|r| r.0);
         for (id, text, root, joints) in rows {
             mix(&mut h, format!("{id:?}").as_bytes());

@@ -152,6 +152,16 @@ texture and flags. Why: retail's world shadow map for props is a 512 x 512 heigh
 `docs/hails-additions/27-dynamic-props.md#d9b-the-props-world-shadow-and-props-as-shadow-casters-2026-11-14-ask-670`.
 On a Bevy upgrade: re-apply, or drop it if Bevy gains per-light shadow map sizes and custom projections.
 
+## Per-cascade depth bias
+
+`bevy_pbr/src/render/light.rs` adds an opt-in component `CascadeDepthBias([f32; MAX_CASCADES_PER_LIGHT])` for a
+`DirectionalLight`: one depth bias per cascade, in place of its single `shadow_depth_bias`. The value travels in
+`DirectionalCascade.depth_bias` (`mesh_view_types.wgsl`, in what was padding, so the uniform keeps its size), and
+`sample_directional_cascade` (`shadows.wgsl`) reads it from there. Lights without the component upload their
+`shadow_depth_bias` for every cascade, so their result is the same. Why: retail's sun map has one self-shadow bias per
+cascade (`g_CSMSelfBias`). Doc: `docs/hails-additions/27-dynamic-props.md#d9d-the-suns-self-shadow-bias-per-cascade-2026-12-30`.
+On a Bevy upgrade: re-apply, or drop it if Bevy gains a bias per cascade.
+
 ## Direct bind group slot reuse
 
 `bevy_pbr/src/material.rs`, `AsBindGroupError::CreateBindGroupDirectly` branch of material preparation: before storing
@@ -160,6 +170,12 @@ the new bind group, the material's previous binding id is removed from `RenderMa
 old bind group slot forever. Used by `WorldMaterial` on the page binding-array path
 (`docs/hails-additions/49-lower-end-machines.md#native-pages-steps-1-2`). On a Bevy upgrade: check whether upstream
 frees the slot in that branch; re-apply or drop.
+
+## Morphed mesh still uploading
+
+`src/render/mesh.rs` (`SetMeshBindGroup`): a morphed mesh whose bind group is missing skips its own draw instead of
+failing. A failure ends the rest of the phase for that frame (shadows and the main pass). It happens when a mesh is
+replaced in a frame whose upload budget (`RenderAssetBytesPerFrame`) is used up. See doc 54.
 
 ## SDL3 static C runtime
 

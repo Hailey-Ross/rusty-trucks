@@ -2,7 +2,7 @@
 //! table (`private/hud/scene/scene_000.bin`) for the presentation's NIS event. The scene's actor wears its character
 //! on the player rig (as FE 62's preview does) and poses with its clip; the scene ends after its length.
 //! Details: docs/hails-additions/43-career.md#nis-scenes
-use crate::{animation::AnimationStatus, presentation_run::Presenter, world::PlayerRoot};
+use crate::{animation::AnimationStatus, faces::{ClipFace, load_scene_clip}, presentation_run::Presenter, world::PlayerRoot};
 use bevy::prelude::*;
 use skate_data::{scene_clip::SceneClip, scene_table::Scene};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
@@ -12,6 +12,43 @@ static PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// A scene is running (the gameplay HUD hides meanwhile).
 pub(crate) fn playing() -> bool {
     PLAYING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The overlay number that opens the end dialog over the running scene (825F0028).
+const END_DIALOG: u32 = 17;
+
+/// The end dialog over a win scene, between the challenge hosts and the player: doc 43 "Win scenes and the photo flash".
+#[derive(Resource, Default)]
+pub(crate) struct SceneEndDialog {
+    host: Option<String>,
+    due: bool,
+}
+
+impl SceneEndDialog {
+    /// Set with the scene's request by a host that opens the dialog when [`Self::take_due`] says so, and stops the scene
+    /// with the player's choice. Only such a scene goes round and cannot be skipped; without a host it plays to its end.
+    pub(crate) fn host(&mut self, scene: &str) {
+        self.host = Some(scene.to_owned());
+        self.due = false;
+    }
+
+    /// The scene reached the point that opens the dialog (once).
+    pub(crate) fn take_due(&mut self) -> bool {
+        std::mem::take(&mut self.due)
+    }
+
+    /// The player starts `scene`: whether its dialog is hosted.
+    fn begin(&mut self, scene: &str) -> bool {
+        self.due = false;
+        self.host.take().is_some_and(|h| h == scene)
+    }
+}
+
+/// Where a take's points leave the scene as it goes from `from` to `to` (seconds of its `length`): the seconds to hold,
+/// and the scene time to go to. NOT RETAIL YET: 2 (stop), 5 (sequence shot), 6 (notify), 8 (the next trick).
+fn point_events(points: &[skate_data::ice_camera::FreezePoint], length: f32, from: f32, to: f32) -> (f32, Option<f32>) {
+    let hold = crate::nis_camera::passed(points, length, from, to).filter_map(|p| p.hold_seconds()).last().unwrap_or(0.0);
+    (hold, crate::nis_camera::seek(points, from / length, to / length))
 }
 
 #[derive(Default)]
@@ -24,6 +61,8 @@ struct Player {
 struct Running {
     scene: Scene,
     clip: Arc<SceneClip>,
+    /// The clip's own actor's face (`None`: no face bones, the face rests).
+    face: Option<ClipFace>,
     time: f32,
     /// The player's character before the scene, put back at the end.
     saved: Option<Option<String>>,
@@ -39,14 +78,36 @@ struct Running {
     source: f32,
     take: usize,
     /// Per take, its depth of field (nis_dof.rs).
-    focus: Vec<Option<skate_data::ice_camera::TakeFocus>>,
+    focus: Vec<Option<skate_data::ice_camera::TakeFocusKeys>>,
     /// Per take, its fisheye keys (nis_fisheye.rs).
     fisheye: Vec<Option<skate_data::ice_camera::TakeFisheye>>,
+    /// Per take, its bloom and radial blur keys (retail_bloom.rs).
+    bloom: Vec<skate_data::ice_camera::TakeBloom>,
+    /// Per take, its lens, time scale and shake (nis_camera.rs).
+    channels: crate::nis_camera::Channels,
+    /// Its colors, sun, shadow and fade (nis_looks.rs) and its lines (nis_take_speech.rs).
+    looks: crate::nis_looks::Looks,
+    speech: crate::nis_take_speech::Speech,
+    /// Its captions, against the scene time.
+    subtitles: Option<skate_data::subtitles::Subtitler>,
+    /// The scene seconds this frame advanced, and the rate the take sets for the next one.
+    step: f32,
+    rate: f32,
     /// Per take, its post-audio points (research b1177) and the (take, point) pairs already played.
     posts: Vec<Vec<skate_data::ice_camera::PostEvent>>,
     posted: Vec<(usize, usize)>,
+    /// Per take, its FREEZE_CMD points, the take time they were read up to, and the seconds left of a hold.
+    freezes: Vec<Vec<skate_data::ice_camera::FreezePoint>>,
+    read_to: Option<f32>,
+    hold: f32,
+    /// The end dialog opens over the scene (`SceneEndDialog`): `Some(true)` once it was asked for.
+    end_dialog: Option<bool>,
+    /// Per take, the cards its camera shows (nis_overlays.rs).
+    overlays: Vec<Vec<skate_data::ice_camera::OverlayPoint>>,
     /// The gameplay camera's field of view before the scene.
     fov: Option<f32>,
+    /// Its near clip distance before the scene.
+    near: Option<f32>,
     /// The scene's other marquee actors, each on its own rig (despawned at the end).
     extras: Vec<Extra>,
     /// The start allowed skipping (retail +0x4D, arg5 of the basic NIS start 8285E968: 1 from the presentation
@@ -64,6 +125,7 @@ struct Running {
 struct Extra {
     character: String,
     clip: Arc<SceneClip>,
+    face: Option<ClipFace>,
     root: Entity,
     scene: Entity,
     bindings: Option<AnimationStatus>,
@@ -109,8 +171,10 @@ fn frame_at(at: Vec3, facing: Vec3) -> Mat4 {
 }
 
 /// The scene's camera takes and cuts from `ice_000.bin` (none: the gameplay camera stays).
-type Takes = (Vec<skate_core::camera_track::CameraTrack>, Option<(Vec<skate_data::ice_camera::Shot>, f32)>, Vec<Option<skate_data::ice_camera::TakeFocus>>,
-    Vec<Option<skate_data::ice_camera::TakeFisheye>>, Vec<Vec<skate_data::ice_camera::PostEvent>>);
+type Takes = (Vec<skate_core::camera_track::CameraTrack>, Option<(Vec<skate_data::ice_camera::Shot>, f32)>, Vec<Option<skate_data::ice_camera::TakeFocusKeys>>,
+    Vec<Option<skate_data::ice_camera::TakeFisheye>>, Vec<Vec<skate_data::ice_camera::PostEvent>>,
+    Vec<Vec<skate_data::ice_camera::OverlayPoint>>, Vec<skate_data::ice_camera::TakeBloom>, crate::nis_camera::Channels,
+    crate::nis_looks::Looks, crate::nis_take_speech::Speech, Vec<Vec<skate_data::ice_camera::FreezePoint>>);
 
 fn cameras(root: &std::path::Path, scene: &Scene) -> Takes {
     let Ok(ice) = std::fs::read(root.join("ice_000.bin")) else { return Default::default() };
@@ -120,13 +184,24 @@ fn cameras(root: &std::path::Path, scene: &Scene) -> Takes {
     let focus = skate_data::ice_camera::take_focus(&ice, scene.hash).unwrap_or_default();
     let fisheye = skate_data::ice_camera::take_fisheye(&ice, scene.hash).unwrap_or_default();
     let posts = skate_data::ice_camera::post_events(&ice, scene.hash).unwrap_or_default();
-    (tracks, edit, focus, fisheye, posts)
+    let overlays = skate_data::ice_camera::overlay_points(&ice, scene.hash).unwrap_or_default();
+    let bloom = skate_data::ice_camera::take_bloom(&ice, scene.hash).unwrap_or_default();
+    (tracks, edit, focus, fisheye, posts, overlays, bloom, crate::nis_camera::Channels::read(&ice, scene.hash),
+        crate::nis_looks::Looks::read(&ice, scene.hash), crate::nis_take_speech::Speech::read(&ice, scene.hash),
+        skate_data::ice_camera::freeze_points(&ice, scene.hash).unwrap_or_default())
 }
 
 pub(crate) struct NisPlayerPlugin;
+/// The cutscene player's frame, for what follows it (nis_overlays.rs).
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct NisDrive;
+
 impl Plugin for NisPlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (skip_input, drive).chain().after(crate::app::FrameSet::Animation).after(crate::camera::present)
+        app.add_plugins(crate::nis_looks::plugin).init_resource::<crate::nis_take_speech::NisSpeechTuning>()
+            .init_resource::<crate::nis_camera::NisCameraTuning>().init_resource::<crate::nis_camera::NisFlashTuning>()
+            .init_resource::<crate::nis_camera::NisFlash>().init_resource::<SceneEndDialog>()
+            .add_systems(Update, (skip_input, crate::nis_camera::run_flash, drive).chain().in_set(NisDrive).after(crate::app::FrameSet::Animation).after(crate::camera::present)
             .before(crate::app::FrameSet::Verification));
     }
 }
@@ -157,13 +232,13 @@ fn load_scenes(root: &std::path::Path) -> Option<Arc<HashMap<String, Scene>>> {
 }
 
 /// The scene's first actor with a clip on disk: its clip (`scene/anim/<file>` -> `anim/<file>`).
-fn actor_clip(root: &std::path::Path, scene: &Scene) -> Option<(usize, Arc<SceneClip>)> {
+fn actor_clip(root: &std::path::Path, scene: &Scene) -> Option<(usize, Arc<SceneClip>, Option<ClipFace>)> {
     scene.actors.iter().enumerate().find_map(|(i, a)| {
         let file = a.clip.rsplit('/').next()?;
         let path = root.join("anim").join(file);
-        std::fs::read(&path).map_err(|e| e.to_string()).and_then(SceneClip::parse)
+        load_scene_clip(&path)
             .inspect_err(|e| warn!("NIS {} actor {}: clip {}: {e}", scene.name, a.character, path.display()))
-            .ok().map(|c| (i, Arc::new(c)))
+            .ok().map(|(clip, face)| (i, Arc::new(clip), face))
     })
 }
 
@@ -199,7 +274,7 @@ fn drive(world: &mut World, mut player: Local<Player>) {
         let scenes = player.scenes.get_or_insert_with(|| load_scenes(&root)).clone();
         let scene = scenes.as_ref().and_then(|s| s.get(&name)).cloned();
         match scene.as_ref().map(|s| (s, actor_clip(&root, s))) {
-            Some((scene, Some((actor, clip)))) => {
+            Some((scene, Some((actor, clip, face)))) => {
                 // A `dynamic` actor with a submitted slot wears that competitor's own look (NISMan_FindDynamicPlayerEntry
                 // 82823F88: actor i takes cast[i], research b1082); slot 0 is the player (offline, inferred).
                 let character = match (scene.actors[actor].kind.as_str(), cast.get(actor)) {
@@ -211,7 +286,7 @@ fn drive(world: &mut World, mut player: Local<Player>) {
                 info!("NIS play {name}: {:.2} s, actor {character} ({}), clip {} frames at {} fps, hips at {at:?}, player at {:?}",
                     scene.length(), scene.actors[actor].kind, clip.frames.len(), clip.fps,
                     world.get::<GlobalTransform>(rig).map(|t| t.translation()));
-                let (tracks, edit, focus, fisheye, posts) = cameras(&root, scene);
+                let (tracks, edit, focus, fisheye, posts, overlays, bloom, channels, looks, speech, freezes) = cameras(&root, scene);
                 let (edit, end) = edit.unwrap_or_else(|| (Vec::new(), scene.length()));
                 let first = tracks.first().and_then(|t| t.sample(0.0)).map(|s| ([s.eye[1], s.eye[2], s.eye[0]], [s.look[1], s.look[2], s.look[0]]));
                 info!("NIS {name} camera: {} takes, edit {edit:?} ending at {end:.2} s, first eye / look {first:?}, actor hips in the map {:?}",
@@ -221,8 +296,13 @@ fn drive(world: &mut World, mut player: Local<Player>) {
                 if let Some((at, facing)) = located {
                     info!("NIS {name} located at {at:?} facing {facing:?}");
                 }
-                let mut running = Running { scene: scene.clone(), clip, time: 0.0, saved: None, swapped: false, bindings: None,
-                    skins: 0, tracks, edit, end, source: 0.0, take: 0, focus, fisheye, posts, posted: Vec::new(), fov: None, skippable: true, extras: Vec::new(), aim: None,
+                let hosted = world.get_resource_mut::<SceneEndDialog>().is_some_and(|mut d| d.begin(&name))
+                    && overlays.iter().flatten().any(|p| p.id == END_DIALOG);
+                let mut running = Running { scene: scene.clone(), clip, face, time: 0.0, saved: None, swapped: false, bindings: None,
+                    skins: 0, tracks, edit, end, source: 0.0, take: 0, focus, fisheye, bloom, channels, looks, speech,
+                    subtitles: world.get_resource::<crate::movie_player::MovieSubtitles>().and_then(|s| crate::movie_player::scene_subtitler(s, &scene.name)), step: 0.0, rate: 1.0, posts, posted: Vec::new(), freezes, read_to: None, hold: 0.0,
+                    // The end scenes start with arg 4 of EnterNISUsingDefinition false (race_shared outro_nis, contest_shared end_options).
+                    end_dialog: hosted.then_some(false), skippable: !hosted, overlays, fov: None, near: None, extras: Vec::new(), aim: None,
                     frame, located };
                 running.extras = spawn_extras(world, &root, scene, actor, &cast, &slot_looks);
                 // `current_player` keeps the player's own character.
@@ -235,6 +315,9 @@ fn drive(world: &mut World, mut player: Local<Player>) {
                             warn!("NIS {name}: no character {character}, the player's stands in");
                         }
                     }
+                }
+                if let Some(mut cards) = world.get_resource_mut::<crate::nis_overlays::NisOverlays>() {
+                    cards.begin(running.overlays.iter().flatten().map(|p| p.id).collect());
                 }
                 player.running = Some(running);
                 PLAYING.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -262,10 +345,22 @@ fn drive(world: &mut World, mut player: Local<Player>) {
         running.bindings = crate::trick_guide_scene::bind(world, rig, &running.clip);
         running.skins = skins;
     }
-    running.time += world.resource::<Time>().delta_secs();
+    // 8282BA80 advances the scene by the rate its take set last frame (828F1B38); a hold counts real time (8281EC58).
+    let dt = world.resource::<Time>().delta_secs();
+    running.hold = (running.hold - dt).max(0.0);
+    running.step = if running.hold > 0.0 { 0.0 } else { dt * running.rate };
+    // The captions see the time before this frame's step (8263E6B0).
+    let cue = running.subtitles.as_mut().and_then(|s| s.due(running.time * 1000.0));
+    running.time += running.step;
+    if let Some(cue) = cue {
+        info!("NIS_SUBTITLE {:.2} {}", running.time, cue.as_deref().unwrap_or("-"));
+        if let Some(mut line) = world.get_resource_mut::<crate::movie_player::MovieSubtitle>() {
+            line.set(cue);
+        }
+    }
     // Test aid (no simulated input): SKATE_NIS_SKIP_AT=<seconds> sends a skip request at that scene time.
     if let Some(at) = std::env::var("SKATE_NIS_SKIP_AT").ok().and_then(|v| v.parse::<f32>().ok()) {
-        if running.time >= at && running.time - world.resource::<Time>().delta_secs() < at {
+        if running.time >= at && running.time - running.step < at {
             if let Ok(mut h) = world.resource::<Presenter>().nis.lock() {
                 h.skip = true;
             }
@@ -273,32 +368,45 @@ fn drive(world: &mut World, mut player: Local<Player>) {
     }
     let Some(running) = player.running.as_mut() else { return };
     (running.take, running.source) = skate_data::ice_camera::edit_at(&running.edit, running.time).unwrap_or((0, running.time));
+    take_points(world, running);
     if running.time >= running.end {
         end(world, &mut player, "ended");
         return;
     }
-    camera(world, player.running.as_mut().unwrap());
+    let tuning = *world.resource::<crate::nis_camera::NisCameraTuning>();
+    let rate = running.channels.rate(running.take, running.source, &tuning);
+    if rate != running.rate {
+        info!("NIS_RATE t {:.2} take {} x{rate:.2}", running.time, running.take);
+        running.rate = rate;
+    }
+    camera(world, player.running.as_mut().unwrap(), &tuning);
     post_audio(world, player.running.as_mut().unwrap());
+    let running = player.running.as_mut().unwrap();
+    crate::nis_looks::show(world, &running.looks, running.take, running.source);
+    let length = running.tracks.get(running.take).map_or(running.end, |t| t.length).max(f32::EPSILON);
+    crate::nis_take_speech::speak(world, &mut running.speech, running.take, running.source / length);
+    show_card(world, player.running.as_mut().unwrap());
     pose_extras(world, player.running.as_mut().unwrap());
-    let Some(running) = player.running.as_ref() else { return };
+    let Some(running) = player.running.as_mut() else { return };
     let Some(globals) = crate::trick_guide_scene::pose(&running.clip, running.source.min(running.clip.duration())) else { return };
     // The clip is in the scene frame (record floats 0..6), drawn through the player rig.
     let root = world.get::<GlobalTransform>(rig).copied().unwrap_or_default().to_matrix();
     let place = root.inverse() * running.frame;
-    if trace_tick(running.time, world.resource::<Time>().delta_secs()) {
+    if trace_tick(running.time, running.step) {
         let hips = running.clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
         let at = globals.get(hips).map(|g| running.frame.transform_point3(crate::animation::native_matrix(*g).w_axis.truncate()));
         let off = at.zip(running.aim).map(|(at, (eye, look))| (look - eye).angle_between(at - eye).to_degrees());
         info!("NIS_TRACE t {:.2} actor {} hips {at:?} rig at {:?} camera off the actor {off:?} deg", running.time,
             running.scene.actors.first().map_or("", |a| a.character.as_str()), root.w_axis.truncate());
     }
-    if let Some(bindings) = &running.bindings {
+    if let Some(bindings) = &mut running.bindings {
         let matrices: Vec<Mat4> = globals.iter().map(|g| place * crate::animation::native_matrix(*g)).collect();
         for (entity, transform) in bindings.pose_transforms(&matrices) {
             if let Some(mut node) = world.get_mut::<Transform>(entity) {
                 *node = transform;
             }
         }
+        crate::faces::pose_scene(world, &mut bindings.face, running.face.as_ref(), &globals);
     }
 }
 
@@ -332,8 +440,8 @@ fn spawn_extras(world: &mut World, root: &std::path::Path, scene: &Scene, first:
         };
         let character = worn.unwrap_or_else(|| a.character.clone());
         let Some(file) = a.clip.rsplit('/').next() else { continue };
-        let clip = match std::fs::read(root.join("anim").join(file)).map_err(|e| e.to_string()).and_then(SceneClip::parse) {
-            Ok(c) => Arc::new(c),
+        let (clip, face) = match load_scene_clip(&root.join("anim").join(file)) {
+            Ok((clip, face)) => (Arc::new(clip), face),
             Err(e) => {
                 warn!("NIS {} actor {}: clip {file}: {e}", scene.name, a.character);
                 continue;
@@ -354,7 +462,7 @@ fn spawn_extras(world: &mut World, root: &std::path::Path, scene: &Scene, first:
         let actor_root = world.spawn((Transform::default(), Visibility::Visible, Name::new(format!("NIS actor {character}")))).id();
         let look = world.spawn((SceneRoot(handle), Transform::default(), Visibility::Hidden, ChildOf(actor_root))).id();
         info!("NIS {} actor {} ({}): look {character} {path}", scene.name, a.character, a.kind);
-        extras.push(Extra { character, clip, root: actor_root, scene: look, bindings: None, ped: ped.then_some(Mat4::IDENTITY), hips: None });
+        extras.push(Extra { character, clip, face, root: actor_root, scene: look, bindings: None, ped: ped.then_some(Mat4::IDENTITY), hips: None });
     }
     extras
 }
@@ -419,7 +527,7 @@ fn pose_extras(world: &mut World, running: &mut Running) {
                 info!("NIS actor {} bound{}", extra.character, if extra.ped.is_some() { " (ped look)" } else { "" });
             }
         }
-        let Some(bindings) = &extra.bindings else { continue };
+        let Some(bindings) = &mut extra.bindings else { continue };
         let Some(globals) = crate::trick_guide_scene::pose(&extra.clip, running.source.min(extra.clip.duration())) else { continue };
         let mut matrices: Vec<Mat4> = globals.iter().map(|g| frame * crate::animation::native_matrix(*g)).collect();
         if let Some(basis) = extra.ped {
@@ -427,7 +535,7 @@ fn pose_extras(world: &mut World, running: &mut Running) {
         }
         let hips = extra.clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
         extra.hips = matrices.get(hips).map(|m| m.w_axis.truncate());
-        if trace_tick(running.time, world.resource::<Time>().delta_secs()) {
+        if trace_tick(running.time, running.step) {
             info!("NIS_TRACE t {:.1} actor {} hips {:?}", running.time, extra.character, extra.hips);
         }
         for (entity, transform) in bindings.pose_transforms(&matrices) {
@@ -435,6 +543,7 @@ fn pose_extras(world: &mut World, running: &mut Running) {
                 *node = transform;
             }
         }
+        crate::faces::pose_scene(world, &mut bindings.face, extra.face.as_ref(), &globals);
     }
 }
 
@@ -442,6 +551,39 @@ fn pose_extras(world: &mut World, running: &mut Running) {
 fn trace_tick(time: f32, dt: f32) -> bool {
     let step = std::env::var("SKATE_NIS_TRACE_STEP").ok().and_then(|s| s.parse::<f32>().ok()).filter(|s| *s > 0.0).unwrap_or(2.0);
     (time / step).floor() != ((time - dt) / step).floor()
+}
+
+/// The take's FREEZE_CMD points (8267ECC0, 8267F168): holds, photo flashes, and the jump back that keeps an end scene
+/// going behind the end dialog.
+fn take_points(world: &mut World, running: &mut Running) {
+    let take = running.take;
+    let length = running.tracks.get(take).map_or(running.end, |t| t.length).max(f32::EPSILON);
+    let from = running.read_to.map_or(-1.0, |_| running.source - running.step);
+    running.read_to = Some(running.source);
+    let Some(points) = running.freezes.get(take) else { return };
+    let look = world.get_resource::<crate::nis_camera::NisFlashTuning>()
+        .and_then(|t| crate::nis_camera::passed(points, length, from, running.source).filter_map(|p| t.of(p.command)).last());
+    if let Some(look) = look {
+        let now = world.get_resource::<crate::nis_looks::NisLook>().map(|l| l.colour).unwrap_or_default();
+        if let Some(mut flash) = world.get_resource_mut::<crate::nis_camera::NisFlash>() {
+            flash.fire(&look, &now);
+        }
+        info!("NIS_FLASH t {:.2} take {take}", running.time);
+    }
+    let (hold, to) = point_events(points, length, from, running.source);
+    if hold > 0.0 {
+        info!("NIS_HOLD t {:.2} take {take} for {hold:.2} s", running.time);
+        running.hold = hold;
+    }
+    if let Some(to) = to.filter(|_| running.end_dialog.is_some()) {
+        info!("NIS {} back from {:.2} to {to:.2} s", running.scene.name, running.time);
+        running.time = to;
+        (running.take, running.source) = skate_data::ice_camera::edit_at(&running.edit, to).unwrap_or((0, to));
+        // The points past the new time come round again (8267E688).
+        let (take, source, posts) = (running.take, running.source, &running.posts);
+        running.posted.retain(|&(t, i)| t != take || posts.get(t).and_then(|p| p.get(i)).is_some_and(|p| p.at * length <= source));
+        running.speech.rewind(take, source / length);
+    }
 }
 
 /// The take's AUDIO_POST_CMD points (8267E688, research b1177): command 2 plays SFXPost (99) line AUDIO_POST_ID, a
@@ -454,8 +596,24 @@ fn post_audio(world: &mut World, running: &mut Running) {
         .map(|(i, p)| (i, p.id)).collect();
     for (i, id) in due {
         running.posted.push((take, i));
-        let played = world.get_resource::<Presenter>().is_some_and(|p| p.play_line((99, id)));
+        let played = running.speech.play(world, (99, id));
         info!("NIS {} post {id} (take {take}) played {played}", running.scene.name);
+    }
+}
+
+/// The card at the take's time (82675B68, research b1224).
+fn show_card(world: &mut World, running: &mut Running) {
+    let length = running.tracks.get(running.take).map_or(running.end, |t| t.length);
+    let card = running.overlays.get(running.take).map_or(0, |p| skate_data::ice_camera::overlay_at(p, running.source / length.max(f32::EPSILON)));
+    if card == END_DIALOG && running.end_dialog == Some(false) {
+        info!("NIS {} end dialog at {:.2} s", running.scene.name, running.time);
+        running.end_dialog = Some(true);
+        if let Some(mut dialog) = world.get_resource_mut::<SceneEndDialog>() {
+            dialog.due = true;
+        }
+    }
+    if let Some(mut cards) = world.get_resource_mut::<crate::nis_overlays::NisOverlays>() {
+        cards.show(card);
     }
 }
 
@@ -463,11 +621,26 @@ fn gameplay_camera(world: &mut World) -> Option<Entity> {
     world.query_filtered::<Entity, With<crate::camera::GameplayCamera>>().iter(world).next()
 }
 
+/// The take's bloom channels at take time `t`: keyed where its overrides are on (82678780, 8267C9A0), else the base
+/// block's.
+fn scene_bloom(take: Option<&skate_data::ice_camera::TakeBloom>, t: f32) -> crate::retail_bloom::SceneBloom {
+    let mut scene = crate::retail_bloom::SceneBloom::default();
+    if let Some((threshold, intensity)) = take.and_then(|b| b.bloom_at(t)) {
+        (scene.threshold, scene.intensity) = (threshold, intensity);
+    }
+    if let Some(amount) = take.and_then(|b| b.radial_at(t)) {
+        scene.radial_blur = amount;
+    }
+    scene
+}
+
 /// The take the cut list shows at the scene time, sampled on scene time. SPACE 1 (every key of the lesson scenes) is
 /// a point fixed in the scene's frame (828F36B0 has no case for it); NOT RETAIL YET: that frame is taken as the map's.
-fn camera(world: &mut World, running: &mut Running) {
+fn camera(world: &mut World, running: &mut Running, tuning: &crate::nis_camera::NisCameraTuning) {
     let take = running.take;
-    let focus = running.focus.get(take).copied().flatten();
+    // 82676778 measures from the take's own keys, before the camera's shake.
+    let looking = running.tracks.get(take).and_then(|t| skate_data::ice_camera::look_distance(t, running.source));
+    let focus = running.focus.get(take).and_then(|f| f.as_ref()?.at(running.source)).map(|f| looking.map_or(f, |d| f.looking(d)));
     if let Some(mut f) = world.get_resource_mut::<crate::nis_dof::NisTakeFocus>() {
         if f.0 != focus {
             f.0 = focus;
@@ -479,7 +652,22 @@ fn camera(world: &mut World, running: &mut Running) {
             l.0 = lens;
         }
     }
-    let Some(sample) = running.tracks.get(take).and_then(|t| t.sample(running.source)) else { return };
+    let bloom = scene_bloom(running.bloom.get(take), running.source);
+    if let Some(mut b) = world.get_resource_mut::<crate::retail_bloom::NisBloom>() {
+        let rest = crate::retail_bloom::SceneBloom::default();
+        if (b.0.unwrap_or(rest) == rest) != (bloom == rest) {
+            info!("NIS_BLOOM t {:.2} take {take} {bloom:?}", running.time);
+        }
+        b.set_if_neq(crate::retail_bloom::NisBloom(Some(bloom)));
+    }
+    running.channels.picture(take, running.source).show(world);
+    let Some(mut sample) = running.tracks.get(take).and_then(|t| t.sample(running.source)) else { return };
+    // Retail shakes by the take's own lens, before the handler 82676D48 puts the second one on.
+    let shake = world.get_resource::<crate::replay::Replay>()
+        .and_then(|r| running.channels.shake(take, running.source, sample.fov_radians(), &r.shake_clips, tuning));
+    if let Some(mm) = running.channels.lens_mm(take, running.source) {
+        sample.lens_mm = mm;
+    }
     let point = |[x, y, z]: [f32; 3]| Vec3::new(y, z, x);
     // The keys are map space (an offset by the scene frame put 04_ProChallenge_ChrisCole's camera ~30 m up); SPACE 3
     // keys sit in a located definition's place (828F36B0, as the highlight reel's ReelShot).
@@ -493,7 +681,7 @@ fn camera(world: &mut World, running: &mut Running) {
         let back = (eye - at).with_y(0.0).normalize_or(Vec3::X);
         (eye, look) = (at + back * 3.0 + Vec3::Y * 0.4, at);
     }
-    if trace_tick(running.time, world.resource::<Time>().delta_secs()) {
+    if trace_tick(running.time, running.step) {
         info!("NIS_TRACE t {:.2} camera take {take} eye {eye:?} look {look:?} fov {:.1} deg", running.time, sample.fov_radians().to_degrees());
     }
     running.aim = Some((eye, look));
@@ -501,11 +689,16 @@ fn camera(world: &mut World, running: &mut Running) {
     if let Some(mut transform) = world.get_mut::<Transform>(camera) {
         *transform = Transform::from_translation(eye).looking_at(look, Vec3::Y);
         transform.rotate_local_z(-sample.dutch * std::f32::consts::TAU);
+        if let Some(shake) = shake {
+            *transform = *transform * shake;
+        }
     }
     if let Some(mut projection) = world.get_mut::<Projection>(camera) {
         if let Projection::Perspective(p) = &mut *projection {
             running.fov.get_or_insert(p.fov);
-            p.fov = sample.fov_radians();
+            p.fov = skate_core::camera_track::projected_fov(sample.fov_radians());
+            let near = running.channels.near(take, running.source).unwrap_or(crate::nis_camera::TAKE_NEAR);
+            crate::nis_camera::hold_near(p, Some(near), &mut running.near);
         }
     }
 }
@@ -514,11 +707,32 @@ fn end(world: &mut World, player: &mut Player, why: &str) {
     let Some(running) = player.running.take() else { return };
     info!("NIS {} {why} at {:.2} s", running.scene.name, running.time);
     PLAYING.store(false, std::sync::atomic::Ordering::Relaxed);
+    if let Some(mut cards) = world.get_resource_mut::<crate::nis_overlays::NisOverlays>() {
+        cards.leave();
+    }
+    if let Some(mut line) = world.get_resource_mut::<crate::movie_player::MovieSubtitle>() {
+        line.set(None);
+    }
     if let Some(mut f) = world.get_resource_mut::<crate::nis_dof::NisTakeFocus>() {
         f.0 = None;
     }
     if let Some(mut l) = world.get_resource_mut::<crate::nis_fisheye::NisTakeLens>() {
         l.0 = None;
+    }
+    if let Some(mut b) = world.get_resource_mut::<crate::retail_bloom::NisBloom>() {
+        b.0 = None;
+    }
+    crate::nis_camera::NisPicture::default().show(world);
+    crate::nis_looks::clear(world);
+    if let Some(mut flash) = world.get_resource_mut::<crate::nis_camera::NisFlash>() {
+        flash.set_if_neq(Default::default());
+    }
+    if let Some(mut dialog) = world.get_resource_mut::<SceneEndDialog>() {
+        dialog.due = false;
+    }
+    // A scene that follows at once leaves the line playing (8282B348 asks for a waiting scene first).
+    if why != "replaced" {
+        crate::nis_take_speech::end(world, &running.speech);
     }
     for extra in &running.extras {
         if let Ok(e) = world.get_entity_mut(extra.root) {
@@ -533,8 +747,12 @@ fn end(world: &mut World, player: &mut Player, why: &str) {
         if let Some(mut projection) = world.get_mut::<Projection>(camera) {
             if let Projection::Perspective(p) = &mut *projection {
                 p.fov = fov;
+                p.near = running.near.unwrap_or(p.near);
             }
         }
+    }
+    if let Some(mut gameplay) = world.get_resource_mut::<AnimationStatus>() {
+        gameplay.face.rebind();
     }
     if running.swapped {
         let saved = running.saved.flatten();
@@ -562,6 +780,96 @@ mod tests {
             let plays: Vec<u32> = posts.iter().flatten().filter(|p| p.command == 2).map(|p| p.id).collect();
             assert!(plays.contains(&id), "{name}: {posts:?}");
         }
+    }
+
+    /// SKATE3_ASSET_ROOT=<install>\assets: the team intro shows both team cards (research b1224). Prints every scene's.
+    #[test]
+    #[ignore]
+    fn the_installed_scenes_show_their_overlays() {
+        let root = PathBuf::from(std::env::var("SKATE3_ASSET_ROOT").expect("SKATE3_ASSET_ROOT")).join("private/hud/scene");
+        let scenes = load_scenes(&root).expect("scene table");
+        let ice = std::fs::read(root.join("ice_000.bin")).unwrap();
+        let mut shown = std::collections::BTreeMap::new();
+        for (name, scene) in scenes.iter() {
+            for (take, points) in skate_data::ice_camera::overlay_points(&ice, scene.hash).unwrap_or_default().iter().enumerate() {
+                let list: Vec<(f32, u32)> = points.iter().map(|p| (p.at, p.id)).collect();
+                if list.iter().any(|&(_, id)| id != 0) {
+                    println!("OVERLAY {name} take {take}: {list:?}");
+                    shown.entry(name.to_string()).or_insert_with(Vec::new).extend(list.iter().map(|&(_, id)| id));
+                }
+            }
+        }
+        // Which scenes key the bloom override (82678780).
+        for (name, scene) in scenes.iter() {
+            let read = |element| skate_data::ice_camera::raw_element(&ice, scene.hash, element).unwrap_or_default();
+            for over in ["BLOOM_OVERRIDE", "RADIALBLUR_OVERRIDE"] {
+                if read(over).iter().any(|(_, _, v)| v.iter().any(|&v| v != 0)) {
+                    println!("{over} {name}: threshold {:?} intensity {:?} radial {:?}", read("BLOOM_THRESHOLD"), read("BLOOM_INTENSITY"), read("RADIALBLUR"));
+                }
+            }
+        }
+        let intro = &shown["dom_intro"];
+        assert!(intro.contains(&20) && intro.contains(&21), "{intro:?}");
+    }
+
+    fn point(at: f32, command: u32, frames: u32) -> skate_data::ice_camera::FreezePoint {
+        skate_data::ice_camera::FreezePoint { at, command, frames }
+    }
+
+    #[test]
+    fn an_end_scene_goes_back_every_time_it_reaches_its_point() {
+        // Sk3_Win_Med_3_Stoked: 29.19 s, the point at 27 s goes to 372 / 30.
+        let (points, length) = ([point(27.0 / 29.19, 7, 372)], 29.19);
+        assert_eq!(point_events(&points, length, -1.0, 0.0), (0.0, None));
+        for _ in 0..2 {
+            assert_eq!(point_events(&points, length, 12.4, 26.9), (0.0, None));
+            assert_eq!(point_events(&points, length, 26.9, 27.1), (0.0, Some(12.4)));
+        }
+        assert_eq!(point_events(&points, length, 26.9, 40.0).1, Some(12.4), "a long frame does not run past it");
+    }
+
+    #[test]
+    fn a_hold_starts_once() {
+        let points = [point(0.322, 3, 30), point(0.607, 3, 30), point(0.8, 2, 0)];
+        assert_eq!(point_events(&points, 10.0, 3.2, 3.23), (1.0, None));
+        assert_eq!(point_events(&points, 10.0, 3.23, 3.23), (0.0, None));
+        assert_eq!(point_events(&points, 10.0, 7.9, 8.1), (0.0, None), "2 has no time");
+    }
+
+    #[test]
+    fn only_the_hosted_scene_gets_the_end_dialog() {
+        let mut dialog = SceneEndDialog::default();
+        assert!(!dialog.begin("Win_med_4"));
+        dialog.host("Win_med_4");
+        assert!(!dialog.begin("dom_intro"));
+        assert!(!dialog.begin("Win_med_4"), "asked for once, for the next scene");
+        dialog.host("Win_med_4");
+        assert!(dialog.begin("Win_med_4") && !dialog.take_due());
+        dialog.due = true;
+        assert!(dialog.take_due() && !dialog.take_due());
+    }
+
+    /// SKATE3_ASSET_ROOT=<install>\assets: the takes that go back are the ones that open the end dialog.
+    #[test]
+    #[ignore]
+    fn the_installed_end_scenes_open_the_end_dialog_and_go_back() {
+        let root = PathBuf::from(std::env::var("SKATE3_ASSET_ROOT").expect("SKATE3_ASSET_ROOT")).join("private/hud/scene");
+        let ice = std::fs::read(root.join("ice_000.bin")).unwrap();
+        let mut count = 0;
+        for (name, scene) in load_scenes(&root).expect("scene table").iter().filter(|(n, _)| *n != "ViewScene") {
+            let opens = skate_data::ice_camera::overlay_points(&ice, scene.hash).unwrap_or_default().iter().flatten().any(|p| p.id == END_DIALOG);
+            let back = skate_data::ice_camera::freeze_points(&ice, scene.hash).unwrap_or_default().iter().flatten().any(|p| p.command == 7);
+            assert_eq!(opens, back, "{name}");
+            count += usize::from(opens);
+        }
+        assert_eq!(count, 20);
+    }
+
+    #[test]
+    fn a_take_without_bloom_keys_shows_the_base_blocks_bloom() {
+        let rest = crate::retail_bloom::SceneBloom { threshold: 1.4, intensity: 0.5, radial_blur: 0.0 };
+        assert_eq!(scene_bloom(None, 1.0), rest);
+        assert_eq!(scene_bloom(Some(&Default::default()), 1.0), rest);
     }
 
     #[test]

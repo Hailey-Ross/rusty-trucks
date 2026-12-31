@@ -162,6 +162,7 @@ fn decode_clip(bank: &Bank, offset: usize) -> Result<ClipFrames, String> {
         hand_keys: ["LEFTHAND", "RIGHTHAND"].map(|side| {
             clip.pose_channels.iter().find(|c| c.key == side).map(|c| c.keys.clone()).unwrap_or_default()
         }),
+        face_keys: clip.pose_channels.iter().find(|c| c.key == "FACE").map(|c| c.keys.clone()).unwrap_or_default(),
     })
 }
 fn decode_pose(bank: &Bank, offset: usize) -> Result<ReferencePose, String> {

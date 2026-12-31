@@ -181,13 +181,14 @@ def prepare(game,assets,library,collections,work,only=None,report_path=None):
         try:
             xml=extract('data/content/recipe/marquee/'+recipe_name+'.xml');root=ET.fromstring(xml.read_bytes())
             material_defs={m.attrib['id']:m for m in root.findall('mat')}
-            recipe={'components':[],'morph_assembly':{'expected_targets':{},'face_targets':[]},'preset':{'body_mods':{}}}
+            recipe={'components':[],'morph_assembly':{'expected_targets':{},'face_targets':[]},'preset':{'body_mods':{}},'cloth_files':{}}
             for component in root.findall('comp'):
                 slot=component.attrib['n'];mods=component.findall('mod')
                 if len(mods)!=1:raise ValueError('Ambiguous native component '+slot)
                 lod=next(l for l in mods[0].findall('lod') if l.get('idx')=='0')
                 raw=extract(f"data/content/marquee/model/{recipe_name}/{slot}/{lod.attrib['arenaid']}.rx2")
                 dest=models/slot/raw.name;dest.parent.mkdir(exist_ok=True);shutil.copyfile(raw,dest)
+                recipe['cloth_files'][lod.attrib['arenaid'].lower().removeprefix('0x')]=lod.attrib['id'].lower().removeprefix('0x')
                 mid=lod.find('matinst/matvar').attrib['id'];mat=material_defs[mid]
                 tex={s.attrib['chn']:s.attrib['id'].removeprefix('0x') for s in mat.findall('sp')}
                 diffuse=Image.open(texture(tex['diffuse'])).convert('RGBA')

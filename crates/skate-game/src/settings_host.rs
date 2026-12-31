@@ -25,6 +25,27 @@ impl SettingsState {
     }
 }
 
+/// The sound of Left / Right on a row (8260C258): each volume slider has its own pair, link rows are silent. A slider
+/// sounds at its ends too.
+pub fn step_sound(id: &str, widget: Widget, left: bool) -> Option<&'static str> {
+    let [l, r] = match id {
+        "ID_GAMESETTINGS_SFXVOLUME" => ["core_sfx_volume_left", "core_sfx_volume_right"],
+        "ID_GAMESETTINGS_DIALOGVOLUME" => ["core_speech_volume_left", "core_speech_volume_right"],
+        "ID_GAMESETTINGS_MUSICVOLUME" => ["core_music_volume_left", "core_music_volume_right"],
+        _ if widget == Widget::Option => return None,
+        _ => ["core_nav_left", "core_nav_right"],
+    };
+    Some(if left { l } else { r })
+}
+
+/// The sound of A on a row (8260D290): link rows, and the difficulty row (its Right sound).
+pub fn select_sound(id: &str, widget: Widget) -> Option<&'static str> {
+    match id {
+        "ID_GAMESETTINGS_DIFFICULTY_OPTIONS" => Some("core_nav_right"),
+        _ => (widget == Widget::Option).then_some("core_a_button"),
+    }
+}
+
 pub struct GameSettings<'a> {
     pub registry: &'a MenuRegistry,
     pub context: &'a MenuContext,
@@ -107,6 +128,17 @@ impl GameSettings<'_> {
 mod tests {
     use super::*;
     use skate_core::menus::{Handler, MenuData, Owner, Setting};
+
+    #[test]
+    fn each_volume_slider_has_its_own_sounds_and_only_links_sound_on_a() {
+        assert_eq!(step_sound("ID_GAMESETTINGS_MUSICVOLUME", Widget::Slider, true), Some("core_music_volume_left"));
+        assert_eq!(step_sound("ID_GAMESETTINGS_DIALOGVOLUME", Widget::Slider, false), Some("core_speech_volume_right"));
+        assert_eq!(step_sound("m.Toggle", Widget::Selector, false), Some("core_nav_right"));
+        assert_eq!(step_sound("ID_GAMESETTINGS_AUDIO_SETTINGS", Widget::Option, true), None);
+        assert_eq!(select_sound("ID_GAMESETTINGS_AUDIO_SETTINGS", Widget::Option), Some("core_a_button"));
+        assert_eq!(select_sound("ID_GAMESETTINGS_SFXVOLUME", Widget::Slider), None);
+        assert_eq!(select_sound("ID_GAMESETTINGS_DIFFICULTY_OPTIONS", Widget::Selector), Some("core_nav_right"));
+    }
 
     fn registry() -> MenuRegistry {
         let setting = |id: &str, widget| Setting { id: id.into(), label: format!("{id}_LABEL"), widget, link: None };

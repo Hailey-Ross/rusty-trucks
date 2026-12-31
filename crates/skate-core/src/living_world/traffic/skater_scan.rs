@@ -35,11 +35,11 @@ impl Default for SkaterFollowParams {
 pub struct ScanActor {
     pub position: Vec3,
     pub velocity: Vec3,
-    /// Horizontal facing (unit, x / z).
+    /// Horizontal facing (x / z): the effective deck forward (82592A00 row +32).
     pub forward: [f32; 2],
     /// In physical state 104 (skitching): skipped.
     pub skitching: bool,
-    /// Bit 0 of the skater byte `[[state+52]+55]` (meaning open, b63): enables the NEAR rule.
+    /// Bit 0 of the skater byte `[[state+52]+55]` (the grab world intent): enables the NEAR rule.
     pub near_flag: bool,
 }
 

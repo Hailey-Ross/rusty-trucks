@@ -827,8 +827,8 @@ EnterSkitchingBehaviour also sets "reachspeed" (1 - n, n from the time to the sp
 fraction, 0.1..0.83, rate-limited by 0.1) and SkitchShimmyingBehaviour "ShimmySpeed" (the shimmy rate between 0.25 and
 0.85, normalized) (b61).
 
-**Engine choices.** NOT RETAIL YET: the shimmy channels SKCH_2H_SHIMMY_LEFT / RIGHT_CHANNEL are not started (their
-contents are not in the stock assets); the push speed's hold bit (1345 bit 0x10) is not ported (always updated).
+**Engine choices.** The shimmy channels SKCH_2H_SHIMMY_LEFT / RIGHT_CHANNEL are not started: the disc has no contents for them,
+so there is nothing to play. NOT RETAIL YET: the push speed's hold bit (1345 bit 0x10) is not ported (always updated).
 
 **Verification.** skate-game `absorb_follows_the_curve_at_most_four_hundredths_per_update`, `shimmy_and_position_results`;
 the stock graph loads with the new conditions (`stock_motion_host_loads_graph_settings_and_authored_riding_tree`, run
@@ -869,10 +869,12 @@ against the user's install); graph host tests (74).
   old label and the raw hashes too, so older exports keep working.
 
 **Engine choices / NOT RETAIL YET.** The skater rule is a min with our lead / junction terms (our planner folds them
-into one pass; retail keeps them apart by the limiter kind). The actor facing is the velocity heading (retail: the
-actor matrix row +32); the NEAR flag byte (`[[state+52]+55]` bit 0) is not identified, so the NEAR rule never fires;
-the scan's list is our observers (whether retail's list holds NPC skaters too is open); `car+36` vt+172 is taken as
-the car's full extents (open); quad B uses the speed ratio 0 like our quad A. Mod access: the values live in the
+into one pass; retail keeps them apart by the limiter kind). The actor facing is the effective deck
+forward (`82592A00` row +32 [code], turned around by Processed `+2468` bit 20; `LivingWorldObservers::facing`); the NEAR flag byte (`[[state+52]+55]` bit 0) is the grab world intent (82D3A388 writes it from
+Processed `+2476` bit 22 [code]), so a car lets a skater who reaches for it get within the NEAR distance
+(`LivingWorldObservers::reaching`; players only, NPC skaters are not in our list);
+the scan's list is our observers (whether retail's list holds NPC skaters too is open); `car+36` vt+172 is
+the car's full extents [code]; quad B uses the speed ratio 0 like our quad A. Mod access: the values live in the
 per-car `FollowParams` (`VehicleOverrides.params`); the Lua surface comes with V8.
 
 **Multiplayer.** Per car: `held`, `held_last`, `release_grace`, the scan result; host-authoritative, plain data. The
@@ -1003,7 +1005,10 @@ car on its target lane for the lane lists and the lead scan, `Car::pose` draws i
 `manoeuvre`, `passage_factor` (2.0 until the loader maps spec+40), `passage`, `spots`. skate-game draws cars from
 `Car::pose` and emits `TrafficEvent::LaneChange`. `Passage` is plain `Copy` data (fixed 32-chord table).
 
-**NOT RETAIL YET / open.** ext = half the car length (inferred); the decider's per-car values still use the defaults
+ext = the car's full length [code]: interface vt+172 (`82E0BE68`) returns the Z of the body's bounds, max - min
+(`82C4DA40`), and `82C39F78` and `82E14928` both read it; until 2026-12-30 ours used half.
+
+**NOT RETAIL YET / open.** The decider's per-car values still use the defaults
 (the spec / driver loader for spec+40, spec+48, driver +24 / +28 comes with the pull-over wiring); the follower's
 acceleration chain is still the old one (todo `traffic-accel-fields-mislabelled`); the lane load sums our car
 lengths (retail: extent + safety distance).
@@ -1055,7 +1060,8 @@ StopAlarming (`82C3A4D0`) clears it after 8 s; the parked time then runs again f
 the pull-out while it is on. skate-game: `drive_traffic` puts `VehicleParked` on a car entity while its maneuver is
 Parked (removed when it leaves), reads the alarm back from the audio bridge every tick (`VEHICLE_ALARM` log on a
 change); `apply_vehicle_hits` sends a `VehicleImpact` (relative speed at the contact, `ImpactSource::Player`) for every
-skeleton contact with a car proxy, so the existing alarm rule (`game_audio/car_alarm.rs`, data `world_tuning.vehicle_alarm`,
+skeleton or skateboard contact with a car proxy (`82C3C150` has no filter on the other object [code]; peds and props
+still don't report theirs), so the existing alarm rule (`game_audio/car_alarm.rs`, data `world_tuning.vehicle_alarm`,
 mod `sdk.world_audio.alarm_rule`) sets the alarm off and every further contact restarts it. Moddable as before: the
 rule's threshold / length / enable, mod `impact` events, the `parked` option.
 
@@ -1516,7 +1522,7 @@ Moddability: [`VehicleOverrides`] (model per entity, GLB per model, color per pa
 
 ### Vehicle hits
 
-The skater's body hit a car (`sub_82C3C150`, actor branch): a contact ahead of the car (ours: along its velocity; retail's axis is the car's vtable +24, inferred forward) latches the hit brake on the follower car. Logs `VEHICLE_HIT`. Every contact also goes to the car alarm rule as a `VehicleImpact` (relative speed at the contact; the rule sets a parked car's alarm off).
+The skater's body or board hit a car (`sub_82C3C150`, actor branch; the board's body carries the skater's actor, `82C067F4`): a contact ahead of the car (ours: along its velocity; retail's axis is the car's vtable +24, inferred forward) latches the hit brake on the follower car. Logs `VEHICLE_HIT`. Every contact also goes to the car alarm rule as a `VehicleImpact` (relative speed at the contact; the rule sets a parked car's alarm off).
 
 ### Car look-ahead
 
@@ -1757,7 +1763,7 @@ The skitch motion graph nodes (doc 26h "Skitching step 4h"). Retail (TU3, eviden
 - IsSkitchingWithAbsorb (`82BBBD00`): state 104 and graph(ground+284) > 0;
 - IsSkitchShimmying (`82BBC1A0`, attribute `direction` left 1 / right 2): anim+136 (negated by the flip) > 0.25 is 1, < -0.25 is 2.
 - EnterSkitchingBehaviour's "reachspeed" (b61): `rem = 1 - t / len` of the current tree, `X = rem > 0 ? ground+276 / rem : len`, `n = clamp01((X - rec+80) / (rec+96 - rec+80))`, rate-limited by 0.1 once started (the instance starts at -1), "reachspeed" = 1 - n;
-- SkitchShimmyingBehaviour (`82BBC858`): "ShimmySpeed" = `(clamp(|anim+136|, rec+84, rec+88) - rec+84) / (rec+88 - rec+84)`, 0 at the floor. SkitchingPosition's mirror term is (natural stance regular) == (riding switch) and the shimmy flip the mirrored animation bit (b61). NOT RETAIL YET: the shimmy channels SKCH_2H_SHIMMY_LEFT / RIGHT_CHANNEL are not started (their contents are not in the stock assets).
+- SkitchShimmyingBehaviour (`82BBC858`): "ShimmySpeed" = `(clamp(|anim+136|, rec+84, rec+88) - rec+84) / (rec+88 - rec+84)`, 0 at the floor. SkitchingPosition's mirror term is (natural stance regular) == (riding switch) and the shimmy flip the mirrored animation bit (b61). The shimmy channels SKCH_2H_SHIMMY_LEFT / RIGHT_CHANNEL have no contents on the disc.
 
 ## Code reference: living_world/traffic/horn.rs
 
@@ -1949,6 +1955,43 @@ proof1.tsv TRAFLIGHT2, controller 0: the first line (one tick in, 0.483 left) th
 **Verification.** Tests `a_mod_spawn_table_replaces_a_category_and_adds_cars_copied_from_existing_ones`, `vehicles_set_merge_and_reset_on_disable`, `patches_parse_validate_and_reject_unknown_fields`. In game (dev mod `mods/vehicles-tables-test`: every category spawns `my_cab`, a copy of `taxi01`; `.local/tools/mod-smoke-run.ps1`, 90 s free roam): 59 of 59 cars spawned were `my_cab` with the taxi model and GLB (`TRAFFIC_SPAWN`, debug log line added), 0 errors.
 
 **Open.** Multiplayer: the patch is host data, clients mirror the spawn records. Routes for mods: next section.
+
+<a id="car-camera-for-mods"></a>
+
+## A camera on a car, for mods (2026-12-30)
+
+`sdk.camera.follow_car(id, offset)` (ours, capability `camera` 5) keeps the camera beside a traffic car. It uses the pose the car is drawn with, each frame, after `present_car_pose`. A mod that placed the camera itself from `traffic_cars` moved it in steps: `position` is the fixed-step pose and arrives a frame late, so the car jerked on screen. `traffic_cars` now also gives `drawn`, the position on screen. The camera goes back to the game when the car is gone or the mod is turned off. Code: `modding/mod.rs` (`CameraOverride::car`, `present_camera`).
+
+<a id="car-shapes-for-mods"></a>
+
+## Car shapes for mods (2026-12-30)
+
+**Problem.** A mod's GLB changed only the picture of a car: its size, collision, wheel spin and the edges a skater grinds or holds stayed those of the car it replaced.
+
+**Change (ours, not retail).** `shapes` in the `vehicles` tuning domain: model record -> `{base, bounds, wheel_radius, collision, grab_edge, grind_edges, colors, finishes}`. `finishes` lists paint finishes from 0 (matte: no reflection picture, a quarter of the highlight) to 1 (glossy, the retail shader unchanged); each car draws one from its spawn seed, and only the paint changes, not chrome, lights or glass. The disc's cars are all glossy. `base` is an existing record; everything left out stays the base's. With `bounds` or `collision` given, the base's collision and edges are dropped, because they sit on the base's body. `collision` is a triangle GLB inside the mods folder (4,096 triangles at most; unreadable: a warning and the base's or a box from `bounds`). A new record name works with `models = {my_car = "my_sedan"}` and `glbs = {my_sedan = "mods://..."}`. A car keeps the shape it spawned with. Model space: front +Z, left +X, road at y 0.
+
+The drawn GLB: nodes named `LeftFront_wheel`, `RightFront_wheel`, `LeftRear_wheel_1`, `RightRear_wheel_1` (and `_2`) spin around X. Materials whose name starts with `vehicle_chassis` / `vehicle_glass` use the retail car shaders (paint texels: green near 0, blue = the car's color, red = the second color; extras `environment` and `attrib_material`); every other material is drawn as glTF PBR.
+
+`sdk.world.traffic_cars(key)` asks for the cars on the road: id, type, model, position, forward, velocity and bounds.
+
+**Files.** `living_world/vehicle_shapes.rs` (new), `living_world/vehicles.rs` (`TrafficCar::own`, `record`), `skate-mods/src/world_tuning.rs` (`VehicleShapePatch`), `modding/world_tuning.rs`, `api.lua`, `sdk/skate.lua`.
+
+**Verification.** Tests `a_mod_car_has_its_own_size_collision_and_edges`, `a_resized_car_drops_the_base_edges_and_a_recolored_one_keeps_them`, `mod_files_stay_inside_the_mods_folder`, `patches_parse_validate_and_reject_unknown_fields`. Not run in game yet.
+
+**Example mod.** `mods/BetterCarsExample` (id `examples.bettercars`) is bundled with every download and off by default. It replaces the `sedans` traffic with a new sedan (19,384 triangles, 8 materials, a 104-triangle collision body) in 26 colors and glossy, satin or matte paint; `main.lua` explains how to add a car. Packed by `scripts/Build-Release.ps1` and `rusty-trucks-unix-build.yml`; test `better_cars_example_loads_with_its_files`.
+
+The first car of the mod in DownTown traffic, 2026-12-30, before shading was baked into its paint:
+
+![The new sedan in the sun, a second one behind it](../images/screenshots/bettercars-sedan-sun.jpg)
+![Two new sedans in traffic beside a parkway](../images/screenshots/bettercars-sedan-traffic.jpg)
+![The new sedan in the shade](../images/screenshots/bettercars-sedan-shade.jpg)
+
+**Paint texture of a new car.** The shader's ambient light has no direction, so a body with one solid paint value is
+a flat shape in the shade. The disc's cars carry their shading in the diffuse map instead [data]: `fourdoor_sedan_01`
+has blue 65 / 139 / 148 (5th / 50th / 95th percentile, squared by the shader) and alpha about 141 (the reflection
+mask, also squared). The example's sedan does the same: red and green 0, blue 153 on open panels down to about 65 in
+arches, sills and gaps (ambient occlusion times a sky gradient), alpha 200 down to 80. The palette colors are therefore
+on the disc's scale: its sedans use 0.95 for white, 0.64 for silver, 0.08 to 0.13 for black.
 
 <a id="routes-for-mods"></a>
 

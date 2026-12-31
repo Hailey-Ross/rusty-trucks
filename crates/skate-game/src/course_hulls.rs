@@ -101,6 +101,11 @@ impl CourseHulls {
         self.ready(&own) && self.ready(round)
     }
 
+    /// No course is laid over the world: its end is the map's (park_edit.rs swaps the placed pieces there).
+    pub(crate) fn off_the_world(&self) -> bool {
+        self.loaded.is_empty() && self.base.is_none()
+    }
+
     pub(crate) fn loaded(&self) -> impl Iterator<Item = &str> {
         self.loaded.iter().map(|l| l.hull.as_str())
     }

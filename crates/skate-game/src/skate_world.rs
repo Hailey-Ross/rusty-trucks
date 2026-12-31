@@ -41,6 +41,10 @@ use crate::retail_render::{MaterialTable, RenderClass, WorldMaterial};
 pub(crate) const ATTRIBUTE_MATERIAL_INDEX: MeshVertexAttribute =
     MeshVertexAttribute::new("MaterialIndex", 0x534B_4D49, VertexFormat::Uint32);
 
+/// The ROPA cloth particle a character vertex follows (glTF `_ROPA_PARTICLE`, registered as `ROPA_PARTICLE`: the gltf crate drops the underscore; docs/hails-additions/54-cloth.md).
+pub(crate) const ATTRIBUTE_ROPA_PARTICLE: MeshVertexAttribute =
+    MeshVertexAttribute::new("RopaParticle", 0x524F_5041, VertexFormat::Uint32);
+
 /// Triangles per spatial leaf. The single tuning dial trading draw count against
 /// culling granularity (RFC 1 §5): ~1.9M Downtown triangles at this size gives
 /// ~120 leaves.
@@ -390,12 +394,14 @@ fn spawn_lights(map: &SkateMap, commands: &mut SceneCommands) {
 // Dynamic props (DMO instances): docs/hails-additions/39-skatepark-layouts.md#code-reference-skate_worldrs
 
 /// What [spawn_instances] spawns: movable props, a skate.Park layout's fixed pieces (their draw inputs by piece id,
-/// park_layout::load_draws), or the Object Dropper's hidden templates (object_dropper.rs).
+/// park_layout::load_draws), the Object Dropper's hidden templates (object_dropper.rs), or the layout's unplaced
+/// style variants (park_edit.rs).
 #[derive(Clone, Copy)]
 pub(crate) enum InstanceKind<'a> {
     Props,
     Park(&'a HashMap<u32, crate::retail_render::ParkDraw>),
     Library,
+    ParkVariants,
 }
 
 /// Marker on the root entity of one spawned dynamic-prop (DMO) instance.
@@ -609,6 +615,13 @@ pub(crate) fn spawn_instances(
                 let (name_tag, transform, _) = root;
                 commands.spawn_with_children(
                     (name_tag, transform, Visibility::Hidden, crate::object_dropper::DropperTemplate { name: name.to_string() }),
+                    children,
+                );
+            }
+            InstanceKind::ParkVariants => {
+                let (name_tag, transform, _) = root;
+                commands.spawn_with_children(
+                    (name_tag, transform, Visibility::Hidden, crate::object_dropper::park_edit::ParkVariant { template: template.to_string() }),
                     children,
                 );
             }
@@ -926,6 +939,16 @@ fn append_pieces(
         mesh
     }));
     Ok(())
+}
+
+/// The placed pieces' share of the static world on its own, as [`collision_world_with`] appends it (park_edit.rs).
+pub(crate) fn pieces_world(pieces: &crate::park_layout::Pieces, material: RetailContactMaterial) -> Result<BoardWorld, String> {
+    let (mut triangles, mut packed_surfaces, mut meshes) = (Vec::new(), Vec::new(), Vec::new());
+    if !pieces.collision.is_empty() {
+        append_pieces(&mut triangles, &mut packed_surfaces, &mut meshes, pieces, material)?;
+    }
+    BoardWorld::with_query_metadata(triangles, QueryMetadata { packed_surfaces, meshes, static_edges: vec![], island_flags: 0 })
+        .map_err(str::to_owned)
 }
 
 /// The layout's IgnoreFuser pieces as a world of their own, which only props collide with:
@@ -2229,8 +2252,9 @@ pub(crate) fn load_types(
                     None
                 });
                 let hom = crate::physics::prop_dynamics::dmo_type_hom(&collections, key);
+                let movable = crate::physics::prop_dynamics::dmo_type_movable(&collections, key);
                 let scoring = crate::physics::prop_dynamics::dmo_type_scoring(&collections, key);
-                types.insert(template.clone(), DmoType { key: key.to_owned(), blocks, priority, audio, hom, scoring });
+                types.insert(template.clone(), DmoType { key: key.to_owned(), blocks, priority, audio, hom, movable, scoring });
             }
             Err(error) => warn!("SKATE_PROP_TYPES: {map_name} template {template}: {error}"),
         }

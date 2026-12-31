@@ -47,6 +47,23 @@ pub(crate) struct RewardScreens {
     pub accepted: bool,
     /// The stage has every reward movie; without it each screen is accepted the frame it opens.
     pub available: bool,
+    /// The open teammate card (FE 66), and the row picked on its movie, not handled yet.
+    pub teammate: Option<skate_core::career::presentation::TeammateCard>,
+    pub row: Option<i64>,
+    /// The card's team: members with the player, name, logo row key.
+    pub team: (usize, String, Option<String>),
+    /// This install can open the character creator now (FE 15's movie and the parts library).
+    pub creator: bool,
+}
+
+/// The character creator edits a teammate's slot (cas_host.rs `CasScreen::open_teammate`); without it the card's Create
+/// row is grayed.
+const TEAMMATE_CREATOR: bool = true;
+
+/// What the Create row needs: FE 15 and the parts library a look is resolved with.
+struct Creator<'a> {
+    screen: &'a mut crate::cas_host::CasScreen,
+    parts: &'a crate::customiser_parts::Parts,
 }
 
 fn summary_view(state: &CareerState, data: &Loaded) -> skate_core::career::presentation::SummaryView {
@@ -148,6 +165,55 @@ impl CareerState {
             profile: preset.profile.clone(), extra: Default::default() }));
         self.save_looks();
         Ok(())
+    }
+
+    /// The look teammate n's creator session starts from: slot n's, or its body's default outfit when that is missing or
+    /// does not resolve.
+    fn creator_look(&mut self, n: usize, parts: &crate::customiser_parts::Parts) -> Option<serde_json::Value> {
+        self.career.team.teammate_mut(n)?;
+        let saved = self.looks.look(n).map(|l| serde_json::Value::Object(l.profile.clone()));
+        let gender = saved.as_ref().and_then(|p| p["gender"].as_str()).unwrap_or("male").to_owned();
+        saved.and_then(|p| parts.resolve(&p).inspect_err(|e| warn!("SKATE_CAREER teammate {n} look does not resolve: {e}")).ok())
+            .or_else(|| parts.library.defaults.get(&gender).cloned())
+    }
+
+    /// The creator's look on teammate n, with the mods' event.
+    fn save_creator_look(&mut self, n: usize, look: serde_json::Value) -> bool {
+        let serde_json::Value::Object(profile) = look else { return false };
+        if self.career.team.teammate_mut(n).is_none() || !self.looks.set_custom(n, profile) {
+            warn!("SKATE_CAREER teammate {n} creator look not saved");
+            return false;
+        }
+        self.save_looks();
+        info!("SKATE_CAREER teammate {n} creator look saved");
+        self.awards.event(serde_json::json!({"name": "career_teammate_look", "n": n, "set": true, "custom": true}));
+        true
+    }
+
+    /// A new teammate's look until the player chooses one (82650170: a random preset; a slot that already has its
+    /// photos keeps them, here a slot with a look). Returns the preset's key.
+    fn random_look(&mut self, n: usize, seed: u64) -> Option<String> {
+        if self.looks.has_look(n) {
+            return None;
+        }
+        let i = skate_core::career::presentation::random_preset(self.presets.len(), seed)?;
+        let key = self.presets[i].row.key.clone();
+        self.set_teammate_preset(n, &key).then_some(key)
+    }
+
+    /// `apply_preset` with the mods' event.
+    fn set_teammate_preset(&mut self, n: usize, key: &str) -> bool {
+        match self.apply_preset(n, key) {
+            Ok(()) => {
+                info!("SKATE_CAREER teammate {n} preset {key}");
+                self.awards.event(serde_json::json!({"name": "career_teammate_look", "n": n, "set": true, "preset": key}));
+                true
+            }
+            Err(e) => {
+                warn!("SKATE_CAREER teammate {n} preset {key} not applied: {e}");
+                false
+            }
+        }
     }
 }
 
@@ -275,6 +341,7 @@ impl CareerState {
         c.team.tiers = f.team.tiers.iter().cloned().collect();
         c.unlocks.granted = f.unlocks.iter().map(|u| ((u.kind, u.name.clone()), u.new)).collect();
         c.active = f.active.iter().cloned().collect();
+        c.new = f.new.iter().cloned().collect();
     }
 
     /// The career back into the file (other keys of the file stay).
@@ -307,6 +374,7 @@ impl CareerState {
         f.unlocks = c.unlocks.granted.iter().map(|((kind, name), new)| skate_data::career_save::UnlockEntry {
             kind: *kind, name: name.clone(), new: *new, ..Default::default() }).collect();
         f.active = c.active.iter().cloned().collect();
+        f.new = c.new.iter().cloned().collect();
     }
 
     pub(crate) fn save_looks(&mut self) {
@@ -595,7 +663,9 @@ fn apply(state: &mut CareerState, p: Prepared) {
 fn publish_facts(career: &Career, data: &Loaded, menus: &mut crate::retail_menus::RetailMenus) {
     use crate::crossbar_host::progression_facts as f;
     let values = skate_core::career::milestones::facts(career, &data.progression);
-    for (key, value) in [f::MILESTONE, f::COUNT, f::START, f::GOAL, f::BOARD_SALES, f::EXTRA].into_iter().zip(values) {
+    // skate.Park's Tutorial row is a career row.
+    let park_tutorial = std::iter::once((crate::crossbar_host::sub_option_facts::PARK_TUTORIAL, 1.0));
+    for (key, value) in [f::MILESTONE, f::COUNT, f::START, f::GOAL, f::BOARD_SALES, f::EXTRA].into_iter().zip(values).chain(park_tutorial) {
         if menus.context.facts.get(key) != Some(&value) {
             menus.context.facts.insert(key.into(), value);
         }
@@ -606,7 +676,7 @@ fn publish_facts(career: &Career, data: &Loaded, menus: &mut crate::retail_menus
 /// the stage shows each screen and reports A (`RewardScreens`). NOT RETAIL YET: without the movies each screen is
 /// accepted the frame it opens.
 fn present(state: &mut CareerState, data: &Loaded, screens: &mut RewardScreens, runner_idle: bool) -> bool {
-    use skate_core::career::presentation::Out;
+    use skate_core::career::presentation::{teammate_number, Out, Screen, TeammateCard};
     let unlocks = &state.career.unlocks;
     // Retail's content test 827C58B8 (research b899): money, sales or other rows; big rewards alone open no summary
     // (their cards wait for the next location arrival).
@@ -625,6 +695,15 @@ fn present(state: &mut CareerState, data: &Loaded, screens: &mut RewardScreens, 
                     screens.view = summary_view(state, data);
                     screens.generation += 1;
                 }
+                if screen == Screen::Teammate {
+                    let n = teammate_number(state.career.team.count(), index, state.career.pending.teammates);
+                    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+                    state.random_look(n, seed);
+                    let team = &state.career.team;
+                    screens.team = (team.count(), team.name.clone(), team.logo.clone());
+                    screens.teammate = Some(TeammateCard::new(n, TEAMMATE_CREATOR && screens.creator && n > 0));
+                    screens.row = None;
+                }
                 info!("SKATE_CAREER presentation open {screen:?} {index} big={:?} other={:?} totals={:?} pending={:?}{}",
                       state.career.unlocks.summary_big, state.career.unlocks.summary_other, state.career.summary,
                       state.career.pending, if screens.available { "" } else { " NOT RETAIL YET (no movie, accepted at once)" });
@@ -636,6 +715,7 @@ fn present(state: &mut CareerState, data: &Loaded, screens: &mut RewardScreens, 
             }
             Out::Close(_) => {
                 screens.open = None;
+                screens.teammate = None;
                 info!("SKATE_CAREER presentation {o:?}");
             }
             Out::ClearOthers => {
@@ -865,6 +945,178 @@ fn update(mut res: ResMut<CareerState>, config: Res<crate::config::Config>, mut 
     }
 }
 
+/// A challenge that starts loses its new mark, an own the lot activity also its lot's (827CD038, from 82BD0E98 once the
+/// challenge's graph started).
+fn started_challenge_is_not_new(state: Option<ResMut<CareerState>>, challenges: Option<Res<crate::challenges::Challenges>>,
+    ftl: Option<Res<crate::ftl_host::FollowTheLeader>>, contests: Option<Res<crate::contest_host::Contests>>,
+    races: Option<Res<crate::race_host::Races>>) {
+    let Some(mut state) = state.filter(|s| !s.career.new.is_empty()) else { return };
+    let mut running: Vec<(String, Option<String>)> = Vec::new();
+    if let Some(c) = challenges.as_deref() {
+        running.extend(c.run.as_ref().map(|r| (r.challenge.id.clone(), None)));
+        running.extend(c.tutorial.as_ref().map(|t| (t.data.id.clone(), None)));
+    }
+    if let Some(f) = ftl.as_deref() {
+        running.extend(f.run.as_ref().map(|r| (r.data.id.clone(), None)));
+        running.extend(f.hom.as_ref().map(|r| (r.data.id.clone(), None)));
+        running.extend(f.one_up.as_ref().map(|r| (r.data.id.clone(), None)));
+        running.extend(f.activity.as_ref().map(|r| {
+            let lot = f.lots.iter().find(|l| l.children.iter().any(|c| c.id == r.data.id)).map(|l| l.id.clone());
+            (r.data.id.clone(), lot)
+        }));
+    }
+    running.extend(contests.as_deref().and_then(|c| c.run.as_ref()).map(|r| (r.contest.id.clone(), None)));
+    running.extend(races.as_deref().and_then(|c| c.run.as_ref()).map(|r| (r.race.id.clone(), None)));
+    for (id, lot) in running {
+        if state.career.new.contains(&id) || lot.as_ref().is_some_and(|l| state.career.new.contains(l)) {
+            state.career.clear_new(&id, lot.as_deref());
+            state.dirty = true;
+        }
+    }
+}
+
+/// A teammate's creator session (docs/hails-additions/43-career.md#the-teammate-card), also without the Challenges
+/// opt-in, so a session always ends.
+fn run_teammate_creator(
+    mut state: ResMut<CareerState>,
+    screen: Option<ResMut<crate::cas_host::CasScreen>>,
+    customiser: Option<ResMut<crate::customiser::Customiser>>,
+    map: Option<Res<crate::map_transition::CurrentMap>>,
+) {
+    let (Some(mut screen), Some(mut customiser)) = (screen, customiser) else { return };
+    // `step` also ends a look left on the skater without a session; the customizer is not flagged changed otherwise.
+    let idle = screen.session.is_none() && customiser.guest().is_none();
+    let customiser = if idle { customiser.bypass_change_detection() } else { &mut *customiser };
+    if let Some(end) = screen.step(map.map_or(0, |m| m.generation), customiser) {
+        end_teammate_creator(&mut state, end);
+    }
+}
+
+fn end_teammate_creator(state: &mut CareerState, end: crate::cas_host::SessionEnd) {
+    let n = end.slot;
+    let saved = end.saved.is_some_and(|look| state.save_creator_look(n, look));
+    info!("SKATE_CAREER teammate {n} creator closed (saved {saved})");
+    state.awards.event(serde_json::json!({"name": "career_teammate_creator", "n": n, "open": false, "saved": saved}));
+}
+
+/// The open teammate card (FE 66; doc 43 "the teammate card"): its rows, the name keyboard, the creator and the preset
+/// list on the teammate's slot. Only the team record and the teammate's slot in `cac.json` are written, never the player's look.
+fn run_teammate_card(
+    mut state: ResMut<CareerState>,
+    mut screens: ResMut<RewardScreens>,
+    mut entry: Option<ResMut<crate::welcome_host::BootTextEntry>>,
+    mut import: Option<ResMut<crate::welcome_host::ImportSkaterScreen>>,
+    mut cas: Option<ResMut<crate::cas_host::CasScreen>>,
+    parts: Option<Res<crate::customiser_parts::Parts>>,
+) {
+    let creator = cas.as_ref().is_some_and(|c| c.ready()) && parts.as_ref().is_some_and(|p| !p.library.models.is_empty());
+    if screens.creator != creator {
+        screens.creator = creator;
+    }
+    if screens.teammate.is_none() {
+        return;
+    }
+    let creator = cas.as_deref_mut().zip(parts.as_deref()).map(|(screen, parts)| Creator { screen, parts });
+    let screens = &mut *screens;
+    let row = screens.row.take();
+    let Some(card) = screens.teammate.as_mut() else { return };
+    if step_teammate_card(&mut state, card, row, entry.as_deref_mut(), import.as_deref_mut(), creator) {
+        screens.accepted = true;
+    }
+}
+
+/// One frame of the card; true when it is done (the chain goes on).
+fn step_teammate_card(
+    state: &mut CareerState,
+    card: &mut skate_core::career::presentation::TeammateCard,
+    row: Option<i64>,
+    mut entry: Option<&mut crate::welcome_host::BootTextEntry>,
+    mut import: Option<&mut crate::welcome_host::ImportSkaterScreen>,
+    mut creator: Option<Creator>,
+) -> bool {
+    use skate_core::career::import_skater::MODE_TEAMMATE;
+    use skate_core::career::presentation::TeammateOut;
+    use skate_core::text_entry::{TextEntryRequest, TEAMMATE_NAME_CALLBACK};
+    let mut outs = Vec::new();
+    if card.hidden() {
+        // 82653960: the picked preset goes into slot n, then the screen pops. NOT RETAIL YET: the teammate's photos are
+        // not taken.
+        if let Some(s) = import.as_deref_mut().filter(|s| s.open && s.logic.slot == card.n) {
+            let Some(key) = s.apply.take() else { return false };
+            state.set_teammate_preset(card.n, &key);
+            s.logic.applied();
+            s.open = false;
+        }
+        if creator.as_ref().is_some_and(|c| c.screen.session.is_some()) {
+            return false;
+        }
+        outs.extend(card.returned());
+    }
+    if card.naming() {
+        let Some(b) = entry.as_deref_mut().filter(|b| b.waiting && b.callback == TEAMMATE_NAME_CALLBACK) else {
+            card.named(None);
+            return false;
+        };
+        let Some(answer) = b.result.take() else { return false };
+        b.waiting = false;
+        outs.extend(card.named(answer.as_deref()));
+    }
+    if let Some(row) = row {
+        info!("SKATE_CAREER teammate {} row {row} ({:?})", card.n, skate_core::career::presentation::TeammateChoice::from_row(row));
+        let picked = card.select(row);
+        if let Some(choice) = card.choice.filter(|_| !picked.is_empty()) {
+            state.awards.event(serde_json::json!({"name": "career_teammate_choice", "n": card.n, "row": row, "choice": choice.id()}));
+        }
+        outs.extend(picked);
+    }
+    let mut done = false;
+    let mut i = 0;
+    while i < outs.len() {
+        let out = outs[i].clone();
+        i += 1;
+        match out {
+            TeammateOut::AskName => match entry.as_deref_mut().filter(|b| !b.waiting) {
+                Some(b) => b.ask(TextEntryRequest::teammate_name()),
+                None => {
+                    card.named(None);
+                }
+            },
+            TeammateOut::Name(name) => {
+                if let Some(t) = state.career.team.teammate_mut(card.n) {
+                    info!("SKATE_CAREER teammate {} named {name:?}", card.n);
+                    t.name.clone_from(&name);
+                    state.awards.event(serde_json::json!({"name": "career_teammate_name", "n": card.n, "teammate_name": name}));
+                    // The next update saves the career and republishes the names.
+                    state.dirty = true;
+                }
+            }
+            TeammateOut::OpenPresets => match import.as_deref_mut().filter(|s| !s.open && card.n > 0 && !state.presets.is_empty()) {
+                Some(s) => s.start(card.n, MODE_TEAMMATE, state.presets.iter().map(|p| (p.row.key.clone(), p.row.name_text.clone())).collect()),
+                None => {
+                    info!("SKATE_CAREER teammate {}: no preset list in this install, continuing", card.n);
+                    outs.extend(card.returned());
+                }
+            },
+            TeammateOut::OpenCreator => {
+                let ready = creator.as_mut().filter(|c| c.screen.ready() && !c.screen.open && c.screen.session.is_none());
+                match ready.and_then(|c| Some((state.creator_look(card.n, c.parts)?, c))) {
+                    Some((look, c)) => {
+                        info!("SKATE_CAREER teammate {} creator opens", card.n);
+                        c.screen.open_teammate(card.n, look);
+                        state.awards.event(serde_json::json!({"name": "career_teammate_creator", "n": card.n, "open": true}));
+                    }
+                    None => {
+                        info!("SKATE_CAREER teammate {}: no character creator now, continuing", card.n);
+                        outs.extend(card.returned());
+                    }
+                }
+            }
+            TeammateOut::Advance => done = true,
+        }
+    }
+    done
+}
+
 /// The looks of save skater slots 1.. for the living world (teammate stand-ins join the pool and wear them, b977).
 fn publish_slot_looks(state: Res<CareerState>, looks: Option<ResMut<crate::living_world::npc_skaters::SaveSlotLooks>>, mut seen: Local<Option<u64>>) {
     let Some(mut looks) = looks else { return };
@@ -910,7 +1162,7 @@ impl BootFlowRun {
 static BOOT_FLOW_COVERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn boot_flow_covers() -> bool {
-    BOOT_FLOW_COVERS.load(std::sync::atomic::Ordering::Relaxed)
+    BOOT_FLOW_COVERS.load(std::sync::atomic::Ordering::Relaxed) || crate::language_select::holds_start()
 }
 
 /// How long the first challenge waits for the start travel's world before going on without it (a teleport inside the
@@ -991,6 +1243,9 @@ fn run_boot_flow(
         return;
     }
     let Some(i) = run.next else { return };
+    if crate::language_select::holds_start() {
+        return;
+    }
     let mut movies = match (player, rows, images, materials, sounds) {
         (Some(p), Some(r), Some(i), Some(m), Some(s)) => Some((p, r, i, m, s)),
         _ => None,
@@ -1217,8 +1472,7 @@ fn run_first_team_member(
         // The retail FE 15 (opt-in until its navigation is ported, cas_host::retail_enabled).
         (Choice::Customize, _) if crate::cas_host::retail_enabled() && cas.is_some() => {
             if let Some(s) = cas {
-                s.open = true;
-                s.done = false;
+                s.open_player();
             }
             run.waiting_customiser = true;
         }
@@ -1259,7 +1513,7 @@ fn apply_player_preset(presets: &[Preset], key: &str, customiser: Option<&mut cr
         },
         None => serde_json::Value::Object(preset.profile.clone()),
     };
-    c.draft = look;
+    c.put_look(0, look);
     match c.save_look() {
         Ok(()) => info!("SKATE_CAREER preset {key} on the player"),
         Err(e) => warn!("SKATE_CAREER preset {key} worn, not saved: {e}"),
@@ -1312,6 +1566,9 @@ pub(crate) fn install(app: &mut App) {
         .add_message::<ChallengeResult>()
         .add_message::<ChallengeDiscovered>()
         .add_systems(Update, update.after(crate::challenges::CareerResultSet).run_if(crate::challenges::opted_in))
+        .add_systems(Update, started_challenge_is_not_new.after(update).run_if(crate::challenges::opted_in))
+        .add_systems(Update, run_teammate_creator.after(update).before(run_teammate_card))
+        .add_systems(Update, run_teammate_card.after(update).before(run_boot_flow).run_if(crate::challenges::opted_in))
         .add_systems(Update, run_boot_flow.after(update).run_if(crate::challenges::opted_in))
         .add_systems(Update, queue_first_challenge.after(run_boot_flow).run_if(crate::challenges::opted_in))
         .add_systems(Update, publish_slot_looks.after(update).run_if(crate::challenges::opted_in));
@@ -1340,5 +1597,162 @@ mod tests {
         assert_eq!(again.career.team.teammates[1].name, "Gerry");
         assert_eq!(again.career.team.teammates[1].character, "teammate_02");
         assert_eq!(again.career.team.members(), [true, true, false, false, false]);
+    }
+
+    fn card_state() -> CareerState {
+        let mut state = CareerState::default();
+        state.career.team.unlock_teammate();
+        state.presets = (0..3).map(|i| Preset {
+            row: skate_data::teammate_presets::PresetRow { key: format!("preset0{i}"), id: i, name_text: format!("ID_{i}") },
+            profile: serde_json::json!({"gender": "male", "stance": i % 2}).as_object().unwrap().clone(),
+        }).collect();
+        state
+    }
+
+    fn preset_of(state: &CareerState, n: usize) -> Option<String> {
+        state.looks.look(n).map(|l| match &l.source {
+            skate_data::cac_save::LookSource::Preset { id } => id.clone(),
+            other => panic!("{other:?}"),
+        })
+    }
+
+    #[test]
+    fn a_new_teammate_gets_one_random_preset_and_keeps_a_look_it_has() {
+        let mut state = card_state();
+        let key = state.random_look(1, 9).expect("a preset");
+        assert_eq!(preset_of(&state, 1), Some(key.clone()));
+        assert_eq!(state.random_look(1, 10), None);
+        assert_eq!(preset_of(&state, 1), Some(key));
+        assert_eq!(state.random_look(0, 9), None);
+        assert!(!state.looks.has_look(0), "the player's slot is never written");
+    }
+
+    #[test]
+    fn the_card_names_the_teammate_and_puts_the_picked_preset_on_it() {
+        use skate_core::career::presentation::TeammateCard;
+        let mut state = card_state();
+        let mut card = TeammateCard::new(1, TEAMMATE_CREATOR);
+        let mut entry = crate::welcome_host::BootTextEntry::default();
+        let mut import = crate::welcome_host::ImportSkaterScreen::default();
+        assert!(!step_teammate_card(&mut state, &mut card, Some(1), Some(&mut entry), Some(&mut import), None));
+        assert!(entry.waiting && !import.open, "the name first");
+        assert_eq!(state.awards.events, [serde_json::json!({"name": "career_teammate_choice", "n": 1, "row": 1, "choice": "ID_PRESET_LISTING_TITLE"})]);
+        entry.result = Some(Some("Gerry".into()));
+        assert!(!step_teammate_card(&mut state, &mut card, None, Some(&mut entry), Some(&mut import), None));
+        assert_eq!(state.career.team.teammates[0].name, "Gerry");
+        assert!(state.dirty && !entry.waiting && import.open);
+        assert_eq!((import.logic.slot, import.logic.mode), (1, 1));
+        import.apply = Some("preset02".into());
+        assert!(step_teammate_card(&mut state, &mut card, None, Some(&mut entry), Some(&mut import), None));
+        assert!(!import.open);
+        assert_eq!(preset_of(&state, 1).as_deref(), Some("preset02"));
+        assert!(!state.looks.has_look(0));
+    }
+
+    fn creator_parts() -> crate::customiser_parts::Parts {
+        let model = serde_json::json!({"slot": "Rostral", "name": "head", "flags": {}, "materials": ["m"], "scene": ""});
+        crate::customiser_parts::Parts::for_test(serde_json::from_value(serde_json::json!({
+            "models": {"head": model.clone(), "head2": model},
+            "materials": {"m": {"name": "m", "flags": {}, "diffuse": "", "alpha": false, "tint": [1.0, 1.0, 1.0], "metallic": 0.0, "roughness": 0.5}},
+            "defaults": {"male": {"gender": "male", "default": true, "selections": {}}}, "morphs": []
+        })).unwrap())
+    }
+
+    /// The card with its Create row picked and named; true when it is already done.
+    fn open_creator(state: &mut CareerState, cas: &mut crate::cas_host::CasScreen, parts: &crate::customiser_parts::Parts)
+        -> (skate_core::career::presentation::TeammateCard, bool) {
+        let mut card = skate_core::career::presentation::TeammateCard::new(1, TEAMMATE_CREATOR);
+        let mut entry = crate::welcome_host::BootTextEntry::default();
+        step_teammate_card(state, &mut card, Some(0), Some(&mut entry), None, Some(Creator { screen: &mut *cas, parts }));
+        entry.result = Some(Some("Gerry".into()));
+        let done = step_teammate_card(state, &mut card, None, Some(&mut entry), None, Some(Creator { screen: &mut *cas, parts }));
+        (card, done)
+    }
+
+    #[test]
+    fn create_edits_the_teammates_slot_and_advances_once_saved() {
+        let mut state = card_state();
+        let look = |id: &str| serde_json::json!({"gender": "male", "stance": 0, "selections": {"Rostral": {"asset_id": id, "material_id": "m"}}});
+        state.looks.set_custom(1, look("head").as_object().unwrap().clone());
+        let own = serde_json::json!({"gender": "female", "stance": 1, "selections": {}});
+        let mut customiser = crate::customiser::Customiser::for_test(own.clone(), true, PathBuf::new());
+        let (parts, mut cas) = (creator_parts(), crate::cas_host::CasScreen::default());
+        cas.stage_ready();
+        let (mut card, done) = open_creator(&mut state, &mut cas, &parts);
+        assert!(!done && cas.open && card.hidden());
+        let session = cas.session.as_ref().unwrap();
+        assert_eq!((session.slot, session.look["selections"]["Rostral"]["asset_id"].as_str()), (1, Some("head")));
+        assert_eq!(state.awards.events.last().unwrap(), &serde_json::json!({"name": "career_teammate_creator", "n": 1, "open": true}));
+        customiser.begin_guest(1, &look("head"));
+        assert!(!step_teammate_card(&mut state, &mut card, None, None, None, Some(Creator { screen: &mut cas, parts: &parts })), "the creator is up");
+        assert!(customiser.save_guest(1, look("head2")));
+        cas.open = false;
+        let end = cas.step(0, &mut customiser).unwrap();
+        end_teammate_creator(&mut state, end);
+        let saved = state.looks.look(1).unwrap();
+        assert_eq!(saved.source, skate_data::cac_save::LookSource::Custom);
+        assert_eq!(saved.profile["selections"]["Rostral"]["asset_id"], "head2");
+        assert_eq!((customiser.player_look(), &customiser.draft), (&own, &own));
+        assert!(!state.looks.has_look(0));
+        let events: Vec<_> = state.awards.events.iter().rev().take(2).cloned().collect();
+        assert_eq!(events, [serde_json::json!({"name": "career_teammate_creator", "n": 1, "open": false, "saved": true}),
+            serde_json::json!({"name": "career_teammate_look", "n": 1, "set": true, "custom": true})]);
+        assert!(step_teammate_card(&mut state, &mut card, None, None, None, Some(Creator { screen: &mut cas, parts: &parts })));
+    }
+
+    #[test]
+    fn a_creator_session_without_a_save_keeps_the_look_and_advances() {
+        let mut state = card_state();
+        let key = state.random_look(1, 3);
+        let mut customiser = crate::customiser::Customiser::for_test(serde_json::json!({"own": true}), true, PathBuf::new());
+        let (parts, mut cas) = (creator_parts(), crate::cas_host::CasScreen::default());
+        cas.stage_ready();
+        let (mut card, _) = open_creator(&mut state, &mut cas, &parts);
+        assert_eq!(cas.session.as_ref().unwrap().look["default"], true, "a look that does not resolve starts from the default outfit");
+        assert!(cas.step(1, &mut customiser).is_none());
+        let end = cas.step(2, &mut customiser).expect("the map changed");
+        end_teammate_creator(&mut state, end);
+        assert_eq!(preset_of(&state, 1), key);
+        assert_eq!(state.awards.events.last().unwrap()["saved"], false);
+        assert!(step_teammate_card(&mut state, &mut card, None, None, None, Some(Creator { screen: &mut cas, parts: &parts })));
+    }
+
+    #[test]
+    fn create_continues_when_the_creator_is_gone() {
+        let mut state = card_state();
+        let (parts, mut cas) = (creator_parts(), crate::cas_host::CasScreen::default());
+        let (_, done) = open_creator(&mut state, &mut cas, &parts);
+        assert!(done && !cas.open && cas.session.is_none());
+    }
+
+    #[test]
+    fn backing_out_of_the_preset_list_keeps_the_look_and_advances() {
+        use skate_core::career::presentation::TeammateCard;
+        let mut state = card_state();
+        let key = state.random_look(1, 3);
+        let mut card = TeammateCard::new(1, TEAMMATE_CREATOR);
+        let mut entry = crate::welcome_host::BootTextEntry::default();
+        let mut import = crate::welcome_host::ImportSkaterScreen::default();
+        step_teammate_card(&mut state, &mut card, Some(1), Some(&mut entry), Some(&mut import), None);
+        entry.result = Some(Some("Gerry".into()));
+        step_teammate_card(&mut state, &mut card, None, Some(&mut entry), Some(&mut import), None);
+        import.open = false;
+        assert!(step_teammate_card(&mut state, &mut card, None, Some(&mut entry), Some(&mut import), None));
+        assert_eq!(preset_of(&state, 1), key);
+    }
+
+    #[test]
+    fn continue_advances_once_named_and_a_cancel_stays() {
+        use skate_core::career::presentation::TeammateCard;
+        let mut state = card_state();
+        let mut card = TeammateCard::new(1, TEAMMATE_CREATOR);
+        let mut entry = crate::welcome_host::BootTextEntry::default();
+        step_teammate_card(&mut state, &mut card, Some(2), Some(&mut entry), None, None);
+        entry.result = Some(None);
+        assert!(!step_teammate_card(&mut state, &mut card, None, Some(&mut entry), None, None));
+        assert_eq!(state.career.team.teammates[0].name, "Teammate");
+        step_teammate_card(&mut state, &mut card, Some(2), Some(&mut entry), None, None);
+        entry.result = Some(Some("Gerry".into()));
+        assert!(step_teammate_card(&mut state, &mut card, None, Some(&mut entry), None, None));
     }
 }

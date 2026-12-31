@@ -663,6 +663,26 @@ fn edged(world: &mut BoardWorld, x: f32) {
 }
 
 #[test]
+fn a_tail_is_found_only_when_the_world_ends_with_it() {
+    let mut world = chunked(tiled()[..9].to_vec());
+    edged(&mut world, 0.);
+    let mark = world.mark();
+    let old = chunked(vec![face(20_000., 77, 0.), water_face(-50.)]);
+    let new = chunked(vec![face(20_000., 78, 0.)]);
+    assert_eq!(world.mark_before(&old), None);
+    world.append_world(&old).unwrap();
+    assert_eq!(world.mark_before(&new), None);
+    let found = world.mark_before(&old).unwrap();
+    let end = |m: WorldMark| (m.triangles, m.meshes, m.static_edges, m.water);
+    assert_eq!(end(found), end(mark));
+    world.truncate(found).unwrap();
+    world.append_world(&new).unwrap();
+    let (from, to) = (Vector3::new(19_999., 1., 0.), Vector3::new(19_999., -1., 0.));
+    assert_eq!(world.query_thin_line(from, to).unwrap().unwrap().tag, 78);
+    assert_eq!(world.mark_before(&new).map(end), Some(end(mark)));
+}
+
+#[test]
 fn an_appended_course_is_queried_until_truncated_and_the_world_comes_back_unchanged() {
     let mut world = chunked(tiled()[..9].to_vec());
     edged(&mut world, 0.);

@@ -153,15 +153,64 @@ class DynamicObjectMaterialTests(unittest.TestCase):
                        auto_exposure_min=raw(.75), auto_exposure_max=raw(2.5), auto_exposure_damping=raw(.5))
         csm = row('rendering', 'cascade_shadowmap', Hash_025E617C7D1937D0=raw(.0025, .005, .012),
                   Hash_02064C6BA5928870=raw(.06), Hash_7CF59B3581056A13=raw(28.8), Hash_3DA30A653B340F2E=raw(1.8),
-                  Hash_43068E047BC3FEDF=raw(7.2), Hash_519DAFE05B687030=raw(28.8))
+                  Hash_43068E047BC3FEDF=raw(7.2), Hash_519DAFE05B687030=raw(28.8), Hash_AED1DC9295489604=raw(12.0))
         with TemporaryDirectory() as tmp:
             convert(Path(tmp), {'collections': [exposure, csm]})
             result = json.loads((Path(tmp) / 'private/render-parameters.json').read_text(encoding='utf-8'))
         self.assertEqual([[round(v, 4) for v in r] for r in result['rendering.cascade_shadowmap']],
-                         [[.0025, .005, .012, .06], [28.8, 0., 0., 0.]])
+                         [[.0025, .005, .012, .06], [28.8, 12., 0., 0.]])
         self.assertEqual([[round(v, 4) for v in r] for r in result['rendering.cascade_splits']], [[1.8, 7.2, 28.8, 0.]])
         with TemporaryDirectory() as tmp:
             convert(Path(tmp), {'collections': [exposure]})
             result = json.loads((Path(tmp) / 'private/render-parameters.json').read_text(encoding='utf-8'))
         self.assertNotIn('rendering.cascade_shadowmap', result)
         self.assertNotIn('rendering.cascade_splits', result)
+
+    def test_bloom_rows_are_exported_with_their_threshold_and_gains(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from .render_parameters import convert
+        exposure = row('Hash_1FFDC8E3ACA07C1F', 'auto_exposure', auto_exposure_target_luminance=raw(.25),
+                       auto_exposure_min=raw(.75), auto_exposure_max=raw(2.5), auto_exposure_damping=raw(.5))
+        bloom = row('post_fx', 'bloom', Hash_2F9398CE56F39D91=raw(0.), Hash_C3018871C4701984=raw(0.),
+                    Hash_1C226B5FDD1A430D=raw(.4), Hash_9EF7C9EADE67E97C=raw(0.), Hash_8E28805B5A916828=raw(3.),
+                    Hash_F3DCD6B381BCE484=raw(.1), Hash_88EBAC70289B826D=raw(.5))
+        with TemporaryDirectory() as tmp:
+            convert(Path(tmp), {'collections': [exposure, bloom]})
+            result = json.loads((Path(tmp) / 'private/render-parameters.json').read_text(encoding='utf-8'))
+        self.assertEqual([[round(v, 4) for v in r] for r in result['post_fx.bloom']], [[0., 0., .4, 0.], [3., .1, .5, 0.]])
+        self.assertNotIn('post_fx.bloom_failure', result)
+        self.assertNotIn('post_fx.flare', result)
+
+    def test_each_map_gets_the_bloom_row_its_environment_names(self):
+        from .environment import Collections
+        from .render_parameters import bloom_rows, map_locations
+        park = row('post_fx', 'bloom_park', Hash_2F9398CE56F39D91=raw(0.), Hash_C3018871C4701984=raw(0.),
+                   Hash_1C226B5FDD1A430D=raw(.5), Hash_9EF7C9EADE67E97C=raw(1.), Hash_8E28805B5A916828=raw(.5),
+                   Hash_F3DCD6B381BCE484=raw(.6), Hash_88EBAC70289B826D=raw(1.))
+        world = row('world', 'dist_park', WorldStream='DIST_Park', Hash_7E23D10785C43717=f'{0x1234:016X}' + '0' * 16)
+        collections = Collections({'collections': [park, world]})
+        self.assertEqual(list(map_locations(collections)), [('park', 0x1234)])
+        self.assertEqual([[round(v, 4) for v in r] for r in bloom_rows(collections, 'bloom_park')],
+                         [[0., 0., .5, 1.], [.5, .6, 1., 0.]])
+        self.assertIsNone(bloom_rows(collections, 'missing'))
+
+    def test_flare_ghosts_are_exported_as_color_and_scale(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from .render_parameters import convert
+        exposure = row('Hash_1FFDC8E3ACA07C1F', 'auto_exposure', auto_exposure_target_luminance=raw(.25),
+                       auto_exposure_min=raw(.75), auto_exposure_max=raw(2.5), auto_exposure_damping=raw(.5))
+        flare = row('post_fx', 'flare', Hash_D595E1BCCCCAE498=raw(.8), Hash_8E41240EB411C3C9=raw(.2, 0., 0.),
+                    Hash_BB540AF88A2DDBCC=raw(1.6), Hash_F4310B77CB1B0CFC=raw(.2, 0., 0.),
+                    Hash_36602B304C3393A9=raw(1.75), Hash_A3F3CA8449FFC068=raw(0., .2, 0.),
+                    Hash_24BCB3042B34060C=raw(2.), Hash_D8919CB47B54A839=raw(0., 0., .2),
+                    Hash_CEBF3C18E9C518B5=raw(6.), Hash_0DB3D3533AE66235=raw(.2, 0., 0.),
+                    Hash_8ADF46AF5D76969A=raw(0.), Hash_D2923D1320CE3600=raw(0., 0., 0.))
+        with TemporaryDirectory() as tmp:
+            convert(Path(tmp), {'collections': [exposure, flare]})
+            result = json.loads((Path(tmp) / 'private/render-parameters.json').read_text(encoding='utf-8'))
+        self.assertEqual([[round(v, 4) for v in r] for r in result['post_fx.flare']],
+                         [[.2, 0., 0., .8], [.2, 0., 0., 1.6], [0., .2, 0., 1.75], [0., 0., .2, 2.], [.2, 0., 0., 6.], [0., 0., 0., 0.]])

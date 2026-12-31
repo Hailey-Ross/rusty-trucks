@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const DOMAINS: [&str; 17] = ["living_world", "props", "carry", "shadows", "backdrop", "respawn", "exposure", "ghost", "decals", "video_screens", "prop_sounds", "vehicles", "roads", "challenges", "rumble", "rails", "car_props"];
+pub const DOMAINS: [&str; 23] = ["living_world", "props", "carry", "shadows", "backdrop", "respawn", "exposure", "ghost", "decals", "video_screens", "prop_sounds", "vehicles", "roads", "challenges", "rumble", "rails", "car_props", "bloom", "cloth", "hud_meters", "oob_static", "dirt", "cutscenes"];
 
 /// Longest skater fade-in after a placement a mod may set (s).
 pub const MAX_GHOST_FADE_IN_SECONDS: f32 = 60.0;
@@ -209,6 +209,8 @@ pub struct NpcSimulatedPatch {
     pub push_reduce: Option<f32>,
     pub push_fast_speed: Option<f32>,
     pub push_downhill_slope: Option<f32>,
+    /// Frames ahead the slope is taken to (retail 30).
+    pub push_slope_frames: Option<f32>,
     pub push_max_heading_deg: Option<f32>,
     pub push_right_foot: Option<bool>,
     /// OURS, opt-in (retail off): NPC skaters pump down slopes with the player's auto pump intents.
@@ -288,6 +290,8 @@ pub struct PedBrainPatch {
     pub scatter_seconds: Option<f32>,
     pub scatter_arrival_radius: Option<f32>,
     pub scatter_channel_fade: Option<f32>,
+    /// Fade of a stopped ped clip without its own, s (0..10; retail 0.2).
+    pub stop_channel_fade: Option<f32>,
     /// Hold the scatter alarm raised (ours; released, the retail timer runs out).
     pub scatter_hold: Option<bool>,
     pub reach_check_seconds: Option<f32>,
@@ -522,6 +526,12 @@ pub struct PedObstaclesPatch {
     /// A moving avoider's extents `{a, t a, t a}`, `a = avoid_scale x avoider_extent` (0.25, t 0.2).
     pub avoider_extent: Option<f32>,
     pub avoider_extent_tail: Option<f32>,
+    /// Contact push of a moving body (`82E9D0C0`), sizes and pushes times `avoid_scale`: the ped's radius (0.25 m), the
+    /// push bands (0.05 m, 0 = off), the outer and inner push (3, 10 m/s^2), the damping (0.7).
+    pub contact_body: Option<f32>,
+    pub contact_band: Option<f32>,
+    pub contact_push: Option<[f32; 2]>,
+    pub contact_damping: Option<f32>,
     /// The path turn term that pulls a side-step back (`82E9DF70`, research b716): accel m/s^2 (40), full below
     /// `path_turn_full_deg` (5), boosted above `path_turn_boost_deg` (10) by `path_turn_boost_rate` per rad (4.5837) up
     /// to `path_turn_boost_max` (5), none from `path_turn_max_deg` (120), capped by `v^2 / (2 path_turn_radius)` (0.35 m)
@@ -784,6 +794,8 @@ pub struct ShadowsPatch {
     pub prop_floor: Option<f32>,
     /// The props' world shadow window around the camera in meters, 0..=1000 (retail from the disc, 28.8).
     pub prop_window: Option<f32>,
+    /// The sun map's self-shadow bias per cascade, near to far: world height in meters, 0..=10.
+    pub self_bias: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -812,8 +824,48 @@ pub struct VehiclesPatch {
     /// Model record -> a GLB asset path drawn instead of the export's.
     #[serde(default)]
     pub glbs: BTreeMap<String, String>,
+    /// Model record (a new name, or an existing one to replace) -> its own size, collision, edges and colors.
+    #[serde(default)]
+    pub shapes: BTreeMap<String, VehicleShapePatch>,
     /// Scale on both tint colors (retail 1).
     pub paint_gain: Option<f32>,
+}
+
+/// A car model's shape, meters, model space (front +Z, left +X, road at y 0). Absent = the base record's; with `bounds`
+/// or `collision` given the base's collision and edges are not used.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VehicleShapePatch {
+    /// The `livingworld_models` record it starts as.
+    pub base: String,
+    /// Min and max corner, wheels included (absent: from the collision mesh).
+    pub bounds: Option<[[f32; 3]; 2]>,
+    pub wheel_radius: Option<f32>,
+    /// `mods://<folder>/<file>.glb`: the solid body.
+    pub collision: Option<String>,
+    /// The rear edge a skater holds on to.
+    pub grab_edge: Option<Vec<[f32; 3]>>,
+    /// Lines a board grinds.
+    pub grind_edges: Option<Vec<Vec<[f32; 3]>>>,
+    /// Paint colors (linear 0..1), picked at random per car.
+    pub colors: Option<Vec<[f32; 3]>>,
+    /// Paint finishes (0 matte .. 1 glossy), one picked per car; absent = glossy.
+    pub finishes: Option<Vec<f32>>,
+}
+
+impl VehicleShapePatch {
+    fn validate(&self) -> bool {
+        let line = |l: &Vec<[f32; 3]>| (2..=32).contains(&l.len()) && l.iter().flatten().all(|x| x.is_finite() && x.abs() <= 20.0) && l.windows(2).all(|w| w[0] != w[1]);
+        !self.base.is_empty()
+            && self.base.len() <= 128
+            && self.bounds.is_none_or(|b| (0..3).all(|i| b[0][i].is_finite() && b[1][i].is_finite() && (0.2..=20.0).contains(&(b[1][i] - b[0][i]))))
+            && self.wheel_radius.is_none_or(|r| (0.05..=2.0).contains(&r))
+            && self.collision.as_ref().is_none_or(|p| p.starts_with("mods://") && p.len() <= 256)
+            && self.grab_edge.as_ref().is_none_or(line)
+            && self.grind_edges.as_ref().is_none_or(|e| e.len() <= 32 && e.iter().all(line))
+            && self.colors.as_ref().is_none_or(|c| (1..=64).contains(&c.len()) && c.iter().flatten().all(|x| (0.0..=1.0).contains(x)))
+            && self.finishes.as_ref().is_none_or(|f| (1..=64).contains(&f.len()) && f.iter().all(|x| (0.0..=1.0).contains(x)))
+    }
 }
 
 impl VehiclesPatch {
@@ -823,6 +875,7 @@ impl VehiclesPatch {
             && self.entities.iter().all(|(k, v)| named(k) && named(v) && k != v)
             && self.spawn_tables.iter().all(|(k, v)| named(k) && v.len() <= 256 && v.iter().all(named))
             && self.models.iter().chain(&self.glbs).all(|(k, v)| named(k) && named(v))
+            && self.shapes.iter().all(|(k, s)| named(k) && s.validate())
     }
 }
 
@@ -909,6 +962,120 @@ pub struct ExposurePatch {
     pub meter_scale: Option<f32>,
 }
 
+/// Bloom (docs/hails-additions/55-bloom.md); unset fields keep the disc's post_fx `bloom` row.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BloomPatch {
+    pub enabled: Option<bool>,
+    /// Brightness (0..=1 of the tone curve's half value) above which pixels bloom (disc 0.4).
+    pub threshold: Option<f32>,
+    /// Saturation offset of the bloom color, -1..=4 (disc 0).
+    pub saturation: Option<f32>,
+    /// Gains: combine of the quarter level, the 1/16 level, the third level (disc 3.0, 0.1, 0.5), each 0..=16.
+    pub gains: Option<[f32; 3]>,
+    /// The lens ghosts' colors and scales, each 0..=16 (the disc's `flare` row).
+    pub ghosts: Option<[[f32; 4]; 6]>,
+    /// 0..=1 (0); a camera scene sets its own.
+    pub radial_blur: Option<f32>,
+}
+
+/// The out-of-bounds static (docs/hails-additions/42-challenges.md#out-of-bounds-static-2026-12-20); unset fields keep
+/// retail's value.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OobStaticPatch {
+    pub enabled: Option<bool>,
+    /// Noise texture side in texels, 1..=512 (retail 64).
+    pub texture_size: Option<u32>,
+    /// A random byte above this makes a channel white, 0..=255 (retail 128).
+    pub threshold: Option<u8>,
+    /// Pattern steps per second, 0..=240 (30).
+    pub steps_per_second: Option<f32>,
+    /// Phase step of each noise layer, 0..=4 (retail 0.045, 0.06).
+    pub phase_steps: Option<[f32; 2]>,
+    /// Repeats across and down the screen of each noise layer, 0..=256 (retail 10 x 5.625 and 11 x 6.625).
+    pub tilings: Option<[[f32; 2]; 2]>,
+    /// Speck = saturate(gain * noise + offset), each -16..=16 (retail 2, -2).
+    pub gain: Option<f32>,
+    pub offset: Option<f32>,
+}
+
+/// Garment cloth: docs/hails-additions/54-cloth.md#mods
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClothPatch {
+    pub enabled: Option<bool>,
+    pub max_per_character: Option<u32>,
+    pub gravity: Option<f32>,
+    pub slack: Option<f32>,
+    pub iterations: Option<u32>,
+    pub squash_y: Option<f32>,
+    pub squash_n: Option<f32>,
+    pub driver_keep: Option<f32>,
+    pub dt_frames: Option<u32>,
+    pub wind_phase: Option<[f32; 3]>,
+    pub wind_amplitude: Option<[f32; 3]>,
+    pub wind_frequency: Option<[f32; 3]>,
+    pub wind_axes: Option<[bool; 3]>,
+}
+
+/// Dirt after bails, on every skater in a created look: docs/hails-additions/57-dirt-after-bails.md#mods
+/// Unset fields keep retail's value; the rates are per 1/60 s.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirtPatch {
+    /// false: always clean.
+    pub enabled: Option<bool>,
+    /// 0.001..=10000 (retail 1).
+    pub rise: Option<f32>,
+    /// The amount that covers everything, 1..=10000 (retail 100).
+    pub full: Option<f32>,
+    /// 0..=10000 (disc 0.01); 0 = it stays.
+    pub fade: Option<f32>,
+}
+
+/// How a cutscene's camera channels are read: docs/hails-additions/43-career.md#cutscene-values-for-mods
+/// Unset fields keep retail's value.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CutscenesPatch {
+    /// The scene clock's rate limits, 0.001..=10 (0.01 and 1).
+    pub slowest: Option<f32>,
+    pub fastest: Option<f32>,
+    /// 1..=179 (60).
+    pub shake_view_degrees: Option<f32>,
+    /// Brightness, contrast, saturation: each `to` (-16..=16) and rise, hold, fall (0..=60 s).
+    pub photo_flash: Option<[[f32; 4]; 3]>,
+    pub restart_flash: Option<[[f32; 4]; 3]>,
+    /// The sun lanes become (degrees - center) * scale.
+    pub sun_center: Option<[f32; 3]>,
+    pub sun_scale: Option<[f32; 3]>,
+    /// The cascades' far bounds per unit of a take's shadow scale, rising, 0.01..=1000 (1, 4, 16).
+    pub shadow_levels: Option<[f32; 3]>,
+    /// A fade's colors 0 to 4, each 0..=1.
+    pub fade_colors: Option<[[f32; 3]; 5]>,
+    /// 0..=1 (0.01).
+    pub fade_scale: Option<f32>,
+}
+
+/// The on-screen meters' switches and the stick trace: docs/hails-additions/31-retail-menus.md#trick-analyzer
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HudMetersPatch {
+    pub trick_analyzer: Option<bool>,
+    pub manual_meter: Option<bool>,
+    /// Input ticks a finished trace stays, 1..=36000 (180).
+    pub trace_hold_ticks: Option<u32>,
+    /// 0..=1000 (50).
+    pub trace_scale: Option<f32>,
+    /// 0..=100 (2).
+    pub trace_half_width: Option<f32>,
+    /// Samples closer than this on both axes count as still, 0..=2 (0.01).
+    pub trace_still_distance: Option<f32>,
+    /// Still samples that end the trace, 1..=200 (5).
+    pub trace_still_limit: Option<u32>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GhostPatch {
@@ -916,7 +1083,7 @@ pub struct GhostPatch {
     pub enabled: Option<bool>,
     /// Seconds to fully opaque (retail 1.0).
     pub fade_in_seconds: Option<f32>,
-    /// Opacity held while the hold condition is set (retail 0.68).
+    /// Opacity held while the hold condition is set (retail 0.5).
     pub hold_alpha: Option<f32>,
 }
 
@@ -1051,6 +1218,10 @@ pub struct ChallengesPatch {
     pub reel_transition_seconds: Option<f32>,
     /// Seconds a 1-Up's waiting pro stands at rest on his board before he steps off (0..30; the spec default 1.0).
     pub wait_step_off_seconds: Option<f32>,
+    /// The park tutorials' "same turn": the cosine both axes must agree by more than (-1..=1, retail 0.999).
+    pub park_axis_cosine: Option<f32>,
+    /// Their "same height": less than this apart, meters (0..=100, retail 0.15).
+    pub park_height: Option<f32>,
 }
 
 impl ChallengesPatch {
@@ -1060,6 +1231,8 @@ impl ChallengesPatch {
             && self.reel_slots.is_none_or(|v| (1..=16).contains(&v))
             && self.reel_transition_seconds.is_none_or(|v| v.is_finite() && (0.0..=5.0).contains(&v))
             && self.wait_step_off_seconds.is_none_or(|v| v.is_finite() && (0.0..=30.0).contains(&v))
+            && self.park_axis_cosine.is_none_or(|v| (-1.0..=1.0).contains(&v))
+            && self.park_height.is_none_or(|v| (0.0..=100.0).contains(&v))
     }
 }
 
@@ -1142,7 +1315,7 @@ impl Merge for PedNavPatch {
 
 impl Merge for PedObstaclesPatch {
     fn merge(&mut self, b: &Self) {
-        merge_opts!(self, b; enabled, min_half_extent, moving_speed, recut_fraction, detour_margin, target_snap, step_height, held_is_obstacle, moving_solid, skaters, skater_half_extents, contact_slide, contact_slide_dot, avoid_horizon, avoid_ray_scale, avoid_accel, avoid_scale, avoid_head_on_dot, avoid_crossing_dot, avoider_extent, avoider_extent_tail, path_turn_accel, path_turn_full_deg, path_turn_boost_deg, path_turn_boost_rate, path_turn_boost_max, path_turn_max_deg, path_turn_radius, controller_step, contact_slow_fraction, contact_max_speed, brake_decel, brake_goal_radius, brake_body_radius, brake_away_fraction);
+        merge_opts!(self, b; enabled, min_half_extent, moving_speed, recut_fraction, detour_margin, target_snap, step_height, held_is_obstacle, moving_solid, skaters, skater_half_extents, contact_slide, contact_slide_dot, avoid_horizon, avoid_ray_scale, avoid_accel, avoid_scale, avoid_head_on_dot, avoid_crossing_dot, avoider_extent, avoider_extent_tail, contact_body, contact_band, contact_push, contact_damping, path_turn_accel, path_turn_full_deg, path_turn_boost_deg, path_turn_boost_rate, path_turn_boost_max, path_turn_max_deg, path_turn_radius, controller_step, contact_slow_fraction, contact_max_speed, brake_decel, brake_goal_radius, brake_body_radius, brake_away_fraction);
     }
 }
 impl Merge for VehiclesPatch {
@@ -1154,6 +1327,9 @@ impl Merge for VehiclesPatch {
         }
         for (k, v) in &b.spawn_tables {
             self.spawn_tables.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        for (k, v) in &b.shapes {
+            self.shapes.entry(k.clone()).or_insert_with(|| v.clone());
         }
         merge_opts!(self, b; paint_gain);
     }
@@ -1314,13 +1490,13 @@ impl Merge for FreePlayPatch {
 
 impl Merge for NpcSimulatedPatch {
     fn merge(&mut self, b: &Self) {
-        merge_opts!(self, b; enabled, radius, max, respawn_seconds, respawn_min, respawn_max, placement_hold_seconds, respawn_hold_seconds, anticipation_distance, anticipation_frames, max_crossed_nodes, walk_back, walk_arrive_distance, walk_stuck_ticks, board_yaw, board_yaw_dead_zone, board_yaw_mag_scale, air_steer, air_steer_dead_zone_deg, air_steer_full_deg, avoid_anchor_ticks, manual_value, bump, reactions, reaction_radius, push, push_factor, push_reduce, push_fast_speed, push_downhill_slope, push_max_heading_deg, push_right_foot, auto_pump, brake, brake_factor, brake_ramp);
+        merge_opts!(self, b; enabled, radius, max, respawn_seconds, respawn_min, respawn_max, placement_hold_seconds, respawn_hold_seconds, anticipation_distance, anticipation_frames, max_crossed_nodes, walk_back, walk_arrive_distance, walk_stuck_ticks, board_yaw, board_yaw_dead_zone, board_yaw_mag_scale, air_steer, air_steer_dead_zone_deg, air_steer_full_deg, avoid_anchor_ticks, manual_value, bump, reactions, reaction_radius, push, push_factor, push_reduce, push_fast_speed, push_downhill_slope, push_slope_frames, push_max_heading_deg, push_right_foot, auto_pump, brake, brake_factor, brake_ramp);
     }
 }
 
 impl Merge for PedBrainPatch {
     fn merge(&mut self, b: &Self) {
-        merge_opts!(self, b; enabled, mood, wander_speed, warn_seconds, know_about_seconds, mood_want_memory_seconds, conversation_turn_seconds, conversation_gather_seconds, unreachable_radius, reach_check_seconds, reach_snap_window, scatter_seconds, scatter_arrival_radius, scatter_channel_fade, scatter_hold, run_from_honker_distance, run_from_honker_speed, warn_speech, water_disables_seats, water_max_depth, water_above, attack_throw_speed, attack_throw_lead_seconds, attack_throw_jitter, attack_throw_lift, light_throw_speed, hand_prop_skater_contact, starting_hand_props, zombie_follow_distance, zombie_sprint_distance, zombie_ring_min, zombie_ring_max, zombie_sprint_speed, zombie_walk_speed, zombie_arrive_distance, trip_kind, trip_direction, skater_avoid_sense, skater_avoid_min_speed, skater_avoid_look_ahead, skater_avoid_radius, skater_avoid_jump_radius, skater_avoid_jump_speed, skater_avoid_sector, skater_avoid_period, skater_avoid_standing, object_flee, object_flee_radius, object_flee_min_speed, object_flee_lane_margin, vehicle_flee, vehicle_flee_radius, vehicle_flee_min_dot, vehicle_flee_away, vehicle_flee_toward, vehicle_flee_require_on_road, vehicle_flee_require_flagged, flee_leg, flee_arrival_radius, flee_threat_speed_gate, flee_side_blend, flee_releg_on_nav_done);
+        merge_opts!(self, b; enabled, mood, wander_speed, warn_seconds, know_about_seconds, mood_want_memory_seconds, conversation_turn_seconds, conversation_gather_seconds, unreachable_radius, reach_check_seconds, reach_snap_window, scatter_seconds, scatter_arrival_radius, scatter_channel_fade, stop_channel_fade, scatter_hold, run_from_honker_distance, run_from_honker_speed, warn_speech, water_disables_seats, water_max_depth, water_above, attack_throw_speed, attack_throw_lead_seconds, attack_throw_jitter, attack_throw_lift, light_throw_speed, hand_prop_skater_contact, starting_hand_props, zombie_follow_distance, zombie_sprint_distance, zombie_ring_min, zombie_ring_max, zombie_sprint_speed, zombie_walk_speed, zombie_arrive_distance, trip_kind, trip_direction, skater_avoid_sense, skater_avoid_min_speed, skater_avoid_look_ahead, skater_avoid_radius, skater_avoid_jump_radius, skater_avoid_jump_speed, skater_avoid_sector, skater_avoid_period, skater_avoid_standing, object_flee, object_flee_radius, object_flee_min_speed, object_flee_lane_margin, vehicle_flee, vehicle_flee_radius, vehicle_flee_min_dot, vehicle_flee_away, vehicle_flee_toward, vehicle_flee_require_on_road, vehicle_flee_require_flagged, flee_leg, flee_arrival_radius, flee_threat_speed_gate, flee_side_blend, flee_releg_on_nav_done);
     }
 }
 
@@ -1432,7 +1608,7 @@ impl Merge for BackdropPatch {
 
 impl Merge for ChallengesPatch {
     fn merge(&mut self, b: &Self) {
-        merge_opts!(self, b; meter_red_fraction, meter_refresh_ticks, reel_enabled, reel_slots, reel_transition_seconds, wait_step_off_seconds);
+        merge_opts!(self, b; meter_red_fraction, meter_refresh_ticks, reel_enabled, reel_slots, reel_transition_seconds, wait_step_off_seconds, park_axis_cosine, park_height);
     }
 }
 
@@ -1457,6 +1633,42 @@ impl Merge for RailsPatch {
 impl Merge for RespawnPatch {
     fn merge(&mut self, b: &Self) {
         merge_opts!(self, b; air_timeout_ticks);
+    }
+}
+
+impl Merge for BloomPatch {
+    fn merge(&mut self, b: &Self) {
+        merge_opts!(self, b; enabled, threshold, saturation, gains, ghosts, radial_blur);
+    }
+}
+
+impl Merge for OobStaticPatch {
+    fn merge(&mut self, b: &Self) {
+        merge_opts!(self, b; enabled, texture_size, threshold, steps_per_second, phase_steps, tilings, gain, offset);
+    }
+}
+
+impl Merge for ClothPatch {
+    fn merge(&mut self, b: &Self) {
+        merge_opts!(self, b; enabled, max_per_character, gravity, slack, iterations, squash_y, squash_n, driver_keep, dt_frames, wind_phase, wind_amplitude, wind_frequency, wind_axes);
+    }
+}
+
+impl Merge for DirtPatch {
+    fn merge(&mut self, b: &Self) {
+        merge_opts!(self, b; enabled, rise, full, fade);
+    }
+}
+
+impl Merge for CutscenesPatch {
+    fn merge(&mut self, b: &Self) {
+        merge_opts!(self, b; slowest, fastest, shake_view_degrees, photo_flash, restart_flash, sun_center, sun_scale, shadow_levels, fade_colors, fade_scale);
+    }
+}
+
+impl Merge for HudMetersPatch {
+    fn merge(&mut self, b: &Self) {
+        merge_opts!(self, b; trick_analyzer, manual_meter, trace_hold_ticks, trace_scale, trace_half_width, trace_still_distance, trace_still_limit);
     }
 }
 
@@ -1501,7 +1713,7 @@ impl Merge for GhostPatch {
 
 impl Merge for ShadowsPatch {
     fn merge(&mut self, b: &Self) {
-        merge_opts!(self, b; world_floor, prop_floor, prop_window);
+        merge_opts!(self, b; world_floor, prop_floor, prop_window, self_bias);
     }
 }
 
@@ -1517,6 +1729,7 @@ impl LivingWorldPatch {
             && self.ped_fade.as_ref().is_none_or(|f| finite(f.fade_in_seconds) && f.distance.is_none_or(|d| d.iter().all(|v| finite(Some(*v)))))
             && self.ped_obstacles.as_ref().is_none_or(|o| {
                 [o.min_half_extent, o.moving_speed, o.recut_fraction, o.detour_margin, o.target_snap, o.step_height].into_iter().all(finite)
+                    && [o.contact_body, o.contact_band, o.contact_damping].into_iter().chain(o.contact_push.into_iter().flatten().map(Some)).all(finite)
                     && [o.path_turn_accel, o.path_turn_full_deg, o.path_turn_boost_deg, o.path_turn_boost_rate, o.path_turn_boost_max, o.path_turn_radius, o.controller_step, o.contact_slow_fraction, o.contact_max_speed, o.brake_decel, o.brake_goal_radius, o.brake_body_radius, o.brake_away_fraction].into_iter().all(finite)
                     && o.path_turn_max_deg.is_none_or(|v| v.is_finite() && (0.0..=180.0).contains(&v))
             })
@@ -1580,6 +1793,7 @@ impl LivingWorldPatch {
                     && n.anticipation_frames.is_none_or(|v| v <= 600)
                     && [n.push_factor, n.push_reduce].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=1.0).contains(&v)))
                     && n.push_fast_speed.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v))
+                    && n.push_slope_frames.is_none_or(|v| v.is_finite() && (0.0..=600.0).contains(&v))
                     && n.push_downhill_slope.is_none_or(|v| v.is_finite() && (-10.0..=10.0).contains(&v))
                     && n.push_max_heading_deg.is_none_or(|v| v.is_finite() && (0.0..=180.0).contains(&v))
                     && n.brake_factor.is_none_or(|v| v.is_finite() && (0.0..=1.0).contains(&v))
@@ -1602,7 +1816,7 @@ impl LivingWorldPatch {
                 [p.wander_speed, p.warn_seconds, p.know_about_seconds, p.mood_want_memory_seconds, p.conversation_turn_seconds, p.conversation_gather_seconds, p.unreachable_radius, p.reach_check_seconds, p.reach_snap_window, p.run_from_honker_distance, p.run_from_honker_speed, p.attack_throw_speed, p.attack_throw_lead_seconds, p.attack_throw_jitter, p.attack_throw_lift, p.light_throw_speed, p.zombie_follow_distance, p.zombie_sprint_distance, p.zombie_ring_min, p.zombie_ring_max, p.zombie_sprint_speed, p.zombie_walk_speed, p.zombie_arrive_distance, p.skater_avoid_sense, p.skater_avoid_min_speed, p.skater_avoid_look_ahead, p.skater_avoid_radius, p.skater_avoid_jump_radius, p.skater_avoid_jump_speed, p.skater_avoid_sector, p.skater_avoid_period, p.object_flee_radius, p.object_flee_min_speed, p.object_flee_lane_margin, p.vehicle_flee_radius, p.vehicle_flee_min_dot].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v)))
                     && p.scatter_seconds.is_none_or(|v| v.is_finite() && (0.0..=3600.0).contains(&v))
                     && p.scatter_arrival_radius.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v))
-                    && p.scatter_channel_fade.is_none_or(|v| v.is_finite() && (0.0..=10.0).contains(&v))
+                    && [p.scatter_channel_fade, p.stop_channel_fade].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=10.0).contains(&v)))
                     && p.warn_speech.is_none_or(|v| (0..=127).contains(&v))
                     && [p.flee_leg, p.flee_arrival_radius, p.flee_threat_speed_gate, p.flee_side_blend].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v)))
                     && [p.water_max_depth, p.water_above].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v)))
@@ -1704,6 +1918,81 @@ fn material_block(b: [f32; 2]) -> bool {
     b.iter().all(|v| v.is_finite() && (0.0..=MAX_NUMBER).contains(v))
 }
 
+impl BloomPatch {
+    pub fn validate(&self) -> bool {
+        self.threshold.is_none_or(|v| v.is_finite() && (-1.0..=1.0).contains(&v))
+            && self.saturation.is_none_or(|v| v.is_finite() && (-1.0..=4.0).contains(&v))
+            && self.gains.is_none_or(|g| g.iter().all(|v| v.is_finite() && (0.0..=16.0).contains(v)))
+            && self.ghosts.is_none_or(|g| g.iter().flatten().all(|v| (0.0..=16.0).contains(v)))
+            && self.radial_blur.is_none_or(|v| (0.0..=1.0).contains(&v))
+    }
+}
+
+impl OobStaticPatch {
+    pub fn validate(&self) -> bool {
+        self.texture_size.is_none_or(|v| (1..=512).contains(&v))
+            && self.steps_per_second.is_none_or(|v| (0.0..=240.0).contains(&v))
+            && self.phase_steps.is_none_or(|p| p.iter().all(|v| (0.0..=4.0).contains(v)))
+            && self.tilings.is_none_or(|t| t.iter().flatten().all(|v| (0.0..=256.0).contains(v)))
+            && [self.gain, self.offset].into_iter().flatten().all(|v| (-16.0..=16.0).contains(&v))
+    }
+}
+
+impl DirtPatch {
+    pub fn validate(&self) -> bool {
+        self.rise.is_none_or(|v| (0.001..=10000.0).contains(&v))
+            && self.full.is_none_or(|v| (1.0..=10000.0).contains(&v))
+            && self.fade.is_none_or(|v| (0.0..=10000.0).contains(&v))
+    }
+}
+
+impl CutscenesPatch {
+    pub fn validate(&self) -> bool {
+        let within = |v: Option<f32>, low: f32, high: f32| v.is_none_or(|v| (low..=high).contains(&v));
+        let flash = |f: Option<[[f32; 4]; 3]>| f.is_none_or(|f| {
+            f.iter().all(|[to, seconds @ ..]| to.abs() <= 16.0 && seconds.iter().all(|s| (0.0..=60.0).contains(s)))
+        });
+        within(self.slowest, 0.001, 10.0)
+            && within(self.fastest, 0.001, 10.0)
+            && within(self.shake_view_degrees, 1.0, 179.0)
+            && flash(self.photo_flash)
+            && flash(self.restart_flash)
+            && self.sun_center.is_none_or(|v| v.iter().all(|v| v.abs() <= 360.0))
+            && self.sun_scale.is_none_or(|v| v.iter().all(|v| v.abs() <= 1.0))
+            && self.shadow_levels.is_none_or(|v| v.iter().all(|v| (0.01..=1000.0).contains(v)) && v[0] < v[1] && v[1] < v[2])
+            && self.fade_colors.is_none_or(|c| c.iter().flatten().all(|v| (0.0..=1.0).contains(v)))
+            && within(self.fade_scale, 0.0, 1.0)
+    }
+}
+
+impl HudMetersPatch {
+    pub fn validate(&self) -> bool {
+        self.trace_hold_ticks.is_none_or(|v| (1..=36_000).contains(&v))
+            && self.trace_scale.is_none_or(|v| (0.0..=1000.0).contains(&v))
+            && self.trace_half_width.is_none_or(|v| (0.0..=100.0).contains(&v))
+            && self.trace_still_distance.is_none_or(|v| (0.0..=2.0).contains(&v))
+            && self.trace_still_limit.is_none_or(|v| (1..=200).contains(&v))
+    }
+}
+
+impl ClothPatch {
+    pub fn validate(&self) -> bool {
+        let within = |v: Option<f32>, low: f32, high: f32| v.is_none_or(|v| (low..=high).contains(&v));
+        let each = |v: Option<[f32; 3]>, limit: f32| v.is_none_or(|v| v.iter().all(|v| v.abs() <= limit));
+        self.max_per_character.is_none_or(|v| v <= 16)
+            && within(self.gravity, -100.0, 100.0)
+            && within(self.slack, 0.0, 10.0)
+            && self.iterations.is_none_or(|v| (1..=16).contains(&v))
+            && within(self.squash_y, 0.01, 100.0)
+            && within(self.squash_n, 0.01, 100.0)
+            && within(self.driver_keep, 0.0, 1.0)
+            && self.dt_frames.is_none_or(|v| (1..=240).contains(&v))
+            && each(self.wind_phase, 1000.0)
+            && each(self.wind_amplitude, 1.0)
+            && each(self.wind_frequency, 1000.0)
+    }
+}
+
 impl ExposurePatch {
     pub fn validate(&self) -> bool {
         self.meter_weights.is_none_or(|c| c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)))
@@ -1716,6 +2005,7 @@ impl ShadowsPatch {
         self.world_floor.is_none_or(|c| c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)))
             && self.prop_floor.is_none_or(|v| v.is_finite() && (0.0..=1.0).contains(&v))
             && self.prop_window.is_none_or(|v| v.is_finite() && (0.0..=1000.0).contains(&v))
+            && self.self_bias.is_none_or(|c| c.iter().all(|v| v.is_finite() && (0.0..=10.0).contains(v)))
     }
 }
 
@@ -1739,6 +2029,12 @@ pub enum Patch {
     Rumble(RumblePatch),
     Rails(RailsPatch),
     CarProps(CarPropsPatch),
+    Bloom(BloomPatch),
+    Cloth(ClothPatch),
+    HudMeters(HudMetersPatch),
+    OobStatic(OobStaticPatch),
+    Dirt(DirtPatch),
+    Cutscenes(CutscenesPatch),
 }
 
 /// Parse and validate a patch for `domain` (`None` = unknown domain, unknown field or bad value).
@@ -1751,6 +2047,12 @@ pub fn parse(domain: &str, patch: &Value) -> Option<Patch> {
         "backdrop" => Patch::Backdrop(serde_json::from_value(patch.clone()).ok()?),
         "respawn" => Patch::Respawn(serde_json::from_value(patch.clone()).ok()?),
         "exposure" => Patch::Exposure(serde_json::from_value(patch.clone()).ok()?),
+        "bloom" => Patch::Bloom(serde_json::from_value(patch.clone()).ok()?),
+        "cloth" => Patch::Cloth(serde_json::from_value(patch.clone()).ok()?),
+        "hud_meters" => Patch::HudMeters(serde_json::from_value(patch.clone()).ok()?),
+        "oob_static" => Patch::OobStatic(serde_json::from_value(patch.clone()).ok()?),
+        "dirt" => Patch::Dirt(serde_json::from_value(patch.clone()).ok()?),
+        "cutscenes" => Patch::Cutscenes(serde_json::from_value(patch.clone()).ok()?),
         "ghost" => Patch::Ghost(serde_json::from_value(patch.clone()).ok()?),
         "decals" => Patch::Decals(serde_json::from_value(patch.clone()).ok()?),
         "video_screens" => Patch::VideoScreens(serde_json::from_value(patch.clone()).ok()?),
@@ -1771,6 +2073,12 @@ pub fn parse(domain: &str, patch: &Value) -> Option<Patch> {
         Patch::Backdrop(_) => true,
         Patch::Respawn(p) => p.validate(),
         Patch::Exposure(p) => p.validate(),
+        Patch::Bloom(p) => p.validate(),
+        Patch::Cloth(p) => p.validate(),
+        Patch::HudMeters(p) => p.validate(),
+        Patch::OobStatic(p) => p.validate(),
+        Patch::Dirt(p) => p.validate(),
+        Patch::Cutscenes(p) => p.validate(),
         Patch::Ghost(p) => p.validate(),
         Patch::Decals(p) => p.validate(),
         Patch::VideoScreens(p) => p.validate(),
@@ -1809,6 +2117,9 @@ mod tests {
         assert!(valid_patch("vehicles", &json!({"entities": {"my_cab": "taxi01"}, "spawn_tables": {"taxis": ["my_cab"], "sports": []}, "models": {"my_cab": "vehicle_taxi01"}, "glbs": {"vehicle_taxi01": "mods/x/cab.glb"}, "paint_gain": 1.5})));
         assert!(!valid_patch("vehicles", &json!({"entities": {"a": "a"}})));
         assert!(!valid_patch("vehicles", &json!({"paint_gain": -1.0})));
+        assert!(valid_patch("vehicles", &json!({"shapes": {"my_sedan": {"base": "vehicle_sedan01", "wheel_radius": 0.34, "collision": "mods://cars/c.glb", "grab_edge": [[0.7, 1, -2.2], [-0.7, 1, -2.2]], "colors": [[0.1, 0.1, 0.1]]}}})));
+        assert!(!valid_patch("vehicles", &json!({"shapes": {"a": {"base": "b", "collision": "C:/x.glb"}}})));
+        assert!(!valid_patch("vehicles", &json!({"shapes": {"a": {"base": "b", "grab_edge": [[0, 0, 0]]}}})));
         assert!(!valid_patch("vehicles", &json!({"routes": {}})));
         assert!(valid_patch("roads", &json!({"roads": {"loop_a": {"from": "a", "to": "b", "points": [[0, 0, 0], [0, 0, 50]], "lanes": 2, "two_way": false}}})));
         assert!(!valid_patch("roads", &json!({"roads": {"x": {"from": "a", "to": "a", "points": [[0, 0, 0], [0, 0, 50]]}}})), "a road needs two nodes");
@@ -1821,6 +2132,8 @@ mod tests {
         assert!(!valid_patch("challenges", &json!({"reel_slots": 0})));
         assert!(!valid_patch("challenges", &json!({"reel_transition_seconds": 9})));
         assert!(!valid_patch("challenges", &json!({"reel_fps": 30})), "unknown fields are refused");
+        assert!(valid_patch("challenges", &json!({"park_axis_cosine": 0.9, "park_height": 0.5})));
+        assert!(!valid_patch("challenges", &json!({"park_axis_cosine": 1.5})) && !valid_patch("challenges", &json!({"park_height": -0.1})));
         // The road set and joining the map's junctions.
         assert!(valid_patch("roads", &json!({"district": "DownTown", "roads": {"x": {"from": "map:nearest", "to": "b", "points": [[0, 0, 0], [0, 0, 50]]}}})));
         assert!(valid_patch("roads", &json!({"district": ""})), "no map roads, only the mods'");
@@ -1928,6 +2241,42 @@ mod tests {
         assert!(!valid_patch("exposure", &json!({"meter_weights": [0.3, 1.4, 0.3]})));
         assert!(!valid_patch("exposure", &json!({"meter_scale": -1.0})));
         assert!(!valid_patch("exposure", &json!({"target": 0.25})));
+        assert!(valid_patch("bloom", &json!({"enabled": true, "threshold": 0.4, "saturation": 0.0, "gains": [3.0, 0.1, 0.5]})));
+        assert!(!valid_patch("bloom", &json!({"gains": [3.0, 0.1]})));
+        assert!(!valid_patch("bloom", &json!({"threshold": 2.0})));
+        assert!(!valid_patch("bloom", &json!({"radius": 2.0})));
+        assert!(valid_patch("bloom", &json!({"ghosts": vec![[0.2, 0.0, 0.0, 0.8]; 6], "radial_blur": 0.5})));
+        assert!(!valid_patch("bloom", &json!({"ghosts": [[0.2, 0.0, 0.0, 0.8]]})) && !valid_patch("bloom", &json!({"radial_blur": 1.5})));
+        assert!(valid_patch("hud_meters", &json!({"trace_hold_ticks": 600, "trace_scale": 80.0, "trace_half_width": 1.0, "trace_still_distance": 0.0, "trace_still_limit": 1})));
+        assert!(!valid_patch("hud_meters", &json!({"trace_hold_ticks": 0})) && !valid_patch("hud_meters", &json!({"trace_scale": -1.0})));
+        assert!(valid_patch("cutscenes", &json!({"slowest": 0.1, "fastest": 2.0, "shake_view_degrees": 45.0, "photo_flash": [[1.0, 0.0, 0.0, 0.2], [2.0, 0.0, 0.0, 0.4], [-1.0, 0.0, 0.5, 1.0]],
+            "sun_center": [90.0, 0.0, 90.0], "sun_scale": [0.01, 0.005, 0.01], "shadow_levels": [1.0, 4.0, 16.0], "fade_colors": vec![[0.0, 0.0, 0.0]; 5], "fade_scale": 0.01})));
+        for bad in [json!({"slowest": 0.0}), json!({"shake_view_degrees": 180.0}), json!({"photo_flash": [[1.0, 0.0, 0.0, 0.2]]}), json!({"restart_flash": vec![[1.0, -1.0, 0.0, 0.2]; 3]}),
+            json!({"shadow_levels": [4.0, 1.0, 16.0]}), json!({"fade_colors": vec![[2.0, 0.0, 0.0]; 5]}), json!({"shake": 1.0})] {
+            assert!(!valid_patch("cutscenes", &bad), "{bad}");
+        }
+        assert!(valid_patch("oob_static", &json!({"enabled": true, "texture_size": 64, "threshold": 128, "steps_per_second": 30.0,
+            "phase_steps": [0.045, 0.06], "tilings": [[10.0, 5.625], [11.0, 6.625]], "gain": 2.0, "offset": -2.0})));
+        for bad in [json!({"texture_size": 0}), json!({"texture_size": 513}), json!({"threshold": 256}), json!({"steps_per_second": -1.0}),
+            json!({"phase_steps": [0.045]}), json!({"phase_steps": [0.045, 4.5]}), json!({"tilings": [10.0, 5.625]}), json!({"tilings": [[10.0, -1.0], [11.0, 6.625]]}),
+            json!({"gain": 17.0}), json!({"offset": -1e30}), json!({"enabled": 1}), json!({"color": [1.0, 1.0, 1.0]})] {
+            assert!(!valid_patch("oob_static", &bad), "{bad}");
+        }
+        assert!(valid_inspect("world_tuning:oob_static"));
+        assert!(valid_patch("dirt", &json!({"enabled": true, "rise": 1.0, "full": 100.0, "fade": 0.0})) && valid_inspect("world_tuning:dirt"));
+        for bad in [json!({"rise": 0.0}), json!({"full": 0.0}), json!({"full": 1e30}), json!({"fade": -0.01}), json!({"enabled": 1}), json!({"mud": 1.0})] {
+            assert!(!valid_patch("dirt", &bad), "{bad}");
+        }
+        assert!(valid_patch("cloth", &json!({"enabled": false, "max_per_character": 0, "gravity": -9.8, "iterations": 4, "driver_keep": 0.5, "dt_frames": 1,
+            "wind_phase": [1.0, 0.0, 0.0], "wind_amplitude": [0.01, 0.0, 0.0], "wind_frequency": [0.0, 0.0, 6.0], "wind_axes": [true, false, false]})));
+        for bad in [json!({"iterations": 0}), json!({"iterations": 17}), json!({"squash_y": 0.0}), json!({"driver_keep": 1.5}), json!({"dt_frames": 0}),
+            json!({"max_per_character": -1}), json!({"gravity": 1e30}), json!({"wind_amplitude": [0.0, 2.0, 0.0]}), json!({"wind_axes": [true]}), json!({"wind": 1})] {
+            assert!(!valid_patch("cloth", &bad), "{bad}");
+        }
+        assert!(valid_patch("hud_meters", &json!({"trick_analyzer": true, "manual_meter": false})));
+        assert!(!valid_patch("hud_meters", &json!({"trick_analyzer": 1})));
+        assert!(!valid_patch("hud_meters", &json!({"pump_meter": true})), "the pump meter has no HUD");
+        assert!(valid_inspect("world_tuning:cloth") && valid_inspect("world_tuning:hud_meters"));
         assert!(valid_patch("video_screens", &json!({"enabled": false, "width": 512, "height": 288, "rate_hz": 30.0, "max_distance": 300.0})));
         assert!(!valid_patch("video_screens", &json!({"width": 8})));
         assert!(!valid_patch("video_screens", &json!({"rate_hz": 0.0})));
@@ -1964,6 +2313,21 @@ mod tests {
         assert!(!valid_patch("car_props", &json!({"min_mass": -1.0})));
         assert!(!valid_patch("car_props", &json!({"radius_scale": 50.0})));
         assert!(valid_inspect("world_tuning:rumble") && valid_inspect("world_tuning:rails"));
+    }
+
+    #[test]
+    fn ped_contact_push_fields_validate_and_merge() {
+        let patch = |o: serde_json::Value| json!({"ped_obstacles": o});
+        assert!(valid_patch("living_world", &patch(json!({"contact_body": 0.4, "contact_band": 0.1, "contact_push": [0.0, 0.0], "contact_damping": 0.0}))));
+        assert!(!valid_patch("living_world", &patch(json!({"contact_push": 3.0}))), "both bands");
+        assert!(!valid_patch("living_world", &patch(json!({"contact_push": [3.0]}))));
+        assert!(!valid_patch("living_world", &patch(json!({"contact_push": [3.0, 1.0e9]}))));
+        assert!(!valid_patch("living_world", &patch(json!({"contact_band": 1.0e9}))));
+        let Some(Patch::LivingWorld(mut a)) = parse("living_world", &patch(json!({"contact_band": 0.1}))) else { panic!() };
+        let Some(Patch::LivingWorld(b)) = parse("living_world", &patch(json!({"contact_band": 0.2, "contact_push": [1.0, 2.0]}))) else { panic!() };
+        a.merge(&b);
+        let o = a.ped_obstacles.unwrap();
+        assert_eq!((o.contact_band, o.contact_push, o.contact_body), (Some(0.1), Some([1.0, 2.0]), None));
     }
 
     #[test]

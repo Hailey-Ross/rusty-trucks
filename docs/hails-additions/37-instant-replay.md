@@ -232,8 +232,8 @@ where the constraint put it).
 Tests: `camera_collision` `a_cut_from_the_skaters_feet_keeps_the_camera_above_the_ground`,
 `a_camera_under_the_ground_can_move_up_and_along_but_not_down_through_it` (with the earlier wall tests),
 `crossbar_host` `game_is_demo_is_false`; skate-game 940. Not play-tested yet: the laptop's next replay edit decides.
-Open: retail's world query may treat start-in-contact differently; the editor movie's `GetCameraZoomString` is still
-empty (b591).
+Open: retail's world query may treat start-in-contact differently. (The zoom text is filled since, see the
+natives list below.)
 
 ### Peds' held props replay through a drop, a put-away and a cull (2026-10-21, research b453)
 
@@ -674,7 +674,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   the other launcher versions updated too).
 - Host `replay_menu_host.rs` answers `FEReplayMenu.*` from a per-frame `ReplayFeed` (`replay.rs`): IsInstantReplayMode,
   Get Cursor / Playhead Position (0..1), GetEncodedLength (`ID_REPLAY_EDITOR_LENGTH` "Estimated Video Length: {0:time}";
-  NOT RETAIL YET: our m:ss for the undecoded `{0:time}`), IsEncodedLengthValid (825ADF88: under 61 s), CanSaveMedia
+  the length in seconds, b397; NOT RETAIL YET: its decimals are assumed 0), IsEncodedLengthValid (825ADF88: under 61 s), CanSaveMedia
   (true on PC), CanDisplayShowHide (instant), Ready.
 - Stage (`retail_menu_stage.rs`): opens Replay2 when the replay opens (the movie in the set and the template in the
   tables, else our Bevy panel stays), shows it after its IntroComplete with ScreenManager.ShowScreen (b391: retail never
@@ -707,7 +707,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
 ## Retail instant replay screen, step 3: Take Photo (X) (2026-10-20)
 - Retail X (`826147C8`, b386): stops playback, asks with a confirm popup (callback `82614940`) and saves the photo.
   Ours: the same with retail's strings (Take Photo / "Save Photo?" No / Yes, then "Your photograph has been saved
-  successfully." OK; NOT RETAIL YET: the popup title / options are ours). The photo is the world image the game renders
+  successfully." OK; title, text and option order as 826147C8 builds them). The photo is the world image the game renders
   into (`graphics_menu::SceneTarget`, captured with `Screenshot::image`), so it holds no UI; saved as a PNG to
   `Pictures\Skate 3 Rust` (`SKATE_PHOTO_DIR` overrides; retail saves to My Media). P on the keyboard. Log
   `REPLAY_PHOTO saving <path> at <cursor>`.
@@ -741,7 +741,8 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   `8250AB28`); Up / Down move the row (SetState 5), Left / Right change the value at the cursor (SetState 6), B back
   to the timeline (SetState 21, 9). It opens on the game camera row (2), the only camera our keys have.
 - Natives (b398, AS integers): GetEditIndex, GetSimpleSpeedSetting, GetShakeCamType, GetCurrentCameraEditIndex (2),
-  GetStartHeadPosition / GetEndHeadPosition (30 fps frames); GetCameraZoomString empty (NOT RETAIL YET).
+  GetStartHeadPosition / GetEndHeadPosition (30 fps frames); GetCameraZoomString is `ID_REPLAYEDITOR_ZOOM` with the lens in whole mm,
+  read again on state 11 while a camera key is edited.
 - Verified: editor test `opens_over_the_recording_trims_marks_and_slows`, host test (mode states), verify screenshots
   of "Edit timeline" (marker and in / out point prompts, "Estimated Video Length: 10 s") and the Pro Edit Menu
   (`SKATE_VERIFY_REPLAY_AT=12 SKATE_VERIFY_REPLAY_EDITOR=timeline|effects`). Not play-tested yet.
@@ -759,11 +760,18 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
 - Setup: `tools/prepare_replay_shake.py` (in the hud stage, `prepare_runtime_huds.py`) writes
   `private/hud/replay-shake/replay_shake.json`; the asset check offers "replay camera shake" until a refresh adds it.
 - Engine: `skate_core::replay_edit::shake` (clips, levels as data, `sample`), `Replay::shake` (the shake lane at the
-  cursor, timed from the in point), applied in `camera.rs` (camera space). NOT RETAIL YET: retail's gain is
-  `2 x amp x sin(R)` with R a global angle whose writer is not found; ours holds `2 sin(R)` at 1, and normalizes the
-  quaternion.
+  cursor, timed from the in point), applied in `camera.rs` (camera space); ours normalizes the quaternion.
 - Verified: `off_and_empty_clips_do_nothing_and_keys_step_at_the_clip_rate`, the asset check test, the exporter on the
   owned disc (13 of 14 clips with keys; Jog 119, RunFast 110), the game logs `REPLAY_SHAKE 13 clips`. Not play-tested.
+
+<a id="shake-axes"></a>
+- Axes and strength (2026-12-30) [code]: the strength is `amplitude x sin(view angle / 2) / sin(30 degrees)`; b400's unknown
+  global angle is the camera's view angle (`82674C08` writes the field `82682138` reads), so a longer lens shakes less. The
+  camera matrix's rows are forward, left and up (`82C8C210`), and the evaluator builds its quaternion's matrix with the first
+  two parts swapped (read in the cutscene twin `828F2410`), so in our right / up / back axes a key moves the camera by
+  (POS_X, POS_Y, POS_Z) and turns it by (-QUAT_X, -QUAT_Y, -QUAT_Z). Before, ours used the evaluator's own order as if it
+  were these axes, with a fixed strength. `shake::to_view` and `view_gain`, shared with the cutscenes; test
+  `a_key_moves_and_turns_the_camera_in_its_own_axes`. Not seen in game.
 
 ## M2 step 5: the basic cameras (Follow, Tripod, Game, Free) (2026-10-20)
 - Retail [code, b401 / b402]: A on a camera row of the Pro Edit Menu opens the camera's key edit mode: Follow
@@ -777,9 +785,9 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   `camera.rs` (before the shake), `GetCurrentCameraEditIndex` from the clip's camera, the edit states posted by the
   host. Rates are normalized to 30 Hz so any fps gives the same motion.
 - One pose per clip is retail for the basic cameras (b404: their setup clears the channel's keys and the sampler
-  `82C89A50` holds the value without keys). NOT RETAIL YET: the skater root for retail's objects 2 / 4, the pad mapping
-  (left stick turns, right stick distance / move, D-pad up / down height, left / right lens; retail's axis table
-  unread), the lens to FOV (24 mm high gate). The advanced cameras (rows 4..6, keyed poses on the cubic curve below)
+  `82C89A50` holds the value without keys). NOT RETAIL YET: the skater root for retail's objects 2 / 4. Pad
+  (research b1262): the right stick turns, the left stick is the distance or the move, D-pad up / down the height, left /
+  right the lens; Game has the lens only. The lens gives the angle 2 atan(15.96 / mm) (82C8AB58; doc 21 "The projection"). The advanced cameras (rows 4..6, keyed poses on the cubic curve below)
   came later: see "M2 step 7: camera keys".
 - Retail's key curve (b404, for the advanced cameras): keys at u16 fractions of the clip, cubic Hermite per segment
   `v(u) = ((a u + b) u + m0) u + p0` (a = m0 + m1 - 2d, b = 3d - 2 m0 - m1), tangents linear (m = d) unless the
@@ -799,7 +807,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   `timeline_draws` expands it from the replay feed (one band for the clip's camera, the markers as keys) with
   `TimelineLook` (retail's colors, sizes, snap; data). The textures are retail's, already in the menu set.
 - NOT RETAIL YET: the band bottom (clip height 30 assumed), our markers live on the speed lane (retail's keys are camera
-  channel keys carrying the values), no hard markers (Advanced cameras), one segment per clip.
+  channel keys carrying the values). Hard cuts and one segment per camera key are in (`replay/editor.rs`).
 - Verified: `timeline_draws_the_camera_band_and_the_keys`, full bin 850 before the test was added. No screenshot (the
   user is gaming). Not play-tested.
 
@@ -883,7 +891,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   `DPad_UpDown` / `DPad_Arrows` prompts show the plain D-pad glyph (`prompt_glyphs.rs`); the Follow / Tripod cameras
   aim 1 m above the skater root (`CameraRules::look_target_height`).
 - Deleting: see "Deleting keys" below (b407). NOT RETAIL YET: the stick mapping
-  (retail's axis table is unread); the look effects (DLC lanes) are not ported.
+  (retail's axis table is unread). The look effects (DLC lanes) are ported since: `colour_matrix.rs` reads the edit's look on the replay camera.
 - Verified: `camera_keys_hold_cut_and_blend`, the curve test, `follow_orbits_in_the_skater_frame_with_retail_caps`
   (orbit center now includes the look height); skate-core 1176 and full bin 855 passed. Verify switches
   `SKATE_VERIFY_REPLAY_EDITOR=markers` (two markers, the playhead glows on the second) and `=camera` (Follow picked at

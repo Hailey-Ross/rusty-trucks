@@ -359,7 +359,7 @@ Change:
   constructor before placing the children, so the child's "Unknown" won and no glyph drew. Fix: `apt_movie.rs` queues
   the constructor after the first-frame `seek` (it still runs before the clip's own frame actions). This applies to
   every placed registered class, so other buttons whose constructor sets a glyph now show it too (the pause menu's
-  screen test now draws a `prompt/X`: the DLC banner's button, which retail sets to X too; research b467 + main check:
+  screen test now draws a `prompt/X`: the DLC banner's button, which retail sets to X too; research b467 + check:
   it is drawn at y -34..-2, above the stage, until InitializeMenu hides the banner, so it is never on screen, as in
   retail's video; the test asserts that and its texture check skips the engine's `prompt/` glyphs). Test
   `the_teleport_prompt_shows_its_dpad_up_glyph` (state 2 draws `prompt/DPad_Up`); apt_stage tests 15 pass. Not

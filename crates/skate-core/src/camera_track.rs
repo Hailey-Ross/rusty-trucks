@@ -39,12 +39,19 @@ pub struct CameraSegment {
     pub cubic_look: bool,
     pub eye_space: CameraSpace,
     pub look_space: CameraSpace,
+    /// PLAYER_SPACE_BUNGEE: a SPACE 0 anchor trails its object ([`bungee_share`]).
+    pub bungee: bool,
+}
+
+/// The share of the gap to its object a bungee anchor closes per call, at `progress` (0..1) of the take (828F36B0).
+pub fn bungee_share(progress: f32) -> f32 {
+    0.1 + 0.9 * progress.clamp(0.0, 1.0)
 }
 
 impl Default for CameraSegment {
     /// The element defaults (sub_82903840): CUBIC 1, SPACE 0, AVATAR 0.
     fn default() -> Self {
-        Self { cubic_eye: true, cubic_look: true, eye_space: CameraSpace::default(), look_space: CameraSpace::default() }
+        Self { cubic_eye: true, cubic_look: true, eye_space: CameraSpace::default(), look_space: CameraSpace::default(), bungee: false }
     }
 }
 
@@ -71,12 +78,24 @@ pub struct CameraSample {
     pub lens_mm: f32,
     pub eye_space: CameraSpace,
     pub look_space: CameraSpace,
+    pub bungee: bool,
+}
+
+/// The vertical field of view retail's projection really shows for a camera angle (radians): 82802B98 scales by
+/// `1 / (angle * 2/pi)` where a true projection has `1 / tan(angle / 2)`, so 60 degrees draws as 67.4.
+pub fn projected_fov(angle: f32) -> f32 {
+    2.0 * (angle * core::f32::consts::FRAC_2_PI).atan()
+}
+
+/// The angle of a lens in mm (82C8AB58, 828F1E80).
+pub fn lens_angle(lens_mm: f32) -> f32 {
+    2.0 * (FILM_HALF_WIDTH_MM / lens_mm).atan()
 }
 
 impl CameraSample {
     /// sub_828F1E80: `2*atan(15.96 / lens)`, lens clamped to [10, 500] mm.
     pub fn fov_radians(&self) -> f32 {
-        2.0 * (FILM_HALF_WIDTH_MM / self.lens_mm.clamp(LENS_MIN_MM, LENS_MAX_MM)).atan()
+        lens_angle(self.lens_mm.clamp(LENS_MIN_MM, LENS_MAX_MM))
     }
 }
 
@@ -149,7 +168,7 @@ impl CameraTrack {
         if keys.len() == 1 || time <= first.time {
             let g = segment(0);
             return Some(CameraSample { eye: first.eye, look: first.look, dutch: first.dutch, lens_mm: first.lens_mm,
-                eye_space: g.eye_space, look_space: g.look_space });
+                eye_space: g.eye_space, look_space: g.look_space, bungee: g.bungee });
         }
         let s = keys.windows(2).position(|w| time < w[1].time).unwrap_or(keys.len() - 2);
         let g = segment(s);
@@ -167,6 +186,7 @@ impl CameraTrack {
             lens_mm: hermite(&times, |k| keys[k].lens_mm, eye_tangent, s, u, g.cubic_eye),
             eye_space: g.eye_space,
             look_space: g.look_space,
+            bungee: g.bungee,
         })
     }
 
@@ -189,6 +209,7 @@ impl CameraTrack {
             lens_mm: value(|k, _| k.lens_mm, 0, |k| k.tangent_eye, g.cubic_eye),
             eye_space: g.eye_space,
             look_space: g.look_space,
+            bungee: g.bungee,
         }
     }
 }
@@ -269,7 +290,9 @@ mod tests {
     #[test]
     fn lens_gives_the_retail_angle() {
         let s = CameraSample { eye: [0.0; 3], look: [0.0; 3], dutch: 0.0, lens_mm: LENS_DEFAULT_MM,
-            eye_space: CameraSpace::default(), look_space: CameraSpace::default() };
+            eye_space: CameraSpace::default(), look_space: CameraSpace::default(), bungee: false };
         assert!((s.fov_radians().to_degrees() - 67.24).abs() < 0.05);
+        // A capture of retail's 60 degree camera has m11 = 1.5.
+        assert!((1.0 / (projected_fov(60f32.to_radians()) * 0.5).tan() - 1.5).abs() < 1e-4);
     }
 }

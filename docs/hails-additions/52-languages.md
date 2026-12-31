@@ -47,6 +47,7 @@ Engine:
   leaves empty keeps its English text; DLC-only labels stay English (the packs' tables are English only here).
 - `FELanguage.GetLanguage` in `hud_central.rs`, `hud_challenge.rs` and `hud_runtime.rs` returns the chosen language's
   retail name.
+- <a id="voices"></a>Voices (2026-12-30): the disc has French and German speech beside the English (`data/audio/<language>`, five archives each: pedestrians, main cast, coach and career lines, announcer, filmer). The names match the English clips (2,906 of 3,011 pedestrian clips, 925 of 927 coach lines), with about 40% of the takes. Setup exports ONE language, the game's (`SKATE_SETUP_SPEECH_LANGUAGE`, passed by the game from the same choice as the text; Italian, Spanish and Dutch have English voices), into the same folders, so the engine plays it without a change; English decodes to 4.6 GB. The language joins the audio group's version (`+speech:french`), so Refresh Game Files redoes the speech after a change of language, and the PC overlay offers it when the game's language and the voices differ (`setup::check_voices`). A setup started outside the game keeps the installed language (English on a first setup). Fixed on the way: a release copy with DLC packs called its files out of date at every start, because the start check compared the pack suffix as a converter change.
 - Number separators [code + data, 2026-12-29]: retail's language setup 8290E680 (called at boot and by SetLanguage,
   b1165) reads the string `ID_COMMON_NUMBER_FORMAT` (the hash at 0x830BC110 or a cached copy at 0x830BC114) and parses
   it into the table at 0x82FDE250 (decimal point, group separator, group size): '.', ',', space and 0xA0 are
@@ -91,11 +92,14 @@ loaded keeps its text until it loads again. A bad file is skipped with a warning
   table and bumps `language::revision`, and every loaded movie's text (`TextAssets::sync_language`, run each
   advance) and the menus' text table rebuild from their English base with the new language and the mods' strings
   over it. Like retail the choice is not saved; `settings/language.json` still sets the start language.
+  The start waits on it as retail's boot flow does (826FDD70 language, 826FDE48 ESRB, 826FDEF0 logo movie): black
+  behind it, the world step held, then the `ea_intro` movie, then a new career's screens. The ESRB screen between
+  them is not ported. A screen that cannot show within 5 s is skipped.
   `SKATE_LANGUAGE_SELECT=0` and `SKATE_AUTOPILOT=1` skip the screen (ours, for test runs). NOT RETAIL YET: the
   row the screen starts on (its enter is not read; ours starts on the current language), and its look is not
   checked against retail. Its row table (0x821FC8D4, dumped 2026-12-29) lists rows 0..5 as language ids 0, 1, 3, 2, 4, 5 (English,
   French, Italian, German, Spanish, Dutch); confirm (button 2) maps the row through it and calls SetLanguage 82D08330.
-  When retail opens the screen (research b1198, main checked the store, the 560-byte test, the 10000 ms timeout and
+  When retail opens the screen (research b1198, checked the store, the 560-byte test, the 10000 ms timeout and
   the magic): on every cold boot. The flag's only writer, the boot handler 826FDAF8 (`stb r11,56(r3)`), copies byte +12
   of a type 19 flow message posted once at startup by 826D5788; that byte starts at 1 and changes only when the
   title's launch data is exactly 560 bytes, which the game itself writes before relaunching (826D61F0: magic
@@ -109,5 +113,5 @@ loaded keeps its text until it loads again. A bad file is skipped with a warning
   w2 values were not dumped, so which language that is is not checked (ours always reads the language's pattern).
   That the hash at 0x830BC110 is `ID_COMMON_NUMBER_FORMAT` is from the data (the only number pattern string in every
   table), not read from the image.
-- Not following the setting yet: the memcard texts (`LOCALE_*.loc`, the Xbox storage-device prompts; no PC screen uses them) and the announcer group (speech is exported in English only). Subtitles exist only in
+- Not following the setting yet: the memcard texts (`LOCALE_*.loc`, the Xbox storage-device prompts; no PC screen uses them). Subtitles exist only in
   English on the disc.

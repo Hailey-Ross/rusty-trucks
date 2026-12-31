@@ -771,8 +771,8 @@ no-op).
   (registrar 825AA5E8; a local research note; verified the example strings
   `ID_CROSSBAR_BOARD_SALES_MILESTONE` "Board Sales Milestone {0:d}/{1:d}" and `ID_COMMON_PERCENT` "{0:d}%" in the
   exported language table). Placeholders `{N:type[.P]}`, `{{` literal, separators as data (`NumberFormat`,
-  retail `. , 3`). NOT RETAIL YET: int vs float is taken from integrality (our VM has only f64); typed formats
-  other than d / f are not decoded.
+  retail `. , 3`). NOT RETAIL YET: int vs float is taken from integrality (our VM has only f64); of the
+  typed formats beyond d / i / f only `points` is ported (`fe_language.rs` `retail_typed`).
 - `crossbar_host::FrontEnd`: the stage's host objects (CoreMenu, FELanguage; Game / Audio calls recorded).
 - [data, verified] Sub-option label table 0x83027958 and helper table at +168 (7 kinds x 6 pointers; kind 0
   labels NEW_PARK .. TUTORIAL against helpers MY_PARKS .. PARK_EDITOR, retail pairs them by index); a local research
@@ -887,8 +887,8 @@ Every retail pause row was grayed: the registry enables a row only when someone 
 ### Change
 - `retail_menus.rs`: `OVERLAY_ITEMS` registers engine handlers (owner `overlay:<SECTION>`) for ChallengeMap -> MAPS,
   SkateProfileOffline -> SKATER, GameSettings -> GRAPHICS, Extras -> EXTRAS. Retail opens its own FE screens
-  there (ChallengeMap 17, GameSettings 45, Extras 18); until those are ported, the overlay menu section with the
-  same job opens. NOT RETAIL YET by design (a bridge).
+  there (ChallengeMap 17, GameSettings 45, Extras 18); ported since; the overlay menu section with the
+  same job opens only when an install lacks the screen's movie.
 - `retail_menu_stage.rs`: a crossbar select goes through `RetailMenus::act`; an `overlay:` outcome closes the
   retail pause screen and opens that section (`graphics_menu::Menu::open_section`); a mod's handler gets its
   `menu_select` event as before. Mods enable or take over any row with `sdk.menus.handle`.
@@ -926,8 +926,8 @@ manager whose per-screen records also suspend gameplay, show the chyron and set 
   Gameplay suspend sets `graphics_menu::Menu::fe_suspended`, which `gameplay_active`, the time pause and the
   game audio mute already follow (multiplayer sessions never pause, as with the overlay). The menu and the blur
   run on real time.
-- NOT RETAIL YET: HUD modes and the chyron are not hooked up; only the pause screen has a movie (other screens log
-  "no template yet"); retail's focus filter for screen 30 is not ported.
+- NOT RETAIL YET: a chyron that is mid-show hides at once (retail plays its outro); retail's focus filter for screen 30
+  is not ported.
 
 ### Verification
 - `cargo test -p skate-core fe_stack`: pause push / close, the plain push closing the screen below and the pop
@@ -1001,11 +1001,13 @@ options.apt also needs APT features the pause menu never used (attachMovie, comp
 - `retail_menu_stage.rs`: opens / closes either ported screen by template (CrossBar 669 / Options 690 in TU3;
   the disc build numbers its 129 templates differently); settings input (Back, Left / Right) as sub_8260C258,
   steps and selects dispatched through the registry, then SetState(50) / SetState(1).
-  NOT RETAIL YET: the per-row UI sounds (core_nav_left / right, core_a_button, core_b_button stand in).
+  Row sounds (2026-12-30) [code, 8260C258 / 8260D290]: Left / Right play core_sfx / speech / music_volume_left / right on
+  the sliders, core_nav_left / right on toggles and lists, nothing on link rows; A plays core_a_button on link rows, the
+  Right sound on the difficulty row, nothing elsewhere; B core_b_button (`settings_host.rs`).
 - APT VM / stage (standard AS2 semantics, each marked NOT RETAIL YET in code): `attachMovie` (script depths above
   the timeline, kept across seeks, the subtree's class constructors run before it returns, nested clips first),
   `removeMovieClip` / `getDepth` / `getNextHighestDepth` for attached clips, call-by-name through the scope chain
-  (locals, the timeline, then _global), `Math`, `TextFormat` (a record; setTextFormat not applied), `textHeight`,
+  (locals, the timeline, then _global), `Math`, `TextFormat` (color, font, size and alignment applied), `textHeight`,
   clip `_width` / `_height` from frame-0 bounds (clip-depth children left out like retail's bounds walk
   sub_82E59C28), library linkage names carried with imported copies (nested component classes).
 - `SKATE3_RETAIL_MENUS_TRACE=1` logs the host calls the movies made (answered and unanswered).
@@ -1029,8 +1031,8 @@ options.apt also needs APT features the pause menu never used (attachMovie, comp
 - removeMovieClip on attached clips reaches the movie (DeleteOptions on a sub-screen rebuild); test: screen 2.
 - Color: the menus apply color transforms in gamma space (hud_render.wgsl mode 1): the console front end works
   on display values, and a recomp shot shows a near-black panel body where ours was mid gray (solid 0.145
-  encoded twice). The gameplay HUD uses the same path and the scale support (user: follow retail; one APT player
-  in retail). Checked: the line HUD's ring at 2 s is identical before / after (textured, identity transform);
+  encoded twice). The gameplay HUD uses the same path and the scale support (retail has one APT player).
+  Checked: the line HUD's ring at 2 s is identical before / after (textured, identity transform);
   tinted / solid HUD elements now show their display colors (to look at in play).
 - In game (`SKATE3_RETAIL_MENUS_KEYS=15,15,15,2,2,15`): A on Difficulty Settings opens the Difficulty screen
   ("Play Mode < Normal >", "Classic Skate Gameplay" description); Right steps the difficulty through the engine
@@ -1050,7 +1052,7 @@ options.apt also needs APT features the pause menu never used (attachMovie, comp
 
 ### Problem
 Retail draws button glyphs through a native "CustomButton" component (Xbox 360 art). On PC the prompt must show
-the connected pad's own button (user: the glyphs are replaced by SDL's matching button
+the connected pad's own button (the glyphs are replaced by SDL's matching button
 prompt; size and placement as retail).
 
 ### Change
@@ -1062,8 +1064,7 @@ prompt; size and placement as retail).
   native components draw nothing.
 - `prompt_glyphs.rs` (new): every retail button name (retail's list, TU3 0x82204614: A / B / X / Y, Back, Start,
   L/R_Bumper, L/R_Trigger, L3/R3_Click, Stick_Left / Stick_Right with _Up / _Down / _L / _R, DPad with
-  _Up / _Down / _Left / _Right) has an equivalent on every family (user: every console family gets an equivalent
-  button for every entry):
+  _Up / _Down / _Left / _Right) has an equivalent button on every console family:
 
   | retail | Xbox 360 | Xbox One / Series | PS3 | PS4 | PS5 | Nintendo |
   |---|---|---|---|---|---|---|
@@ -1075,7 +1076,7 @@ prompt; size and placement as retail).
   | L3/R3_Click | LS / RS | LS / RS | L3 / R3 | L3 / R3 | L3 / R3 | LS / RS |
   | Stick_*, DPad_* | stick / cross with the direction marked, every family | | | | | |
 
-Update 2026-10-18 (user: use the SDL glyphs for all button prompts): the same glyphs now replace the button names
+Update 2026-10-18 (SDL glyphs for all button prompts): the same glyphs now replace the button names
 in the engine's own UI too. `prompt_glyphs::PromptGlyph(<retail name>)` is a UI image whose glyph
 `sync_ui_glyphs` keeps current for the first connected pad (re-resolved when the pad changes; one generated image per
 prompt, `PromptImages`); `hint_row` lays out "glyphs, keyboard keys, action". Used by the Guide / F1 / Esc overlay
@@ -1140,7 +1141,7 @@ Extras keeps its own rows.
   Xbox Guide press first (its own setting).
 
 ### The recomp's look and navigation (2026-10-11)
-The user's decision: faithfully recreate the recomp's guide menu and replace ours with it. The overlay's view is now a port of
+Decision: faithfully recreate the recomp's guide menu and replace ours with it. The overlay's view is now a port of
 the recomp's settings overlay (skate3recomp's rexglue-sdk, `src/ui/overlay/simple_settings_overlay.cpp`,
 `SimpleSettingsDialog::OnDraw` / `GatherInput`, at `third_party/rexglue-sdk` commit ae6ea8e); the rows stay ours.
 - Look: the recomp's palette, metrics (authored for 1080p, `s = clamp(h / 1080, 0.6, 3) * 0.92`, legend at the
@@ -1200,7 +1201,7 @@ the recomp's settings overlay (skate3recomp's rexglue-sdk, `src/ui/overlay/simpl
 
 ## Stored settings: every rule row steps and saves (2026-10-11)
 
-User decision: store first, then features: first make every settings row work as a setting (steps, saves, readable),
+Decision: store first, then features: first make every settings row work as a setting (steps, saves, readable),
 then port each row's effect. Rows that save but have no effect yet are listed below.
 
 ### Change
@@ -1236,7 +1237,7 @@ then port each row's effect. Rows that save but have no effect yet are listed be
     from XINPUT_CAPS_WIRELESS (XInput) or SDL's connection state (`SDL_GetGamepadConnectionState`); a pad SDL
     opened through its XInput driver (path `XInput#<slot>`, connection state unknown) reads XINPUT_CAPS_WIRELESS of
     that slot (2026-10-17: the laptop's Elite 2 came up unknown, so wired); still unknown counts as wired.
-  - Fix 2026-10-17 (user: controller rumble still started as soon as the game did and did not
+  - Fix 2026-10-17 (controller rumble still started as soon as the game did and did not
     stop when the game closed; research b173): before, every Xbox-family pad took the wireless curve and the
     curve ran with no live channel, so motor 1 got 3276 from the first frame, SDL re-sent it every 0.5 s, and no
     exit path sent a zero. Now: NOT RETAIL (host) an idle pad (no live channel) gets [0, 0] instead of the curve's
@@ -1247,7 +1248,7 @@ then port each row's effect. Rows that save but have no effect yet are listed be
     floor), `an_idle_pad_gets_a_stop_and_a_live_one_the_retail_curve`, `only_a_wireless_pad_takes_the_wireless_curve`,
     `idle_is_never_refreshed_and_a_running_rumble_is`. Not felt on a pad yet.
   - Mods: `sdk.input.rumble` / `stop_rumble` (capability `input_rumble`; per-mod channels, stopped with the mod).
-  - NOT RETAIL (2026-10-17, user: default it to off for now): Vibration defaults to Off (retail +163 = 1) until
+  - NOT RETAIL (2026-10-17, off for now): Vibration defaults to Off (retail +163 = 1) until
     the rumble that starts with the game and keeps going after it closes is fixed (todo `rumble-starts-and-sticks`);
     with no setting found it is off too. Switching it on in Game Settings works and is saved.
   - NOT PORTED: retail's gameplay rumble events (the posters `sub_82BB8CF0`, 0.5 / 0.5 / rate 1.2, local player only,
@@ -1261,7 +1262,7 @@ then port each row's effect. Rows that save but have no effect yet are listed be
   2026-10-13, see "Cameraman Mode" below; not ported), HOM mode +184 (readers found, effect undecoded), Units,
   Transparency (no reader of the copied byte found), the Skate Feed toggles.
 - Still grayed (no retail rule decoded): SFX Pack (hidden with one pack), Auto sign-in (an online popup; decoded
-  2026-10-13: Left / Right flip byte +194, default 1, a popup only when switched off; left out by the user's choice).
+  2026-10-13: Left / Right flip byte +194, default 1, a popup only when switched off; left out by choice).
   Video Calibration now opens its screen (below).
 
 ### Verification
@@ -1273,7 +1274,7 @@ then port each row's effect. Rows that save but have no effect yet are listed be
 
 ## Session logging (2026-10-11)
 
-The user asked for proper logging of the new living world and retail menu changes, so their sessions can be
+The new living world and retail menu changes are logged, so play sessions can be
 reviewed from the logs. Every line is `info!`, so `PLAY-WITH-LOG.bat` sessions carry them; grep by prefix:
 - `RETAIL_MENUS key <AptKey> pad <n> screen <id>`: every key the retail menus took (retail's Apt key names);
   `RETAIL_MENUS open / close pause menu`, `open / close Game Settings` (FE ids), `gameplay suspended / resumed`,
@@ -1291,7 +1292,7 @@ reviewed from the logs. Every line is `info!`, so `PLAY-WITH-LOG.bat` sessions c
 
 ## Out-of-date game files prompt (2026-10-11)
 
-The user asked for a prompt in the new guide overlay that asks players to refresh their assets when they are out of date.
+A prompt in the new guide overlay asks players to refresh their assets when they are out of date.
 
 ### Problem
 A release lists the asset converter versions it expects (`release.json` `asset_pipelines`). When a converter changed
@@ -1308,7 +1309,7 @@ FE screen records (Start then falls back to the PC overlay).
   "Your game files are out of date: Extras > Refresh Game Files updates them.", and Extras gets a "Game Files"
   section with **Refresh Game Files** (describes the stale groups by name; Select restarts into setup, logged
   `PC_OVERLAY refresh game files: restarting into setup`; without a setup helper the status says so).
-- The user's decision: do not trust a flag for asset staleness; a lightweight checker runs on each launch
+- Decision: do not trust a flag for asset staleness; a lightweight checker runs on each launch
   and tests it. `asset_check.rs` runs on a background thread at every start and reads the files
   themselves: every output in each group's setup receipt (`installation.json` `outputs`) must exist at its recorded
   size (no hashing), and the HUD group must hold what this build reads (menu tables parse in this build's reader and
@@ -1361,7 +1362,7 @@ size` without naming a file.
 
 ## Opt-in features in the PC overlay (2026-10-11)
 
-The user's decision: every opt-in gets a setting in the guide overlay that toggles it on and off, where it does not have one yet.
+Decision: every opt-in gets a setting in the guide overlay that toggles it on and off, where it does not have one yet.
 
 ### Problem
 Two player-facing opt-ins on this branch had no overlay row: the non-retail "more audible" world layout (only
@@ -1384,7 +1385,7 @@ announcer speech). Without the decode, ped speech is chosen and logged but silen
 - `SKATE_VERIFY_MENU=optin` opens the overlay on the group for screenshots.
 - 2026-11-23 (USER-ASKS 720): the Ped Speech row is removed; setup always decodes the speech (doc 26b "Opt-in
   switches in the PC overlay", "Always on").
-- 2026-10-17, user: opt-ins move out of Graphics into their own section of the guide overlay. The
+- 2026-10-17: opt-ins move out of Graphics into their own section of the guide overlay. The
   group is now its own rail section, **Opt-Ins** (key `OPT_INS`, after Extras, section 5), with the same rows and
   header 913; Graphics ends at Living World. Appended rather than placed next to Graphics because Multiplayer (3)
   and Extras (4) are addressed by index. Test: `sections_expose_only_real_rows_and_all_maps`,
@@ -1436,8 +1437,8 @@ between), the third open fails 5 ms after `open pause menu (FE 54)`, physics tic
   `[908, 908, 908, 908, 908, 908, 908, 908]`. Before the change it failed on the third open with the session's error.
 
 ### Open questions
-- Challenge Map still opens the PC overlay's Maps section (the bridge in "Row handlers"); retail's Challenge Map
-  screen (FE 17) with its locations and teleports is not ported.
+- Challenge Map opens retail's screen (FE 17) when its movie is installed; the PC overlay's Maps section is the
+  fallback for older installs.
 
 ## Settings text colors and the glow (2026-10-12)
 
@@ -1678,7 +1679,7 @@ set. Ours showed the gameplay world behind the menu.
   Closing the guide in a run was not checked (injected keys arrive before the guide takes input); play test pending.
 
 ### Open questions
-- Whether the scene loops the clip (`TrickGuideLoop` = enum 9). Camera and environment: next section.
+- How the demo loops: doc 43 "Highlight reel and Trick Guide takes". Camera and environment: next section.
 - 61 clip files and 9 clip names no listed row uses (8 tricks with no subcategory, the unlisted "Retrieve"
   subcategory): retail does not show them either.
 
@@ -1721,8 +1722,7 @@ The demo used a fixed side view of the hips, no fog, and the current map's sun o
   exports: the map's sun, no fog), and the set's materials take its fog.
 - NOT RETAIL YET: the locator and axis map (inferred: the tracks aim at a skater near the origin while clips travel
   up to 70 m, so the track follows the skater with height zeroed, "TrickbookPlayerAtZeroY"; track +y = the clips'
-  run direction, Z up: scene = (y, z, x)), the lens angle as the vertical FOV, DUTCH as radians and linear, LENS with
-  tangent 1, the spline switch (element 87) assumed on, key times and dequantisation (from the data), the record walk
+  run direction, Z up: scene = (y, z, x)), the lens angle as the vertical FOV, the spline switch (element 87) assumed on, key times and dequantisation (from the data), the record walk
   (by the constant +4 word: the element table past id 17 is not decoded). The location's exposure and post_fx refs
   stay the map's. `csm_trickguide` is not applied: our shadows do not port the base `cascade_shadowmap` record yet,
   and its own differences are a per-cascade bias Bevy has no slot for and fields with no known reader.
@@ -1775,6 +1775,12 @@ words (64k frames, no malformed lines). A watch-list run read the element descri
 - DUTCH: `sub_828F2C38` multiplies it by 65536 into a 16-bit angle, so it is in turns; the traced matrix rolls by
   -2 pi * DUTCH about its forward axis. [code + trace]
 - FOV: the stored angle equals 2 * atan(15.96 / lens) degrees within 0.012 degrees on every frame. [trace]
+- Quantized elements decode outward from their registered default (82C8E860 sets the two scales, 82C8EA70 decodes;
+  defaults and ranges from the `sub_82903840` registrations): of the 2^bits - 1 steps, `(max - default) / (max - min)`
+  of them, rounded, lie above the default and the rest below, so one raw step is the default exactly. DUTCH raw 511 is
+  0, LENS_LENGTH raw 15 is 24 mm, and the photo takes' raw 127 / 1311 / 23 are the color defaults. Until 2026-12-30
+  ours divided by 2^bits, which rolled a level camera by 0.18 degrees and put the lens up to 0.5 percent off. [code +
+  data; tests `a_key_decodes_from_its_default_out`, not seen in game]
 - Track time: `sub_82820E98` writes the clip length into the track's length (+12) for every new clip (track 0 took
   4.43, 4.62, 2.38, 7.25 s for successive tricks), so the track runs in clip seconds; our fit gives the same key
   positions. [code + trace]
@@ -1812,10 +1818,10 @@ words (64k frames, no malformed lines). A watch-list run read the element descri
 
 ## Settings without an effect are grayed (2026-10-13)
 
-The user's decision: settings that do not work yet are grayed out, like the other retail menu items.
+Decision: settings that do not work yet are grayed out, like the other retail menu items.
 
 ### Change
-- `retail_menus.rs` `NO_EFFECT_YET`: Subtitles, Minimap, Cameraman Mode, HOM mode, Units, Transparency and the four
+- `retail_menus.rs` `NO_EFFECT_YET` (the list shrinks as features land; HOM mode and Subtitles left it on 2026-12-30): Cameraman Mode, Transparency and the four
   skate.Feed toggles get no stored value layer, so they stay grayed and show retail's default; values saved by
   earlier builds stay in `settings/game-settings.json` untouched. A mod's value layer (`menu_handle` with a value)
   still enables a row. An id leaves the list when its feature lands.
@@ -1856,7 +1862,7 @@ Game Settings > Video > Video Calibration was grayed (no handler).
   `_global.ScreenManager.ShowScreen`. The row's engine handler (`Owner::Engine("screen:1f3e2788f93b6a2e")`) is
   registered when the movie is in the set; a mod can register its own handler on the row.
 - `apt_stage.rs`: `TextField.setTextFormat` applies the format's color as the field's text color. NOT RETAIL YET:
-  standard AS2 semantics, whole field, font and size not applied.
+  standard AS2 semantics, whole field.
 - The A / B prompts are the native CustomButton glyphs (doc "Button prompts"), so they follow the connected pad.
 - The "finished" popup is retail's (see "Popups" below): Yes closes the screen (Game Settings shows again on the
   Video screen), No starts over at the first page; B does nothing (not cancelable, as retail).
@@ -1901,7 +1907,7 @@ settings?"); the engine had none, so the calibration screen auto-answered Yes.
 - Sk8Popup shows the description and the options (no title); the small popup shows the title.
 
 ### Popup kinds
-(2026-10-25, USER-ASKS 351 "tried "enter emerica shoe code" and got stuck.")
+(2026-10-25: the menu got stuck on "enter emerica shoe code".)
 - **Retail [code / data]:** the sPopupInfo constructor `sub_82D0B0B0` sets type +1436 = 0 (Sk8Popup), option count
   +384 = 0, auto-remove +1449 = 1. The cheat matcher `sub_82656080` fills title +0, description +128, one option
   (+384 = 1, text +388) and pushes it with `sub_82D0A8D0` without touching +1436, so every cheat dialog is a
@@ -1981,8 +1987,8 @@ Local research notes (research; verified the S+165 branch in
 
 ## Loading screen (FE 52)
 
-(2026-10-24, USER-ASKS 304: "begin research and porting the retail loading screen to be used as it would hide all
-loading shenanigans in the background". Research: the local front-end menus note, "Loading screen" (2026-10-08 static
+(2026-10-24: the retail loading screen is ported so it covers the loading in the background.
+Research: the local front-end menus note, "Loading screen" (2026-10-08 static
 pass and recomp timing run), research b581 (port plan); claims below verified.)
 
 - **Retail [code / trace]:** loads run behind the tips loader, FE screen 52 (template 131 TipsLoader, movie
@@ -2113,6 +2119,29 @@ research b589 (verified the table rows, enabled bytes and labels in the image an
   `career_stats_host.rs`: the local player's totals in `settings/career-stats.json` (written every 30 s when changed and
   at exit; the 30 s write runs on a short-lived thread, off the game thread). Optimization pass: a few adds per fixed
   step and a small JSON (under 2 KB) at most every 30 s, nothing per frame to measure.
+- **Personal Bests (2026-12-30, research b1254 / b1256; [code] = read again for this port):** a second table (TU3 0x830438B8, 35 rows of
+  16 bytes: value, least value, label `ID_RECORD_BESTS_*`, flag; every least value is 0). The recorder vt+0x40 (0x8250EB78
+  [code]) keeps a value only when it is above both the row's value and its least value. The profile's page lists all 35
+  (0x825AC180). Ours: setup exports the labels (`menu_tables::personal_bests`, found by the pointer to `ID_RECORD_BESTS_10`),
+  `career_stats::best` has the rows and their formats, `CareerStats::record_best` the rule, and `career-stats.json` keeps
+  them as `best_<row>` next to the totals. A record is counted from this build on: nothing older was stored.
+  - Airs that land (0x82773C00 [code]): air time (ticks / 60), launch height, air distance; the same call adds the grab time to
+    stats row 14.
+  - Manual, powerslide and grind distance per completed move (0x82774230 [code]), skitching and on foot distance each time
+    another whole metre is done without a break (0x827750A8, 0x82775158 [code]).
+  - A sequence that ends without a bail (0x827743A0 [code]): points, seconds, tricks. The line (0x82500EB0, 0x825013A0,
+    0x825014D8 [code]): its score, its seconds while its timer runs, its announced tricks.
+  - Each bail (0x8250F820): broken bones, Hall of Meat points, summed falls, objects, peds, cars, cannonball and barrel rolls, judo
+    kicks, push offs, body tweaks, whole path, ground path, longest slide (the path since the last air, 0x82DAF1D8 [code]),
+    time in bail, in the air, on the ground, longest spread eagle.
+  - Drop, grass gap and stair gap (research b1257, 0x82DA7A38 / 0x82DA7B50 / 0x82DA89A0 [code]): the drop is how far below the
+    takeoff the air ends. A gap is the hips' horizontal way while the ground straight under them is grass (surface bits 0..6 =
+    10, not after a takeoff from grass) or stairs (bits 7..11 = 0x400), summed over the air; an open grass gap is dropped when
+    the landing is on grass. Ours: `scoring::gap::AirGaps` on the hips line test the foot placement already makes.
+  - Objects moved (stats rows 0 and 1, 0x82773788 [code]): once the held object is over 1 cm from where it was taken, the
+    time holding it counts, in total and for its EMovableObjectType (type record +0x120, `Hash_7C228713E283E89B`, 52
+    kinds); row 1 is how many kinds have any time. Ours: `record_moved`, saved as `moved_<kind>`.
+  - Peds and cars jumped over (stats rows 25 and 27): doc 42 DidAchievement, groups 0 and 1.
 - **Rows fed (2026-10-25, USER-ASKS 335; research b590, checked the bail-end
   writer 0x8250F820, the trick-end writer 0x82773D98 and the move-end writer 0x82774230 itself):**
   - Time played (8; retail 0x825D8B50 adds the game tick while the game state is 5; ours the fixed step outside map
@@ -2194,8 +2223,8 @@ research b589 (verified the table rows, enabled bytes and labels in the image an
 
 ## Startup loading screen (2026-10-15)
 
-**Problem.** Starting the game showed a window that sat frozen for about a minute (the user found the start after a
-fresh build very slow and asked for a loading screen or some sign the game is not frozen). In the user's
+**Problem.** Starting the game showed a window that sat frozen for about a minute after a fresh build,
+with no loading screen or other sign that the game was not frozen. In the
 session log of 2026-10-15 (`game-20261015-215442`) the window opened 7 s after launch and the first frame took 43 s.
 
 **Root cause.** [log] Of those 43 s, about 39 s (03:55:00.6 to 03:55:39.5 UTC) were `game_audio::content::frame` ->
@@ -2344,7 +2373,7 @@ window shown at 10 s with the splash gone; `STARTUP_LOADING done in 5170 ms`, no
 
 ## Challenge Map: movie export and hooks for every map node (2026-10-18, in progress)
 
-Todo (user): implement the retail challenge map teleports (DownTown, University and so on); like the rest of
+Goal: implement the retail challenge map teleports (DownTown, University and so on); like the rest of
 the retail menus, unusable menu items are grayed out for now, and every menu item gets its hooks even if nothing
 uses them yet.
 
@@ -2416,7 +2445,7 @@ marker; the movie places its own cursor clip. Not yet: the park screenshot (`Loa
 (their locator field 0xF1C6D5FA4A23951E; challenges are grayed anyway). Research files: b257 / b258 / b259
 (fedynamic.big map textures, the image renderer natives, the export plan).
 
-Out-of-date menus force the refresh (user, 2026-10-18): the asset check's menu movie / table findings restart the game
+Out-of-date menus force the refresh (2026-10-18): the asset check's menu movie / table findings restart the game
 into Refresh Game Files once (`asset_check::force_menu_refresh`); a run the refresh started never forces again.
 The engine still reads a version 5 movie set (`OLDEST_VERSION`), so a refresh that could not run leaves the menus
 working.
@@ -2485,7 +2514,7 @@ warnings only), `cargo test -p skate-data` all pass. Running the examples needs 
 
 ## Skate Profile (FE 61) (2026-10-19)
 
-Problem (PR #52 next item 8, user 2026-10-19: port FE 61 now): the Free Play pause row Skate Profile opened our PC
+Problem (2026-10-19): the Free Play pause row Skate Profile opened our PC
 overlay's SKATER section; retail opens FE screen 61, the career view.
 
 Root cause / evidence (research b308; re-read the input handler):
@@ -2512,8 +2541,10 @@ Change:
   for older sets). `tools/prepare_menu_movies.py` exports the movie (its `table` control comes with it).
 - Mods: `sdk.menus.profile(page, key, options)` (`career` / `challenges` bars: title, icon, current, total;
   `stats` / `personal_bests` rows by key: label, value, order, hidden); removed when the mod stops.
-- NOT RETAIL YET: the engine has no career, challenge or stats records, so the pages open empty (bars 0 / 0, no rows,
-  no milestones or summary groups) until a career system or a mod fills them. The Skater overlay section
+- The career fills the Career and Challenge pages (`career.rs` `publish_profile`). The Stats page (2026-12-30) shows the
+  first 47 career totals with the loading screen's labels and formats, read when the screen opens
+  (`CareerStatsHost::profile_rows`, [code] 825ABA28; b1254); a mod changes a row by its label id. Personal Bests,
+  moved objects and the jumped-over rows are filled (see "Career stats" above). The Skater overlay section
   (difficulty, tuning, camera, look) loses this row as its way in while the retail screen is available.
 
 Verification: `cargo test -p skate-core offline_profile` (4: open page, tab steps and both ends, Back / scroll,
@@ -2564,7 +2595,7 @@ Change:
 - NOT RETAIL YET / ours: the keyboard look (since 2026-10-22 the Extras popup frame, see "The cheat entry in the menus' popup style"); who posts retail's first SetState(10); the zombie mode gate (retail's mode
   values 0 / 3 / 4 not decoded; ours: Free Play). Rows 1-3 (the code unlocks) unlock directly (`ExtrasRules::default`
   in `skate-core/src/extras.rs`); Credits / Licenses / Skate Reel stay grayed until FE 25 / FE 3 / FE 24 are ported
-  (Licenses: the FE 3 viewer work is kept, WIP, user 2026-10-19). The other retail cheat codes change things the engine does not have and are not listed.
+  (Licenses: the FE 3 viewer work is kept, WIP, 2026-10-19). The other retail cheat codes change things the engine does not have and are not listed.
 
 Verification: skate-core `extras`, `text_entry`, `cheats` tests (10); `extras_host` test;
 `retail_extras_screen_lists_its_rows_and_opens_cheat_entry` (data-gated: the real movie lists the rows through our
@@ -2586,8 +2617,8 @@ looked at in the running game (keyboard look, popup over the keyboard).
 
 ## The cheat entry in the menus' popup style (2026-10-22, USER-ASKS 239)
 
-- **Problem (the user):** the cheat entry screen needs a better UI and implementation. The keyboard was a generic Bevy panel (system font, flat dark box, button help as wrapping text) over the unblurred game, unlike every other menu screen.
-- **Retail:** FE 46 opened the Xbox system keyboard (b305), so the look is ours. The user chose "Skate 3 popup style" (2026-10-22).
+- **Problem:** the cheat entry screen needs a better UI and implementation. The keyboard was a generic Bevy panel (system font, flat dark box, button help as wrapping text) over the unblurred game, unlike every other menu screen.
+- **Retail:** FE 46 opened the Xbox system keyboard (b305), so the look is ours: the menus' popup style (2026-10-22).
 - **Change (`text_entry_ui.rs`, `retail_menu_stage.rs` render, `retail_menu_movies.rs` `shared_text_assets`, `fe_backdrop.rs`):**
   - The keyboard is now drawn on the menu stage's layer as stage draws, not a Bevy UI panel.
   - The frame is the Extras popup's own `controls/panel` frame rebuilt at the keyboard's size: 16 px paper corners, 8 px edges, cream inner paper, the title band, the body, the tinted inner corners and side strips, the paper grain at 0.325, the cream footer. Pieces, UV turns and colors are copied from the Extras movie's draws (`SKATE3_DUMP_DRAWS=1` on `retail_extras_screen_lists_its_rows_and_opens_cheat_entry` prints them, with the UVs of the panel pieces).
@@ -2602,6 +2633,30 @@ looked at in the running game (keyboard look, popup over the keyboard).
 - **Retail [code / data, research b489, template and screen record verified]:** template 30 `Credits` (`extras/credits.swf`, only in fedynamic.big), screen `0bdb6ab1cb803a1b` (suspends gameplay, no blur, no movie input). The lines come from `data\credits\credits.txt` in miscload.big (Latin-1, `<font> <size> <spacing> "<text>"`, `#ID_` ids localized, `\n` / `^` splits); the movie asks for them through `FECredits` (GetNumCredits, GetFontSize, GetLineSpacing, GetLineOffset, GetLine, ExitCredits), scrolls them itself and calls ExitCredits after the last; B pops the screen.
 - **Done (uncommitted parts committed 2026-10-22):** skate-core `credits` (parser, Latin-1 / UTF-8 decode, the six answers, mod sections; tests), `extras_host::CreditsHost` / `CreditsMods`, the stage's FE 25 open / close / Back / Rolling / ExitCredits, `sdk.menus.credits(key, lines)` (skate-mods `MenuCredits`, cleared on mod disable), the exporter's narrow fedynamic cache for the movie and `credits.txt` in the set; menu movie set version 13.
 - **Not working yet:** the screen opens and loads 979 lines, but no line draws (the movie's `createTextField` lines; next: dump the tree / draws after SetState(1)), and the Back label shows its raw tag `<B:B_hud>`: inline button tags in APT text are not laid out (research b491: parser 82CA14D0 turns each tag into `||`, drawn by 82808708 as a white icon, pen advance 48 x scale - 2; 194 strings use them). The Extras Credits row stays grayed until both work.
+## New Park (FE 58)
+
+2026-12-30, research b1240. Pause menu > skate.Park > New Park: pick a lot, then its starting layout.
+
+- **Retail [code / data]:** FE 58 (key `68c7493f437ab5d2`, disc index 56; blur, suspends gameplay) opens template 101
+  `ParkSetup` (`skatepark/parksetup.swf`). The lots are the world rows under `default_skateparks` and each lot's layouts
+  are its child rows with the layout flag, both by the sort field (825D1BF8). Up / down change the bar, left / right the
+  choice (wrapping; a new lot starts on its first layout), B closes, A loads the layout or, on a locked lot, asks with
+  `ID_SKATEPARK_NEWPARK_PROGRESSION_LOCKED` or `ID_SKATEPARK_NEWPARK_BUYTHEDLC` (825D21E0, 825D28C0). Every direction
+  posts state 0, which redraws the names, the picture and the lock (natives 825B4688, 825B45E8, 825B4638, 825B46B8).
+- **Ours:** `park_setup.rs` reads the lots from the disc's and the installed packs' world rows, so a mod's row under
+  `default_skateparks` shows up too. A lot is open when its unlock is granted, everything is unlocked, or its pack is
+  installed. A picks the Challenge Map destination whose world is that layout and loads the map again even when it is the
+  current one (`ChallengeMapTravel::fresh`), so New Park starts the park over. A park with unsaved changes asks first (825D2588;
+  [saved parks](39-skatepark-layouts.md#saved-parks)). The pictures need setup's menu set 17
+  (Refresh Game Files); without them the screen works with an empty picture.
+- Yes on a locked lot does nothing: retail opened the Xbox Marketplace there (825C5980, 82582760; b1255), which has no
+  counterpart. The question about unsaved park changes and My Parks are in doc 39 ("Saved parks"). **NOT RETAIL YET:** the Community row
+  does nothing. Not seen in game yet.
+- Tutorial (8261E4A0, row 3; career only, 830B7AE8 == 1) loads the world `dist_startpark_tutorialsignup` when needed and puts the
+  skater at `tut_park_01_challengelocator_01` [code, data]. Ours: `teleports.menu_places` exports the spot (Refresh Game Files), the
+  row travels there like a map teleport, and the career sets the fact `crossbar.park_tutorial`. The five park tutorials
+  (tut_skpk_01..05) are ported: [Park tutorials](42-challenges.md#park-tutorials). Not seen in game yet.
+
 ## SpawnSkater (FE 62)
 
 2026-10-23. The Free Play pause rows Free Play (SoloFreeskateOptions) and Call Skater (SkateWith).
@@ -2609,7 +2664,7 @@ looked at in the running game (keyboard look, popup over the keyboard).
 - **Retail [code / data, research b543 / b544 / b545 / b562; key and modes verified]:** FE 62 (info record 0x83026088 + 62 x 24, key `6abd6ed78ce7e627`, disc index 60; suspends gameplay, no blur, movie input) opens template 107 `SpawnSkater` (`cas/spawnskater.swf`). The crossbar sets FE 62 +0x40 before the push: 200 for Free Play, 100 for Call Skater (b307); the movie's prototype has `eScreenMode_SkateWith` 100, `_Freeskate` 200, `_DemoPublic` 300 and states `State_UpdateList` 1, `State_UpdateButtonHelp` 2 [data]. Host object `SkaterSpawner`: `GetSkatersData` returns `[rowCount, names[], isHeader[], spawned[]]` (one header per group, then its rows; raw names as `#name`), `GetScreenMode`, `GetLastMenuHighlightIndex`. Groups (b544): You (Free Play only), Teammates, Community (online), Pros, IP. A in Call Skater calls the skater into one of 3 companion slots (limit popup `ID_CALL_SKATER_LIMIT_REACHED` when full); A in Free Play makes it the player's skater (flow 0x89: fade, reload the player record, close FE 62; position, board and stats stay). B closes; X dismisses a called skater (Call Skater) or opens the Free Play options FE 34 (Free Play). Highlight previews the skater (flow 0x8D) outside Call Skater.
 - **Ours:** `skate_core::spawn_skater` (modes, groups, rows, select / highlight / back / X, companion limit; rules are data), `spawn_skater_host.rs` (`SkaterSpawner` natives and the picker callbacks; groups from our character library `custom_models.rs`: You = the stock skater with the saved outfit (`request_stock` only, the customizer stays as it is; independent of upstream PR #67, which makes the PC overlay's Use stock skater take the outfit off), Pros = roster category Pro, IP = Special, then the player's own imported characters as an extra group `#Custom`, ours), the stage's FE 62 open / close / keys / actions (`retail_menu_stage.rs`). A Free Play pick swaps the character through `CustomModels::request_character` (the same path as the PC picker, so it is saved in `selection.json`) and closes FE 62 and the pause menu. Every action also goes out as `SpawnSkaterRequest` for the systems that own them and for mods. Menu movie set version 14 adds the movie.
 - **Fade around the swap (2026-10-24, USER-ASKS 299):** A in Free Play holds the FE fader bit 7 (0x89 state 82706938 -> 825E6B30, about 0.42 s at the 60 Hz FE tick); at black the callback (82706AE8) requests the character from the library; when the swap is done (loaded, failed or timed out) FE 62 closes with the pause menu and the bit is released, so the game fades back in with the new skater (`retail_menu_stage.rs` `FADE_SWAP`, `swap_due` / `swap_loading`; `CustomModels::swapping`).
-- **NOT RETAIL YET:** the pause menu closing with FE 62 (inferred: Free Play resumes); the select / X fe sound keys (0xF26173CBBC2075B4, 0x17472B6D55E36C95) are not named, the A sound stands in; the You row label; header rows not pickable (inferred); the first State_UpdateList is posted on load (its retail poster is not read); no Teammates or Community groups (no source in the engine); the preview is not ported; Call Skater lists only pros in the living world's skater pool (pool membership stands in for retail's attribute 0xCABC362B1B05CA19). Called skaters are served by the living world: docs/hails-additions/26b-living-world-population.md#called-skaters-fe-62-call-skater.
+- **NOT RETAIL YET:** the pause menu closing with FE 62 (inferred: Free Play resumes); the select / X fe sound keys (0xF26173CBBC2075B4, 0x17472B6D55E36C95) are not named, the A sound stands in; the You row label; header rows not pickable (inferred); the first State_UpdateList is posted on load (its retail poster is not read); no Community group (no source in the engine); Call Skater lists only pros in the living world's skater pool (pool membership stands in for retail's attribute 0xCABC362B1B05CA19). Called skaters are served by the living world: docs/hails-additions/26b-living-world-population.md#called-skaters-fe-62-call-skater.
 - **Preview placement (2026-10-24, USER-ASKS 326; recomp trace b585 run1 / run2, hooks
   `hooks_marquee.cpp`; research b575 to b580, b585):** the MarqueeViewer stages the previewed skater 200 m above the
   map: the character actor at (-1.0, 200.0, -7.05), heading -1.7453 rad (actor +0x30 / +0xB0, `82546978` /
@@ -2661,7 +2716,7 @@ front of the concrete wall, facing the camera with his board; B brings the playe
 custom model reloads); the saved selection file is unchanged (hash). Tests `the_retail_stage_faces_the_character_to_
 the_camera`, `marquee_stand_parses_from_the_stock_bank`.
 
-**Camera input.** Retail's viewer has a camera input handler (b579 / b580), but it runs only while the viewer's record pointer (+0x60) is clear and FE 62 keeps it set (b578); the user confirmed the sticks do not move the FE 62 preview camera (2026-10-29), so the port has none.
+**Camera input.** Retail's viewer has a camera input handler (b579 / b580), but it runs only while the viewer's record pointer (+0x60) is clear and FE 62 keeps it set (b578); in retail the sticks do not move the FE 62 preview camera (2026-10-29), so the port has none.
 
 **Swap frames (2026-10-29).** Scrolling the list showed the map for a frame now and then: while the next character's model
 swapped in, `drive` returned before it placed the stage camera, so the gameplay camera's frame was drawn. The stage camera
@@ -2675,11 +2730,11 @@ is now set on every open frame (`stage_camera`), the swap frames included.
 
 - **Retail [code / data, research b548 / b564; natives and labels verified in the movie]:** FE 34 (key `898675eacd78bf05`, disc index 32) opens template 13 `FreeSkateOption` (`main/freeskate_options.swf`). Host object `FreeSkateOption`: `GetSelection` (row), `GetTrafficSetting` / `GetPedestrianSetting` (tenths, `trunc(v x 10 + 0.1)`, 0 below 1), `GetAISkatersSetting`; the movie's SetState 0 / 1 / 2 refresh a row (its slider sound is the movie's own `Audio.PlaySound`), 999 marks the selected row; its UpdateInput is empty. C++ input 8260A4E8: Up / Down move the row with wrap (`core_nav_up` / `core_nav_down`, SetState 999), Left / Right step 0.1 (top 1.0, below 0.09 snaps to 0) or toggle A.I. Skaters (SetState row), B writes the three values back (0x830B7C34 / C38 / C3C), plays `core_b_button`, posts flow 0x8B and closes; no cancel. Init copies the saved values into the screen.
 - **Ours:** `skate_core::free_skate_options` (rows, steps, snap, write-back; rules are data), `free_skate_options_host.rs` (the four natives), the stage's FE 34 open / keys / close; B writes `LivingWorldSettings.free_play`, which the living world already applies (b551: census traffic and ped density, A.I. skater spawns).
-- **NOT RETAIL YET:** the first refresh states (0, 1, 2, 999) are posted on load (their retail poster is not read); the movie's `Audio.PlaySound` slider sounds are not played by our stage (unverified); FE 62 is reopened after B (the stack's reopen).
+- **NOT RETAIL YET:** the first refresh states (0, 1, 2, 999) are posted on load (their retail poster is not read); FE 62 is reopened after B (the stack's reopen).
 - **Tests:** `free_skate_options` (band edges, row wrap, steps, clamp, write-back). Automated run (keys `_x60,13,_x30,2,_x120,5,_x120,14,_x30,14`): FE 34 opens from FE 62, Traffic shows 8 of 10 bars after two Left. Not play-tested by the user.
 ## HUD minimap
 
-2026-10-23 (user: build it for the Call Skater icon, and wire it to the retail Minimap setting).
+2026-10-23: built for the Call Skater icon and wired to the retail Minimap setting.
 
 - **Retail [code / data / video, research b565 / b568 / b569; template, texture and video frames verified]:** a HUD movie `hud2/hudminimap.swf` (template 53 MiniMap) draws the frame: a 128 px round dark glass disc at (1063, 46) with a tick ring; the C++ HUD component draws a north needle over it (82665848, `north_pointer` of `icons/minimap.rx2`, 16 x 128), turned by the smoothed heading (82665388: above 1 m/s `normalize(0.85 x old + 0.15 x travel direction)` per update, else the skater's facing; heading-up), then the icon groups of `Sk8ChallengeSystem::MiniMapManager` (8268CB40: size = item scale x 32 px, alpha 1 to 71.28, `1 - (d - 60) / 290` beyond, 0 past the row's max distance, default 1000). There is NO map picture: the `MiniMapTexture` resource type and the `minimap` material exist in the code, but no shipped data uses them (b569), and the retail video (2026-10-21 08-45-27.mp4, 0:40 and 1:30) shows the empty glass disc. Shown (82665278): never with the HUD off; game modes 1 / 6 on, 2 off, else the Game Settings Minimap row (settings +158, default on).
 - **Ours:** `skate_core::minimap` (visibility rule, heading smoothing; tests), `hud_minimap.rs` (the movie on its own VM, Show on changes; `MinimapHeading` stepped at the console's 30 updates a second from the player's motion), the scoring HUD draws it (`scoring_hud.rs`, own draw layer, the needle quad from the menu set's `texture/north_pointer`); the Minimap settings row is no longer grayed and decides it (`retail_menus.rs` `NO_EFFECT_YET`). Setup: `prepare_hud.py` exports the movie (with placement clip events, as the menu movies), `install_prepared_hud.py` installs it as optional; a minimap that does not load leaves the rest of the HUD running.
@@ -2694,8 +2749,7 @@ is now set on every open frame (`stage_camera`), the swap frames included.
   (FE 62's skater pick sets GameMode 3, `82706B40`) is mode 2: the called skaters' group only, which is what ours
   shows; career (mode 4) adds the challenge group; show-all is online only (networking is not ported). Nothing to
   port offline. Confirmed by the hook run b585 run1 (`MMMODE`): mode 1 while the game boots, then 4 when the career save's gameplay starts (MiniMapManager left and re-entered) [trace]. Open: what `[0x830670CC]` == 2 is (mode 1, seen during the boot).
-- **NOT RETAIL YET:** the challenge, running-challenge and discovery groups (our game has no challenge system yet; the
-  career mode would show them); the message-driven group's senders and message ids (0x830B7E78 is filled at run
+- **NOT RETAIL YET:** the running-challenge and discovery groups (the available challenges' icons are in, `hud_minimap.rs`); the message-driven group's senders and message ids (0x830B7E78 is filled at run
   time).
 - **Map matrix and rim (recomp trace 2026-10-23, a local trace, hooks MMDRAW / MMQUAD in the recomp's `hooks_hud.cpp`):** the minimap draw 82665388 gets a constant matrix: 0.6291 px per map unit on x, 0.6293 on y, center (1128, 110) on the 1280 x 720 HUD (88 samples, one value all run); map units are meters. Far icons are held on a rim of 71.281 units (760 of 984 icon quads had their center at exactly 71.28, none beyond; 0x821E956C), 44.8 px. Icons are 32 units (20 px), the needle 32 x 200 units (20 x 126 px). These replace the video estimates (0.5, 45 px) and are the `IconRules` defaults.
 - **Icons (b570, constants verified):** each icon is placed heading-up around the player (`skate_core::minimap::place`: `R(yaw) x (R(angle) x corner x 32 x scale + (icon - player))`, then the scale; the fade 1 up to 71.281 m, `1 - (d - 60) / 290`, 0 past the max distance, default 1000; turned with the map plus its own angle; tint per icon). Groups are data (`hud_minimap::MinimapIcons`, drawn in order, the needle last); the called skaters' group puts `mini_skater` on each Call Skater companion. Automated run: Atiba Jefferson called, his icon on the rim.
@@ -2730,6 +2784,47 @@ is now set on every open frame (`stage_camera`), the swap frames included.
   skate.Park 8, Maloof 2, Black Box 1, MMC NYC 1, Danny Way 1, Sanatorium 1, Art Gallery 1, the same as retail.
 - **Tests:** `challenge_map` (tabs in career and free skate, folder counts), `menus` (IsDebug listings hidden without
   the fact), overlay rows. Not play-tested by the user.
+
+### Challenge options page
+
+2026-12-30. Every location, park and challenge opens a page (movie state 20) instead of acting from the list.
+
+- **Retail [code, TU3]:** OnMenuSelect 826475B8 pushes any row with a page, then posts the panel states (826470A0: page
+  20, 100, 90, 41; folder 21, 80, 10, 100, 90 and 40, or 41 at the root), 34 when the map picture changed (82649FF8) and
+  110 (82649CD8). Opening a page puts the default riders back in the team slots.
+- **Options (count 82648908, kinds 82648AB0, labels 82648468 with table 0x83025EA4):** a location or park has Teleport
+  only. A challenge has Sign Up and Teleport; own the spot (type 9, "ID_CIC_PLAY_OTS"), the anywhere photo (37) and film
+  (39) have Sign Up only; a Teams row with a career team adds Pick Teammates (not the goofy against regular row); a Teams
+  row short of members (82648850) has Teleport only. The co-op sign-up needs an online session.
+- **Sign Up (82649710):** types 37 / 39 start in place, the others teleport to their Location and start there.
+  **Teleport (82649600):** goes to the same spot without a start, except own the spot (82649958).
+- **Own it or kill it (82648C28, popup record 0x130, answer 826498B0):** on the Completed tab only, for a killable
+  challenge that is not a race (19). B cancels. Own it runs the first attempt's goals, kill it the killed goals. A
+  challenge that cannot be killed replays without the question.
+- **Pick Teammates (state 22; 82647830, B 82647308):** A fills the next slot, the last one writes the riders and returns
+  to the page; B empties a slot, or leaves with the riders kept, without the B sound. A picked member and the team name
+  are grayed (82646D18).
+- **Headings:** a challenge's map_category (field `50D9293B818507EC`, 82644228) heads its run; the list sorts by the
+  category's order, then new challenges, then by title (82647EA0, 82647B80); a folder flagged `EAFE7F250C154184` shows no heading when it has
+  one category.
+- **Row icons:** a challenge row shows `owned`, `killed`, `new` or `none` (826481B8; a result wins over new). New is a
+  saved list of its own (+0x60): activating a challenge that was never passed puts it on (82C1D7D0), 827CD038 takes it
+  off when the challenge's graph has started (82BD0E98), for an own the lot activity its lot too. The row's second icon (82648308) is for online co-op.
+- **Ours:** `skate_core::challenge_map` (`ChoiceRules` holds the types and the tab as data, mods patch it with `sdk.career.set_map_rules`; `Card` = the challenge's poster
+  view; the teammate page is the poster's own), `challenge_map_host` (natives), `challenges::fill_map_cards` (the pages'
+  data when the map opens), `challenge_map::start_sign_ups` (riders, goals, teleport), `hom_host` (reads the chosen goals).
+  Setup writes `category` and `objectives_enabled` per map item: Refresh Game Files; without them the lists have no
+  headings and only own the spot lists its goals. Opening the map no longer drops the goals' titles.
+- **Ours on purpose:** a challenge, location or park a mod handles runs the mod's handler from the list, without a page.
+- **NOT RETAIL YET:** Hall of Meat reads the own it / kill it answer, films and photos the stored result (doc 42 "Replays of films and
+  photos"); the other kinds' goals do not depend on it in our port; a
+  teleport ignores the linked object's spot (field `55B212BCEE52C04B`, 82D53ED8; one disc row, `vert_skp5_01`, whose
+  locator is its sign-up spot); the online difficulty states
+  50 / 51 / 52 / 55 (82646170) are not posted; a category without a map_category row gets no heading (disc:
+  `film_univ_06`, `photo_univ_09`; retail's look not checked).
+- **Tests:** `challenge_map` (skate-core, skate-data, skate-game), `a_challenge_page_answers_its_options_goals_and_panel`,
+  `retail_challenge_map_screen_opens_and_picks_a_location`, `retail_challenge_map_page_picks_teammates_and_signs_up`. Not
+  seen in game.
 
 ## Language text: the character table (2026-11-17)
 
@@ -2789,7 +2884,7 @@ Detail moved out of the code comments of `crates/skate-data/src/challenge_map.rs
 
 The retail Challenge Map tree (FE screen 17) from the vault collections (skatercollections), as menu map nodes.
 
-[data] (research b244 / b255): `map_listing` rows form the tree by parent (the root is the mode key, `progression` for career and free skate, `online` online; its children are the tabs `progression_locations` / `_active` / `_completed` / `_all`). Each row names its folder's filter (`Hash_E0762EA3F90C9EEB`, a RefSpec of class + key, a `map_filter` or a `map_category`) and a sort order (`Hash_982BD1EAE2334504`, u16 in the high half). Retail fills a folder by running its filter's Lua over the item classes; the location filters (`downtown` ...) keep the `fe_locations` rows whose World (`Hash_7565CD2A80E93A5E`, inherited) is the filter's world (`LocationFilterHelpers.IsLocationInWorld(item, "dist_downtown")`; research b447: the disc Maloof filter names `dist_maloofmoneycup`, its rows' World, not their District `dist_maloof`; the DLC folders do the same). Those are ported as data ([`LocationRules`], retail defaults incl. the DLC packs' folders, mod-overridable). The skate.Park folder's filter (`skatepark`) lists `world` rows with `IsSkatePark` and `AllowInSkateParksTab` (b447), as`World` leaves labeled by the world's own text. The challenge folders under the Active and Completed tabs (2026-11-22, research b1054) are ported as data too: [`retail_folder_rules`] holds each folder filter (types, a required tag, refused tags `Pro` / `GettingStarted`, team challenges, DebugOnly) and [`retail_tab_rules`] the tab filters (active = activated by the career and not passed, completed = Owned or Killed, all); a folder holds the pool rows (the skatercollections `challenges` rows, DebugOnly ones left out) that pass both, sorted by label; an empty challenge folder is not listed (82D0C890, b1054 §2; b909 had them grayed), and a tab's team spacer only shows after a non-empty team folder. The per-challenge fields come from setup (`challenges.json` `map_items`: GlobalData type, MapCategoryTags, Teams, Global, DebugOnly, title, sign-up spot). `retail_menus::ChallengeLeaves` rebuilds the leaves when the career's active or passed set changes (retail rebuilds the tab when shown, 82D0C1C0) and gives each leaf the Sign Up handler `signup:<id>` (b911 kind 0): AnywherePhoto 37 / AnywhereFilm 39 start in place, every other type teleports to its Location locator (loading its map first) and signs up on arrival (`challenge_map::start_sign_ups` / `finish_travel`). NOT RETAIL YET: the leaves have no category header rows (retail's provider adds them by MapCategory, b451); the Teleport option (kind 1) and the Completed tab's Own / Kill question are not offered; a mod's edits to challenge leaves replay over each rebuild. Retail's unlock test (`Unlock.IsLocationUnlocked`, b450) is ported over [`LocationUnlocks`] (no unlock store yet).
+[data] (research b244 / b255): `map_listing` rows form the tree by parent (the root is the mode key, `progression` for career and free skate, `online` online; its children are the tabs `progression_locations` / `_active` / `_completed` / `_all`). Each row names its folder's filter (`Hash_E0762EA3F90C9EEB`, a RefSpec of class + key, a `map_filter` or a `map_category`) and a sort order (`Hash_982BD1EAE2334504`, u16 in the high half). Retail fills a folder by running its filter's Lua over the item classes; the location filters (`downtown` ...) keep the `fe_locations` rows whose World (`Hash_7565CD2A80E93A5E`, inherited) is the filter's world (`LocationFilterHelpers.IsLocationInWorld(item, "dist_downtown")`; research b447: the disc Maloof filter names `dist_maloofmoneycup`, its rows' World, not their District `dist_maloof`; the DLC folders do the same). Those are ported as data ([`LocationRules`], retail defaults incl. the DLC packs' folders, mod-overridable). The skate.Park folder's filter (`skatepark`) lists `world` rows with `IsSkatePark` and `AllowInSkateParksTab` (b447), as`World` leaves labeled by the world's own text. The challenge folders under the Active and Completed tabs (2026-11-22, research b1054) are ported as data too: [`retail_folder_rules`] holds each folder filter (types, a required tag, refused tags `Pro` / `GettingStarted`, team challenges, DebugOnly) and [`retail_tab_rules`] the tab filters (active = activated by the career and not passed, completed = Owned or Killed, all); a folder holds the pool rows (the skatercollections `challenges` rows, DebugOnly ones left out) that pass both, sorted by label; an empty challenge folder is not listed (82D0C890, b1054 §2; b909 had them grayed), and a tab's team spacer only shows after a non-empty team folder. The per-challenge fields come from setup (`challenges.json` `map_items`: GlobalData type, MapCategoryTags, Teams, Global, DebugOnly, title, sign-up spot). `retail_menus::ChallengeLeaves` rebuilds the leaves when the career's active or passed set changes (retail rebuilds the tab when shown, 82D0C1C0) and gives each leaf the Sign Up handler `signup:<id>` (b911 kind 0): AnywherePhoto 37 / AnywhereFilm 39 start in place, every other type teleports to its Location locator (loading its map first) and signs up on arrival (`challenge_map::start_sign_ups` / `finish_travel`). Headings and the options page: "Challenge options page" above. NOT RETAIL YET: a mod's edits to challenge leaves replay over each rebuild. Retail's unlock test (`Unlock.IsLocationUnlocked`, b450) is ported over [`LocationUnlocks`] (no unlock store yet).
 
 ### Location unlocks
 
@@ -2998,7 +3093,7 @@ FELanguage formatting natives the menu movies call (doc 31, Milestone 6). Retail
 
 Placeholders in the language strings are `{N:type[.P]}` (N one digit, P one digit of precision, default 3); `{{` stays literal. Number separators are data (`NumberFormat`), retail's table 0x82FDE250 holds `. , 3`.
 
-NOT RETAIL YET: APT values are int or float at runtime, ours are all f64; an integral number is treated as an int (grouped), anything else as a float. Per-language separators and the typed formats other than `d` / `f` (points, distance, time, ...) are not decoded; those placeholders take the argument text as is.
+NOT RETAIL YET: APT values are int or float at runtime, ours are all f64; an integral number is treated as an int (grouped), anything else as a float. Separators follow the language's `ID_COMMON_NUMBER_FORMAT`, and `points` is ported; the other typed formats (distance, time, ...) are not; those placeholders take the argument text as is.
 
 ## Code reference: challenge_map_host.rs
 
@@ -3006,7 +3101,7 @@ Detail moved out of the code comments of `crates/skate-game/src/challenge_map_ho
 
 ### Challenge Map host
 
-The Challenge Map screen's natives (FE screen 17): FEChallengeMap (registrar sub_8264A8A8, 24 getters, research b255) and the movie's picker callbacks (Game.OnMenuHilight / OnMenuSelect, b256). The navigation is `skate_core::challenge_map`; this host answers the movie from it and queues the screen states the C++ posts (`SetState(n)`, applied by `retail_menu_stage` after the call returns) and the leaf a select picked (dispatched through the menu registry, whose handler decides: a teleport, a mod).
+The Challenge Map screen's natives (FE screen 17): FEChallengeMap (registrar sub_8264A8A8, 24 getters, research b255) and the movie's picker callbacks (Game.OnMenuHilight / OnMenuSelect, b256). The navigation is `skate_core::challenge_map`; this host answers the movie from it and queues the screen states the C++ posts (`SetState(n)`, applied by `retail_menu_stage` after the call returns) and the option a select picked (dispatched through the menu registry, whose handler decides: a teleport, a mod).
 
 ## Code reference: trick_guide.rs
 
@@ -3207,11 +3302,11 @@ Detail moved out of the fork-added code comments of `crates/skate-game/src/retai
 
 ### Menu manifest versions
 
-Manifest version setup writes (3: textured units carry their bitmap id, Milestone 4; 4: screens/main; 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images, the challenge map pictures; 8: the Skate Profile, FE 61; 9: Extras, FE 18; 10: the text viewer, FE 3; 11: the replay editor and help, FE 12 / 13; 12: every DLC pack's text tables, so the Challenge Map names the DLC locations; 13: the credits, FE 25, and their lines file; 14: SpawnSkater, FE 62; 15: every movie on the disc and in the player's DLC, 2026-12-26, research b1156: the listed roots first, then every other `data/fe/source` movie; the cutscene overlays and demo screens come from fedynamic.big; 16: the disc's other languages, `languages/<name>.json`, 2026-12-26, research b1165, doc 52).
+Manifest version setup writes (3: textured units carry their bitmap id, Milestone 4; 4: screens/main; 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images, the challenge map pictures; 8: the Skate Profile, FE 61; 9: Extras, FE 18; 10: the text viewer, FE 3; 11: the replay editor and help, FE 12 / 13; 12: every DLC pack's text tables, so the Challenge Map names the DLC locations; 13: the credits, FE 25, and their lines file; 14: SpawnSkater, FE 62; 15: every movie on the disc and in the player's DLC, 2026-12-26, research b1156: the listed roots first, then every other `data/fe/source` movie; the cutscene overlays and demo screens come from fedynamic.big; 16: the disc's other languages, `languages/<name>.json`, 2026-12-26, research b1165, doc 52; 17: every folder of `data/fe/source/images/`, about 60 MB unpacked: park lots, unlock, location and object pictures, 2026-12-30).
 
 ### Oldest menu manifest
 
-The oldest version this engine still reads: 6, 8, 9, 10, 11, 13 and 14 only add a movie (a 12 set keeps Credits grayed), 7 an optional image table and 12 DLC text, so a 5 set works without the challenge map (its pause item keeps the PC overlay's MAPS until Refresh Game Files), a 6 set draws no map pictures and a 7 / 8 set keeps the SKATER / EXTRAS overlays for Skate Profile / Extras.
+The oldest version this engine still reads: 6, 8, 9, 10, 11, 13 and 14 only add a movie, 17 only pictures (a 12 set keeps Credits grayed), 7 an optional image table and 12 DLC text, so a 5 set works without the challenge map (its pause item keeps the PC overlay's MAPS until Refresh Game Files), a 6 set draws no map pictures and a 7 / 8 set keeps the SKATER / EXTRAS overlays for Skate Profile / Extras.
 
 ## Code reference: menu_values.rs (fork additions)
 
@@ -3253,3 +3348,564 @@ Open: which value kinds besides undefined keep undefined in ToInteger (null is n
 Verification: `apt_vm` tests `to_integer_truncates_and_keeps_undefined`, `implements_drops_the_interface_group`,
 `delete2_removes_the_variable_and_pushes_one`, `goto_frame_stops_on_the_one_based_frame`.
 
+## Disc movies without an engine host (2026-12-30)
+
+Coverage [data]: the disc's archives hold 176 `.apt` movies and a version 16 set holds all of them (178 keys with the two
+DLC replay movies), each with its disc `.apt` hash and no unresolved shape. What is left per movie is the host, not the
+export. The object dropper, the language select screen and the autosave popup (`popup/save_warning`) are hosted; the phone
+list (`hud2/hudphonelist`) is drawn by our own overlay (`tools/extract_session_marker.py`, `session_marker/hud.rs`).
+The trick analyzer (`hud2/trickanalyser`) and the manual meter (`hud2/manualmeter`) are hosted, see
+[Trick analyzer](#trick-analyzer) and [Manual meter](#manual-meter). The objectives panel (`challenge/challenge_objectives`,
+FE 70) is hosted, see doc 42 "View Objectives".
+
+A HUD host can read its movie from the menu set, where `sdk.menus.movie` overrides reach it; the older HUD movies in
+`hud/runtime` are read by file name and are outside that path.
+
+States and natives below are from the movies' own scripts [data]. "Open" natives have no answer in the engine.
+
+| Movie | Shows | Driven by | Open natives |
+|---|---|---|---|
+| `hud2/homscoring` | Hall of Meat score, 5 metric rows, bonus rows | SetState 1 show, 2 hide, 3 refresh, 999 red, 1000 normal | `HUDComponents.HOM_GetScore`, `HOM_GetBonusData`, `HOM_GetBonusScores`, `HOM_GetBonusCollisionData`, `HOM_GetBonusCollisionScore`; `FELanguage.GetLocaleText`, `GetLocalizedTime` |
+| `objectdropper/objectquickmenu` | the dropper's quick menu (style, brand, color, options, copy / paste, undo / redo) | the `FEObjectQuickMenuScreenMode_*` states | 20 `SkatePark.*`, `Game.ColourPicker_GetColours`, `ColourPicker_GetColourIndex` |
+| `skatepark/parksetup` | lot and template picker with a thumbnail | SetState 0 refresh | `SkatePark.ParkSetup_GetSelectedBar`, `ParkSetup_GetSelectedName`, `ParkSetup_GetSelectedThumbnail`, `ParkSetup_IsSelectedParkUnlocked` |
+| `challenge/spotfound` | the "spot found" banner | 8 intro / outro corner states | `Mission.GetIsOnlineMission`, `GetIsPartyPlayMission`, `Audio.PlayHUDOwnSpotAnimSound` |
+| `challenge/throwdownresults` | 1-Up / S.K.A.T.E results | SetState 6 refresh | `Mission.GetEndMissionThrowDownType` (1 1-Up, 2 S.K.A.T.E) |
+| `hudComponents/phototreatment` | the photo snapshot flash | SetState 1 / 2 | none |
+| `nis/pros_titling` | a pro's name and sponsor logo | SetState index, 255 out | none (`Audio.HasSubtitles` is answered) |
+| `nis/proname` | a pro's name | SetState 0..3 corner | none |
+| `nis/filmoverlay` | camcorder overlay with a running timecode | SetState 1 in, 255 out | none |
+| `nis/owned`, `nis/players_choice` | the owner's / choice's name card | SetState 1 in, 255 out | `Mission.GetOwnerName` / `Mission.GetPlayersChoiceName` |
+| `nis/teamred`, `nis/teamblue` | team name, motto and logo | on open | `Mission.GetTeamInfo`: [name, motto] (`hud_central.rs` gives two empty texts) |
+| `nis/team_celebrate` | the winning team | SetState 1 in, 255 out | `Mission.GetWinningTeamInfo`: [team, name] |
+
+`HOM_GetBonusData` gives ten values: speed, drop, air time, bail time and rotation, then a flag for each;
+`HOM_GetBonusScores` gives their five scores. `HOM_GetBonusCollisionData` is [cars, objects, body tweak, peds, skaters], the third one a bool.
+Hall of Meat stays unit-tested only.
+
+## Trick analyzer
+
+`hud2/trickanalyser` draws the right stick's path for the trick that just began, then the trick's gesture. Host:
+`crates/skate-game/src/hud_analyser.rs`. Retail facts below are from the TU3 recomp code [code] and the disc's data [data].
+
+### The switches
+
+Three bytes of the settings object `[8306707C]`: +159 trick analyzer, +160 pump meter, +161 manual meter; all start at 0
+(research b1008). Ours: `HudMeters` in `Presenter::meters`. Retail saves all three with the settings (written by `825004B0`,
+read by `824FFD10`, research b1229); ours in `settings/game-settings.json` (`hud.trick_analyzer`, `hud.pump_meter`,
+`hud.manual_meter`), without a mod's value.
+
+| Writer | Effect |
+|---|---|
+| Pause menu, Learn > On-Screen Help (`8261E4A0`, branch `8261EC50`) | row 0 flips +159 and clears +161; row 1 flips +161 and clears +159; the pause menu closes |
+| `HUD2.SetTrickAnalyzerEnabled` (`828532C0`) | +159 only |
+| `Show*` / `Hide*` presentation events (start `82579FD0`, undo `8257A160`) | Show: that one on, the other two off. Hide: that one off. Undo does the opposite; stop does nothing; done at once |
+
+The sub-option column is the movie's own picker: it asks `Game.OnMenuGetItemEnabled` (pause screen vtable `82303F90` slot
+18 = `8281DD70`, always true) and reports the row with `Game.OnMenuSelect(menu, row, text)` (slot 16 = `8261E4A0`).
+
+### The component
+
+`trickanalyzer`, vtable `82305E7C`:
+- `82C0F870` each HUD frame: a change of +159 sends SetState 1 (show) or 2 (hide) and starts the trace over.
+- `82669950`: new data starts the trace over; SetState 3 first if a gesture was up.
+- `82669A08` each render: one more segment every second render; at the last segment SetState 3, so the gesture appears when
+  the trace is complete.
+- `TrickAnalyzer_GetTrickData` (`82663350`): [gesture name, bool]. An empty name plays `gestureOff`.
+- Color: field `Hash_5CCF6D6EB3511F3D` of `Hash_0058105591BB96CB` / `Hash_9C94534A5628B11F`, times 1/255 (orange) [data].
+
+### Which trick
+
+The trick that just BEGAN (`cMsgTrickBegun`, `82693EA0`), local player only, not on foot, and only when a recognized right
+stick gesture is waiting that makes it: the gesture's normal or mirrored trick in one of the seven gesture maps. A trick no
+gesture maps to directly (double flips, underflips, grinds, grabs) changes nothing.
+- `826962D8`: each input tick stores the stick (201 kept) and up to 16 recognized gestures, permitted or not. The first
+  gesture after a found trick clears everything; so do 180 ticks (`82696030`).
+- `82694260`: the path runs back from 2 frames before the trick began, or from the gesture's end if that is later, until 5
+  samples were still; each point is the average of 5 samples.
+- `8266B560`: scale 50, one quad per segment, widened by 2 on x only, so level strokes are thin and the first quad crosses
+  itself (retail's own look). The name is the trick record's first gesture (table `830273C8`).
+- The bool is natural regular XOR switch: score record byte +0xBF is the relative stance (`82DA45C8` copies anim +157,
+  written from `82B97128`). The movie stores it but never reads it: it calls `SetUseSkateChallengeSettings()` without an
+  argument, so `gesture_item` mirrors by `HUDComponents.PlayerStance_IsRegular` instead.
+
+### HUD movies from the menu movie set
+
+`HudMovie::load(key, &set.movies, natives)` runs one movie on its own `Stage`; `None` when the set lacks it (no HUD).
+`set_state(n)`, `update(seconds, ..)`, `draws(set, above)` (split where the engine draws its own part), `place(clip)` (the
+matrix of a root clip). `HudMovieView::show` resolves textures against the set. A changed `sdk.menus.movie` or
+`sdk.menus.bitmap` override reloads the movie.
+
+NOT RETAIL YET:
+- Renders are taken as 30 a second, so the trace has the same speed at every frame rate.
+- The bool uses the stance when the trick is announced, retail the stance when its score record starts.
+- While the HUD is hidden the trace waits; retail's rule for that is not checked.
+- Which HUD layer draws over which (ours: above the challenge HUD, below the central messages).
+- A tutorial graph only turns the meters off, as its `complete` state does; a script call that turns one on is not wired.
+  The pump meter has a switch but no HUD.
+- The pause menu's other sub-option rows (parks, Skate Reel) do nothing.
+- A mod's select handler on `OnScreenHelp` is not told which row was picked.
+
+Mods: `sdk.world.set_tuning("hud_meters", {trick_analyzer = true})` sets a switch and `sdk.world.tuning(key, "hud_meters")`
+reads both (capability `hud_meters` 2; `crates/skate-game/src/modding/world_tuning.rs`).
+With capability `hud_meters` 2 also the stick trace: `trace_hold_ticks` (180, 1..36000 input ticks a finished trace
+stays), `trace_scale` (50, 0..1000), `trace_half_width` (2, 0..100), `trace_still_distance` (0.01, 0..2: closer samples
+count as still) and `trace_still_limit` (5, 1..200 still samples end the trace). `sdk.world.tuning(key, "hud_meters")`
+reads them once the analyzer exists. They go back to retail's values when the mod stops. Test
+`the_stick_traces_rules_follow_the_owner`.
+- Fields: `trick_analyzer`, `manual_meter`. Like retail's setter, a field touches only its own switch, so both can be on. The
+  pump meter is refused, it has no HUD.
+- A new patch replaces the mod's earlier one: a field it leaves out goes back. With two mods the first to set a field wins.
+- The pause menu rows, tutorials and events still change the switches while the mod runs. The mod's value is written when a
+  mod sets or drops a `hud_meters` patch, not every frame.
+- When the mod stops, or passes `nil`, a switch returns to what it was before the mod, unless it no longer holds the mod's
+  value.
+- Movie and bitmap overrides and presentation handlers work as for any HUD movie.
+
+Verification: unit tests in `hud_analyser`, `presentation_run` (`meter_events_leave_one_meter_on_and_undo_does_the_opposite`)
+and `crossbar_host` (`the_sub_option_picker_answers_only_while_its_column_is_open`); with private assets
+`the_disc_movie_shows_the_trace_and_the_gesture`. Not yet seen in the game.
+
+## Manual meter
+
+`hud2/manualmeter`: an arrow for the right stick with a nose and a tail sweet spot. Off until the pause menu's Learn >
+On-Screen Help row 1 or a `ShowManualMeter` event turns it on. Rules: `crates/skate-core/src/manual_meter.rs`; host:
+`crates/skate-game/src/hud_manual.rs` (research b1218) [code].
+
+- Value (`8255E080`, 60 Hz while the meter is on): minus input action 68 (right stick y). Negative is the nose.
+- In a manual (`InManualZone`, processed flags 2484 bit 13, our `ground.flag_325`) with the value inside +-0.9: rollover,
+  then on after more than 0.2 s. In the air with the stick already held inside the range: primed, shown like on. Anything
+  else is off.
+- Component (`8266A310`): the arrow gets `value * 100` truncated, each frame (rest y + v * 80 / 100 in the movie). SetState is
+  sent as the mode changes: 1 all off, 2 / 3 nose rollover / on, 4 / 5 tail rollover / on, so the side does not follow the
+  arrow across the middle until the next mode change. 7 shows and 6 hides the movie as the switch changes.
+
+- Sounds: `manual_good` as the mode reaches on (`955AAC0B4FF09C4D`), `manual_bad` as it is lost past the edge
+  (`A38AE3D662E50818`): `fe` records, posted as cMsgPlayMenuSound by `82482B10` (research b1229).
+
+Mods: `sdk.world.set_tuning("hud_meters", {manual_meter = true})`, see [Trick analyzer](#trick-analyzer).
+
+NOT RETAIL YET:
+- The byte that forces the value to 0 (input suppressed) is not wired.
+- The movie waits while the HUD is hidden; retail's rule for that is not checked.
+
+## Object Dropper quick menu
+
+**Problem.** Back in the Object Dropper did nothing: no options, copy, paste, undo or redo, and the disc's
+`objectquickmenu` movie (FE screen 54) had no host.
+
+**Change.** `crates/skate-game/src/park_quick_menu.rs` (a child module of `object_dropper.rs`) holds the state, the button
+handling, the natives and the lists. `object_dropper.rs` runs it on the world, `object_dropper_host.rs` answers the movie.
+Back does nothing until the menu stage reports the movie (`QuickMenu::movie`).
+
+Retail evidence (TU3 addresses; E = editor, Q = screen 54):
+
+| Part | Retail | Ours |
+|---|---|---|
+| Open | Back in free cam 825CBB18, manipulate 825CA178, catalog 825CAC18 (item list, unlocked item, 82882060) | same |
+| While open | 825CDF30 zeroes the camera input and locks the editor (E+16E8) | cursor and camera hold still |
+| Rows | 825D02C0: color and style off in the catalog without an object that takes them; copy needs a selection, paste a clipboard, undo / redo a step; copy to redo are off in the catalog | same, paste also needs an empty hand |
+| Main page | 825CF360: Up / Down skip disabled rows and wrap | same |
+| Options | 825CE7E0, order snap, invert Y, invert X, cursor speed, collision; Left and Right both flip a switch | same |
+| Defaults | 8288B2E8: snap and collision on, inverts off, speed 1.0 | same |
+| Cursor speed | steps of 0.1 from 0.5; 825B5730 shows (speed - low end) x 10 as 0 to 10 bars; multiplies the cursor move (8288C310) | same, 0.5 to 1.5 |
+| Inverts | 8288CE40: signs on the camera yaw (X) and pitch (Y) input | same |
+| Snap, collision | cursor +0x10 / +0x1EC (E+1460, E+163C), set by 8288DC58; no effect on loose props, see below | snap works ([Piece snapping](27-dynamic-props.md#piece-snapping)); collision is stored and shown |
+| Color page | 825CEAF8: Left / Right by 1, Up / Down by 8 when there are more than 8, wrapping; each step shows on the piece | same, see [Color and style](#color-and-style-of-park-pieces) |
+| Style page | 825D0288 / 825D0120: the highlighted row shows on the piece at once, A keeps it | same |
+| Brand page | 825CFEE8, 825D0288: the highlighted row applies at once, B puts the old one back; rows 2 to 6 need a signed-in user (825D01C8) | index only |
+| Apply to all | X changes every piece, then 825D07C0 / 825D0890 ask Yes / No; No puts them back and stays on the page | same (color, style) |
+| History | 82516E18, 82516F10, 82517190, 82517260, 82517528 | `History` |
+
+**History.** An entry is the layout from before a change. Six are kept. The first undo also keeps the current layout for
+redo, which takes one of the six, so a full history gives five undo steps. A new change after an undo drops the redo branch.
+B on the color, brand and style pages removes the entry those pages added. Undo with an object in hand cancels it first and
+leaves no redo. Placing an object adds an entry without that object (825CDC08, the callback 825CA178 hands to 8288D280).
+
+**Snap and collision (loose props).** Both switches belong to skate.Park pieces. The editor has three item providers
+(8288E130): 0 objects (vtable 82315528), 1 terrain (82315808), 2 groups (823157A0). The open world only offers objects.
+- Snap is read by 82889F58 and 8288A5E0. They match the snap points of the held item (item slots +34 / +3C count them)
+  with those of nearby pieces (provider slot +48). An object item (vtable 823154C0) answers 0 to both counts (8274CA90),
+  and the object and group providers' +48 is an empty function (82B61BB8), so an object never snaps, on or off.
+- Collision is only passed on as the last argument of the placement test 82889940 (from 82887568, 828897E8, 82889F58),
+  which hands it to provider slot +38. The object test 82883180 passes it to 82882E68 and 82883068, and neither reads
+  it. The terrain test 8287CF00 does: [Refused spots for park pieces](27-dynamic-props.md#refused-spots-for-park-pieces).
+- So retail refuses a bad spot for a loose prop with the switch on and off: two ground rays (cast in 82882E68, compared in 82883068), then the DMO
+  manager's overlap test 82C4C948. A then plays the refusal sound and keeps the object in hand (825CA178).
+
+**Camera.** `object_dropper::EditorCamera` (8288CE40 input, 82886CC8 update):
+- The first place and the walls: [Start camera, walls and refused spots](#start-camera-walls-and-refused-spots).
+- Empty hands: the camera stands at the cursor and looks around. Object in hand: it orbits the object. Taking an object
+  puts it in front of the camera (8288D1F0); placing it (8288D280) or letting go (8288D330) brings the cursor back to the camera.
+- Camera and cursor update once per 1/60 s world step (82859E70 calls 8288BAF0 every step). [code] Ours scales the per-update
+  speeds by the frame time, so they are the same at any frame rate.
+- The right stick is cubed (`input.cfg` GodHand_Camera_Rotate*) and turns 0.04 (D5ABC2A4567B072F, yaw) and
+  0.02 with empty hands / 0.03 with an object (E2A0591E7E13858C, pitch) radians per update. 82886CC8 negates both while the hand is empty: there stick up looks up,
+  and with an object in hand stick up raises the camera.
+- Look-down range from the editor_camera record F3028CDD880DAB82 / 8F17062DAC4439CC: -80 to 60 degrees with empty hands
+  (+8 / +10), 5 to 80 with an object in hand (+4 / +C). The schema gives the field offsets.
+- D-pad right / left with empty hands flies along the view, 0.3 m per update (0756B823F352DA22). With an object in hand it
+  zooms in / out, 0.7 m per update (5A1E29986CA4DCFC) between 5 and 40 m (7F9E4FD28E069D0B, C1D41A1A66112171); each update
+  the camera goes 0.7 of the way there (record +0; read as F648C92478E50280, the one of the five inline fields that is no angle).
+- Speeds come per mode from class objectdropper: free_cam 0.3 sideways and 0.1 up, manipulate 0.5 and 0.15. With an object
+  they are scaled by the zoom, 0.2 at 5 m to 1.5 at 40 m (D6BCD32064145E72, a straight line). [code: 8288C310, 82886CC8; data]
+
+**Lists.** Styles come from class `ECF326130BF4B510` (rows with a filter text), colors from `216767BBB9EF6CB5` /
+`7628C35B98754D68` (64 entries), both already in `stock/skater-collections.json`. No export and no setup change.
+The seven brand ids are matched by string size and the language file, not read from the image.
+
+**State.** `Options`, `Placed` and `History` serialize. Options last for the game session; clipboard and history clear when
+the dropper opens (retail's lifetime for both is not checked).
+
+**Mods.** The catalog's `tuning` table takes `cursor_speed_min`, `cursor_speed_max`, `cursor_speed_step` and
+`undo_entries`, `object_cap`, `object_cap_total`, `free_` and `held_` + `cursor_speed` / `elevate_speed` / `view_speed` / `yaw_speed` / `pitch_speed` /
+`zoom_speed` / `near_factor` / `far_factor`, `camera_zoom_min` / `_max` / `_ease`, `camera_pitch_free_min` / `_max`, `camera_pitch_held_min` / `_max`
+(degrees) and `camera_distance` (meters); each opening builds the `Tuning` resource from it. Copies and restored objects come from the same catalog props that
+`sdk.world.object_dropper` offers. The options have no Lua entry yet.
+
+NOT RETAIL YET:
+- Brand does not change any object.
+- The points listed under [Color and style of park pieces](#color-and-style-of-park-pieces).
+
+### Color and style of park pieces
+
+**Problem.** The color and style pages changed nothing: A was refused and Apply to all only asked its question.
+
+**Change.** With empty hands, the dropper targets the placed skate.PARK piece under the view (`Session::target`). Back opens the
+quick menu on it. `crates/skate-game/src/park_edit.rs` holds the pieces' looks (template and tint, by the stable piece id)
+and changes the model, collision and rails. The template says which pieces take what, and all of it is data.
+
+Retail rules, read in the recomp code (b1241):
+
+- **Takes a color** (825D0D18): the template is not in the special pieces class `D01B99210BA7323C` (field `BCFAA75D7A7A5918`:
+  teleporters and the spawner, 828667C8), and the piece's color flag is set. The flag is clear for the templates named by class
+  `B318DCD18A1EDA42` field `D11EA890B771D093` in rows that descend from `default` (828689F0; one on the disc, `2C701703000305E7`).
+- **Takes a style** (825D0BA8): the name's text after its last underscore is one of the style filters (8287E980, any case).
+- **Color page** (825CEAF8, 825CF1A0): each step tints the piece. A keeps it and remembers the pieces as they are now. B
+  drops the undo entry and puts them back. X remembers them first, then tints every piece whose color flag is set (special ones
+  too), then asks. So No, and a later B, go back to the color previewed before X, not to the one from before the page.
+- **Style page** (825D0288, 825D0B20, 825D0120): the highlighted row replaces the piece. X replaces every piece that has the style, then
+  asks. Its snapshot is the one from opening the page, so No goes back to that.
+- **Replacement** (828772A8, 82877098): the first recipe piece in the same `<comp>` whose name without the style is equal (any
+  case) and whose style is the wanted one. Placement and tint stay. A piece without such a variant is left alone.
+  [inferred] The compared group string is the recipe's `<comp>`; the link was not traced.
+- **Page start**: the palette starts at the piece's own color (825CDF30), else where it was; the style page at the last style used
+  (828772A8 keeps it at +0x18).
+
+**Undo.** A history entry (`park_quick_menu::Layout`) holds the dropped objects and every piece that differs from the loaded layout.
+
+**Model.** A tint swaps the piece's materials for copies with `ParkDraw::tint` set; equal ones stay shared. A style swaps the piece's
+render children for the variant's and re-poses it: a loaded transform already contains the template's own matrix, so the new one is
+the bare placement from the sidecar times the variant's own matrix.
+
+**Collision and rails.** The pieces share one fused collision set after the map's triangles, so a replaced piece rebuilds the
+pieces' share, not the map's. It is built on a worker thread from the same functions as a map load. The old collision stays until the
+new one is ready, then collision, props-only pieces and rails change in one step. A result is dropped when the map or
+a template changed meanwhile. Style previews start no build: it starts when the page is left. The first time, the end of the live world is compared with
+the pieces as loaded (`BoardWorld::mark_before`); if it differs, the old collision stays and the log says so.
+While a challenge course lies over the world the change waits for it to go.
+
+**Setup.** `<layout>.variants.skate` / `.json` beside each layout holds the unplaced styles of its pieces (doc 39). Without them, on
+an older install, colors work and A on the style page is refused. Nothing is loaded until the dropper opens or a mod asks, and the
+packages are dropped again after it closes.
+
+**Mods.** `park_edit::set_piece(world, owner, id, tint, style)`, `reset_pieces` and `clear_owner` are the entry points. A mod's change
+ends with the mod: the look from before comes back, in the undo steps too, unless the player or another mod changed the piece
+since. Lua: `sdk.world.set_park_piece`, `reset_park_piece` and `park_pieces` (capability `park_pieces`, `sdk/ENGINE_API.md`). The tuning key `pick_reach` sets the targeting distance (40 m).
+
+NOT RETAIL YET:
+- Targeting is a ray against the pieces' render triangles, nearest first, and the map does not hide a piece behind it. How retail's
+  cursor picks a piece, and whether its open-world dropper can take a layout's own pieces, is not checked.
+- Changes are lost at the next map load unless the park is saved ([Saved parks](39-skatepark-layouts.md#saved-parks)); they are not sent to other players.
+
+**Verification.** `py -3.13 -m unittest tools.asset_pipeline.test_park_layout` with `SKATE3_DISC`. Rust tests:
+`park_edit::tests`, `park_quick_menu::tests`, `a_tail_is_found_only_when_the_world_ends_with_it`,
+`replaced_piece_rails_leave_the_map_rails_alone`, and the ignored `installed_layouts_rebuild_as_they_load` with `SKATE_PARK_ASSETS`.
+Not played yet.
+- Copy in the quick menu takes what is in hand, else the group, else the object under the view (8288D840).
+- Options are not saved to the profile (retail loads them in 825C79E0 and saves them in 825CB440).
+- In manipulate A places and B cancels (825CA178 keys 2 and 3, read in the recomp code 2026-12-30: A runs the budget check
+  8288EF58 and 8288D1F0, B lets go through 8288D330 and restores the layout with 82517260). The dropper placed with B until
+  then; now B removes the new object.
+
+**Refusals over the budget.** All of them show one popup: title `ID_SKATEPARK_OBJECTLIMIT_WARNING`, text
+`ID_SKATEPARK_TOO_MANY_OBJECTS`, one button `ID_COMMON_OK`, not cancelable (strings read at 822196B4 / 822196D8 / 822196F8
+and, for Paste, 82219E10 / 82219E34 / 82219E54).
+
+| Refusal | Retail | Sound | Result |
+|---|---|---|---|
+| A on a catalog item | 825CAC18: 8288EE08 false, then 825C8E20 | `core_error` | the catalog stays open |
+| A with an object in hand | 825CA178 key 2: 8288EF58 false (825CA944), then 825C8E20 | `sp_invalid_placement`, then `core_error` | the object stays in hand, mode 19 is posted |
+| LB + X on a group | 825C9818: 8288EF58 false, then 825C8E20 | `core_error` | the group select stays open |
+| Paste | 825CF360 row 5: 82886238 runs 8288EF58; false raises the popup at 825CFDFC | none | the quick menu stays on Paste |
+| Undo, Redo | 82517260 / 82517528 make no budget check | none | the layout comes back |
+
+- 825C8E20 plays the sound, saves the editor sub-state (E+1768 to E+176C) and sets it to 0. The cursor update 8288C310 only
+  runs for 1, 2 and 3, so the cursor stops. The answer (825C9568) puts the sub-state back, and nothing else happens.
+- The Paste answer (825D0A88) sets Q+69, and the next A on Paste only clears it. Ours drops the button press that answers a
+  popup, in the editor and in the quick menu, so the same press cannot raise the popup again.
+- Ours: `too_many_request`, `too_many_popup` and `shape` in `object_dropper.rs`, `Action::Full` in `park_quick_menu.rs`.
+  Without a menu stage the refusal has its sounds and no popup.
+- The object in hand counts once. [inferred] Retail adds the selection to the placed count, so that count cannot hold the
+  object in hand already; the place where it goes up was not traced.
+- The caps are the tuning keys `object_cap` (47) and `object_cap_total` (48).
+
+NOT RETAIL YET:
+- 825CF360 plays no sound itself for Copy and Paste; ours plays `core_a_button`. Whether the movie plays one is not checked.
+- Whether the camera still turns behind the popup is not checked; ours does.
+
+**Verification.** Unit tests in `park_quick_menu.rs`, `object_dropper.rs` and `object_dropper_host.rs`. Not run in game yet.
+
+### Terrain in skate.PARK worlds
+
+**Problem.** The dropper only offered loose props. In a skate.PARK world retail also places, moves, copies, groups and deletes terrain.
+
+**Setup.** `object_dropper.py` writes the static recipe's pieces whose comp a category row names: `terrain` in `object-dropper.json`
+(piece, name, comp, unlock, `cost`) and one package `object-dropper.terrain.skate` / `.json` with every piece's model, collision and rails.
+On the disc: 541 items, 533 with a model. The 8 teleporters have none and are listed in `missing`. An empty park is now a layout too: a sidecar
+without a package, with `lightmap_from` naming the layout that has its lightmap texture.
+
+**Rules.**
+
+| Part | Retail | Ours |
+|---|---|---|
+| Where | the item kinds of 8288E130; `ID_HINTS_TEXT_20` | `Catalog::in_park`: the map has a layout |
+| Item text | 82881750: the name's second `_` field | `terrain_id` |
+| Budget | 8288EBE8, 8288ED40: 200000 cost and 748 pieces; the larger share of what is placed plus the larger share of what is in hand stays within 1. 8288EF58 needs room in every meter | `Tuning::room` |
+| Cost of a piece | 82865698: triangles of its collision meshes (a quad is 2) | `cost` |
+
+The cost rule fits the disc: Stadium - Full adds up to 197832 of 200000.
+
+**Engine.** `park_edit::Look` also holds where a piece stands (`stand`) and whether it was deleted (`gone`). Added pieces have ids from
+0x100000 up, below 2^24. Pick, take, copy, paste, group, delete and undo use the same code as loose props (`Placed::tint` marks a piece). Pieces in hand
+are left out of the collision, and the pieces' share is built again in the background after taking and after placing. The library's
+models are read when the first one is needed. Saved parks keep added, moved and deleted pieces (`stand`, `gone`); older parks still load.
+Without the terrain export the dropper works as before.
+
+**Mods.** Tuning keys `terrain_cost_cap`, `terrain_piece_cap`, `budget_warning`; items and costs are rows of `object-dropper.json`.
+
+NOT RETAIL YET:
+- Placement test and collision option: see [Refused spots for park pieces](27-dynamic-props.md#refused-spots-for-park-pieces). Snap: see
+  [Piece snapping](27-dynamic-props.md#piece-snapping).
+- Teleporters and the spawner cannot be placed.
+- A new piece is white; which color retail starts with is not checked. A copy keeps its color.
+- A piece in the catalog takes no color or style, a piece in hand no style. Color works on the whole selection (825D0D18,
+  825CF1A0): what is in hand, else the group, else the piece under the view.
+- The catalog sizes and the first model read are not timed; the first terrain pick may stall for a moment.
+- Terrain changes are not sent to other players.
+
+**Verification.** `test_object_dropper`, `test_park_layout`; Rust unit tests in `park_edit.rs`, `object_dropper.rs`,
+`object_dropper_host.rs`. The Rust code has not been compiled or run in game yet.
+
+### Copying and moving placed objects
+
+**Problem.** A placed object could not be picked up again, and retail's LB copy was missing.
+
+Retail, read in the recomp code:
+
+| Input | Retail | Ours |
+|---|---|---|
+| A over a placed object, free cam, on release | 825CBB18 (key 46): keeps the layout for undo (82516F10), 8288D418 takes the object in hand, sets screen +0x214, manipulate | `Take` |
+| LB held + A over a placed object, on release | 825CBB18 (screen +0x22A, input action 29 held): 825C9780 collects the selection, 8288EF58 checks the budget, 8288D1F0 puts a copy in hand | `Copy` |
+| The same over the budget | 825CC198: 825C8E20 (`core_error` and the popup), stays in free cam | `CopyFull` |
+| LB held + A with an object in hand | 825CA178: places it (8288D280), then the budget check again and a copy in hand; stays in manipulate | `Place`, `Copy` |
+| The same, no budget for the copy | 825CA908: the object is placed, free cam, then the popup; no `sp_invalid_placement` | `Place`, `CopyFull` |
+| B with a taken object | 825CA178: 82517260 puts the layout back when +0x214 is set | `PutBack` |
+| Y over a placed object, free cam | 825CC400: keeps the layout for undo, 8288D798 deletes it, modes 19 and 18 | `DeleteUnder` |
+| Y stays down | 825C84A8: deletes the next object under the view after 60 updates, then 30, 15, 7, 3, 1, then one per update. No further undo entry, so one undo brings all back | `Editor::tick` |
+| A stays down over 200 ms, free cam | 825C84A8: [group select](#group-select) | `GroupStart` |
+
+- The placement callback 825CDC08 adds an undo entry only when +0x214 is clear, so moving an object makes one entry (from the take).
+- 8288D1F0 keeps the turn of the source and puts the copy in front of the camera at the current distance. Taking an object
+  leaves it where it is; the camera turns to it.
+- A press in free cam only counts while some object is placed (825CBE18), but it does not need one under the view. A Y press beside an
+  object does nothing, also when an object comes under the view later. Letting go of Y posts mode 0.
+- Sounds (record ids are the hashes of the names): take `sp_object_pickup`, copy from free cam `sp_duplicate`, place `sp_object_drop`,
+  delete `sp_object_delete`, B `sp_object_cancel`. The copy after placing with LB has no sound of its own.
+- 825C84A8 posts mode 17 / 16 (ShowSelection / HideSelection) as the object under the cursor changes, and 22 (RefreshDuplicate)
+  with LB. `IsDuplicateModeAllowed` is 825CDAD8, `IsDuplicateModeEnabled` screen +0x2CC.
+- 825C9818 is the [group select](#group-select)'s handler.
+
+NOT RETAIL YET:
+- The object under the view is the nearest dropped object whose box the view ray meets, within `pick_reach`. Retail's own search
+  (82887B78, which 8288BAF0 calls and which only runs with an empty hand) is not decoded. Objects that were not dropped (map props) cannot be taken.
+- The Y repeat counts front-end updates. Their rate is assumed to be the console's 30 Hz.
+- 825CDAD8 also checks each selected item in a table (+0x3B2C) before it allows a copy. The check is not decoded; ours allows every object.
+- After taking or copying, 8288D488 moves the camera back until a large object fits the view. Ours keeps the distance, within the zoom range.
+
+### Turning the object in hand
+
+| Rule | Retail |
+| --- | --- |
+| RT held: the cursor stops, the D-pad still raises and lowers. A flick of the left stick turns 90 degrees, at most 0.15 rad per update; the stronger axis wins | 8288C310 sub-state 2, 82888CE0 |
+| Left / right turn about the world's up. Up / down turn about the object's own axis nearest to the camera's side | 8288BF28, 82887FA8 |
+| A flick on the other axis first finishes the running turn | 8288C310 |
+| The stick repeats while held, 90 degrees each time | the `.repeat` inputs of actions 206 to 209 |
+| Letting go of RT, or placing, finishes the running turn at once | 8288B4E0, 82888CE0, 828897E8 |
+| LT held as well: the stick turns freely, 0.04 rad per update at full stick, values cubed | GodHand_AdvancedModifier |
+| Left stick press: the turn goes back to the one the dropper opened with. The screen passes the world's axes | 82888DA8, 825C79E0 |
+| A new catalog item starts with the turn of the last placed or reset one, else with the world's axes; it does not turn with the camera | 82888FE8, 828897E8 |
+
+NOT RETAIL YET: the turn directions come from the order of the action names (not checked
+in play), and the reset plays no sound (its name is not read). The repeat uses
+the front end's timing (`fe_input::RepeatRule`); that these inputs share it is not checked.
+
+**Mods.** Tuning keys: `rotate_step` (degrees), `rotate_speed` and `rotate_fine` (radians per update).
+
+Code: `Turning`, `RotateRules`, `Session::cached` in `object_dropper.rs`.
+
+### Moving on locked axes
+
+| Rule | Retail |
+| --- | --- |
+| RB held: the object moves along its own axes nearest to the camera's forward and left, chosen when RB goes down | 828882A8, 82887FA8 |
+| Each press or repeat of the left stick is one step of 0.75 m; the stronger stick axis wins. The D-pad steps along the world's up | 8288C310 mode 3, 0x821814A0 |
+| After three steps in a row a step is 2.25 m, until stick and D-pad are let go | 8288C310, 0x822F911C |
+| A step glides at a tenth of its length per update. A step another way first finishes the running one | 82888890, 828883D8 |
+| LT held as well: the stick moves the object freely along the locked axes | 8288C310 |
+| Letting go of RB, or placing, finishes the running step at once | 8288B4E0, 828897E8 |
+| RB and RT exclude each other: the first one counts until it is let go, then mode 2 (Manipulate) is posted | 825CA178 |
+
+NOT RETAIL YET: RB and RT play no sound (the names are not read).
+
+**Mods.** Tuning keys: `lock_step` and `lock_step_far` (meters), `lock_far_after` (steps), `lock_speed` (share of a step per update).
+
+Code: `park_axis_lock.rs`, `Session::switch_modes`.
+
+### X with an object in hand
+
+X deletes the object in hand and opens the catalog. With one object the catalog cursor moves to its item (82881C00, 82877B30,
+825D0EF8), with a group it stays. Nothing happens while RB or RT is held (825CA178 key 5, 8288D398). Ours also changes the size
+filter when it would hide the item; what retail does then is not checked. Code: `Catalog::find`, `show_item`.
+
+### Highlighted pieces
+
+**Problem.** Nothing marked the piece under the view, a group or the piece in hand. A refused park piece was multiplied with red, a
+refused loose object showed nothing.
+
+**Retail.** 82887568, 82887B78 and 82887D50 give a model its look (+608), and 827C1188 picks the technique from it. All read in the
+generated code and in the disc's shaders (`shaders_final.big`).
+
+| Look | Color (`skatepark_presentation` / `selection`) | Drawn |
+|---|---|---|
+| 1, under the view or in a group | #081010, field `89ED956F70FD3D33` | Technique `BD398D6F`: `environmentpark*_highlightPS`, `dynamicobject_highlightPS`. The finished, encoded color plus the look's color. |
+| 2, in hand | #37A5FF, field `D6FCB5BC06496E85` | Technique `14D5E4F4`: the ordinary program, plus an outline. |
+| 5, in hand on a refused spot | #FF0000, field `911768CAC046237A` | As look 2. 827C1188 has a second way that adds the red like look 1 when a renderer flag (+0x34786) is off; when it is off is not checked. |
+
+- The outline: technique `14D5E4F4` has two passes, and both write stencil 128. The first tests no depth and writes only alpha, so the
+  whole shape is marked, also behind other things. The second is the ordinary draw.
+- 827F7928 then runs `postfx_edgedetectstencilPS` over the picture. A marked pixel is an edge when a pixel one offset to the left, right, up
+  or down is not marked. The 9 edge values around a pixel, one offset apart, are averaged, times the color, and added to the picture. The offset is
+  2 pixels (`post_fx` / `edgedetect`, field `E5E6683FC59F2177`). A straight edge becomes a line 6 pixels wide with a third of the color.
+- The looks switch at once. The ramp of 1/30 per call in 827C1188 (+576) belongs to the opacity of the `ghost` programs, not to the looks.
+
+**Change.**
+- `piece_look.rs`: one render graph pass on the gameplay camera, after the tone pass. It draws the highlighted pieces' meshes into a mask
+  (`piece_mask.wgsl`): in hand without a depth test, the others against the scene's depth. `piece_look.wgsl` adds the outline and
+  the look 1 color in display values. With nothing highlighted there is no mask, no buffer write and no draw.
+- `Session::looks` says which ids are shown; closing the dropper clears them. Park pieces and loose objects take the same way. The pieces' own
+  materials are not touched, so nothing else changes its look.
+- `object_dropper.py` writes the colors and the offset into the catalog's `tuning`. An older export uses the same values built in.
+
+**Mods.** Tuning keys: `look_hover_red`, `_green`, `_blue`; `look_held_red`, `_green`, `_blue`; `placement_refused_red`, `_green`, `_blue`;
+`look_outline` (pixels of a 720 line picture, 0 = no outline).
+
+NOT RETAIL YET:
+- Retail adds the colors before its final picture pass, ours after it.
+- The offset grows with the picture's height, so the line looks as wide as at 720 lines.
+- Holes cut by a texture's alpha are filled in the mask. Whether retail's stencil keeps them is not checked.
+
+**Verification.** Unit tests in `piece_look.rs`, `park_placement.rs` and `test_object_dropper.py`. Not run in the game yet.
+
+### The PC overlay and map changes (ours)
+
+While the PC overlay is open the Object Dropper takes no pad input. A map loaded from the overlay closes the dropper
+(`Session::leave_map`): what it held is let go and the skater keeps the new map's start instead of moving to the cursor.
+
+### Start camera, walls and refused spots
+
+**Start camera.** 8270A4B8 calls 82515A38 right before it opens FE 53. It looks for a free place around the skater and stores it at
+the park manager's +0xBF0; 8288B708 puts the camera there, looking at the skater + (0, 1, 0). With empty hands the cursor is at the
+camera (8288BAF0), and the start distance is the way between the two.
+
+- Rays leave from 2 m above the skater's position: 0.5 m to 12 m out, radius 0.5 m. 82516250 gives the directions: 8 around, starting behind
+  the skater, in 3 rows at 30, 26.7 and 23.3 degrees up.
+- The first direction that is free wins: position + direction x 12 m, without the 2 m. A hit past 8 m of the 12 also wins, at the hit.
+  Else the last hit counts. With no place at all the camera stands at the target + (8, 8, 0) (8.0 at 0x82099250).
+- The numbers are class `DCB447FD9C71C581`, row `F1A085A8C2D3F551`; the ground check (`829B7BB1E84CAE44`) is off in that row.
+
+**Walls.** 82886500 (from 82886CC8) tests the camera's way with a 0.4 m radius (0x82181B90) (`camera_fit`):
+- Object in hand, the way from the old to the new place is blocked and so is the line from the object: the camera comes closer to the object.
+  The zoom keeps its wanted distance, so the camera goes back out when there is room. A zoom input during that sets the wanted distance.
+- Else a blocked camera slides along the wall. If that is blocked too it stays. This holds with empty hands too, and the cursor follows.
+
+**Refused spots.** 828897E8 runs the placement test 82889940; false makes 8288D280 false, and 825CA178 plays
+`sp_invalid_placement` without a popup, posts mode 19 and keeps the object in hand. For objects (82883180):
+- 82882E68 casts two rays from the box center 20 m up (0x820996EC), and 82883068 refuses when the second one's hit is nearer (by 1e-6).
+  [inferred] The second one takes back faces: the ray query modes are 1, 2 and 3, and 3 is used where both sides must count. So a spot
+  under the ground is refused, a spot under a roof is not.
+- 82C4C948 refuses an overlap with another object (margin 0.001, 0x82063A48).
+- In a park the box center must be inside the park's volumes (82885C90).
+
+Building pieces have their own test: [Refused spots for park pieces](27-dynamic-props.md#refused-spots-for-park-pieces).
+
+**Mods.** Tuning keys: `camera_start_columns`, `_rows`, `_pitch_first`, `_pitch_end` (degrees), `_reach`, `_clear`, `_lead`,
+`_radius`, `_height`; `camera_radius`; `placement_test` (0 allows every spot), `placement_margin`, and the
+other `placement_` keys of [doc 27](27-dynamic-props.md#refused-spots-for-park-pieces).
+
+NOT RETAIL YET:
+- The overlap test compares the objects' boxes; retail compares their shapes. So ours refuses a spot inside a hollow object.
+- 82C4C948 also tests other groups by flag (bits 0, 3, 4, 5 and 6 of 0x7F). Which ones is not checked; ours tests objects only.
+- The upward rays are thin; retail's have a radius of 0.05 m. They and the camera only meet the map, not objects.
+- The filter of the camera rays (`[830CFD94+0xC4]` slot 8) is not read.
+- The skater's facing is used for "behind"; which vector retail passes (actor slot 5) is not checked.
+
+**Verification.** Unit tests in `object_dropper.rs`. Not run in game yet.
+
+### Group select
+
+**Problem.** Several placed objects could not be moved, copied or deleted together.
+
+Retail, read in the recomp code (screen state 4, handler 825C9818, held buttons 825C84A8):
+
+| Input | Retail | Sound |
+|---|---|---|
+| A held over 200 ms in free cam | 825CC4F8: mode 15; 82889EA8 starts a group with the object under the view, and A keeps adding | `sp_group_select` |
+| A held | screen +0x2DC = 1: 82887D50 adds each object that comes under the view | `core_a_button` |
+| Y held | +0x2DC = 2: 8287AA70 takes the object under the view out of the group | `core_y_button` |
+| A or Y let go | +0x2DC = 0 | none |
+| X | keeps the layout for undo, 8288D418 takes the group in hand, manipulate; nothing with an empty group | `sp_object_pickup` |
+| LB held + X | budget check 8288EF58 for the whole group, 8288D1F0 puts a copy in hand | none |
+| B | free cam; the objects stay as they are (82889DA0) | `sp_object_cancel` |
+| Back | quick menu | |
+
+- Adding (8287A750) answers 0 added, 1 already in, 2 too far, 3 full. The order is 1, 3, 2.
+  - Full: 50 objects (8287A4A0). The popup 825C8F10 has the title and button of the too-many-objects popup and the text
+    `ID_SKATEPARK_GROUPSELECTFULL`, with `core_error`, and adding stops.
+  - Too far: the object's box is over 70 m (0x8218155C) from the group's middle along a world axis. Nothing tells the player.
+- The group's middle (8287ABA8) is the middle of the objects' boxes along the first object's axes. The group moves and turns around it.
+- In hand a group works like one object: A places all (82879838 tests every object, one refused spot refuses all), Y deletes all
+  (828793B8), B puts all back, LB + A places all and takes a copy. After placing, the group is gone.
+- Each of these is one undo step, and the budget counts every object.
+
+**Change.** `Session::group` holds the ids while collecting. `Session::members` holds everything in hand, one object or many: id, place and turn
+in the hand's frame, whose origin is the cursor (`gather`, `Member::pose`). `held` is the first of them. Take, copy, paste, place, delete and
+cancel all work on that list. Copies are made all or none. A taken group goes back through the undo entry, to the exact places it had.
+
+**Mods.** Tuning keys: `group_hold` (seconds), `group_cap`, `group_reach` (meters), `delete_repeat` (front-end updates). With the default
+object caps of 47 / 48 a group cannot reach 50; the popup needs a raised `object_cap`.
+
+NOT RETAIL YET:
+- Ours never tests the objects of a group against each other when placing. Whether retail's overlap test skips them is not checked.
+- A pasted group keeps the turns it was copied with. Retail starts from the turn of the last placed object (828891B8); its details are not
+  decoded. A single pasted object turns with the camera, as before.
+- 8288D488 moves the camera back until the whole group fits the view. Ours keeps the distance within the zoom range.
+
+**Verification.** Unit tests in `object_dropper.rs`. Not run in game yet.
+
+### Menu stage
+
+`retail_menu_stage.rs` opens FE 54 over the dropper. It also skipped every key while the dropper was open, the popups' keys
+included, so the locked item popup could not be answered; a popup now gets its keys first.
+
+Not checked: the retail order of the style rows, and the modes the screen posts by itself when it opens (ours posts the main
+page and the first row). The low end 825B5730 subtracts is 0.4999 (0x822F94C0, read from the image).

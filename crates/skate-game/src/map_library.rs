@@ -67,18 +67,55 @@ pub(crate) fn default_map(assets: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(assets.parent().unwrap_or(assets).join(relative)))
 }
 
-/// Save only a successfully activated map. Null explicitly selects the test world.
-pub(crate) fn save_default(assets: &Path, map: Option<&Path>) -> Result<(), String> {
-    let root = assets.parent().unwrap_or(assets);
-    let relative = map.map(|path| path.strip_prefix(root)
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .map_err(|_| "Map is outside this installation; default map unchanged".to_string())).transpose()?;
+/// The world row the default map was loaded as. A file of its own: older builds and setup read `default-map.json` as a
+/// plain path, and a pointer they changed no longer matches `map` here.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DefaultWorld {
+    map: String,
+    world: String,
+}
+
+const DEFAULT_WORLD: &str = "default-world.json";
+
+fn relative_to_install(assets: &Path, map: &Path) -> Option<String> {
+    let relative = map.strip_prefix(assets.parent().unwrap_or(assets)).ok()?;
+    Some(relative.to_string_lossy().replace('\\', "/"))
+}
+
+/// The world row saved with default map `map`. None for a missing or damaged file, or one that names another map.
+pub(crate) fn default_world(assets: &Path, map: &Path) -> Option<String> {
+    let path = crate::user_settings::file(assets, DEFAULT_WORLD);
+    let saved = match serde_json::from_slice::<DefaultWorld>(&std::fs::read(&path).ok()?) {
+        Ok(saved) => saved,
+        Err(error) => {
+            eprintln!("{}: {error}; the map starts as its own world", path.display());
+            return None;
+        }
+    };
+    (relative_to_install(assets, map)? == saved.map).then_some(saved.world)
+}
+
+fn write_setting(directory: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let temporary = directory.join(format!("{name}.tmp"));
+    std::fs::write(&temporary, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(temporary, directory.join(name)).map_err(|e| e.to_string())
+}
+
+/// Save only a successfully activated map and the world row it was loaded as. Null explicitly selects the test world.
+pub(crate) fn save_default(assets: &Path, map: Option<&Path>, world: Option<&str>) -> Result<(), String> {
+    let relative = map.map(|path| relative_to_install(assets, path)
+        .ok_or_else(|| "Map is outside this installation; default map unchanged".to_string())).transpose()?;
     let directory = crate::user_settings::dir(assets);
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-    let temporary = directory.join("default-map.json.tmp");
-    std::fs::write(&temporary, serde_json::to_vec_pretty(&relative).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    std::fs::rename(temporary, directory.join("default-map.json")).map_err(|e| e.to_string())
+    if let Some((map, world)) = relative.clone().zip(world) {
+        let saved = DefaultWorld { map, world: world.to_owned() };
+        write_setting(&directory, DEFAULT_WORLD, &serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?)?;
+    } else if let Err(error) = std::fs::remove_file(directory.join(DEFAULT_WORLD)) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(error.to_string());
+        }
+    }
+    write_setting(&directory, "default-map.json", &serde_json::to_vec_pretty(&relative).map_err(|e| e.to_string())?)
 }
 
 #[cfg(test)]
@@ -102,12 +139,39 @@ mod tests {
         let root = std::env::temp_dir().join(format!("skate-map-pointer-{}", std::process::id()));
         let assets = root.join("assets");
         let map = root.join("maps/example.skate");
-        save_default(&assets, Some(&map)).unwrap();
+        save_default(&assets, Some(&map), None).unwrap();
         assert_eq!(default_map(&assets).unwrap(), Some(map));
-        save_default(&assets, None).unwrap();
+        save_default(&assets, None, None).unwrap();
         assert_eq!(default_map(&assets).unwrap(), None);
         std::fs::write(root.join("settings/default-map.json"), br#""../outside.skate""#).unwrap();
         assert!(default_map(&assets).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_default_map_comes_back_as_the_world_it_was_loaded_as() {
+        let root = std::env::temp_dir().join(format!("skate-map-world-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let assets = root.join("assets");
+        let (park, city) = (root.join("maps/MegaPark.skate"), root.join("maps/University.skate"));
+        let settings = root.join("settings");
+        save_default(&assets, Some(&park), Some("dist_megapark_full")).unwrap();
+        assert_eq!(default_map(&assets).unwrap(), Some(park.clone()));
+        assert_eq!(default_world(&assets, &park).as_deref(), Some("dist_megapark_full"));
+        // The pointer keeps its old form: an older build reads it, and its own choice leaves the row behind.
+        let pointer = std::fs::read(settings.join("default-map.json")).unwrap();
+        assert_eq!(serde_json::from_slice::<String>(&pointer).unwrap(), "maps/MegaPark.skate");
+        assert_eq!(default_world(&assets, &city), None);
+        // An install from before the row was saved, and a damaged file: the map's own world.
+        std::fs::write(settings.join(DEFAULT_WORLD), b"{\"map\":").unwrap();
+        assert_eq!(default_world(&assets, &park), None);
+        std::fs::remove_file(settings.join(DEFAULT_WORLD)).unwrap();
+        assert_eq!(default_world(&assets, &park), None);
+        // The next map without a row takes the old one away.
+        save_default(&assets, Some(&park), Some("dist_megapark_full")).unwrap();
+        save_default(&assets, Some(&park), None).unwrap();
+        assert_eq!(default_world(&assets, &park), None);
+        assert!(!settings.join("default-map.json.tmp").exists() && !settings.join("default-world.json.tmp").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

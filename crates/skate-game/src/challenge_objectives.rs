@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use skate_core::challenges::api::{FlowCommand, ObjectiveApi, SkaterFacts};
-use skate_core::challenges::objectives::{Activation, Conditions, Context, Definition, Event, Group, Message, Objective, State, MASK_BYTES};
+use skate_core::challenges::objectives::{Activation, Conditions, Context, Definition, Event, Group, ListRow, Listing, Message, Objective, State, MASK_BYTES};
 use skate_core::challenges::predicate::{condition, Program, Value};
 use skate_data::objective_program::{program, Names};
 
@@ -60,6 +60,42 @@ pub(crate) struct ObjectiveData {
 
 fn shown() -> bool {
     true
+}
+
+/// A challenge row's list values (`challenges.py` `objective_listing`), any of them absent in an older export: the
+/// disc's default row. A mod's row can also set `objective_linger_updates`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ListingData {
+    /// 2837E2DD59106C10, 291D6D1B65AEFFD2: bits of `objectives::State`.
+    pub objective_states: u32,
+    pub objective_linger_states: u32,
+    /// E82A28BE11734CFA.
+    pub objective_keep_open: bool,
+    pub objective_linger_updates: u32,
+}
+
+impl Default for ListingData {
+    fn default() -> Self {
+        let l = Listing::default();
+        Self { objective_states: l.states, objective_linger_states: l.linger_states, objective_keep_open: l.keep_open,
+            objective_linger_updates: l.linger_updates }
+    }
+}
+
+impl From<ListingData> for Listing {
+    fn from(d: ListingData) -> Self {
+        Self { states: d.objective_states, linger_states: d.objective_linger_states, keep_open: d.objective_keep_open,
+            linger_updates: d.objective_linger_updates }
+    }
+}
+
+/// The rows a list shows, by index (a missing linger = none left).
+pub(crate) fn listed(rows: &[ObjectiveData], states: &[State], lingers: &[u32], listing: &Listing) -> Vec<usize> {
+    let rows: Vec<ListRow> = rows.iter().zip(states).enumerate()
+        .map(|(i, (r, &state))| ListRow { state, linger: lingers.get(i).copied().unwrap_or(0), displayed: r.display_in_hud, master: r.master })
+        .collect();
+    listing.listed(&rows)
 }
 
 /// `challenges.py` `highlight_definition`.
@@ -224,6 +260,8 @@ pub(crate) struct DataObjectives {
     /// Trick group key -> member trick keys (b863), and the tricks announced this frame.
     trick_groups: TrickGroups,
     pub(crate) world: skate_core::challenges::api::WorldSnapshot,
+    /// A park tutorial's dropper state; its natives error without one.
+    pub(crate) park: Option<skate_core::challenges::park::ParkScene>,
     pub tricks_this_frame: Vec<u64>,
     /// The tricks announced this frame (BeganTrick).
     pub tricks_began: Vec<u64>,
@@ -283,6 +321,7 @@ struct Eval<'a> {
     tricks_began: &'a [u64],
     trick_groups: &'a std::collections::BTreeMap<u64, std::collections::BTreeSet<u64>>,
     world: &'a skate_core::challenges::api::WorldSnapshot,
+    park: Option<&'a mut skate_core::challenges::park::ParkScene>,
 }
 
 impl Eval<'_> {
@@ -293,9 +332,10 @@ impl Eval<'_> {
             volumes.iter().find(|(n, _)| n == name).map(|(_, id)| *id)
         };
         let before = self.flow.len();
-        let mut api = ObjectiveApi { names: &self.names.api, objective: o, ctx, volume: &lookup, inside: self.inside,
+        let inner = ObjectiveApi { names: &self.names.api, objective: o, ctx, volume: &lookup, inside: self.inside,
             statuses: &self.statuses, flow: &mut self.flow, skater: self.skater, tricks_this_frame: self.tricks_this_frame,
             tricks_began: self.tricks_began, trick_groups: self.trick_groups, key: &trick_key, world: self.world };
+        let mut api = skate_core::challenges::park::WithPark { names: &self.names.api, park: self.park.as_deref_mut(), inner };
         let result = condition(p, &mut api, &mut self.vars[i], self.globals, default);
         // AwardSequencePointsImmediately belongs to the objective whose program called it.
         let mut kept = Vec::new();
@@ -451,7 +491,7 @@ impl DataObjectives {
             count(&failures), count(&hints), names.api);
         let start_rows = rows.iter().enumerate().filter(|(_, r)| r.activation == 1).map(|(i, _)| i).collect();
         Some(Self { group, start_rows, programs, failures, hints, names, vars, globals, volumes, inside: Vec::new(), skater: SkaterFacts::default(), counts: vec![0; rows.len()], totals: rows.iter().map(|r| r.fraction_total).collect(), follow_indicator: Vec::new(),
-            trick_groups, tricks_this_frame: Vec::new(), tricks_began: Vec::new(), world: Default::default() })
+            trick_groups, tricks_this_frame: Vec::new(), tricks_began: Vec::new(), world: Default::default(), park: None })
     }
 
     pub(crate) fn handle(&mut self, message: Message) -> Vec<Event> {
@@ -471,7 +511,7 @@ impl DataObjectives {
         let statuses = self.group.objectives.iter().map(|o| o.state).collect();
         let mut eval = Eval { programs: &self.programs, failures: &self.failures, hints: &self.hints, names: &self.names, vars: &mut self.vars, globals: &mut self.globals,
             volumes: &self.volumes, inside: &self.inside, statuses, flow: Vec::new(), awards: Vec::new(), counts: Vec::new(), skater: self.skater,
-            tricks_this_frame: &self.tricks_this_frame, tricks_began: &self.tricks_began, trick_groups: &self.trick_groups, world: &self.world };
+            tricks_this_frame: &self.tricks_this_frame, tricks_began: &self.tricks_began, trick_groups: &self.trick_groups, world: &self.world, park: self.park.as_mut() };
         let mut events = self.group.handle_with(message, &mut eval);
         for (i, score) in std::mem::take(&mut eval.awards) {
             if let Some(o) = self.group.objectives.get_mut(i) {
@@ -575,6 +615,16 @@ impl DataObjectives {
     /// The challenge row's ObjectiveFlow (82C60700 reads CE53161A0E754F51, default (0, 1); laptop round 18).
     pub(crate) fn set_flow(&mut self, flow: [u32; 2]) {
         self.group.flow = flow;
+    }
+
+    pub(crate) fn set_listing(&mut self, listing: ListingData) {
+        self.group.listing = listing.into();
+    }
+
+    /// The goals the HUD and the View Objectives page list now, as indices into the group's `rows`.
+    pub(crate) fn listed(&self, rows: &[ObjectiveData]) -> Vec<usize> {
+        let lingers: Vec<u32> = self.group.objectives.iter().map(|o| o.linger).collect();
+        listed(rows, &self.states(), &lingers, &self.group.listing)
     }
 
     /// The group row's PointRequirement (group +0x4C), the master objective's target.
@@ -938,6 +988,11 @@ impl ObjectiveFeed {
                 send(groups, Message::WipeoutOver { score: i32::try_from(input.bail_score).unwrap_or(i32::MAX) }, &mut events);
             }
         }
+        if evaluating {
+            for g in groups.iter_mut() {
+                g.group.advance_linger(input.ticks.saturating_sub(MAX_EVALUATIONS_PER_FRAME));
+            }
+        }
         events
     }
 }
@@ -981,7 +1036,7 @@ mod tests {
         d.activate_first();
         d.handle(Message::Tick { gated: false });
         assert_eq!(d.counts(), [3, 1], "rounded, per objective");
-        let hud = crate::ftl_host::objective_rows(&rows, &d.states(), d.counts());
+        let hud = crate::ftl_host::group_rows(&rows, &d);
         assert_eq!((hud[0].kind, hud[0].value.as_str()), (0, "#3/3"));
         assert_eq!((hud[1].kind, hud[1].value.as_str()), (crate::hud_challenge::CHECK_ROW, ""));
         d.reset_one(0);
@@ -1001,6 +1056,22 @@ mod tests {
         let mut d = DataObjectives::new("t", &rows[1..2], Vec::new(), Default::default()).unwrap();
         d.activate_first();
         assert_eq!(d.states(), [State::Active], "a mode-0-only group (tut_sksc_09)");
+    }
+
+    #[test]
+    fn a_change_lingers_as_long_at_any_frame_rate() {
+        let rows = [tick_row("t_0", 0, serde_json::json!([{"return": {"lit": false}}]))];
+        let after = |frames: u32, ticks: u32, evaluating: bool| {
+            let mut d = DataObjectives::new("t", &rows, Vec::new(), Default::default()).unwrap();
+            d.activate_first();
+            let mut feed = ObjectiveFeed::default();
+            for _ in 0..frames {
+                feed.step(&mut [&mut d], &FeedInput { ticks, state_id: 100, ..Default::default() }, evaluating);
+            }
+            d.group.objectives[0].linger
+        };
+        assert_eq!([after(30, 1, true), after(10, 3, true), after(3, 10, true)], [30; 3]);
+        assert_eq!(after(30, 1, false), 60, "it stands still while the group is not evaluated");
     }
 
     fn tick_row(key: &str, activation: u32, body: serde_json::Value) -> ObjectiveData {

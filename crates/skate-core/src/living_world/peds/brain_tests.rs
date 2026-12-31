@@ -616,7 +616,7 @@ fn the_attack_throw_aims_at_the_want_target_and_unsets_the_want_after_the_flight
     h.update(0, [0; 6], &f);
     assert!(h.brain.wants.contains_key("throwhandprop"), "still held");
     h.brain.tick_timers(0.84);
-    assert!(h.brain.update_hand_prop_release(&settings.hand_prop, [0.2, 1.2, 0.3]).is_some());
+    assert!(h.brain.update_hand_prop_release(&settings.hand_prop, [0.2, 1.2, 0.3], None).is_some());
     h.update(0, [0; 6], &f);
     assert!(h.brain.timer(THROW_REACTION_TIMER) > 0.0 && h.brain.wants.contains_key("throwhandprop"), "in flight");
     h.brain.tick_timers(5.0);
@@ -1137,6 +1137,34 @@ fn spectate_cheers_at_scores_boos_a_bail_and_gets_bored_without_either() {
     assert_eq!(h.condition_activation(0, &f), 1);
     h.end(0, [0; 6], &f);
     assert_eq!((h.brain.speech, h.brain.spectate), (Some(spectate_speech::BORED), None));
+}
+
+#[test]
+fn a_standing_pro_looks_at_the_player_and_greets_once_per_timer() {
+    let behaviors = ops(&[("ProTrackSkater", &[("RecTimer", "16.0")]), ("ProTrackSkater", &[])]);
+    assert_eq!(behaviors[1], PedOp::ProTrackSkater { rec_timer: 8.0 });
+    let mut brain = PedBrain::default();
+    let settings = BrainSettings::default();
+    let none = |_: u64| None;
+    let f = frame();
+    let mut h = BrainHost { behaviors: &behaviors, conditions: &[], brain: &mut brain, settings: &settings, position: [0.0; 3], heading: 0.0, skater: None, target_position: &none, chase: Default::default() };
+    let greetings = |h: &BrainHost| h.brain.chase_requests.iter().filter(|r| **r == ChaseRequest::GestureClip { clip: GREET_CHANNEL }).count();
+    h.begin(0, [0; 6], &f);
+    assert_eq!(h.brain.look_at, [LookTarget::Player]);
+    h.update(0, [0; 6], &f);
+    assert_eq!((h.brain.speech, h.brain.timer(timers::PRO_RECOGNITION), greetings(&h)), (Some(PRO_GREET_SPEECH), 16.0, 1));
+    h.update(0, [0; 6], &f);
+    assert_eq!((h.brain.speech, greetings(&h)), (Some(PRO_TRACK_SPEECH), 1));
+    h.brain.set_timer(timers::PRO_RECOGNITION, 0.0);
+    h.brain.greet_blocked = true;
+    h.update(0, [0; 6], &f);
+    assert_eq!(greetings(&h), 1, "no greeting once a challenge started");
+    h.brain.greet_blocked = false;
+    h.brain.gesture_busy = true;
+    h.update(0, [0; 6], &f);
+    assert_eq!(greetings(&h), 1);
+    h.end(0, [0; 6], &f);
+    assert!(h.brain.look_at.is_empty());
 }
 
 #[test]

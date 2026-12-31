@@ -50,9 +50,9 @@ pub(crate) struct ColourRecords {
     pub zombie: Option<ColourMatrixRecord>,
     /// `f_bloomColor.rgb` (827EF1F0: the `bloom` record's color + 1.0); None without the record (no bloom step).
     pub bloom_colour: Option<Vec3>,
-    /// The fade's look (827F5450, research b1081): `colour_matrix_success` and the `functions_success` curve of the
-    /// fade amount. None without the records (no fade step).
+    /// The timed looks (827F5450, `screen_looks`): each record and its curve of the look's amount.
     pub success: Option<(ColourMatrixRecord, skate_core::point_graph::PointGraph<4>)>,
+    pub failure: Option<(ColourMatrixRecord, skate_core::point_graph::PointGraph<4>)>,
 }
 
 pub(crate) fn load_records(config: Option<Res<crate::config::Config>>, mut records: ResMut<ColourRecords>) {
@@ -63,8 +63,10 @@ pub(crate) fn load_records(config: Option<Res<crate::config::Config>>, mut recor
             records.zombie = load(&c, ZOMBIE).map_err(|e| warn!("COLOUR_MATRIX {ZOMBIE}: {e}")).ok();
             records.bloom_colour = bloom_colour(&c).map(|v| Vec3::from_array(v) + 1.0)
                 .map_err(|e| warn!("COLOUR_MATRIX {BLOOM}: {e}")).ok();
-            records.success = load(&c, SUCCESS).and_then(|r| success_curve(&c).map(|g| (r, g)))
+            records.success = load(&c, SUCCESS).and_then(|r| look_curve(&c, FUNCTIONS_SUCCESS, SUCCESS_CURVE).map(|g| (r, g)))
                 .map_err(|e| warn!("COLOUR_MATRIX {SUCCESS}: {e}")).ok();
+            records.failure = load(&c, FAILURE).and_then(|r| look_curve(&c, FUNCTIONS_FAILURE, FAILURE_CURVE).map(|g| (r, g)))
+                .map_err(|e| warn!("COLOUR_MATRIX {FAILURE}: {e}")).ok();
         }
         Err(e) => warn!("COLOUR_MATRIX: stock collections: {e}"),
     }
@@ -77,7 +79,10 @@ pub(crate) fn update_grade(
     settings: Option<Res<crate::living_world::LivingWorldSettings>>,
     cameras: Query<&Projection, With<crate::camera::GameplayCamera>>,
     replay: Option<Res<crate::replay::Replay>>,
-    presenter: Option<Res<crate::presentation_run::Presenter>>,
+    scene: Option<Res<crate::nis_looks::NisLook>>,
+    looks: Option<Res<crate::screen_looks::ScreenLooks>>,
+    flash: Option<Res<crate::nis_camera::NisFlash>>,
+    bloom: Option<ResMut<crate::retail_bloom::BloomLook>>,
     mut grade: ResMut<ColourGrade>,
 ) {
     let zombie = settings.is_some_and(|s| s.zombie);
@@ -88,7 +93,11 @@ pub(crate) fn update_grade(
     let mut record = *look.as_ref().map_or(world, |l| &l.record);
     // A reel clip's NIS take writes its color lanes into the environment block while it plays (b1064), and the
     // photo shot picker's edits add to them on the held photo NIS (b1063: the ScenePhotoCustomizer values).
-    if let Some(colour) = replay.as_ref().filter(|r| r.active).and_then(|r| r.reel_shot.as_ref()).map(|s| s.colour) {
+    let reel = replay.as_ref().filter(|r| r.active).and_then(|r| r.reel_shot.as_ref().map(|s| s.colour.at(reel_time(s, r.cursor()))));
+    let colour = reel.or(scene.as_ref().map(|s| s.colour));
+    if let Some(flash) = flash.filter(|f| f.active()) {
+        record = with_take_colour(&record, &flash.over(colour.unwrap_or_default()));
+    } else if let Some(colour) = colour {
         record = with_take_colour(&record, &colour);
     }
     if let Some(edits) = replay.as_ref().filter(|r| r.reel_still).and_then(|r| r.photo_look) {
@@ -103,21 +112,28 @@ pub(crate) fn update_grade(
         })
         .unwrap_or(0.1);
     let mut next = ColourGrade::of(record, near);
-    // A presentation fade's amount (827F5450): t = functions_success(amount), the matrices and distances lerped by t
-    // toward colour_matrix_success. Zombie mode and the replay's looks win over it. With the disc curve t is 0 for
-    // every amount 0..1, so the picture does not change; a mod's curve or record shows.
-    let fade = match replay.as_ref().filter(|r| r.active) {
-        Some(r) => r.fade_amount(),
-        None => presenter.as_ref().and_then(|p| p.fade_amount()),
+    // The timed looks (827F5450): success before failure; zombie mode and the replay's looks win over both.
+    let active = looks.filter(|_| !zombie && look.is_none() && !replay.as_ref().is_some_and(|r| r.active)).and_then(|l| {
+        let s = l.success().zip(records.success.as_ref()).map(|v| (crate::retail_bloom::Row::Success, v));
+        s.or_else(|| l.failure().zip(records.failure.as_ref()).map(|v| (crate::retail_bloom::Row::Failure, v)))
+    });
+    let mut bloom_look = None;
+    if let Some((row, (amount, (target, curve)))) = active {
+        let weight = curve.evaluate(amount);
+        blend_success(&mut next, record, target, weight, near);
+        bloom_look = Some((row, weight));
     }
-    .filter(|_| !zombie && look.is_none());
-    if let (Some(amount), Some((success, curve))) = (fade, records.success.as_ref()) {
-        blend_success(&mut next, record, success, curve.evaluate(amount), near);
+    if let Some(mut bloom) = bloom {
+        bloom.set_if_neq(crate::retail_bloom::BloomLook(bloom_look));
     }
     // The replay's tint (b413, `827FE770`): one constant color alpha-blended over the whole graded frame, under the
     // HUD and menus; drawn as the tone pass's last step so the exported video carries it too.
     if let Some(look) = look.as_ref() {
         next.rows[8] = Vec4::from_array(look.tint);
+    }
+    // A cutscene take's fade (82677318) covers the picture the same way.
+    if let Some(fade) = scene.and_then(|s| s.fade) {
+        next.rows[8] = fade;
     }
     // The screen fade block's +0x18 (the reel's BloomToWhite transition) turns the visualFX pass on above 0.001
     // (827F4D28) and lifts f_bloomColor.w = clamp01(threshold - (threshold - 2 x)) = clamp01(2 x) (827F5450 ->
@@ -131,7 +147,7 @@ pub(crate) fn update_grade(
     }
 }
 
-/// The fade step of 827F5450: lerp the built near / far matrices and the two distances by `t` toward `success`.
+/// The look step of 827F5450: lerp the built near / far matrices and the two distances by `t` toward `success`.
 fn blend_success(grade: &mut ColourGrade, base: &ColourMatrixRecord, success: &ColourMatrixRecord, t: f32, camera_near: f32) {
     if t == 0.0 {
         return;
@@ -146,11 +162,17 @@ fn blend_success(grade: &mut ColourGrade, base: &ColourMatrixRecord, success: &C
     grade.rows[6] = ColourGrade::of(&distances, camera_near).rows[6];
 }
 
+/// The take time a reel clip shows at replay time `cursor` (as `ReelShot::camera_turned`).
+pub(crate) fn reel_time(shot: &crate::replay::ReelShot, cursor: f64) -> f32 {
+    ((cursor - shot.start) / (shot.end - shot.start).max(1e-3)).clamp(0.0, 1.0) as f32 * shot.track.length
+}
+
 /// An NIS take's color lanes over a record (IceEnv_SetBrightness 82678F88 and its contrast / saturation twins write
 /// the environment block from the take when the lane's override is on, research b1064): brightness is each band's
 /// add, contrast and midpoint replace the band's, saturation (retail neutral 0) is the near value for both bands
-/// (b380) as 1 + s in our band [inferred: our identity band saturation is 1].
-pub(crate) fn with_take_colour(record: &ColourMatrixRecord, c: &skate_data::ice_camera::TakeColour) -> ColourMatrixRecord {
+/// (b380) as 1 + s in our band [inferred: our identity band saturation is 1], the tint (8267A840) is each band's
+/// multiply.
+pub(crate) fn with_take_colour(record: &ColourMatrixRecord, c: &skate_data::ice_camera::ColourAt) -> ColourMatrixRecord {
     let mut r = *record;
     if let Some([near, far]) = c.brightness {
         r.near.add = [near; 3];
@@ -163,6 +185,9 @@ pub(crate) fn with_take_colour(record: &ColourMatrixRecord, c: &skate_data::ice_
     if let Some(s) = c.saturation {
         r.near.saturation = 1.0 + s;
         r.far.saturation = 1.0 + s;
+    }
+    if let Some([near, far]) = c.tint {
+        (r.near.multiply, r.far.multiply) = (near, far);
     }
     r
 }
@@ -188,16 +213,19 @@ pub(crate) const ZOMBIE: &str = "colour_matrix_zombiemode";
 /// The `post_fx` record bound as the bloom (827EB510) and its color field (b679: (0, 0.5, 1) on the disc).
 pub(crate) const BLOOM: &str = "bloom";
 pub(crate) const BLOOM_COLOUR: &str = "Hash_B967801EE8EFFEB8";
-/// The fade's target look and its curve record (bound at +0xB00 / +0xB50 by 827EB510, b904 / b1081).
+/// The success look and its curve record (bound at +0xB00 / +0xB50 by 827EB510, b904).
 pub(crate) const SUCCESS: &str = "colour_matrix_success";
 pub(crate) const FUNCTIONS_SUCCESS: &str = "functions_success";
 /// functions_success's curve (Sk8::PointNegGraphData4: a 16-byte range head, x[4], y[4]).
 pub(crate) const SUCCESS_CURVE: &str = "Hash_ED113C540D32B72D";
+pub(crate) const FAILURE: &str = "colour_matrix_failure";
+pub(crate) const FUNCTIONS_FAILURE: &str = "functions_failure";
+pub(crate) const FAILURE_CURVE: &str = "Hash_68375B2CEF46A03D";
 
-fn success_curve(c: &Collections) -> Result<skate_core::point_graph::PointGraph<4>, String> {
-    let w = c.words::<12>(CLASS, FUNCTIONS_SUCCESS, SUCCESS_CURVE)?.map(f32::from_bits);
+fn look_curve(c: &Collections, record: &str, field: &str) -> Result<skate_core::point_graph::PointGraph<4>, String> {
+    let w = c.words::<12>(CLASS, record, field)?.map(f32::from_bits);
     if !w.iter().all(|v| v.is_finite()) {
-        return Err(format!("Non-finite {CLASS}/{FUNCTIONS_SUCCESS}/{SUCCESS_CURVE}"));
+        return Err(format!("Non-finite {CLASS}/{record}/{field}"));
     }
     Ok(skate_core::point_graph::PointGraph { x: w[4..8].try_into().unwrap(), y: w[8..12].try_into().unwrap() })
 }
@@ -240,7 +268,7 @@ pub(crate) fn load(c: &Collections, record: &str) -> Result<ColourMatrixRecord, 
 mod tests {
     use super::*;
 
-    /// 827F5450's fade step (b1081): the disc curve (x 0 1 5 10, y 0 0 1 1) leaves every amount 0..1 unchanged; t lerps
+    /// 827F5450's look step: the disc curve (x 0 1 5 10, y 0 0 1 1) leaves every amount 0..1 unchanged; t lerps
     /// the matrices and distances toward the success record.
     #[test]
     fn the_fade_amount_blends_toward_the_success_look_through_its_curve() {
@@ -275,16 +303,17 @@ mod tests {
 
     #[test]
     fn a_take_colour_writes_only_its_switched_on_lanes() {
-        use skate_data::ice_camera::TakeColour;
+        use skate_data::ice_camera::ColourAt;
         let base = ColourMatrixRecord::default();
-        assert_eq!(with_take_colour(&base, &TakeColour::default()), base, "all lanes off: the world grade");
-        let take = TakeColour { brightness: Some([0.1, -0.1]), contrast: Some(([1.2, 0.8], [0.4, 0.6])), saturation: Some(-0.5) };
+        assert_eq!(with_take_colour(&base, &ColourAt::default()), base, "all lanes off: the world grade");
+        let take = ColourAt { brightness: Some([0.1, -0.1]), contrast: Some(([1.2, 0.8], [0.4, 0.6])), saturation: Some(-0.5), tint: Some([[1.0, 0.5, 0.0], [0.2; 3]]) };
         let r = with_take_colour(&base, &take);
         assert_eq!((r.near.add, r.far.add), ([0.1; 3], [-0.1; 3]));
         assert_eq!((r.near.contrast, r.far.contrast, r.near.contrast_midpoint, r.far.contrast_midpoint), (1.2, 0.8, 0.4, 0.6));
         assert_eq!((r.near.saturation, r.far.saturation), (0.5, 0.5));
+        assert_eq!((r.near.multiply, r.far.multiply), ([1.0, 0.5, 0.0], [0.2; 3]));
         // A neutral photo take (the disc's 0 / 1 / 0) leaves the grade as it was, so the picker's edits are the only change.
-        let neutral = TakeColour { brightness: Some([0.0; 2]), contrast: Some(([1.0; 2], [0.5; 2])), saturation: Some(0.0) };
+        let neutral = ColourAt { brightness: Some([0.0; 2]), contrast: Some(([1.0; 2], [0.5; 2])), saturation: Some(0.0), tint: None };
         assert_eq!(with_photo_edits(&with_take_colour(&base, &neutral), [0.05, 0.25, -0.5]).near.saturation, 0.5);
     }
 
@@ -342,5 +371,24 @@ mod tests {
         assert!((weight(&mut app, Some(In(0.25))) - Vec4::new(1.0, 1.5, 2.0, 0.5)).length() < 1e-5);
         assert_eq!(weight(&mut app, Some(In(0.75))).w, 1.0);
         assert!((weight(&mut app, Some(Out(0.8))).w - 0.4).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_cutscene_take_colors_and_covers_the_picture_until_its_scene_ends() {
+        use crate::nis_looks::NisLook;
+        let mut app = App::new();
+        app.init_resource::<ColourRecords>().init_resource::<ColourGrade>().init_resource::<NisLook>().add_systems(Update, update_grade);
+        app.update();
+        let rest = *app.world().resource::<ColourGrade>();
+        let mut look = NisLook { fade: Some(Vec4::new(0.0, 0.0, 0.0, 0.5)), ..default() };
+        look.colour.tint = Some([[0.5; 3], [1.0; 3]]);
+        app.insert_resource(look);
+        app.update();
+        let shown = *app.world().resource::<ColourGrade>();
+        assert_eq!(shown.rows[8], Vec4::new(0.0, 0.0, 0.0, 0.5));
+        assert!((shown.rows[0].x - rest.rows[0].x * 0.5).abs() < 1e-6 && shown.rows[3] == rest.rows[3], "{shown:?}");
+        app.insert_resource(NisLook::default());
+        app.update();
+        assert_eq!(*app.world().resource::<ColourGrade>(), rest);
     }
 }

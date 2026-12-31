@@ -123,7 +123,7 @@ and `animation.rs` `bind` rejects skin joints the 36-bone rig lacks, so fingers 
   the same pose commands as the hands (`PedClip::face_keys`, `hand_mix::evaluate`) and sets each face bone's local
   under its rig parent in `present_ped_pose`, before the fingers. Mod reach: the face keys come from the clips, so a
   modded ped clip brings its own face poses; the bank name is a constant (`PED_FACE_BANK`).
-- Talking (gum flapping) [code, research b1184; main checked the 830CFDDC / +0x426 reads and the 48-byte jaw copy
+- Talking (gum flapping) [code, research b1184; checked the 830CFDDC / +0x426 reads and the 48-byte jaw copy
   in the recomp code]: `827BE6D8` (PedHandFace_ReplayFaceAndGumFlap) takes at most two talking peds, the speakers of
   the speech system's living-world streams while that stream's playing byte is set (set when a line's take starts,
   82C5DC80; cleared when it ends or stops). While there is one, one shared mouth cycle (`NPC_FACE_MOUTH_N_0_CYC`,

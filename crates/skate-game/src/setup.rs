@@ -25,6 +25,29 @@ fn installed(base: &Path) -> Result<Option<(PathBuf, serde_json::Value)>, String
     Ok(Some((assets, marker)))
 }
 
+/// A group's version without what setup appends for the player's own content (`+dlc:<packs>`, `+speech:<language>`):
+/// that is no converter change.
+fn converter(version: &str) -> &str {
+    version.split_once('+').map_or(version, |(c, _)| c)
+}
+
+/// The language of an installation's voices, from its audio version.
+fn installed_voices(marker: &serde_json::Value) -> &str {
+    marker["pipelines"]["audio"].as_str().and_then(|v| v.split_once("+speech:")).map_or("english", |(_, l)| l.split('+').next().unwrap_or(l))
+}
+
+/// The game's language has other voices than the installation: the overlay offers the refresh.
+pub(crate) fn check_voices(asset_root: &Path, language: &str) {
+    let marker = asset_root.ancestors().nth(3).and_then(|base| std::fs::read(base.join("installation.json")).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let Some(marker) = marker else { return };
+    let wanted = crate::language::voices(language);
+    if installed_voices(&marker) != wanted {
+        eprintln!("SETUP: the speech is {}, the game's language wants {wanted}; the PC overlay offers a refresh", installed_voices(&marker));
+        mark_stale("audio");
+    }
+}
+
 /// Exact match, or an explicit old→new pair from release pipeline_equivalence.
 fn pipeline_group_matches(
     installed: Option<&serde_json::Value>,
@@ -38,6 +61,7 @@ fn pipeline_group_matches(
     let (Some(old), Some(new)) = (installed.and_then(|v| v.as_str()), expected.as_str()) else {
         return false;
     };
+    let old = converter(old);
     if old == new {
         return true;
     }
@@ -320,16 +344,7 @@ fn dev_converter_findings(exe_dir: &Path, assets: &Path) -> Vec<crate::asset_che
 }
 
 fn converter_findings(marker: &serde_json::Value, expected: &serde_json::Value, equivalence: Option<&serde_json::Value>) -> Vec<crate::asset_check::Finding> {
-    // Setup appends the DLC identity; a changed pack is the DLC check's finding, not a converter change.
-    let mut marker = marker.clone();
-    if let Some(pipelines) = marker["pipelines"].as_object_mut() {
-        for hash in pipelines.values_mut() {
-            if let Some((converter, _)) = hash.as_str().and_then(|h| h.split_once("+dlc:")) {
-                *hash = serde_json::Value::String(converter.to_owned());
-            }
-        }
-    }
-    outdated_groups(&marker, expected, equivalence).into_iter()
+    outdated_groups(marker, expected, equivalence).into_iter()
         .map(|group| crate::asset_check::Finding { group, reason: "converter changed since setup".into() })
         .collect()
 }
@@ -460,6 +475,7 @@ fn run_release_setup(setup: &Path, base: &Path, exe: &Path, existing: Option<&Pa
     if existing.is_some() { command.arg("--refresh"); }
     // Ped Speech is part of the game (USER-ASKS 720): setup always decodes the speech.
     command.env("SKATE_SETUP_SPEECH", "1");
+    command.env("SKATE_SETUP_SPEECH_LANGUAGE", crate::language::voices(crate::language::wanted(existing)));
     #[cfg(windows)] {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
@@ -480,6 +496,20 @@ fn stamp_pipelines(
         if let (Some(old), Some(map)) = (marker["pipelines"].get(group).cloned(), pipelines.as_object_mut()) {
             map.insert(group.clone(), old);
         }
+    }
+    // What setup appended stays: it says which packs and voices the group was made with.
+    if let (Some(old), Some(new)) = (marker["pipelines"].as_object(), pipelines.as_object_mut()) {
+        for (group, version) in new {
+            let was = old.get(group).and_then(|v| v.as_str()).unwrap_or("");
+            if let (Some(now), Some((_, added))) = (version.as_str(), was.split_once('+')) {
+                if !now.contains('+') {
+                    *version = format!("{now}+{added}").into();
+                }
+            }
+        }
+    }
+    if marker["pipelines"] == pipelines {
+        return Ok(());
     }
     updated["pipelines"] = pipelines;
     let bytes = serde_json::to_vec_pretty(&updated).map_err(|e| e.to_string())?;
@@ -550,6 +580,7 @@ fn refresh_dev_copy(link: &Path) -> Result<(), String> {
     let mut command = dev_setup(exe_dir).ok_or("No setup found for this development copy")?;
     command.arg("--base").arg(&base).arg("--game-exe").arg(&exe).arg("--refresh");
     command.env("SKATE_SETUP_SPEECH", "1");
+    command.env("SKATE_SETUP_SPEECH_LANGUAGE", crate::language::voices(crate::language::wanted(Some(link))));
     eprintln!("SETUP: refreshing the development installation in {}", base.display());
     if run_setup(command, &base, true)? == SetupEnd::Cancelled {
         return Ok(());
@@ -944,6 +975,23 @@ mod tests {
         assert!(converter_findings(&marker, &marker["pipelines"], None).is_empty());
         let with_dlc = serde_json::json!({"version": 1, "pipelines": {"hud": "new+dlc:pack"}});
         assert!(converter_findings(&with_dlc, &serde_json::json!({"hud": "new"}), None).is_empty(), "DLC identity is not a converter change");
+    }
+
+    #[test]
+    fn a_start_keeps_the_packs_and_voices_setup_recorded() {
+        let marker = serde_json::json!({"version": 1, "pipelines": {"hud": "h1+dlc:pack", "audio": "a1+dlc:map+speech:french"}});
+        let expected = serde_json::json!({"hud": "h2", "audio": "a1"});
+        let equivalence = serde_json::json!({"hud": [["h1", "h2"]]});
+        assert!(outdated_groups(&marker, &expected, Some(&equivalence)).is_empty(), "packs and voices are not a converter change");
+        assert_eq!(outdated_groups(&marker, &expected, None), ["hud"]);
+        assert_eq!(installed_voices(&marker), "french");
+        assert_eq!(installed_voices(&serde_json::json!({"pipelines": {"audio": "a1+dlc:map"}})), "english");
+        let dir = std::env::temp_dir().join(format!("skate3rust-voices-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        stamp_pipelines(&dir, &marker, &expected, &[]).unwrap();
+        let stamped: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("installation.json")).unwrap()).unwrap();
+        assert_eq!(stamped["pipelines"], serde_json::json!({"hud": "h2+dlc:pack", "audio": "a1+dlc:map+speech:french"}));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

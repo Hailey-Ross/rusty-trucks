@@ -703,6 +703,8 @@ pub(crate) struct DmoType {
     pub audio: Option<PropAudioType>,
     /// Hall of Meat (points override, category) ([`dmo_type_hom`]).
     pub hom: (i32, u32),
+    /// EMovableObjectType ([`dmo_type_movable`]).
+    pub movable: Option<usize>,
     /// The type's `scoring_entities` row (numeric name) ([`dmo_type_scoring`]): its EEntityType for ObjectiveContextual.
     pub scoring: Option<String>,
 }
@@ -713,6 +715,11 @@ pub(crate) fn dmo_type_scoring(collections: &skate_data::collections::Collection
     let w = collections.words::<4>(DMO_TYPE_CLASS, record, "Hash_E356ED00ABF1D7F0").ok()?;
     let key = (u64::from(w[2]) << 32) | u64::from(w[3]);
     (key != 0).then(|| format!("Hash_{key:016X}"))
+}
+
+/// A DMO type's EMovableObjectType (layout +0x120, research b1257).
+pub(crate) fn dmo_type_movable(collections: &skate_data::collections::Collections, record: &str) -> Option<usize> {
+    collections.words::<1>(DMO_TYPE_CLASS, record, "Hash_7C228713E283E89B").ok().map(|w| w[0] as usize)
 }
 
 /// A DMO type's Hall of Meat (points override, category): layout +0x100 (Int32, -1 = none) and +0x104 (the
@@ -2290,6 +2297,10 @@ impl PropDynamics {
             .collect();
         out.sort_by_key(|b| b.0);
         out
+    }
+
+    pub(crate) fn dmo_movable(&self, id: u32) -> Option<usize> {
+        self.bodies.get(*self.by_id.get(&id)?)?.type_data.as_ref()?.movable
     }
 
     /// A prop's Hall of Meat (points override, category) by id; `None` without a type record.
@@ -6462,10 +6473,10 @@ mod tests {
             ..Default::default()
         };
         let mut types = std::collections::BTreeMap::new();
-        types.insert("other".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), scoring: None, key: "x".into(), blocks: PropMaterialBlocks::default() });
+        types.insert("other".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), movable: None, scoring: None, key: "x".into(), blocks: PropMaterialBlocks::default() });
         assert_eq!(dynamics.set_type_data(&types), 0, "no type for this template id");
         assert_eq!(dynamics.body_material(0), authored);
-        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), scoring: None, key: "cart".into(), blocks: retail });
+        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), movable: None, scoring: None, key: "cart".into(), blocks: retail });
         assert_eq!(dynamics.set_type_data(&types), 1);
         assert_eq!(dynamics.type_key(7), Some("cart"));
         // Upright fixture body: the upright pair.
@@ -6492,7 +6503,7 @@ mod tests {
         let authored = dynamics.bodies[0].inertia;
         assert_eq!(dynamics.body_inertia(0), authored, "no type data: authored damping");
         let mut types = std::collections::BTreeMap::new();
-        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), scoring: None, key: "lw_props".into(), blocks: PropMaterialBlocks {
+        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), movable: None, scoring: None, key: "lw_props".into(), blocks: PropMaterialBlocks {
             linear_drag: Some(0.1), angular_drag: Some(0.35), ..Default::default() } });
         assert_eq!(dynamics.set_type_data(&types), 1);
         let inertia = dynamics.body_inertia(0);
@@ -6527,7 +6538,7 @@ mod tests {
         let authored = dynamics.bodies[0].inertia;
         let h = dynamics.bodies[0].authored_half_extents;
         let mut types = std::collections::BTreeMap::new();
-        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), scoring: None, key: "dt_keg".into(), blocks: PropMaterialBlocks {
+        types.insert("template".to_owned(), DmoType { priority: Some(100), audio: None, hom: (-1, 0), movable: None, scoring: None, key: "dt_keg".into(), blocks: PropMaterialBlocks {
             mass: Some(150.0), maximum_linear_velocity: Some(20.0), maximum_angular_velocity: Some(10.0),
             inertia_scale: Some([1.2; 3]), inertia_offset: Some([0.0, 0.5, 0.0]), ..Default::default() } });
         assert_eq!(dynamics.set_type_data(&types), 1);

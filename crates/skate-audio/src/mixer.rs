@@ -627,6 +627,11 @@ impl Mixer {
         }
     }
 
+    /// Ends a direct voice early, with the release fade.
+    pub fn stop_direct(&mut self, voice: u32) {
+        self.release(voice);
+    }
+
     /// The voice still plays (not ended, released or gone).
     pub fn direct_alive(&self, voice: u32) -> bool {
         self.voices.iter().any(|v| v.id == voice && !v.done && v.state != State::Releasing)

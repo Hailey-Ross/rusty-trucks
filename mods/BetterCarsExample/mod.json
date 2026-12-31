@@ -1,0 +1,10 @@
+{
+  "id": "examples.bettercars",
+  "api": 2,
+  "name": "BetterCarsExample",
+  "version": "1.0.0",
+  "author": "Hails",
+  "description": "An example mod: new cars in the city traffic, in many colors with glossy, satin and matte paint. Off by default. Read main.lua to see how to add your own cars.",
+  "entry": "main.lua",
+  "enabled_by_default": false
+}

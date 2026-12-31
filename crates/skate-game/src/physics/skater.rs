@@ -54,6 +54,8 @@ pub(crate) struct SkaterRuntime {
     pub(crate) ground_fit: skate_core::physics::teleport_ground_fit::GroundFit,
     /// The scoring context sets' over test values (retail defaults, b1100); a mod or data can replace them.
     pub(crate) context_tuning: skate_core::challenges::context_set::Tuning,
+    /// Hall of Meat mode and the running challenge, for the capability mask (0x8275F430); set by `hud_hom.rs`.
+    pub(crate) conditioner: skate_core::player::conditioner_capabilities::ConditionerCapabilityContext,
     /// The air collector's context part (ObjectiveContextual, b1100): the last finished air's records.
     pub(crate) air_context: skate_core::challenges::context_set::AirCollector,
     /// The AI controller's physics record (an NPC skater; `None` for the local player). Retail:
@@ -68,6 +70,8 @@ pub(crate) struct SkaterRuntime {
     /// solve: (solid id, contact point, relative speed at the contact m/s). The living world maps them to
     /// cars (the hit brake, the parked car alarm).
     pub vehicle_hits: Vec<(u64, [f32; 3], f32)>,
+    /// The same for the skateboard's own contacts.
+    pub vehicle_board_hits: Vec<(u64, [f32; 3], f32)>,
     /// The ped bodies (group 11 proxies, `living_world::ped_body`) the skeleton touched in the last solve, same
     /// layout: the ped's knock-down comes from these real contacts (research b185).
     /// Ped parts the skeleton touched: proxy id, contact point, the part's (|v|, |w|) after the solve.
@@ -437,10 +441,17 @@ impl SkaterRuntime {
         Ok(Self {
             ground_fit: Default::default(),
             context_tuning: Default::default(),
+            conditioner: skate_core::player::conditioner_capabilities::ConditionerCapabilityContext {
+                in_front_end: false,
+                hall_of_meat_enabled: false,
+                challenge_query_active: false,
+                challenge_configuration_enabled: false,
+            },
             air_context: Default::default(),
             ai_physics: None,
             takedown: None,
             vehicle_hits: Vec::new(),
+            vehicle_board_hits: Vec::new(),
             ped_hits: Vec::new(),
             ped_after: Vec::new(),
             respawn,

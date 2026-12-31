@@ -72,6 +72,9 @@ pub(crate) struct Challenge {
     /// The owned it / killed it objective rows as data (absent in an older export: the native check runs).
     #[serde(default)]
     pub objectives: Option<crate::challenge_objectives::ObjectiveSets>,
+    /// `SetManualAndWalkAsConnector` and its volumes (manual_connector.rs); exports before 2026-12-30 lack them (on).
+    #[serde(flatten)]
+    pub connector: crate::manual_connector::ConnectorRow,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +166,8 @@ pub(crate) struct Offer {
     pub sign_up_radius: f32,
     /// A Teams row's competitor count: the sign-up gate 825EE7A8 needs that many team members (doc 42 "Team contests").
     pub team_size: Option<usize>,
+    /// An IsGVR row: its team follows the player's stance, so nobody is picked (825EE890).
+    pub team_gvr: bool,
 }
 
 /// The bank row's sign-up fields as setup exports them for every non own the spot kind (races, contests, follow the
@@ -187,7 +192,7 @@ impl SignUpFields {
         here.then_some(())?;
         Some(Offer { id: id.into(), family: family.into(), title_id: title_id.cloned(), title: title.cloned(),
             description_id: self.description_id.clone(), challenge_type: self.challenge_type,
-            location: self.location.as_ref()?.matrix[3], sign_up_radius: self.sign_up_radius?, team_size: None })
+            location: self.location.as_ref()?.matrix[3], sign_up_radius: self.sign_up_radius?, team_size: None, team_gvr: false })
     }
 }
 
@@ -195,7 +200,7 @@ impl From<&Challenge> for Offer {
     fn from(c: &Challenge) -> Self {
         Self { id: c.id.clone(), family: c.family.clone(), title_id: c.title_id.clone(), title: c.title.clone(),
             description_id: c.description_id.clone(), challenge_type: c.challenge_type, location: c.location.matrix[3],
-            sign_up_radius: c.sign_up_radius, team_size: None }
+            sign_up_radius: c.sign_up_radius, team_size: None, team_gvr: false }
     }
 }
 
@@ -221,6 +226,76 @@ fn offer_poster_view(c: &Offer, saved: &crate::challenge_records::Saved, progres
         can_sign_up: team_gate(c.team_size, members),
         ..PosterView::default()
     }
+}
+
+/// A Teams row's riders for its poster and the Pick Teammates page (doc 42 "Pick Teammates").
+#[allow(clippy::too_many_arguments)]
+fn add_offer_team(view: &mut PosterView, c: &Offer, team: Option<&skate_core::career::team::Team>, races: Option<&crate::race_host::Races>,
+    contests: Option<&crate::contest_host::Contests>, poster: &crate::poster_host::PosterScreen, regular: bool, assets: &Path) {
+    if c.team_size.is_some() {
+        add_offer_riders(view, c, team, races, contests, poster, regular, &crate::race_ai_host::looks(assets));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_offer_riders(view: &mut PosterView, c: &Offer, team: Option<&skate_core::career::team::Team>, races: Option<&crate::race_host::Races>,
+    contests: Option<&crate::contest_host::Contests>, poster: &crate::poster_host::PosterScreen, regular: bool, looks: &BTreeMap<String, crate::race_ai_host::ActorRow>) {
+    let Some(size) = c.team_size else { return };
+    let joined = poster.default_riders(&c.id, team.map(crate::poster_host::joined).unwrap_or_default());
+    let rows = contests.and_then(|x| x.contests.iter().find(|r| r.id == c.id)).map(|r| crate::contest_host::rider_rows(r, &joined, regular))
+        .or_else(|| races.and_then(|x| x.races.iter().find(|r| r.id == c.id)).map(|r| crate::race_host::rider_rows(r, &joined)))
+        .unwrap_or_default();
+    let slots = size.saturating_sub(1).min(crate::contest_host::FILL_INS.len());
+    let name = |k: &str| looks.get(k).map_or_else(|| format!("#{k}"), |l| l.name_id.clone());
+    crate::poster_host::add_team(view, c.team_gvr, team, rows.into_iter().take(slots).collect(), name);
+}
+
+/// The Challenge Map's pages, filled when the map opens: what each challenge's sign-up poster shows (doc 31
+/// "Challenge options page"). A challenge no host runs still gets its title, goals and rewards.
+#[allow(clippy::too_many_arguments)]
+fn fill_map_cards(mut travel: ResMut<crate::challenge_map::ChallengeMapTravel>, leaves: Option<Res<crate::retail_menus::ChallengeLeaves>>,
+    challenges: Res<Challenges>, career: Option<Res<crate::career::CareerState>>, ftl: Option<Res<crate::ftl_host::FollowTheLeader>>,
+    races: Option<Res<crate::race_host::Races>>, contests: Option<Res<crate::contest_host::Contests>>,
+    poster: Res<crate::poster_host::PosterScreen>, skater: Res<crate::physics::SkaterRuntime>, config: Res<crate::config::Config>) {
+    if !travel.cards_wanted {
+        return;
+    }
+    travel.cards_wanted = false;
+    let Some(leaves) = leaves else { return };
+    let progression = career.as_ref().and_then(|c| c.data.as_ref()).map(|d| &d.progression);
+    let team = career.as_ref().map(|c| &c.career.team);
+    let members = team.map(|t| t.count());
+    let maps: std::collections::BTreeSet<&str> = leaves.items.iter().filter_map(|i| i.map.as_deref()).collect();
+    let mut offers: BTreeMap<String, Offer> = BTreeMap::new();
+    for map in maps {
+        let file = format!("{map}.skate");
+        let path = Some(Path::new(&file));
+        let all = ftl.as_deref().into_iter().flat_map(|f| f.offers(path))
+            .chain(races.as_deref().into_iter().flat_map(|r| r.offers(path)))
+            .chain(contests.as_deref().into_iter().flat_map(|c| c.offers(path)));
+        offers.extend(all.map(|o| (o.id.clone(), o)));
+    }
+    let looks = crate::race_ai_host::looks(&config.asset_root);
+    let cards = leaves.items.iter().filter(|i| !i.debug_only).map(|i| {
+        let saved = challenges.records.get(&i.id);
+        let mut view = if let Some(c) = challenges.retail.iter().find(|c| c.id == i.id) {
+            poster_view(c, &saved, progression)
+        } else if let Some(t) = challenges.tutorials.iter().find(|t| t.id == i.id) {
+            tutorial_poster_view(t, &saved, progression)
+        } else {
+            let offer = offers.remove(&i.id).unwrap_or_else(|| Offer { id: i.id.clone(), family: String::new(), title_id: i.title_id.clone(),
+                title: i.title.clone(), description_id: None, challenge_type: Some(i.challenge_type as i32), location: [0.; 4],
+                sign_up_radius: 0., team_size: None, team_gvr: false });
+            let mut view = offer_poster_view(&offer, &saved, progression, members);
+            add_offer_riders(&mut view, &offer, team, races.as_deref(), contests.as_deref(), &poster,
+                skater.animation.regular_stance(), &looks);
+            view
+        };
+        view.objectives_enabled |= i.objectives_enabled;
+        (i.id.clone(), skate_core::challenge_map::Card { challenge_type: i.challenge_type, view,
+            new: career.as_ref().is_some_and(|c| c.career.new.contains(&i.id)) })
+    }).collect();
+    travel.cards = std::sync::Arc::new(cards);
 }
 
 /// The sign-up gate 825EE7A8: a Teams row needs at least its competitor count of team members; without a career
@@ -473,6 +548,8 @@ pub(crate) struct Challenges {
     /// Bails closed so far (the Hall of Meat host turns a change into WipeoutOver).
     pub bails_closed: u32,
     pub last_bail: skate_core::hall_of_meat::BailSummary,
+    /// The running bail's ticks for the score HUD (`hud_hom.rs`).
+    pub hom_feed: skate_core::hall_of_meat::HudFeed,
     /// The bail tracker's DMO slot query (retail values; the mod entry point for props hit in bails).
     pub dmo_query: skate_core::hall_of_meat::DmoQuery,
     pub retail: Vec<Challenge>,
@@ -502,11 +579,29 @@ pub(crate) struct Challenges {
     tutorial_carry: f32,
     verify_tutorial: Option<String>,
     /// The own the spot and tutorials graph data for Graph Challenges, loaded at their first run.
-    ots_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
-    tutorial_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
+    ots_graph: crate::challenge_graph_runtime::GraphCache,
+    tutorial_graph: crate::challenge_graph_runtime::GraphCache,
 }
 
 impl Challenges {
+    /// The pause menu's Restart or Quit; false when neither an own the spot nor a tutorial runs.
+    pub(crate) fn menu_request(&mut self, request: crate::challenge_menu::Request) -> bool {
+        use crate::challenge_menu::Request;
+        match (request, self.tutorial.as_mut()) {
+            (Request::Restart, Some(t)) => t.restart = true,
+            (Request::Quit, t) if t.is_some() || self.run.is_some() => self.mods.abort = true,
+            _ => return false,
+        }
+        true
+    }
+
+    /// The first sign-up's scene of `id` played.
+    pub(crate) fn mark_seen(&mut self, id: &str) {
+        if self.records.update(id, |s| s.discovery = crate::challenge_records::SEEN_INTRO) {
+            self.records.save_in_background();
+        }
+    }
+
     pub(crate) fn on_map<'a>(&'a self, map: Option<&'a Path>) -> impl Iterator<Item = &'a Challenge> + 'a {
         self.retail.iter().filter(move |c| map.is_some_and(|p| crate::teleport_menu::same_map(p, &c.map)))
     }
@@ -615,16 +710,10 @@ fn graph_run(challenges: &mut Challenges, graph_assets: Option<&Path>, c: &Chall
     }
 }
 
-/// One graph's data, loaded at its first run (a failed load is logged once).
-pub(crate) fn graph_data<'a>(cache: &'a mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, assets: &Path,
+/// One graph's data, loaded at its first run and again after a change of mods (a failed load is logged once).
+pub(crate) fn graph_data<'a>(cache: &'a mut crate::challenge_graph_runtime::GraphCache, assets: &Path,
     graph: &str, tag: &str) -> Option<&'a crate::challenge_graph_runtime::Loaded> {
-    cache.get_or_insert_with(|| {
-        let l = crate::challenge_graph_runtime::load_graph(assets, graph);
-        if let Err(e) = &l {
-            warn!("{tag} off, the graph data did not load: {e}");
-        }
-        l
-    }).as_ref().ok()
+    cache.get(assets, graph, tag)
 }
 
 /// Graph Challenges for a tutorial: the run on the retail `tutorials` graph, or None (opt-in off, data missing, a mod
@@ -696,9 +785,9 @@ fn sign_up(
     lines: Query<Entity, With<SignUpLine>>,
     mut entered: MessageReader<crate::trigger_volumes::TriggerEntered>,
     time: Res<Time>,
-    (mut poster, career, ftl, races, contests, mut offered): (ResMut<crate::poster_host::PosterScreen>, Option<Res<crate::career::CareerState>>,
+    (mut poster, career, ftl, races, contests, mut offered, config): (ResMut<crate::poster_host::PosterScreen>, Option<Res<crate::career::CareerState>>,
         Option<Res<crate::ftl_host::FollowTheLeader>>, Option<Res<crate::race_host::Races>>, Option<Res<crate::contest_host::Contests>>,
-        MessageReader<ChallengeOffer>),
+        MessageReader<ChallengeOffer>, Res<crate::config::Config>),
 ) {
     // The poster's answer (825ED410): A starts the challenge (825EE188 -> 82D52B60), B cancels the pending sign-up.
     match poster.outcome.take() {
@@ -728,7 +817,12 @@ fn sign_up(
             let mut offers: Vec<Offer> = ftl.as_deref().into_iter().flat_map(|f| f.offers(path)).collect();
             offers.extend(races.as_deref().into_iter().flat_map(|r| r.offers(path)));
             offers.extend(contests.as_deref().into_iter().flat_map(|c| c.offers(path)));
-            offers.iter().find(|o| &o.id == id).map(|o| offer_poster_view(o, &saved, progression, members))
+            offers.iter().find(|o| &o.id == id).map(|o| {
+                let mut view = offer_poster_view(o, &saved, progression, members);
+                add_offer_team(&mut view, o, career.as_ref().map(|c| &c.career.team), races.as_deref(), contests.as_deref(),
+                    &poster, skater.animation.regular_stance(), &config.asset_root);
+                view
+            })
         };
         match view.filter(|_| poster.available && poster.poster.is_none()) {
             Some(view) => {
@@ -826,7 +920,12 @@ fn sign_up(
                 let progression = career.as_ref().and_then(|c| c.data.as_ref()).map(|d| &d.progression);
                 let view = match challenges.retail.iter().find(|r| r.id == c.id) {
                     Some(ots) => poster_view(ots, &saved, progression),
-                    None => offer_poster_view(c, &saved, progression, career.as_ref().map(|c| c.career.team.count())),
+                    None => {
+                        let mut view = offer_poster_view(c, &saved, progression, career.as_ref().map(|c| c.career.team.count()));
+                        add_offer_team(&mut view, c, career.as_ref().map(|c| &c.career.team), races.as_deref(), contests.as_deref(),
+                            &poster, skater.animation.regular_stance(), &config.asset_root);
+                        view
+                    }
                 };
                 poster.poster = Some(Poster::new(view));
             }
@@ -892,10 +991,11 @@ fn update(
     config: Res<crate::config::Config>,
     extras: (Option<Res<crate::input::ControllerInput>>, Option<Res<crate::physics::GamePhysics>>, Option<Res<crate::trick_guide_host::TrickGuideData>>, Option<ResMut<crate::camera::CameraRuntime>>, ResMut<crate::presentation_run::Presenter>, Option<Res<crate::living_world::LivingWorldSettings>>),
     mut end_dialog: ResMut<crate::end_dialog_host::EndDialogScreen>,
-    reel_res: (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>, Option<Res<crate::ftl_host::ChallengeTuning>>),
+    reel_res: (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>, Option<Res<crate::ftl_host::ChallengeTuning>>,
+        Option<ResMut<crate::screen_looks::ScreenLooks>>, Option<Res<crate::world_script_runtime::WorldScriptSnapshot>>),
 ) {
     let (pad, physics, guide, mut camera, mut presenter, living) = extras;
-    let (mut replay, mut pause, tuning) = reel_res;
+    let (mut replay, mut pause, tuning, mut looks, world_scripts) = reel_res;
     use crate::ui_audio::SessionMarkerAction;
     let marker_flags: Vec<bool> = markers.read().filter_map(|m| match m.action {
         SessionMarkerAction::Returned => Some(true),
@@ -913,6 +1013,11 @@ fn update(
             (Some(c), _) if idle => start_run(&mut challenges, &mut volumes, c, graph_assets(living.as_deref(), &config)),
             (None, Some(t)) if idle => {
                 info!("SKATE_TUTORIAL start {}", t.id);
+                for v in t.park.iter().flat_map(|p| &p.volumes) {
+                    if volumes.get(&v.id).is_none() {
+                        volumes.map.push(crate::trigger_volumes::TriggerVolume::from_record(&v.volume));
+                    }
+                }
                 let groups = crate::challenge_objectives::trick_groups(&config.asset_root);
                 let mut run = crate::tutorial_run::TutorialRun::new(t, groups);
                 if let Some(g) = tutorial_graph_run(&mut challenges, graph_assets(living.as_deref(), &config), &run.data.id) {
@@ -940,6 +1045,7 @@ fn update(
     let entered: Vec<String> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER).map(|e| e.volume.clone()).collect();
     let exited: Vec<String> = exited.read().filter(|e| e.body == crate::trigger_volumes::PLAYER).map(|e| e.volume.clone()).collect();
     if let Some(mut tutorial) = challenges.tutorial.take() {
+        tutorial.set_park_tolerance(tuning.as_deref().map(|t| t.park).unwrap_or_default());
         let ids = |list: &[String]| list.iter().filter_map(|i| u64::from_str_radix(i, 16).ok()).collect::<Vec<_>>();
         let map_volumes: Vec<(String, u64)> =
             volumes.map.iter().filter_map(|v| Some((v.name.clone(), u64::from_str_radix(&v.id, 16).ok()?))).collect();
@@ -980,7 +1086,13 @@ fn update(
             c.goofy = !skater.animation.regular_stance();
             c.switch = skater.animation.riding_switch();
         }
+        if let Some(w) = world_scripts.as_deref() {
+            tutorial.world.clone_from(&w.0);
+        }
         let actions = if std::mem::take(&mut challenges.mods.abort) { tutorial.abandon(&mut presenter) } else { tutorial.step(&input, &mut presenter) };
+        if std::mem::take(&mut tutorial.objective_completed) {
+            crate::screen_looks::post(looks.as_deref_mut(), crate::screen_looks::Look::ObjectiveComplete);
+        }
         crate::hud_challenge::take_callout(&mut hud, &presenter, guide.as_deref());
         // TeleportLocalPlayer: the locator from the tutorial's export; done once the move is no longer pending (the
         // transition end, 8257A7D8). A name the export did not resolve is logged and done at once.
@@ -1057,9 +1169,14 @@ fn update(
                 }
             }
             challenges.tutorial = Some(tutorial);
-        } else if end_dialog.open {
-            end_dialog.open = false;
-            end_dialog.dialog.close(false);
+        } else {
+            if let Ok(mut rules) = presenter.dropper.lock() {
+                *rules = Default::default();
+            }
+            if end_dialog.open {
+                end_dialog.open = false;
+                end_dialog.dialog.close(false);
+            }
         }
     }
     let mut commands = std::mem::take(&mut challenges.pending);
@@ -1068,7 +1185,7 @@ fn update(
     let bails_closed = challenges.bails_closed;
     let Some(run) = challenges.run.as_mut() else { return };
     if abort {
-        info!("SKATE_CHALLENGE {} abandoned by a mod", run.challenge.id);
+        info!("SKATE_CHALLENGE {} abandoned from the pause menu or by a mod", run.challenge.id);
         commands.extend(run.ots.handle(Event::Abandon));
     }
     let volume_event = |id: &str, enter: bool| {
@@ -1123,7 +1240,9 @@ fn update(
         commands.extend(run.ots.handle(Event::HighlightReelComplete));
     }
     for s in banked {
+        // Either event means the spot row completed, enough points or not.
         if let Some(e) = run.objectives.bank(s.score, s.wiped_out) {
+            crate::screen_looks::post(looks.as_deref_mut(), crate::screen_looks::Look::ObjectiveComplete);
             info!("SKATE_CHALLENGE sequence score={} points={} requirement={}", s.score, run.objectives.points, run.objectives.requirement);
             commands.extend(run.ots.handle(e));
         }
@@ -1252,8 +1371,20 @@ pub(crate) fn completion_name(c: Completion) -> &'static str {
 pub(crate) struct CareerResultSet;
 
 /// The Challenges opt-in (living_world/opt_ins.rs): off by default while the challenges are being built.
-pub(crate) fn opted_in(living: Option<Res<crate::living_world::LivingWorldSettings>>) -> bool {
+/// Switched off in the middle of a challenge, it stays on until that challenge ends or is quit; an own the spot run
+/// is dropped at once (`switch_off`).
+pub(crate) fn opted_in(
+    living: Option<Res<crate::living_world::LivingWorldSettings>>,
+    challenges: Option<Res<Challenges>>,
+    ftl: Option<Res<crate::ftl_host::FollowTheLeader>>,
+    races: Option<Res<crate::race_host::Races>>,
+    contests: Option<Res<crate::contest_host::Contests>>,
+) -> bool {
     living.is_some_and(|l| l.user_opt_ins.challenges)
+        || challenges.is_some_and(|c| c.tutorial.is_some())
+        || ftl.is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some() || f.activity.is_some())
+        || races.is_some_and(|r| r.run.is_some())
+        || contests.is_some_and(|c| c.run.is_some())
 }
 
 /// The opt-in switched off: the run, its HUD and the prompt go; switching back on arms the map again.
@@ -1289,8 +1420,10 @@ pub(crate) fn install(app: &mut App) {
         .add_message::<ChallengeOffer>()
         .add_systems(PreUpdate, arm.after(crate::map_transition::MapTransitionSet).run_if(opted_in))
         .add_systems(Update, switch_off.run_if(not(opted_in)))
+        .add_systems(Update, fill_map_cards.before(crate::retail_menu_stage::MenuStageSet).run_if(opted_in))
         .add_systems(Update, (sign_up.after(crate::teleporters::prompt).before(crate::retail_menu_stage::MenuStageSet), update.after(crate::trigger_volumes::TriggerSet).in_set(CareerResultSet)).chain().run_if(opted_in))
         .add_systems(Update, (crate::presentation_run::tick, crate::presentation_run::play_sfx, crate::presentation_run::apply_sim_control).chain().after(CareerResultSet).run_if(opted_in))
+        .add_systems(Update, crate::presentation_run::captions.after(crate::presentation_run::tick).before(crate::retail_menu_stage::MenuStageSet))
         .add_systems(Startup, crate::presentation_run::load_speech);
 }
 
@@ -1335,7 +1468,7 @@ mod tests {
             boundary: v.clone(), scoring: v.clone(), spot: v, start: m(0.), location: m(x), sign_up_radius: radius,
             discovery_radius: 100., owned_points: 1000, killed_points: 1500,
             challenge_type: Some(9), out_of_bounds_time: None, owned_display_time: None, killed_display_time: None,
-            return_to_area_message: None, objectives: None }
+            return_to_area_message: None, objectives: None, connector: Default::default() }
     }
 
     #[test]

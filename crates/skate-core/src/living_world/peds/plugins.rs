@@ -188,18 +188,30 @@ pub enum PropCheck {
 /// The rotation-equality epsilon (`0x820BA998` = 2^-16).
 pub const ROTATION_EPSILON: f32 = 1.0 / 65536.0;
 
-/// 82C56DB0 on one prop: moved or turned past tolerance -> off, else probe seats: docs/hails-additions/26g-living-world-ped-interactions.md#plugin-prop-check
-pub fn check_prop(authored: (Vec3, [Vec3; 3]), now: (Vec3, [Vec3; 3]), tolerance_deg: Vec3, max_distance: f32) -> PropCheck {
+/// `82DD87A8`: `point` between center minus and center plus the summed half axes, bounds included. The axes are summed
+/// signed as retail does, so a box turned past a quarter turn covers nothing.
+pub fn volume_covers(volume: &crate::triggers::OrientedBox, point: Vec3) -> bool {
+    (0..3).all(|c| {
+        let reach = (0..3).map(|a| volume.axes[a][c] * volume.half_extents[a]).sum::<f32>();
+        point[c] >= volume.center[c] - reach && point[c] <= volume.center[c] + reach
+    })
+}
+
+/// 82C56DB0 on one prop: moved too far, covered by one of the running challenge's `volumes` (`826BE950`) or turned past tolerance -> off, else probe seats: docs/hails-additions/26g-living-world-ped-interactions.md#plugin-prop-check
+pub fn check_prop(authored: (Vec3, [Vec3; 3]), now: (Vec3, [Vec3; 3]), tolerance_deg: Vec3, max_distance: f32, volumes: &[crate::triggers::OrientedBox]) -> PropCheck {
     let d: f32 = (0..3).map(|k| (now.0[k] - authored.0[k]).powi(2)).sum();
     if d - max_distance * max_distance > 0.0 {
+        return PropCheck::DisableAll;
+    }
+    if volumes.iter().any(|v| volume_covers(v, now.0)) {
         return PropCheck::DisableAll;
     }
     let (a, n) = (authored.1, now.1);
     if (0..3).all(|c| (0..3).all(|r| (n[c][r] - a[c][r]).abs() <= ROTATION_EPSILON)) {
         return PropCheck::ProbeSeats;
     }
-    // m[r][c] of now x authored^T, with columns as stored: sum_k n[k][r] a[k][c].
-    let m = |r: usize, c: usize| (0..3).map(|k| n[k][r] * a[k][c]).sum::<f32>();
+    // `82C56FB8`: the dots of the prop's axes now with its authored axes, so the tolerances are about the prop's own axes.
+    let m = |r: usize, c: usize| (0..3).map(|k| n[r][k] * a[c][k]).sum::<f32>();
     let trace = m(0, 0) + m(1, 1) + m(2, 2);
     let angle = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0).acos();
     let s = angle.sin();
@@ -651,13 +663,41 @@ mod tests {
             [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]]
         };
         let at = ([1.0, 0.0, 2.0], id);
-        assert_eq!(check_prop(at, at, tol, 5.0), PropCheck::ProbeSeats, "untouched");
-        assert_eq!(check_prop(at, ([1.0, 0.0, 2.0], yaw(10.0)), tol, 5.0), PropCheck::ProbeSeats, "turned 10 degrees in place");
-        assert_eq!(check_prop(at, ([1.0, 0.0, 2.0], yaw(20.0)), tol, 5.0), PropCheck::DisableAll, "turned past 15 degrees");
+        assert_eq!(check_prop(at, at, tol, 5.0, &[]), PropCheck::ProbeSeats, "untouched");
+        assert_eq!(check_prop(at, ([1.0, 0.0, 2.0], yaw(10.0)), tol, 5.0, &[]), PropCheck::ProbeSeats, "turned 10 degrees in place");
+        assert_eq!(check_prop(at, ([1.0, 0.0, 2.0], yaw(20.0)), tol, 5.0, &[]), PropCheck::DisableAll, "turned past 15 degrees");
         // Knocked onto its back: 90 degrees about x.
         let tipped = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]];
-        assert_eq!(check_prop(at, ([1.0, 0.0, 2.0], tipped), tol, 5.0), PropCheck::DisableAll, "tipped over");
-        assert_eq!(check_prop(at, ([4.0, 0.0, 6.5], id), tol, 5.0), PropCheck::DisableAll, "slid 5.4 m");
-        assert_eq!(check_prop(at, ([3.0, 0.0, 2.0], id), tol, 5.0), PropCheck::ProbeSeats, "slid 2 m, upright");
+        assert_eq!(check_prop(at, ([1.0, 0.0, 2.0], tipped), tol, 5.0, &[]), PropCheck::DisableAll, "tipped over");
+        assert_eq!(check_prop(at, ([4.0, 0.0, 6.5], id), tol, 5.0, &[]), PropCheck::DisableAll, "slid 5.4 m");
+        assert_eq!(check_prop(at, ([3.0, 0.0, 2.0], id), tol, 5.0, &[]), PropCheck::ProbeSeats, "slid 2 m, upright");
+    }
+
+    #[test]
+    fn a_challenge_volume_over_a_prop_switches_its_seats_off() {
+        use crate::triggers::OrientedBox;
+        let tol = [2.5, 15.0, 2.5];
+        let id = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let at = ([1.0, 0.0, 2.0], id);
+        let over = OrientedBox::axis_aligned([0.0, 0.0, 0.0], [4.0, 2.0, 4.0]);
+        let away = OrientedBox::axis_aligned([10.0, 0.0, 10.0], [14.0, 2.0, 14.0]);
+        assert_eq!(check_prop(at, at, tol, 5.0, &[away, over]), PropCheck::DisableAll, "an unmoved prop too; the bounds count");
+        assert_eq!(check_prop(at, at, tol, 5.0, &[away]), PropCheck::ProbeSeats);
+        // Signed sums (`82DD87A8`): turned half around the up axis the box covers nothing.
+        let turned = OrientedBox { axes: [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]], ..over };
+        assert!(volume_covers(&over, [2.0, 1.0, 2.0]) && !volume_covers(&turned, [1.0, 1.0, 1.0]));
+    }
+
+    #[test]
+    fn the_turn_tolerance_is_about_the_props_own_axes() {
+        // Authored lying on its side (own up axis along world x): 10 degrees about that axis passes the 15 degree limit,
+        // 10 degrees about the world up axis (own x axis) is past 2.5.
+        let authored = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let (s, c) = 10f32.to_radians().sin_cos();
+        let about_x = |v: [f32; 3]| [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+        let about_y = |v: [f32; 3]| [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s];
+        let check = |now: [[f32; 3]; 3]| check_prop(([0.0; 3], authored), ([0.0; 3], now), [2.5, 15.0, 2.5], 5.0, &[]);
+        assert_eq!(check(authored.map(about_x)), PropCheck::ProbeSeats);
+        assert_eq!(check(authored.map(about_y)), PropCheck::DisableAll);
     }
 }

@@ -150,6 +150,8 @@ struct Approach {
 pub(crate) struct NpcSim {
     context: SkaterPhysicsContext,
     body: SimBody,
+    /// Physics steps of this body since the NPC got it.
+    pub(crate) steps: u32,
     /// Ticks left until the bail respawn (`pc+884` / `pc+892`), while bailing.
     respawn_in: Option<u32>,
     /// Ticks since the bail while `respawn_in` runs (the bail fade's clock).
@@ -248,6 +250,8 @@ pub(crate) struct NpcSim {
     /// The PathController's trick slot (`pc+832` / `+844` / `+904`) and takeoff board yaw (`+856` / `+860` / `+930` /
     /// `+931`), research b113; cleared with the controller.
     slot: skate_core::living_world::ai_signals::TrickSlot,
+    /// `pc+796 && pc+797` of the last path tick (read through [`NpcSim::trick_ahead`]).
+    trick_ahead: bool,
     /// Half turns of spin of the current air (score state +0x3018), kept from the last airborne tick for the landing
     /// roll (the scoring runtime resets its own on landing).
     air_half_turns: u32,
@@ -272,6 +276,28 @@ struct Walker {
     b: skate_core::living_world::controller_b::ControllerB,
     line: [u8; 16],
     node: u32,
+}
+
+impl NpcSim {
+    /// An ollie or flip was coming up on `line` last tick; a line switch clears it (`82468AC8`).
+    pub(crate) fn trick_ahead(&self, line: &[u8; 16]) -> bool {
+        self.trick_ahead && self.follow.is_some_and(|(id, _)| id == *line)
+    }
+
+    pub(crate) fn set_manuals_connect(&mut self, on: bool) {
+        self.body.runtime.scoring.score_gate = on;
+    }
+
+    /// The bone impacts of its last step while it bails (the player's condition: `career_stats_host::track`).
+    pub(crate) fn bail_impacts(&self) -> Option<[f32; skate_core::hall_of_meat::BONES]> {
+        let r = &self.body.runtime;
+        let flags = &r.player_state.state_flags;
+        let wiping = r.player_input.physical.filtered_state_0 == skate_core::physics::filtered_state::FilteredCategory::Wipeout as u32
+            && !flags[68 - 52]
+            && !flags[69 - 52];
+        let bones = &r.collision_feedback.bones;
+        wiping.then(|| skate_core::hall_of_meat::part_impacts(&bones.map(|b| b.force), &bones.map(|b| b.specific_force)))
+    }
 }
 
 /// Effective animation root (GetEffectiveRoot 82BE3650; what controller B reads, b80): docs/hails-additions/26e-living-world-skater-ai.md#effective-root-and-b-reads
@@ -311,6 +337,7 @@ pub(crate) fn walker_input(runtime: &SkaterRuntime) -> skate_core::living_world:
 fn clear_line_state(sim: &mut NpcSim) {
     sim.air = Default::default();
     sim.slot = Default::default();
+    sim.trick_ahead = false;
     sim.board_yaw = Default::default();
     sim.ground_error = None;
 }
@@ -597,7 +624,7 @@ fn spawn_sim(
     // Logs must diagnose: where a promotion's game-thread time goes (a hitch report).
     info!("NPC_SIM_SPAWN_COST pooled={pooled} left={} wait_load_ms={:.1} body_ms={:.1}", pool.bodies.len(), waited.as_secs_f64() * 1000.0,
         (started.elapsed() - waited).as_secs_f64() * 1000.0);
-    let mut sim = NpcSim { context, body, respawn_in: None, bail_ticks: 0, bail_alpha: 1.0, last_node: None, pushing: false, own_speed: false, speed_cap: None, was_pinned: false, rest_ticks: 0, start_ticks: 0, braking: false, pump_cycle: 0, pump_ticks: 0, approach: Default::default(), push_ticks: 0, walker: None, follow: None, last_state: None, last_deck: None, placed: false, teleport_pending: false, placements_at_place: 0, pending_ticks: 0, respawn_node: None, toggle: Default::default(), trace_ticks: 0, chain_trace: 0, takeoff_trace: 0, takeoff_logged: false, takeoff_launch: f32::NAN, lane_flags: (false, false), handover_push: None, previous_pose: Vec::new(), previous_root: skate_core::physics::skeleton_animation_record::IDENTITY, previous_placements: 0, previous_camera: None, hold_ticks: 0, placed_at: None, placements_at_bail: 0, skater_contact: None, no_plan: None, air: Default::default(), slot: Default::default(), air_half_turns: 0, sequence_active: false, board_yaw: Default::default(), ground_error: None, since_landing: 7200, last_body: None, audio: None, audio_memory: Default::default(), speed_watch: (0.0, 0, 0) };
+    let mut sim = NpcSim { context, body, steps: 0, respawn_in: None, bail_ticks: 0, bail_alpha: 1.0, last_node: None, pushing: false, own_speed: false, speed_cap: None, was_pinned: false, rest_ticks: 0, start_ticks: 0, braking: false, pump_cycle: 0, pump_ticks: 0, approach: Default::default(), push_ticks: 0, walker: None, follow: None, last_state: None, last_deck: None, placed: false, teleport_pending: false, placements_at_place: 0, pending_ticks: 0, respawn_node: None, toggle: Default::default(), trace_ticks: 0, chain_trace: 0, takeoff_trace: 0, takeoff_logged: false, takeoff_launch: f32::NAN, lane_flags: (false, false), handover_push: None, previous_pose: Vec::new(), previous_root: skate_core::physics::skeleton_animation_record::IDENTITY, previous_placements: 0, previous_camera: None, hold_ticks: 0, placed_at: None, placements_at_bail: 0, skater_contact: None, no_plan: None, air: Default::default(), slot: Default::default(), trick_ahead: false, air_half_turns: 0, sequence_active: false, board_yaw: Default::default(), ground_error: None, since_landing: 7200, last_body: None, audio: None, audio_memory: Default::default(), speed_watch: (0.0, 0, 0) };
     let v = place(&mut sim, target, true, hold_ticks)?;
     if fit_to_ground {
         sim.body.runtime.fit_next_arrival();
@@ -677,6 +704,7 @@ fn settle(sim: &mut NpcSim, hold_ticks: u32) {
     sim.last_deck = None;
     sim.trace_ticks = trace_ticks();
     sim.slot = Default::default();
+    sim.trick_ahead = false;
     sim.board_yaw = Default::default();
     sim.ground_error = None;
     sim.hold_ticks = hold_ticks;
@@ -897,6 +925,7 @@ fn run_steps(
     }
     for (job, sim, _) in work.iter_mut() {
         let s = &mut **sim;
+        s.steps = s.steps.wrapping_add(1);
         if bump.is_some() {
             s.last_body = Some(GamePhysics::capture_context_body(&s.context, &s.body.runtime));
         }
@@ -936,7 +965,7 @@ pub(crate) fn simulate(
     mut commands: Commands,
     settings: Res<LivingWorldSettings>,
     observers: Res<LivingWorldObservers>,
-    state: Res<PopulationState>,
+    mut state: ResMut<PopulationState>,
     config: Option<Res<crate::config::Config>>,
     graphs: Option<Res<crate::graph_runtime::StockGraphs>>,
     physics: Option<ResMut<GamePhysics>>,
@@ -1041,6 +1070,10 @@ pub(crate) fn simulate(
     pool.poll_load();
     // Every 2 s: why each replay-tier NPC is not simulated (logs must diagnose).
     let report = rules.enabled && *calls % 120 == 0;
+    let ridden = &mut state.bypass_change_detection().skater_lines;
+    ridden.clear();
+    ridden.extend(npcs.iter().map(|(_, n, r, _, _, _)| (n.id, r.cursor.line, r.cursor.node)));
+    ridden.sort_by_key(|x| x.0);
     let lines = super::npc_skaters::npc_lines(&state);
     let mut count = npcs.iter().filter(|n| n.3.is_some()).count();
     // The line end's inputs, as `advance` builds them: the players and every NPC's (line, node) by serial order; a chain
@@ -1326,7 +1359,7 @@ pub(crate) fn simulate(
                 let shape_ratio = {
                     let v = target.step.map(|x| x * ai_record::FRAMES_PER_SECOND);
                     let s = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-                    if s > 1e-3 && !replay.avoid.low_prop() { replay.avoid.last.shape_speed(s, false) / s } else { 1.0 }
+                    if s > 1e-3 && !replay.avoid.low_prop() { replay.avoid.last.shape_speed(s, replay.avoid.last.trick_ahead) / s } else { 1.0 }
                 };
                 // The skater state byte `+438` (b119): airborne = an air state with no wheel touching. DB50 counts an
                 // airborne skater as off the path for the steering record.
@@ -1334,12 +1367,10 @@ pub(crate) fn simulate(
                 // This tick's ground-steer heading error (`pc+824`) for the powerslide writer; 0 when not computed.
                 let mut slide_error = 0.0f32;
                 let mut ground_steered = false;
-                // The node-change handler's gate and body point for this tick's cursor steps (sub_8246BEE0, b674). NOT
-                // RETAIL YET: the upcoming-trick test (pc+796 / +797) has no stand-in.
+                // The node-change handler's gate and body point for this tick's cursor steps (sub_8246BEE0, b674).
                 replay.body_gate = Some(skate_core::living_world::replay::BodyGate {
                     point: projected_point(sim, state_now).0,
-                    may_branch: !airborne_now && sim.walker.is_none()
-                        && !skate_core::living_world::replay::NO_BRANCH_CATEGORIES.contains(&sim.slot.category),
+                    may_branch: skate_core::living_world::replay::may_branch(airborne_now, sim.walker.is_some(), sim.slot.category, sim.trick_ahead(&replay.cursor.line)),
                     // Always the deck's forward, also biped or wiped (b706), about the skater frame's up row.
                     heading: Some((effective_deck_forward(sim), {
                         let root = effective_root(&sim.body.runtime);
@@ -1584,7 +1615,7 @@ pub(crate) fn simulate(
                 let v = base.step.map(|x| x * ai_record::FRAMES_PER_SECOND);
                 let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                 if speed > 1e-3 && !avoid.low_prop() {
-                    let k = avoid.last.shape_speed(speed, false) / speed;
+                    let k = avoid.last.shape_speed(speed, avoid.last.trick_ahead) / speed;
                     steered.step = base.step.map(|x| x * k);
                 }
                 let right = super::npc_avoid::right_of(base.step);
@@ -1662,13 +1693,16 @@ pub(crate) fn simulate(
                             let node = &line.nodes[replay.cursor.node as usize];
                             if node.flags & node_flags::OFF_BOARD == 0 {
                                 let moved = (at[0] - placed[0]).hypot(at[2] - placed[2]);
+                                let off = (at[0] - node.position[0]).hypot(at[2] - node.position[2]);
+                                // OURS: the replay -> sim handover (no retail counterpart) always keeps its speed.
+                                let (from, step) = if sim.handover_push.is_some() { (placed, target.step) } else { (node.position, node.step) };
                                 // OURS: the autopilot's skater gets no launch; it pushes off with its own pushes.
-                                let push = ai_record::spawn_push(at, placed, target.step, replay.cursor.node == 0, false).filter(|_| !sim.own_speed && !race_start);
+                                let push = ai_record::spawn_push(at, from, step, replay.cursor.node == 0, false).filter(|_| !sim.own_speed && !race_start);
                                 if let Some(v) = push {
                                     GamePhysics::push_context_velocity(&mut sim.context, v);
                                 }
                                 info!(
-                                    "NPC_SKATER_PUSH #{} {} node {} {} (moved {moved:.3} m since the hold started)",
+                                    "NPC_SKATER_PUSH #{} {} node {} {} (moved {moved:.3} m since the hold started, {off:.3} m from the node)",
                                     npc.id.serial, npc.character, replay.cursor.node,
                                     push.map_or(if sim.own_speed { "none: the autopilot pushes off".to_string() } else if race_start { "none: a racer pushes off at GO".to_string() } else { "none: left its place".to_string() }, |v| format!("{:.1} m/s", (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()))
                                 );
@@ -1702,10 +1736,16 @@ pub(crate) fn simulate(
                         let chosen = |n: u32| tricks.iter().rev().find(|r| r.line == cursor_line && r.node == n).map_or_else(|| line.node_trick(&line.nodes[n as usize]), |r| r.chosen);
                         let slot_tricks = state.npc.tricks.slot_tricks_of(state.npc.tricks.profile_name(&npc.character, npc.profile.as_deref()));
                         let v = skate_core::living_world::ai_signals::signals(line, &rules.signals, &input, &chosen, &mut sim.slot, slot_tricks);
-                        anticipated = skate_core::living_world::ai_signals::anticipated(line, &rules.signals, &input);                        v
+                        anticipated = skate_core::living_world::ai_signals::anticipated(line, &rules.signals, &input);
+                        v
                     }
                     None => Vec::new(),
                 };
+                // `sub_8246D560` skips `sub_824691A0` in sub-mode 4 and while skitching on the ground: the old value stays.
+                let waiting = sim.respawn_in.is_some() || sim.teleport_pending || sim.hold_ticks > 0;
+                if !waiting && !avoid.low_prop() && (airborne_now || avoid.last.mode != skate_core::living_world::avoid::AvoidMode::Skitch) {
+                    sim.trick_ahead = skate_core::living_world::ai_signals::trick_ahead(anticipated);
+                }
                 // Mode 4 (skitch; b65, main checked 0x8246FC78): GrabWorld every tick on the ground, no tricks.
                 let (landing_skill, world_tick) = (state.npc.tricks.landing_of(state.npc.tricks.profile_name(&npc.character, npc.profile.as_deref())), state.world.tick());
                 // Every simulated skater's own banked sequences (cMsgSequenceComplete per skater; contests score them).
@@ -1915,14 +1955,14 @@ pub(crate) fn simulate(
                         let mut input = ai_push::PushInput {
                             speed: (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt(),
                             // A racer's rubber band scales the line speed before the min / max clamp (82470830, b969).
-                            target: avoid.last.shape_speed(ai_push::target_speed(target.step, off_line, t) * race.map_or(1.0, |c| c.speed_scale()), false),
+                            target: avoid.last.shape_speed(ai_push::target_speed(target.step, off_line, t) * race.map_or(1.0, |c| c.speed_scale()), avoid.last.trick_ahead),
                             category: sim.slot.category,
                             stuck_stage: replay.avoid.controller.sub_mode,
                             against_forward: ai_push::against_line(forward, riding_fakie, along),
                             heading_error,
                             trick_frames: near.then(|| ai_push::trick_frames(line, node, into, t)).flatten(),
                             off_board_frames: near.then(|| ai_push::off_board_frames(line, node, into, t)).flatten(),
-                            slope: ai_push::slope(target.step),
+                            slope: ai_push::ahead(line, node, into, t.slope_frames).map_or(0.0, |to| ai_push::slope(target.position, to)),
                             mirrored: sim.body.runtime.animation.stance().1,
                             fakie: sim.body.runtime.animation.stance().0,
                         };

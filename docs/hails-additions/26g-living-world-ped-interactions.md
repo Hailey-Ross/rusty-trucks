@@ -152,7 +152,8 @@ neither cut into the walkable area nor solid for a ped's step. The retail code s
 - `skate-core::living_world::peds::obstacles`: `ObstacleInput::held` (separate from `inactive`, which stays the
   retail off word), `ObstacleState::held`, `ObstacleParams::held_is_obstacle` (retail true: a held prop or an
   attached mod body stays an obstacle; false = the earlier "held is ignored" rule, mod option).
-- `ObstacleParams::moving_solid` (default true), NOT RETAIL YET: stands in for the NavPower moving avoider. A
+- `ObstacleParams::moving_solid` (default true): stood in for the NavPower moving avoider, whose forces are ported
+  since (doc 26f "Contact push", "Predictive side-step"). A
   moving object is solid for a ped's step (`step_ok` / `resolve_step`: slide along its face or stay, then re-plan),
   it does not bend paths. False = moving objects do not block a ped's step; this is the switch a decoded avoider
   port replaces.
@@ -172,8 +173,8 @@ where it lies now). Their `AIController` also runs an `ObstacleAvoider` (control
 2026-10-08 they read three pools of one world container (globals `0x8308549C` = container +16 for the 8 m
 gatherer `sub_82463C08`, `0x830854A0` = +2704 for the 20 m `sub_82464000`, `0x830854A8` = +22416 for the 16 m
 `sub_82464448`; filled by `sub_826BBC40`); which object kinds those pools hold and what the avoider's modes do is
-NOT decoded, so a moved prop does not change an NPC skater's line in our port (NOT RETAIL YET; no speculative
-slow-down added).
+was not decoded then. Superseded: the avoider is ported (doc 26e, `living_world/npc_avoid.rs`) and takes the props'
+current poses and velocities, so an NPC skater now reacts to a moved prop.
 
 **Files.** `crates/skate-core/src/living_world/peds/{obstacles,obstacle_tests}.rs`,
 `crates/skate-game/src/living_world/{peds,peds_tests}.rs`, `crates/skate-game/src/physics/prop_dynamics.rs`
@@ -734,7 +735,8 @@ hotpoint class map) and the sit ops in `peds::brain` (`SetSitTimer`, `GoingToSta
 `SitValues` from the tables). skate-game `ped_plugins` loads the prop classes with their descriptors (from the compiled
 `.stategraph`), the `plugin_odds` per ped type and the placed props per district; `PED_PLUGINS` log.
 
-**NOT RETAIL YET / not wired.** Peds do not take plugins yet: the plugin graphs other than the conversation, 25 of
+**State when written (superseded: peds take plugins since "Ped plugins on world props" below).** Peds do not take
+plugins yet: the plugin graphs other than the conversation, 25 of
 their operations, the hotpoint export (benches) and the monitored-intent animations are still to port. Open in the
 research: the offer radius (ours will read the class field `E2101F2B17A0E6B5`: 10 sit / 5 bin / 15 ATM, inference), the
 offer's own tests (vfuncs 9 / 10 / 18), the spawn ring radii and the cooldown source.
@@ -841,8 +843,8 @@ joins the exported vault classes in `tables.json`; it runs in the `maps` group a
 brain drops the prop, and `present_ped_pose` places it at the rig bone `RIGHTHANDPROP` (26, 7.5 cm off `RIGHTHAND`) times the
 record's offset. A one-entry hand prop list (the newspaper box) is exported as a bare record; the loader now takes it.
 
-**NOT RETAIL YET / open.** The hand bone is inferred (every carry channel is `*RH`; which bone fills the hand matrix at
-skeleton +19504 is not decoded). The record offset mapping (`Hash_3FE1...` = Euler degrees, `Hash_DC20...` = meters,
+**NOT RETAIL YET / open.** (The hand bone is settled: `RightHandProp`, `0x8206426C`, see `HAND_PROP_BONE` in
+`ped_hand_props.rs`.) The record offset mapping (`Hash_3FE1...` = Euler degrees, `Hash_DC20...` = meters,
 applied as translation then X, Y, Z) is inferred from the value shapes. The weighted pick by the plugin object is inferred.
 The object is drawn only: no physics body, no carry channel, no release (`ThrowHandPropAtTrashBin`, `DropHandProp`,
 `HasDisposableHandProp`, `CanSitWithHandProp` are not ported), and what removes a released prop is open. Starting props on
@@ -863,13 +865,14 @@ world prop descriptors' transfer gates were not ported, so `usetrashbin.xml` exi
 
 **Evidence** [code] (TU3 recomp, reference only; research b25, b87, b90, b91, b92; verified):
 - `sub_82E3E648` starts a throw only while holding: pending + aimed bits, target, launch speed and release time; the light
-  throw (bin) is 5.0 m/s (`0x821F1790`) after 0.91667 s (`0x82063BE0`), the attack throw 10.0 / 0.8333. Its clip by the
+  throw (bin) is 5.0 m/s (`0x821F1790`) with 0.91667 s (`0x82063BE0`) of its clip left, the attack throw 10.0 / 0.8333
+  (`0x82063BE4`; see "Hand prop release"). Its clip by the
   flat angle to the target: below 0.6854 or above 5.5978 rad `HandPropThrowLightForward`, then `L45` (< 0.8854), `L90`
   (< 1.6708), `R180` (< 4.6124), `R90` (< 4.8124), else `R45` (thresholds `0x822F9144..58`, names at `0x82064A00..7C`).
 - `ThrowHandPropAtTrashBin` (`826A7998`) aims at the plugin object's hotpoint 0. Every stock bin has one hotpoint.
 - The launch solve `sub_82E16AB0`: the flat speed is the launch speed, flight time = flat distance / speed, vertical speed =
   dy / t + 4.9 t (`0x822F8FA4`); no speed or a target straight above gives zero velocity and time -1 (`0x8216DEE0`).
-- The per-ped update `82E3ED50` releases when the release time has run out, with the launch velocity from the prop's hand
+- The per-ped update `82E3ED50` releases once no more than the release time of the clip is left, with the launch velocity from the prop's hand
   position, and sets timer 35 to the flight time; `82E3EBE0` clears holding and calls the object's release (+136,
   `82C56C70`: kinematic off, velocity written only for flag 1; DropHandProp passes flag 0). A released prop stays linked
   until it leaves the box 0.5 / 2.0 / 0.5 m around the ped (`82E3F090` -> unlink `82E3FAE0`); the ped never destroys it.
@@ -894,9 +897,8 @@ body), keeps the link until the unlink box, refuses creates past 49 live release
 (doc 27 "Census camera and hand prop release from the tick"). Logs: `PED_HAND_PROP ... throw clip`, `... released body=.. velocity=..`, `... unlinked`,
 `... culled`, `... not created (pool full | no model)`.
 
-**NOT RETAIL YET / open.** The release frame: retail compares a clip time query (skeleton +17936 vfunc +36) with the
-release time; ours runs timer 34 out (equal if the query is the time remaining, inferred). The drop keeps the hand's
-velocity in retail; ours is zero. The released body uses the default physics block and box: the hand prop template's
+**NOT RETAIL YET / open.** The litter drop passes the prop's own vector at body block +144 to the release (`82E3EBE0`);
+whether a carried prop has a velocity there is not checked, so ours is zero. The released body uses the default physics block and box: the hand prop template's
 `livingworld_dynamicobject_characteristics` record is not resolved (b91), collision groups 12 / 13 / 14 are not modeled.
 The pool and cull are counted over released hand props only (retail's pool holds every live DMO). The flat angle's sign is
 inferred from the clip names. `IsNearCrossWalk` answers false. The attack throw: see the next section.
@@ -1009,7 +1011,8 @@ the slot is free, its record's carry name is requested (0.2 / 0.2); a released p
 the throw clips now play on the channel (upper body over the walk), as retail.
 
 **NOT RETAIL YET / open.** Retail requests the carry while the prop is linked; ours while held. The tazer, greet and
-warn gestures do not use the channel yet; `StopChannel` (Avoid / Collision states) is not ported. Not seen in game yet.
+warn gestures did not use the channel yet and `StopChannel` was not ported at this point; both came later (see "Greet and
+warn gestures, StopChannel on collision"). Not seen in game yet.
 
 **Verification.** skate-data data-gated `carry_clips_carry_per_bone_channel_weights` (the four carry clips: 5 of 50
 bones, the right arm chain; throws / tazer 17); skate-core `the_channel_overrides_only_its_weighted_bones_and_fades`.
@@ -1051,7 +1054,7 @@ facing the skater and never threw.
   `v_minor + k * v_major` as read (an exact intercept would subtract; ported as read).
 - Then the jitter `sub_82E17508` (3 draws: z, x in [-0.5, 0.5), a length in [0.0, 0.25) m, `0x82165A10` / `0x820C6D98`,
   a horizontal offset along the normalized (x, z)), then +1.0 m up (`0x82139A20` x `0x8231A844`), then `82E3E648(ped, point,
-  attack 1)`: holding required, launch speed 10.0, release after 0.8333 s (timer 34).
+  attack 1)`: holding required, launch speed 10.0, release with 0.8333 s of the clip left.
 - The attack clip by the flat angle to the point: below 0.5236 (`0x82063B38`) or above 5.7596 (`0x822F9138`)
   `HandPropAttackThrow`, below 2.618 (`0x822F913C`) `HandPropAttackThrowLeft`, below 3.6652 (`0x822F9140`)
   `HandPropAttackThrow` again (behind), else `HandPropAttackThrowRight` (names `0x820649A4..0x820649E4`).
@@ -1068,8 +1071,11 @@ defaults; mod keys `ped_brain.attack_throw_*`, see the bin throw section). Brain
 of peds and players passed to the brain; the attack clips in the ped clip list. The release, flight and link reuse the
 bin throw's path above.
 
-**NOT RETAIL YET / open.** The intercept epsilon: the image word at `0x82195100` does not read as a float, 1.19e-7 is
-inferred. Retail's jitter draws come from its global generator, ours from the ped's seeded RNG. A zero-length (x, z)
+The intercept epsilon is 0.00001 (`sub_82E15CD0` loads `0x8219B100`, word `3727C5AC`; the address `0x82195100` named here
+before was misread). The larger of |dx| and |dz| must be strictly larger than the other and above it, and so must each
+root's closing speed (`82E15D08..5DB8`, `82E16020..6044`). Test: `intercept_solve`.
+
+**NOT RETAIL YET / open.** Retail's jitter draws come from its global generator, ours from the ped's seeded RNG. A zero-length (x, z)
 draw keeps the point (retail normalizes it, unread).
 
 **The hit (b94, verified `82C56BA0`, `skeleton_feedback.rs:208`).** Before this change our skater body never collided
@@ -1262,7 +1268,7 @@ over and over. Two more retail rules were missing:
 
 ### Sitting and gathering rates (user: "peds seem to be too interested in sitting over just walking around. Peds also
 seem to congregate too often")
-Research b103 (main re-checked the data and our file:lines): every knob
+Research b103 (re-checked the data and our file:lines): every knob
 checked matches retail. Stock `plugin_odds` for `waypoint_sit` are 0.7 to 0.8 for most ped types (adult_male 0.8, bum
 0.3) [data]; the offer radius is the prop class field `E2101F2B` (sit 10 m) [data], read at skate-game
 `living_world/peds.rs` (offer loop); the offer scan runs every 11 manager ticks at 60 Hz (`826C0058`, b83); a refusal
@@ -1477,8 +1483,8 @@ engine places none. Their spawn position was open.
   BlackBoxPark 2, SkateSchool 1); `ftl_univ_01_kalis_locator_01`, `photo_dwtn_02_startlocator_01` and
   `street_dtwn_01_challengelocator_01` exist in no locator file, so retail keeps them pending (no host there,
   inferred) [data, export run 2026-10-16].
-- Some challenges have two elements (two people or two spots); `+28` is 0 / 1 / 2 (2 on every photo challenge),
-  meaning open.
+- Some challenges have two elements (two people or two spots); `+28` is 0 / 1 / 2 (2 on every photo challenge);
+  its meaning is in the next section.
 - Model: the marquee skeleton (`MarqueeSkeletonPres`, 133 bones) shares bones 0 to 24 by name and index with the ped
   rig, so our name binding (`present_ped_looks`, `crates/skate-game/src/living_world/peds.rs:1134`) covers the body;
   retail ships no remap table. The photographer graph names `PHOT_SHOOT_REVIEW_N_0_N`, which no anim bank contains
@@ -1487,16 +1493,70 @@ engine places none. Their spawn position was open.
 **Change (step 1 of the port).** `tools/asset_pipeline/marquee_hosts.py`: the `livingworld` setup group writes
 `living_world/marquee_hosts.json` = per challenge and element {challenge, element, entity key, entity name (the key is
 `hash64` of a `livingworld_entities` name: all 80 resolve, 23 people), locator, flag, map, matrix}; unplaced names keep
-`matrix: null`. Test `tools/asset_pipeline/test_marquee_hosts.py`. Not yet read by the
-game.
+`matrix: null`. Test `tools/asset_pipeline/test_marquee_hosts.py`. The game reads it
+since 2026-12-30 (next section).
 
-**Next.** Spawn the hosts from that list on the marquee graph (ops research b131), offline free skate, with a mod
-entry point to add, move or remove hosts (stable id = challenge key + element index; the entity key is not
-unique: one pro hosts 12 challenges).
+The stable id is challenge key + element index; the entity key is not unique (one pro hosts 12 challenges).
 
-**Open.** When retail spawns / despawns a host (who calls `sub_82553DD0`, the `IgnorePrereqForLivingWorld` filter,
-distance), the heading (row 2 of the matrix, inferred), the `+28` flag, the clear-area box `sub_82554698` builds
-around a host.
+## Standing pros: the host controller (2026-12-30)
+
+**Problem.** The exported hosts were read by nothing: no pro stood at a challenge spot in free skate.
+
+**Retail** (TU3 code read at each address; the data is the sample install's):
+- The CharacterManager `82553DD0` compares the eligible challenges with the last set: a challenge that left the set
+  releases its hosts (`82555E68`), a new one adds them (`825543E0`). Eligible (`82BD2328`): the record's world is the
+  current one, its load mask fits, and the career predicate passes unless the record's `IgnorePrereqForLivingWorld`
+  is 1. None of the 495 challenge records of the main bank holds that field, so the career decides alone and nothing
+  needs exporting for it (DLC banks not checked). A completed challenge drops out with its career state.
+- Every frame (`82553D80` -> `82554AA8` -> `82554C68`) a host's box is tested against the player's. The host box
+  (`82554698`) is the spot +- r on all three axes; r = the cull distance of the `livingworld_census_ranges`
+  `pedestrians` record (the larger of the two circles when the first one's speed is lower, 90 m), plus 10
+  (`0x821963E4`) when the host's **model** record has `category` 1 (marquee): 100 m. The player box (`82DD7F68`) is
+  0.29 to each side (`0x822F8BA0`) and 1.74 high (`0x8207904C`). One test both ways, no hysteresis.
+- Game mode 3 (Free Play, `0x830B7AE8`) blocks new hosts in `82554C68`.
+- The spot's four matrix rows go into the spawn as they are; row 2 is the forward axis, the one our placed peds use.
+- Element `+28` counts only while the host's own challenge runs (`82556A68`, `825563A0`): 0 = the host leaves, 2 = it
+  moves to a second locator named at element `+32`, 1 = it stays. Hosts of other challenges stay (the record field
+  `16E7E79B28332502` that could remove them is in no record).
+- Once a challenge starts, the hosts that stay get brain `+3277` bit 0x40, and so does a host spawned for its own
+  running challenge (`82555724`): no greeting. No code that clears it was found but the brain's reset, so it lasts
+  until the host is spawned again.
+- ProTrackSkater: Begin `826A2BE8` puts the player on the attention stack (kind 7), Update `826A2C80` sets speech 32
+  and, with the upper body free, timer 19 (`ProRecTimer`) out and that bit clear, plays `GreetChannel`, sets speech 28
+  and restarts the timer with `RecTimer` (default 8.0 `0x82099250`, the graph passes 16); End `8269FDC0` pops the stack.
+
+**Change.**
+- `skate-core` `living_world/marquee_hosts.rs`: the rules as pure functions (box, flag, spot, heading, who stands), in
+  id order. `peds/brain.rs`: ProTrackSkater.
+- `skate-game` `living_world/marquee_hosts.rs`: `MarqueeHosts` (the exported list, the mods' changes, who stands now) and
+  `step_hosts`, once per fixed step before the population's records go out. Availability is `Challenges::available`,
+  the sign-up prompt's own test. A missing or unreadable file gives one info line and no hosts. Log: `MARQUEE_HOST`.
+- `peds.rs`: a ped type runs the AI graph its record names (`marquee.xml`, `Photographer.xml`), never the pedestrian
+  graph instead. The marquee people are not in the ped model export, so their roster model stands in.
+- `marquee_hosts.py` also writes `challenge_locator` / `challenge_matrix` (element `+32`). Until the game files are
+  refreshed a flag 2 host leaves while its challenge runs instead of moving.
+- Mods (capability `challenge_hosts`, reference `sdk/ENGINE_API.md` "Challenges"): `sdk.challenges.set_host`,
+  `remove_host`, `reset_host` and `hosts` -> `modding/challenges.rs` -> `MarqueeHosts::set` / `reset`. `clear_owner`
+  undoes a mod's changes when it stops. Two mods on one host: the last mod id in order wins. An entity the loaded ped
+  tables do not know is a command error; names, element (0 to 255), flag and finite places are checked before that.
+
+**NOT RETAIL YET.**
+- The pros hold nothing: the camera, the horn and the board are missing (the roster board is hidden).
+- With everything unlocked (the default) every challenge is available, so all hosts stand; one person listed for two
+  challenges on one spot (`vert_ind_01` / `vert_indu_01`) stands once.
+- A host leaves the moment its box does; retail also asks the ped first (vfn +160, not decoded). The taken-spot
+  check (`82554B38`, up to 8 areas) is not ported.
+- Only our Free Play options count as game mode 3. The hosts are off online and with the challenges opt-in off (ours).
+- ProWaitingForSkater (`826A2D88`, three interface calls) and the photographer's own ops are not ported: he stands.
+
+**Not checked.** The bits `82556B38` sets on flag 1 hosts; the second spawn array `0CBE4B5EE9580E8D` (no record has it);
+whether a standing pro dodges a skater in retail as our standing peds do; the look in the game.
+
+**Tests.** `skate-core` `living_world::marquee_hosts::tests` (5),
+`a_standing_pro_looks_at_the_player_and_greets_once_per_timer`; `skate-game` `living_world::marquee_hosts::tests` (4, and
+the ignored `installed_marquee_hosts_resolve` with `SKATE3_ASSET_ROOT`), `modding::challenges::tests`
+`a_mods_challenge_hosts_are_listed_for_the_map_and_end_with_the_mod` and `a_mod_changes_at_most_256_challenge_hosts`;
+`skate-mods` `challenge_hosts_validate_and_the_lua_calls_submit_them`; `test_marquee_hosts.py`.
 
 ## IsFacingSkater: a half angle through a cosine, and its distance (2026-10-16)
 
@@ -1679,22 +1739,32 @@ asked whether peds stumble when another ped runs into them: probably yes.
   `5E566360FDC5FDD1` (6.0 / 6.0, exported as `knockdown_speed_flagged_a` / `_b`) replace the skater ones. Under the
   zombie cheat (`0x83085494` vfn156) a ped's touch gives neither a knock-down nor a stumble. A toucher whose chaser
   component answers vfn92 (`82E3D968`: its `brain+3276` bit 0x02) knocks the ped down whenever the set allows it and
-  counts on `brain+3248`; that bit's setter is chaser vfn88 (`82E3D920`, only in vtables `0x8232C198` / `0x8232CEA0`),
-  whose caller was not found.
+  counts on the touched ped's `brain+3248` (`82E39974..99B8`). That bit's setter is chaser vfn88 (`82E3D920`), called by
+  the motion graph behavior SetAttemptingTakedown (Begin `826AE3C0` with 1, End `826AE3E0` with 0). `template/attack.xml`
+  has it on PlayAttack, AttackComplete and TakedownSuccessful, not on TakedownFailed [data].
 - The classifier `sub_82E38400` lets a ped toucher through after a center distance test (R = the two vfn28 values
   summed times 2.0, `0x82060C50`), and drops it when the touched ped's state `+0xEC` is 2 and two component checks are
   clear (meaning open).
 
 ### Change
 - `skate-core` `peds/skater_contact.rs`: `CollisionRules::ped_knockdown_speed` (data, `skate-data` reads the export)
-  and `ped_reaction` (the ped toucher rule above; `forced` is passed false until the setter is found).
+  and `ped_reaction` (the ped toucher rule above).
+- `forced` (2026-12-30): a toucher whose brain runs a takedown attempt (`takedown_active`) knocks the ped down at any speed
+  when the touched ped's set allows it, and `PedEvent::Tackled` counts it on that ped's `takedowns` (retail
+  `brain+3248`, read by the give-up test `826AD690`). Our attempt ends at the decision because the success clip does not
+  play, so the bit is not held through TakedownSuccessful. Not run in game.
 - `skate-core` `peds/wander.rs`: `separation_blocker` names the ped that refuses a step.
 - `skate-game` `living_world/peds.rs`: the skater touchers are the players then the NPC skaters (their replay sample's
   position and velocity) in id order; a step refused by another ped is a body contact (`PedContact`), and both peds
   take the other as toucher on their next step (`ped_hit`). The log line `PED_SKATER_CONTACT` names the toucher
   (`by=`), and `PedEvent::Hit::toucher` carries it into the mood broadcast.
 - NOT RETAIL YET: an NPC skater is the same 0.35 m cylinder as the player; a ped's touch speed is the closing speed
-  along the line between the two peds (retail: each body's speed after the Havok solve).
+  along the line between the two peds. Retail (`82E39638..9750`) takes the lengths of the touched body's linear (+32) and
+  angular (+48) velocity after the solve and goes on when either is above the entity's gate; that needs the NPC skater's
+  and the walking ped's bodies in one solve, which we only have for the local skater. The direction boundaries (-145, -35,
+  35, 145 degrees) match retail and are tested.
+- NOT RETAIL YET: our `takedowns` also counts the ped's own touches of its player target; retail counts only tackles by
+  another ped.
 
 ### Verification
 - Tests: `a_ped_touching_a_ped_uses_the_ped_thresholds_and_zombie_mode_drops_it` (core),
@@ -1702,7 +1772,9 @@ asked whether peds stumble when another ped runs into them: probably yes.
   through a crowd, and a chaser running past peds.
 
 ### Open
-- The forcing bit's setter (chaser vfn88 caller) and the classifier's state-2 exclusion.
+- The classifier's state-2 exclusion.
+- `82E3D920` with 1 also sets the state of the component at `ped+5892` (+16, +124) to 5 with a 0.2 s value (+176) unless it
+  is 7; what that state does is not read.
 - Whether retail NPC skaters' bodies use the player's capsule or their own (the ped hits recomp session would show it).
 
 ## Peds use their hand props: eat, drink, phone calls, reading, litter (2026-10-16)
@@ -2603,7 +2675,11 @@ Retail (TU3, evidence only; re-implemented; research b4, `b5-ped-mood-events.md`
 
 ### Mood prerequisites
 
-Prerequisites of a record's category (`sub_82BFED98`, AND of the items; each item `sub_82BFEA60` about the ped itself) [code]: kind 2 OwnPluginObject, 3 the squared distance from the ped to the record's position (`+48`), 4 the ped is chasing, 6 the second entity is the ped itself (`sub_82E41060`'s input), 8 the `flee` want (slot 10) is pending, 9 zombie mode. Comparators: 0 the value, 1 its negation, 2 farther than the item value, 3 nearer; any other is false. Only kind 3 has a distance (0.0 otherwise) and only kind 3 squares the item value. NOT RETAIL YET: kinds 1 (`0x8269A888` vfunc +16), 5 (`0x8269A950` vfunc +8 with the position) and 7 (the chasee's `0x8258E778` vfunc +12) are false (research b152).
+Prerequisites of a record's category (`sub_82BFED98`, AND of the items; each item `sub_82BFEA60` about the ped itself) [code]: kind 2 OwnPluginObject, 3 the squared distance from the ped to the record's position (`+48`), 4 the ped is chasing, 6 the second entity is the ped itself (`sub_82E41060`'s input), 8 the `flee` want (slot 10) is pending, 9 zombie mode. Comparators: 0 the value, 1 its negation, 2 farther than the item value, 3 nearer; any other is false. Only kind 3 has a distance (0.0 otherwise) and only kind 3 squares the item value. Kinds 1, 5 and 7 answer false (research b152):
+
+- Kind 1 (`0x8269A888` vfunc +16): no stock reaction uses it. Its meaning is not checked.
+- Kind 5 (`0x8269A950` vfunc +8 with the position): the position is inside the ped's own patrol zone; the state graph condition `EntityOfInterestIsInZone` (`826AF310`) makes the same call. The ped's part is at +1920 (`82E33198`); without a zone it answers false (`82E21300`, `82E21358`). Only the set `security01` asks for it (presence and nearbychase, must be true), used by `security_nsz01` and `security_nsz02`. False is what retail gets on every map of the disc: see [Security guard zones](#security-guard-zones-no-disc-map-paints-one-2026-12-30).
+- Kind 7 (the chasee's `0x8258E778` vfunc +12): the chased one has a protector; the state graph condition `ChaseeHasProtector` (`826ACC80`) makes the same call. Stock data asks for it only on nearbychase, must be false, in 10 sets, and all 10 also ask that the ped is not chasing (kind 4). A ped that is not chasing has no chasee, so false is right; one that is chasing already fails kind 4. The stock result is therefore the same without it.
 
 ## Code reference: living_world/peds/plugins.rs
 
@@ -2624,7 +2700,23 @@ One transfer condition for `ped` at `prop`: `HasHandProp` (`826AD1A8`), `HasDisp
 
 ### Plugin prop check
 
-`82C56DB0` on one prop: `authored` / `now` = (position, basis columns). Moved farther than `max_distance` from its authored spot (|d|^2 - max^2 > 0) -> off. Every rotation element within 2^-16 of the authored -> probe the seats. Otherwise the relative rotation as a rotation vector (`8296F1A0`: axis x angle, radians) is compared per axis with `tolerance_deg` x 0.0174533 (`0x8206D110`); any axis over -> off. NOT RETAIL YET: the volume-box test (`*(0x83085494)` vf+144) is not ported, and the frame of the relative rotation (`8286CAF0`'s operand order) is taken as world (now x authored^T).
+`82C56DB0` on one prop: `authored` / `now` = (position, basis columns). Moved farther than `max_distance` from its authored spot (|d|^2 - max^2 > 0) -> off. Every rotation element within 2^-16 of the authored -> probe the seats. Otherwise the relative rotation as a rotation vector (`8296F1A0`: axis x angle, radians) is compared per axis with `tolerance_deg` x 0.0174533 (`0x8206D110`); any axis over -> off. The relative rotation is the dots of the prop's axes now with its authored axes (`82C56FB8..`), so the tolerances are about the prop's own axes. Between the distance and the rotation tests, any volume of the list from `*(0x83085494)` vf+144 (`826BE950`) that covers the prop's position switches it off, moved or not (`82C56F20..6FB4`). These are not all world volumes: the list is the running challenge's (`Sk8ChallengeSystem` +0x17C, ids at +0x28), filled from the entries of challenge field `2E5DDC8A3CBEFE6E` whose first word is 2 (id at entry +16; `82561398`, `82561450`) while the challenge is in state 4 or 16, and emptied at its end (`82561250`). `82DD87A8` tests center -/+ the signed sum of the half axes, bounds included ([`volume_covers`]).
+
+The field is an array of 24-byte entries: the operation at +0, a volume id at +16 (`82DD7818` looks it up; a missing one is skipped). Operation 0 clears the living world's peds and vehicles (`826BEB68`), 1 clears those inside the volume (`826BEBC8`), 2 does the same and also puts the volume on the list above. The ids are trigger volumes in the challenge's own hull, named `<challenge>_challengeboundary*`. On the base disc 36 rows carry the field and 12 challenges have an operation 2. Plugin props inside, by the signed test: `film_univ_05` 13, `film_univ_06` 7, `film_dwtn_03` 2, `otl_indu_03_accu_01` 2; `film_dwtn_04`, `otl_indu_03_list_01`, `otl_indu_03_list_02`, `photo_indu_02` and `photo_indu_03` none. `photo_univ_08`, `photo_univ_09` and `photo_indu_05` have a negative reach on z, so they cover nothing. Downloadable content is not counted.
+
+**Change.** `tools/asset_pipeline/challenges.py` writes `living_world_operations` (operation, volume) on each challenge row; files converted before that need Refresh Game Files. `PedClosedVolumes` (`skate-game/src/living_world/ped_plugins.rs`) holds the running challenge's volumes and one list per mod; `think_peds` asks `switched_off` for every prop, moved or not. An emptied list gives the seats back on the next check.
+
+The running row fills the challenge's list (`manual_connector::sync`), and it empties when the challenge ends.
+
+A listed volume also takes no new census ped, and the start clears peds and cars: see [A challenge start clears peds and cars](#a-challenge-start-clears-peds-and-cars).
+
+**Mods.** `sdk.world.close_to_peds({{center, size, yaw}, ...})` (capability `ped_areas`, at most 32 boxes) fills the mod's list
+(`modding/ped_areas.rs`). Each call replaces it; `nil`, an empty list, the mod's end and a map change empty it. It removes
+nobody: peds already inside walk on. A mod's own challenge has all three operations in `living_world` of its definition
+(doc 42 [the mod entry](42-challenges.md#change-the-mod-entry-moddingchallengesrs-sdkchallenges)). Tests:
+`a_mods_closed_areas_replace_each_other_and_end_with_the_mod`, `ped_areas_validate_and_the_lua_calls_submit_them`.
+
+Not run in game.
 
 ### Plugin prop offer
 
@@ -2741,7 +2833,7 @@ A re-hit of a ped getting up (`template/knockdown.xml` `Falling` from `RecoveryC
 
 ### Ped touching ped
 
-[code] `sub_82E38FB8` kind 5 with a ped as toucher (`sub_826C2C70`): the ped thresholds; under the zombie cheat (`0x83085494` vfn156) a ped's touch never knocks down and gives no stumble either; `forced` = the toucher's chaser component answers vfn92 (`82E3D968`, its `brain+3276` bit 0x02), a knock-down whenever the set allows one. NOT RETAIL YET: what sets that bit (chaser vfn88 `82E3D920`) is not found, so callers pass false.
+[code] `sub_82E38FB8` kind 5 with a ped as toucher (`sub_826C2C70`): the ped thresholds; under the zombie cheat (`0x83085494` vfn156) a ped's touch never knocks down and gives no stumble either; `forced` = the toucher's chaser component answers vfn92 (`82E3D968`, its `brain+3276` bit 0x02), a knock-down whenever the set allows one. SetAttemptingTakedown sets that bit (`82E3D920`); ours: the toucher's takedown attempt is running.
 
 ## Code reference: living_world/ped_hand_props.rs
 
@@ -2751,7 +2843,7 @@ Detail moved out of the code comments of `crates/skate-game/src/living_world/ped
 
 Ped hand props (b87, b89): the `livingworld_handprops` records (offset, carry channel) and their models (`living_world/hand_props.json` + `hand_props/<key>.glb`, setup `tools/asset_pipeline/hand_props.py` from the retail DMO templates), and the held object on the ped.
 
-Retail: SpawnInteractionBasedHandProp requests the record (`82E3DDA0`, `brain+3279` 0x01); the ped update creates the DMO (`82E3DE18`) and attaches it (`82E3EC60`: `ped+5920`, `brain+3278` 0x02); every frame `82E3E4F0` / `82E3E1B0` put it at the hand matrix composed with the record's local offset [code]. NOT RETAIL YET: the hand bone is RIGHTHANDPROP (rig 26) [inferred: every carry channel is `*RH`; which bone fills the hand matrix at skeleton +19504 is not decoded]; the record fields `Hash_3FE1...` = Euler rotation in degrees and `Hash_DC20...` = translation in meters, applied translation then X, Y, Z [inferred from the value shapes; the record loader is not read].
+Retail: SpawnInteractionBasedHandProp requests the record (`82E3DDA0`, `brain+3279` 0x01); the ped update creates the DMO (`82E3DE18`) and attaches it (`82E3EC60`: `ped+5920`, `brain+3278` 0x02); every frame `82E3E4F0` / `82E3E1B0` put it at the hand matrix composed with the record's local offset [code]. The hand bone is RightHandProp (rig 26): the bone table builder `82E33070` looks the name up (`0x8206426C`) [code]. The record fields `Hash_3FE1...` = Euler rotation in degrees and `Hash_DC20...` = translation in meters, composed as T(offset) x Rz x Ry x Rx x inverse(attach) (`82E3E1B0`, research b204 / b205).
 
 Release (b90, b91): the brain's throw / drop (`skate_core::living_world::peds::hand_prop`) releases the object here: it becomes a prop body created mid-game (`GamePhysics::spawn_runtime_prop`, doc 27 "Props created mid-game") with the release velocity, its model follows the body, and the ped keeps the link until the prop leaves the unlink box. The ped never removes it (b90 §3); the dynamic-object pool (49) and the census cull (100 m) do.
 
@@ -2781,9 +2873,13 @@ Detail moved out of the code comments of `crates/skate-core/src/living_world/ped
 
 Ped hand prop release (b25, b87, b90): the throw at a trash bin, the drop, the release frame and the unlink.
 
-Retail [code]: `sub_82E3E648` starts a throw (holding required; pending + aimed bits, target, launch speed, release time, the clip by the angle to the target), the per-ped update `sub_82E3ED50` releases the held object when the release time runs out, aimed with the launch velocity of `sub_82E16AB0` and timer 35 = the flight time, through `sub_82E3EBE0` (holding cleared, the object goes into physics); a released object still linked to the ped is unlinked by `sub_82E3FAE0` once it is outside the unlink box around the ped. The ped never destroys it (b90 §3).
+Retail [code]: `sub_82E3E648` starts a throw (holding required; pending + aimed bits, target, launch speed, release time, the clip by the angle to the target), the per-ped update `sub_82E3ED50` releases the held object once no more than the release time of the throw clip is left, aimed with the launch velocity of `sub_82E16AB0` and timer 35 = the flight time, through `sub_82E3EBE0` (holding cleared, the object goes into physics); a released object still linked to the ped is unlinked by `sub_82E3FAE0` once it is outside the unlink box around the ped. The ped never destroys it (b90 §3).
 
 The attack throw (ThrowHandPropAtWantTarget, `sub_82E3E960`, b92 / b93) aims at the target first: both the target and the ped are predicted ahead, the XZ intercept solve `sub_82E15CD0` picks the earliest point (or, with no solution, the ped's own predicted position), a random horizontal jitter and a lift follow. A released prop that hits the skater is an ordinary prop contact: retail has no hand-prop hit, bail, speech or score code (b92 Q2).
+
+The release time is time left, not time since the start [code]. Both throws set `brain+3279` bit 0x80, and with it `82E3ED50` calls skeleton +17936 vfunc +36 (vtable `0x8232C4C0`, `82D1D5F8`) and releases when the result is at or below `brain+3256`. `82D1D5F8` returns the clip's vfunc +20 minus its vfunc +24, not below 0, and 0 when nothing plays. `82D1D4B8` clamps vfunc +24 to 0..vfunc +20, so +20 is the length and +24 the time played. The stock clips [data, 30 fps] are 1.333 s (attack), 1.433 s (attack `R90`) and 1.5 s (light), so the prop leaves the hand 0.5, 0.6 and 0.583 s into the clip. Timer 34 is only read when the bit is clear (the litter drop). Ours reads the channel (`channel_remaining`) and falls back to timer 34 only when the clip did not start (not in the anim set).
+
+A ped that is knocked down or tased keeps its prop: `DropHandProp` is only in the stock graphs `pedestrian_newchasee`, `pedestrian_wanttotaze` and `pedestrian_zombiefollow` [data], and no collision state has it. `StopChannel` fades the carry pose and `82E3F048` asks for it again when the channel is free. A throw whose clip is stopped has no time left, so the prop goes then with its launch velocity; whether retail still finds the clip during the 0.2 s fade is not checked.
 
 ### Hand prop intercept
 
@@ -3019,11 +3115,13 @@ clip kept playing through a knock-down.
   `0x82307D1C`, blends 0.2 / 0.2 `0x82099280`), then the 3.5 s timer, then the speech. Without a target the warn says
   nothing and drops the want when `deactivateWant` is set. The anim set fields: `GreetChannel` `Hash_6F928ECB7DFA7A05`
   (`NPC_GRTCHN_POS_LO_0_01..05`, marquee `IP_GRTCHN_*`), `WarnChannel` `Hash_C3298FF93E24D541` (`NPC_WARN_CHN_*`).
-- The Collision state machine runs `StopChannel` (`motiongraph_collision.xml`).
+- The Avoid and Collision state machines run `StopChannel` (`motiongraph_avoid.xml`, `motiongraph_collision.xml`). Begin
+  `8269FEB8` does nothing on a free channel, else sets its fade to the behavior's `blendOutTime`; the factory `826C9A20`
+  defaults it to 0.2 s (`0x82099280`) and neither graph sets it.
 
 **Change.**
-- skate-core `peds/anim.rs`: `GreetChannel`, `WarnChannel` in the loaded names; `channel_stop_own` (stop with the
-  clip's own blend-out; the behavior's fade is NOT RETAIL YET).
+- skate-core `peds/anim.rs`: `GreetChannel`, `WarnChannel` in the loaded names; the stop uses
+  `channel_stop` with `BrainSettings::stop_channel_fade` = 0.2.
 - `peds/brain.rs`: both Begins push `ChaseRequest::GestureClip` when the target resolves; the warn Begin also gates
   its timer and speech on the target and drops the want without one; `BrainSettings::gesture_blend` = 0.2 (data).
 - `peds.rs`: the host plays the gesture on the channel (`PED_GESTURE` log) and stops the channel when a collision
@@ -3083,3 +3181,65 @@ CAUGHT_2; presentation only). Not seen in game. Open: a data table for the chase
 **Not retail yet.** The pitch is measured from a fixed 1.6 m eye height (retail: the animated head). Per ped type: each `livingworld_entities` record names its post-adjust and head-tracking records (the export carries 110 of 157 directly: 42 marquee pros `ip_with_skateboard`, 68 `default`; the rest fall back to `default`), parsed with parent inheritance into the ped catalog (`skate-data` `ped_anim.rs`).
 
 **Verification.** Tests `spectate_cheers_at_scores_boos_a_bail_and_gets_bored_without_either`, `recognizers_cap_and_recognition_greets_and_looks_at_the_player`, `yaw_fills_the_head_first_then_spills_down_and_holds_at_the_edge`, `pitch_is_clamped_up_and_down_separately_and_close_targets_keep_the_yaw`, and on the real rig `living_world_head_look_turns_the_head_about_world_up` (a 30 deg yaw turns the head 30.0 deg about world up, axis y 0.988, towards the target's side; a pitch about a level axis, face up for a positive pitch; our rig has all six bones, indices 3..8). Desktop contest run 14:19: 0 errors; greets 188 (226 the run before, so recognition did not add a flood).
+
+## A challenge start clears peds and cars
+
+2026-12-30. The field and its operations: [Plugin prop check](#plugin-prop-check).
+
+**Problem.** A challenge started among whatever peds and cars were there, and peds kept spawning into its closed area.
+
+**Retail** (TU3, each address read):
+- `82561198` runs once at the challenge's start and walks the operations in order (`82561398`, `82561450`): 0 calls
+  `826BEB68` (everywhere), 1 and 2 call `826BEBC8` with the volume. Both go to the ped and the vehicle manager only; NPC
+  skaters are not touched.
+- Peds (`82E43BD0`, `82E43CC8`): kept only when the CharacterManager's id set (+0x5D30, asked by `826C0588` through
+  `82E34AA0`) holds the ped. `82554C68` puts its own characters in that set: the standing pros and hosts. Nothing
+  excepts a ped that is on screen, chasing, sitting or close.
+- Cars (`82C42958`, `82C42A58`): the same question always answers yes (`8281DD70`), so every car goes, parked or held.
+- "Inside" (`82E0C278`, `82DD8498`) is an overlap of the actor's own collision shape with the volume's real shape, not the
+  signed point test of the closed list.
+- They vanish: the actor is queued (`826C3A80`) and the census man's next update destroys it (`82E1F970`, `82E23488`,
+  `82C36AA8`, `82C42E78`). The path has no fade.
+- The ped spawner refuses a spawn point inside a closed volume (`82E22F30`, list from `826BE950`, signed test `82DD87A8`),
+  unless byte +98 of the request is set. The car spawner (`82C36300`) has no such test. After the clear both census
+  passes go on, so peds and cars come back from their spawn rings.
+
+**Change.** `LivingWorld::clear_ambient` and `TickInputs::closed_to_peds` (`skate-core` `population.rs`),
+`PopulationState::clear_ambient` (`skate-game` `living_world/mod.rs`), and `manual_connector::sync`, which runs the row's
+operations when a challenge starts. The operations are data on the challenge row. A mod's `PedClosedVolumes` entry stops
+spawns too and goes with the mod. A client decides nothing. Rows converted before the field was exported need Refresh
+Game Files.
+
+**NOT RETAIL YET.**
+- Peds and cars that a world script placed stay. In retail a script ped is not seen entering the kept set (`828A57B8`),
+  so one that already stands there would go; whether a challenge's script places its peds before or after this clear is
+  not checked.
+- The tested shape is ours: body A's capsule size as an upright cylinder for a ped, a cylinder along the road for a car.
+
+**Not checked.** Who sets byte +98; whether a retry clears again (ours clears when the running challenge changes); a car
+the player holds while it is cleared; the look in game.
+
+**Tests.** `skate-core`: `a_clear_takes_census_peds_and_cars_only`, `no_ped_spawns_inside_a_closed_volume_but_cars_do`.
+`skate-game`: `a_clear_goes_out_with_the_next_records`, `a_clear_volume_takes_what_touches_it`,
+`challenge_operations_clear_everywhere_or_in_their_volume`, `a_start_is_reported_once`.
+
+## Security guard zones: no disc map paints one (2026-12-30)
+
+**Question.** `security_nsz01` and `security_nsz02` never react to presence or a nearby chase, because mood
+prerequisite kind 5 asks whether the position is in the guard's own patrol zone.
+
+**Retail** (TU3, each address read):
+- Only a guard has a zone object: its constructor `82E3FD88` (created by `82E23608`) stores one at +1928. It holds a name.
+- The name is read once at the guard's place (`82E400B8`): world painter layer 6, `livingworld_security_guard_areas`, by
+  `826C39F8` -> `82C0EAC0`, cut before `Area`. Nothing painted there gives an empty name, and an empty name is no zone
+  (`82E22818`), so `82E21300` / `82E21358` answer false.
+- A position is in the zone when the layer's name there is that prefix plus `Area` (`82E0FC90`); `Buffer` is the ring
+  around it (`82E0FD60`).
+
+**Data.** All ten `worldDIST_*.big` world streams of the disc, every region layer counted: the guard layer exists in
+University only, 15 tiles with one empty leaf each, no key and no painted leaf. The same count finds 16437 painted leaves
+of the ped census layer in DownTown, 3660 in Industrial and 7962 in University. Downloadable maps are not counted.
+
+**Result.** No guard gets a zone on the disc's maps, so kind 5 is false in retail as in ours, and the guards' silence is
+retail. Nothing is exported or ported. A map that paints the layer would need it in `CENSUS_LAYERS` (`living_world.py`)
+and the name test above.

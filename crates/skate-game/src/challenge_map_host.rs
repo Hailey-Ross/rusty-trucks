@@ -1,8 +1,9 @@
 //! The Challenge Map screen's natives (FEChallengeMap 8264A8A8, b255) and picker callbacks (b256).
 //! Details: docs/hails-additions/31-retail-menus.md#challenge-map-host
 use crate::apt_vm::{to_integer, Value, Vm};
-use skate_core::challenge_map::{Action, ChallengeMapState};
-use skate_core::menus::{EntryKind, EntryRef, MenuContext, MenuRegistry};
+use skate_core::challenge_map::{Action, ChallengeMapState, Pick};
+use skate_core::challenges::poster::{Poster, PosterView};
+use skate_core::menus::{EntryKind, MenuContext, MenuRegistry};
 
 #[derive(Clone, Default)]
 pub struct ChallengeMapHost {
@@ -16,8 +17,10 @@ pub struct ChallengeMapHost {
     pub open: bool,
     /// Screen states to post to the movie, in order.
     pub states: Vec<i32>,
-    /// A leaf the player selected, for the stage to dispatch.
-    pub selected: Option<EntryRef>,
+    /// An option the player confirmed, for the stage to dispatch.
+    pub selected: Option<Pick>,
+    /// "Own it or kill it?" is to be asked, for the stage to show.
+    pub ask: bool,
     /// B at the root asked to close the screen.
     pub close: bool,
     /// Each challenge's objective titles (8264C9C8 / 8264D130) and the time format a death race's title uses.
@@ -35,25 +38,25 @@ fn arg_flag(args: &[Value], i: usize) -> bool {
 }
 
 impl ChallengeMapHost {
-    /// The highlighted row's challenge titles (GetActiveChallengeData), none on a folder or location.
-    fn active_titles(&self, registry: &MenuRegistry, ctx: &MenuContext) -> Option<&crate::objective_titles::Sides> {
-        let rows = self.state.rows(registry, ctx);
-        let row = rows.get(self.state.hilight).filter(|r| r.entry.kind == EntryKind::Challenge)?;
-        self.titles.0.get(&row.entry.id)
+    /// The open page's challenge titles (GetActiveChallengeData: the current node, b255), none on a folder or location.
+    fn active_titles(&self) -> Option<&crate::objective_titles::Sides> {
+        self.titles.0.get(&self.state.page().filter(|e| e.kind == EntryKind::Challenge)?.id)
     }
 
     /// Screen init (`sub_826457E0`) on the mode root (`progression` offline).
     pub fn open(&mut self, registry: &MenuRegistry, ctx: &MenuContext, root: &str) {
         let (state, states) = ChallengeMapState::open(registry, ctx, root);
-        *self = Self { state, open: true, states, ..Default::default() };
+        let (titles, numbers, durations) = (std::mem::take(&mut self.titles), self.numbers.clone(), self.durations);
+        *self = Self { state, open: true, states, titles, numbers, durations, ..Default::default() };
     }
 
-    /// An action from a callback or a key: its states, its leaf, its close.
+    /// An action from a callback or a key: its states, its option, its close.
     pub fn apply(&mut self, action: Action) {
         match action {
             Action::None => {}
             Action::Refresh(states) => self.states.extend(states),
-            Action::Select(entry) => self.selected = Some(entry),
+            Action::Select(pick) => self.selected = Some(pick),
+            Action::AskReplay => self.ask = true,
             Action::Close => self.close = true,
         }
     }
@@ -84,16 +87,27 @@ impl ChallengeMapHost {
                     Some(Value::Undefined)
                 }
                 // The picker asks per row (menu, row): our grayed rule (no handler, grayed; folders by their children).
-                "OnMenuGetItemEnabled" => Some(Value::Bool(self.state.rows(registry, ctx).get(index(1)).is_some_and(|r| r.enabled))),
+                "OnMenuGetItemEnabled" => Some(Value::Bool(self.state.row_enabled(registry, ctx, index(1)))),
                 _ => None,
             });
+        }
+        // The page's panel asks the sign-up poster's natives with isInMap set (825BFF98 and the rest, b947).
+        if matches!(object, "Mission" | "TeammateSelect") && self.open && self.state.page().is_some() {
+            let panel = self.state.panel.take();
+            let shown = panel.is_some();
+            let poster = panel.unwrap_or_else(|| Poster::new(PosterView { can_sign_up: true, ..Default::default() }));
+            let mut host = crate::poster_host::PosterHost { poster, teammates: Vec::new() };
+            let value = host.call(vm, language, &self.numbers, object, method, args);
+            self.state.panel = shown.then_some(host.poster);
+            return value;
         }
         if object != "FEChallengeMap" {
             return Ok(None);
         }
         let s = &self.state;
         Ok(Some(match method {
-            // 8264AF28: [count, selected, labels, header, icon 1, icon 2]; list 3 marks picker headers, not greying.
+            // 8264AF28: [count, selected, labels, header, icon 1, icon 2]; list 3 marks picker headers, not greying;
+            // icon 1 is a challenge's status (826481B8), icon 2 the online co-op one (82648308).
             "GetStuffMenuItems" => {
                 let rows = s.rows(registry, ctx);
                 let lists: [Vec<Value>; 4] = if rows.is_empty() {
@@ -106,7 +120,8 @@ impl ChallengeMapHost {
                             (v, _) => v,
                         }).collect(),
                         rows.iter().map(|r| Value::Bool(r.entry.kind == EntryKind::MapCategory)).collect(),
-                        rows.iter().map(|_| Value::Text("none".into())).collect(),
+                        rows.iter().map(|r| Value::Text(s.cards.get(&r.entry.id).filter(|_| r.entry.kind == EntryKind::Challenge)
+                            .map_or("none", |c| c.status_icon()).into())).collect(),
                         rows.iter().map(|_| Value::Text("none".into())).collect(),
                     ]
                 };
@@ -152,18 +167,20 @@ impl ChallengeMapHost {
             "GetPropertyPriceOrPaid" => Value::Text("#GetPropertyPriceOrPaid".into()),
             "IsPropertyOwned" | "IsChallengeTeamChallenge" | "HasOnlineDifficultySelector" => Value::Bool(false),
             "GetMapHelperInfoString" => Value::Text("#".into()),
-            // The highlighted challenge's objectives (b947 section 1): arg 0 / 1 = index, killed it.
+            // The open challenge's objectives (b947 section 1): arg 0 / 1 = index, killed it.
             "GetChallengeNumObjectives" => {
-                let sides = self.active_titles(registry, ctx);
+                let sides = self.active_titles();
                 Value::Number(sides.map_or(0, |t| t.side(arg_flag(args, 0)).len()) as f64)
             }
             "GetChallengeObjectiveTitle" => {
-                let sides = self.active_titles(registry, ctx);
+                let sides = self.active_titles();
                 let entry = sides.and_then(|t| t.side(arg_flag(args, 1)).get(index(0)));
                 Value::Text(crate::objective_titles::text(entry, language, &self.numbers, &self.durations))
             }
-            "GetChallengeComponentNumOptions" => Value::Number(0.0),
-            "GetChallengeComponentOption" | "GetCurrentOnlineDifficultyName" => Value::Text(String::new()),
+            // The page's options (82648908, 82648468).
+            "GetChallengeComponentNumOptions" => Value::Number(s.choices().len() as f64),
+            "GetChallengeComponentOption" => s.choices().get(index(0)).map_or(Value::Text(String::new()), |c| text(&c.label)),
+            "GetCurrentOnlineDifficultyName" => Value::Text(String::new()),
             // Xbox Live friends (online): empty.
             "GetChallengeFriendsLeaderboardData" => Value::Object(vm.array(vec![
                 Value::Number(0.0),
@@ -174,5 +191,50 @@ impl ChallengeMapHost {
             ])?),
             _ => return Ok(None),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skate_core::challenge_map::Card;
+    use skate_core::menus::{facts, EntryRef, Handler, MapNode, MenuData, Owner};
+
+    /// The open page answers the movie's option and panel natives; a list row answers none of its goals.
+    #[test]
+    fn a_challenge_page_answers_its_options_goals_and_panel() {
+        let node = |kind, key: &str, parent: Option<&str>| MapNode { entry: EntryRef::map(kind, key),
+            parent: parent.map(|p| EntryRef::map(EntryKind::MapListing, p)), label: key.to_owned(), order: 0 };
+        let mut registry = MenuRegistry::new(MenuData { map_nodes: vec![node(EntryKind::MapListing, "progression", None),
+            node(EntryKind::MapListing, "progression_active", Some("progression")), node(EntryKind::Challenge, "c1", Some("progression_active"))],
+            ..Default::default() });
+        registry.register_handler(EntryRef::map(EntryKind::Challenge, "c1"),
+            Handler { owner: Owner::Engine("signup:c1".into()), select: true, highlight: false, callback: None });
+        let ctx = MenuContext::new("Career").with(facts::GAME_MODE, 1.0);
+        let mut host = ChallengeMapHost::default();
+        host.titles = crate::objective_titles::ObjectiveTitles(std::sync::Arc::new([("c1".to_owned(), Default::default())].into()));
+        host.open(&registry, &ctx, "progression");
+        assert!(host.titles.0.contains_key("c1"), "opening the map keeps the goals");
+        let view = PosterView { challenge_id: "c1".into(), can_sign_up: true, killable: true, owned: true, ..Default::default() };
+        host.state.cards = std::sync::Arc::new([("c1".to_owned(), Card { challenge_type: 31, view: view.clone(), new: true })].into());
+        assert_eq!(host.state.cards["c1"].status_icon(), "owned", "a result wins over new");
+        assert_eq!(Card { view: PosterView::default(), ..host.state.cards["c1"].clone() }.status_icon(), "new");
+        let mut vm = Vm::new();
+        let language = [("ID_COMMON_TELEPORT".to_owned(), "Teleport".to_owned())].into();
+        let mut call = |host: &mut ChallengeMapHost, object: &str, method: &str, args: &[Value]| {
+            host.call(&mut vm, &registry, &ctx, &language, object, method, args).unwrap()
+        };
+        let n = Value::Number;
+        assert_eq!(call(&mut host, "FEChallengeMap", "GetChallengeComponentNumOptions", &[]), Some(n(0.0)));
+        assert_eq!(call(&mut host, "Mission", "IsChallengeOwned", &[Value::Bool(true)]), None, "no page");
+        call(&mut host, "Game", "OnMenuSelect", &[n(0.0), n(0.0)]);
+        assert!(host.states.contains(&20));
+        assert_eq!(call(&mut host, "FEChallengeMap", "GetChallengeComponentNumOptions", &[]), Some(n(2.0)));
+        assert_eq!(call(&mut host, "FEChallengeMap", "GetChallengeComponentOption", &[n(1.0)]), Some(Value::Text("Teleport".into())));
+        assert_eq!(call(&mut host, "Mission", "IsChallengeOwned", &[Value::Bool(true)]), Some(Value::Bool(true)));
+        assert_eq!(call(&mut host, "Mission", "ShowCareerTeammates", &[Value::Bool(true)]), Some(Value::Bool(false)));
+        assert!(host.state.panel.is_some(), "the panel stays");
+        call(&mut host, "Game", "OnMenuSelect", &[n(0.0), n(1.0)]);
+        assert!(host.selected.is_some_and(|p| p.kind == skate_core::challenge_map::ChoiceKind::Teleport));
     }
 }

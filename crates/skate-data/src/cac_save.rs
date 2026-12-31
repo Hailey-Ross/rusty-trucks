@@ -82,6 +82,15 @@ impl CacFile {
         self.slots[slot] = look.filter(|l| !l.profile.is_empty());
     }
 
+    /// A look made in the character creator on teammate `slot`. The player's slot is refused.
+    pub fn set_custom(&mut self, slot: usize, profile: Map<String, Value>) -> bool {
+        if slot == 0 || profile.is_empty() {
+            return false;
+        }
+        self.set(slot, Some(SlotLook { source: LookSource::Custom, profile, extra: Map::new() }));
+        true
+    }
+
     /// Clears the looks a mod set (its gate closes, as a failed read resets a retail slot). Returns the slots.
     pub fn clear_mod(&mut self, id: &str) -> Vec<usize> {
         let mut cleared = Vec::new();
@@ -124,6 +133,18 @@ mod tests {
         assert!(!f.has_look(1) && f.has_look(2));
         assert_eq!(f.extra["future"], 7);
         assert!(CacFile::parse(r#"{"format": "x", "version": 1}"#).is_err());
+    }
+
+    #[test]
+    fn a_creator_look_goes_on_a_teammate_and_never_on_the_player() {
+        let mut f = CacFile::default();
+        let profile = json!({"gender": "male"}).as_object().unwrap().clone();
+        assert!(!f.set_custom(0, profile.clone()) && !f.set_custom(2, Map::new()));
+        assert!(f.slots.iter().all(Option::is_none));
+        f.set(2, Some(look(LookSource::Mod { id: "a".into() })));
+        assert!(f.set_custom(2, profile));
+        assert_eq!(f.look(2).unwrap().source, LookSource::Custom);
+        assert!(f.clear_mod("a").is_empty(), "an edited mod look is the player's now");
     }
 
     #[test]

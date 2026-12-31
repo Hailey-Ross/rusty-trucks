@@ -34,8 +34,8 @@ const OPEN_SOUND: &str = "editor_select";
 /// timeline, that is 5 s (the unit is inferred, research b343 / b389).
 pub(crate) const MIN_OPEN_SECONDS: f64 = 150.0 / 30.0;
 
-/// Retail X (Take Photo, `826147C8`, b386): stop, then a confirm popup (callback `82614940`). NOT RETAIL YET: the
-/// popup's title and options are ours (Take Photo / Save Photo?, No / Yes); the strings are retail's.
+/// Retail X (Take Photo, `826147C8`, b386): stop, then a confirm popup (callback `82614940`)
+/// with retail's title, text and option order.
 fn photo_popup() -> skate_core::fe_popup::PopupRequest {
     skate_core::fe_popup::PopupRequest {
         title: "ID_REPLAYEDITOR_TAKE_PHOTO".into(),
@@ -375,7 +375,9 @@ pub(crate) struct ReelShot {
     /// The take's screen color lanes (applied to the grade while the clip plays, research b1064).
     pub colour: skate_data::ice_camera::TakeColour,
     /// The take's depth of field (nis_dof.rs, research b1071).
-    pub focus: Option<skate_data::ice_camera::TakeFocus>,
+    pub focus: Option<skate_data::ice_camera::TakeFocusKeys>,
+    /// The take's second lens and near clip (nis_camera.rs).
+    pub lens: Option<skate_data::ice_camera::TakeLens>,
 }
 
 /// A reel clip's NIS scene take: its camera, the highlight's located place, its freeze points.
@@ -385,7 +387,9 @@ pub(crate) struct ReelTake {
     pub located: Option<(Vec3, Vec3)>,
     pub freezes: Vec<skate_data::ice_camera::FreezePoint>,
     pub colour: skate_data::ice_camera::TakeColour,
-    pub focus: Option<skate_data::ice_camera::TakeFocus>,
+    pub focus: Option<skate_data::ice_camera::TakeFocusKeys>,
+    /// The take's second lens and near clip (nis_camera.rs).
+    pub lens: Option<skate_data::ice_camera::TakeLens>,
 }
 
 /// One reel step of `dt` seconds from `cursor` toward `end`: a running hold counts down first; reaching a freeze point
@@ -427,22 +431,31 @@ pub(crate) fn freeze_holds(shot: &ReelShot) -> Vec<(f64, f32, bool)> {
 }
 
 impl ReelShot {
+    /// The near clip at replay time `cursor`.
+    pub(crate) fn near(&self, cursor: f64) -> f32 {
+        let t = crate::colour_matrix::reel_time(self, cursor);
+        self.lens.as_ref().and_then(|l| l.near(t)).unwrap_or(crate::nis_camera::TAKE_NEAR)
+    }
+
     /// The camera at replay time `cursor` for the skater's recorded `root`, and its field of view (tests; the game
     /// uses [`Self::camera_turned`]).
     #[cfg(test)]
     pub(crate) fn camera(&self, cursor: f64, root: &Transform) -> Option<(Transform, f32)> {
-        self.camera_turned(cursor, root, [0.0; 2])
+        self.camera_turned(cursor, root, [0.0; 2], |_| None)
     }
 
     /// [`Self::camera`] with the photo picker's avatar move (`guess_NIS_GetSkaterAttachXformTuned` 82673560, research
     /// b1063 / b1064): only AVATAR 6 (that function's default branch, the local player with the photo turn) turns, about
     /// the take's eye, by `yaw` degrees about up and `pitch` degrees about the axis across the eye-to-skater line;
     /// AVATAR 0 (the plain player position) does not. photo_anywhere places its eye from AVATAR 0 and looks at
-    /// AVATAR 6, so the camera turns in place.
-    pub(crate) fn camera_turned(&self, cursor: f64, root: &Transform, [yaw, pitch]: [f32; 2]) -> Option<(Transform, f32)> {
+    /// AVATAR 6, so the camera turns in place. `root_at` is the recorded root at a replay time, for a trailing take.
+    pub(crate) fn camera_turned(&self, cursor: f64, root: &Transform, [yaw, pitch]: [f32; 2], root_at: impl Fn(f64) -> Option<Transform>) -> Option<(Transform, f32)> {
         let span = (self.end - self.start).max(1e-3);
         let time = (((cursor - self.start) / span).clamp(0.0, 1.0) as f32) * self.track.length;
-        let sample = self.track.sample(time)?;
+        let mut sample = self.track.sample(time)?;
+        if let Some(mm) = self.lens.as_ref().and_then(|l| l.lens_mm(time)) {
+            sample.lens_mm = mm;
+        }
         let base = |[x, y, z]: [f32; 3], space: skate_core::camera_track::CameraSpace, at: Vec3| {
             let point = Vec3::new(y, z, x);
             match space.mode {
@@ -463,24 +476,65 @@ impl ReelShot {
             let across = v.normalize_or(Vec3::X).cross(Vec3::Y).normalize_or(Vec3::X);
             tuned = pivot + Quat::from_axis_angle(Vec3::Y, yaw.to_radians()) * (Quat::from_axis_angle(across, pitch.to_radians()) * v);
         }
-        let place = |[x, y, z]: [f32; 3], space: skate_core::camera_track::CameraSpace| {
+        let trail = if sample.bungee && sample.eye_space.mode == 0 { self.trail(cursor, root, sample.eye_space.avatar, root_at) } else { None };
+        let place = |[x, y, z]: [f32; 3], space: skate_core::camera_track::CameraSpace, call: usize| {
             let point = Vec3::new(y, z, x);
             let avatar = if space.avatar == 6 { tuned } else { root.translation };
-            match space.mode {
-                2 => avatar + point,
-                0 => avatar + root.rotation * point,
-                3 => match self.located {
+            match (space.mode, trail) {
+                (0, Some(anchors)) => anchors[call].0 + facing(anchors[call].1) * point,
+                (0, None) => avatar + space_rotation(root, space.avatar) * point,
+                (2, _) => avatar + point,
+                (3, _) => match self.located {
                     Some((at, dir)) => at + Quat::from_rotation_arc(Vec3::Z, dir.normalize_or(Vec3::Z)) * point,
                     None => root.translation + root.rotation * point,
                 },
                 _ => point,
             }
         };
-        let (eye, look) = (place(sample.eye, sample.eye_space), place(sample.look, sample.look_space));
+        let (eye, look) = (place(sample.eye, sample.eye_space, 0), place(sample.look, sample.look_space, 1));
         let forward = (look - eye).normalize_or(Vec3::Z);
-        let up = Quat::from_axis_angle(forward, sample.dutch) * Vec3::Y;
+        let up = Quat::from_axis_angle(forward, sample.dutch * std::f32::consts::TAU) * Vec3::Y;
         Some((Transform::from_translation(eye).looking_at(look, up), sample.fov_radians()))
     }
+
+    /// The bungee anchors (position, forward) of the eye and the look at `cursor`: docs/hails-additions/42-challenges.md#trailing-highlight-camera
+    fn trail(&self, cursor: f64, root: &Transform, avatar: u8, root_at: impl Fn(f64) -> Option<Transform>) -> Option<[(Vec3, Vec3); 2]> {
+        let span = (self.end - self.start).max(1e-3);
+        let ahead = |r: &Transform| space_rotation(r, avatar) * Vec3::Z;
+        let first = root_at(self.start)?;
+        let (mut at, mut forward) = (first.translation, ahead(&first));
+        // Each retail frame moves the one anchor twice: for the eye, then for the look.
+        let mut frame = |k: f64| {
+            let time = (self.start + k * RETAIL_FRAME).min(self.end);
+            let target = root_at(time)?;
+            let share = skate_core::camera_track::bungee_share(((time - self.start) / span) as f32);
+            Some([(); 2].map(|()| {
+                at += (target.translation - at) * share;
+                forward = (forward + (ahead(&target) - forward) * share).normalize_or(ahead(&target));
+                (at - target.translation, forward)
+            }))
+        };
+        let steps = ((cursor - self.start) / RETAIL_FRAME).clamp(0.0, 3600.0);
+        let mut before = frame(0.0)?;
+        for k in 1..=steps as u32 {
+            before = frame(f64::from(k))?;
+        }
+        let after = frame(steps.floor() + 1.0)?;
+        let u = steps.fract() as f32;
+        Some([0, 1].map(|i| (root.translation + before[i].0.lerp(after[i].0, u), before[i].1.lerp(after[i].1, u))))
+    }
+}
+
+/// The retail camera's update, in seconds (30 per second).
+const RETAIL_FRAME: f64 = 1.0 / 30.0;
+
+fn facing(forward: Vec3) -> Quat {
+    Transform::IDENTITY.looking_to(-forward.normalize_or(Vec3::Z), Vec3::Y).rotation
+}
+
+/// SPACE 0's axes: the skater's own for AVATAR 0 (828F36B0), leveled for every other (82672EF8).
+fn space_rotation(root: &Transform, avatar: u8) -> Quat {
+    if avatar == 0 { root.rotation } else { facing((root.rotation * Vec3::Z).with_y(0.0)) }
 }
 
 #[derive(Resource, Default)]
@@ -954,7 +1008,7 @@ impl Replay {
         self.seek(start);
         let end = end.clamp(first, last).max(self.cursor);
         self.reel_end = Some(end);
-        self.reel_shot = take.map(|t| ReelShot { track: t.track, start: self.cursor, end, located: t.located, freezes: t.freezes, colour: t.colour, focus: t.focus });
+        self.reel_shot = take.map(|t| ReelShot { track: t.track, start: self.cursor, end, located: t.located, freezes: t.freezes, colour: t.colour, focus: t.focus, lens: t.lens });
         self.reel_holds = self.reel_shot.as_ref().map(freeze_holds).unwrap_or_default().into();
         self.reel_hold = 0.0;
         self.reel_photo_shots = 0;
@@ -1011,10 +1065,16 @@ impl Replay {
     }
 
     pub fn sample(&self) -> Option<(&Snapshot, &Snapshot, f32)> {
-        if !self.active {
-            return None;
-        }
-        let upper = self.frames.partition_point(|f| f.time <= self.cursor);
+        self.active.then(|| self.sample_at(self.cursor))?
+    }
+
+    /// The recorded skater root at replay time `time`.
+    pub(crate) fn root_at(&self, time: f64) -> Option<Transform> {
+        self.sample_at(time).map(|(a, b, t)| crate::presentation::blend(a.root, b.root, t))
+    }
+
+    fn sample_at(&self, time: f64) -> Option<(&Snapshot, &Snapshot, f32)> {
+        let upper = self.frames.partition_point(|f| f.time <= time);
         let a = self.frames.get(upper.saturating_sub(1))?;
         let b = self.frames.get(upper).unwrap_or(a);
         // Teleports, camera cuts and cadence changes remain discrete.
@@ -1022,7 +1082,7 @@ impl Replay {
             return Some((&a.pose, &a.pose, 0.0));
         }
         let alpha = if b.time > a.time {
-            ((self.cursor - a.time) / (b.time - a.time)).clamp(0.0, 1.0) as f32
+            ((time - a.time) / (b.time - a.time)).clamp(0.0, 1.0) as f32
         } else {
             0.0
         };
@@ -1410,7 +1470,9 @@ impl Replay {
         (Some(pose), fov)
     }
 
-    pub(crate) fn shake(&self) -> Option<Transform> {
+    /// The Shake row's shake for a camera with view angle `fov` (radians).
+    pub(crate) fn shake(&self, fov: f32) -> Option<Transform> {
+        use skate_core::replay_edit::shake::{REFERENCE_VIEW, sample, to_view, view_gain};
         let editor = self.editor.as_ref()?;
         // The level's clip steps at the segment's start; amplitude and frequency ramp to the next soft key's level
         // (SHAKE_TYPE stepped, SHAKE_AMPLITUDE / FREQUENCY interpolated, b464).
@@ -1423,11 +1485,12 @@ impl Replay {
             let (amplitude, frequency) = level_of(segment.to).map_or((0.0, 0.0), |n| (n.amplitude, n.frequency));
             l.amplitude += (amplitude - l.amplitude) * u;
             l.frequency += (frequency - l.frequency) * u;
+            l.amplitude *= view_gain(fov, REFERENCE_VIEW);
             l
         });
         let t = self.cursor - editor.heads().0;
-        let (q, p) = skate_core::replay_edit::shake::sample(&self.shake_clips, level, t)?;
-        Some(Transform::from_translation(Vec3::from_array(p)).with_rotation(Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize()))
+        let (q, p) = to_view(sample(&self.shake_clips, level, t)?);
+        Some(Transform::from_translation(Vec3::from_array(p)).with_rotation(Quat::from_array(q).normalize()))
     }
 }
 
@@ -1475,6 +1538,7 @@ pub(crate) fn controls(
     mut export: Option<ResMut<export_run::ReplayExport>>,
     physics: Option<Res<crate::physics::GamePhysics>>,
     fade: Option<Res<crate::retail_menu_stage::FeFadeAlpha>>,
+    (mut flash, flash_tuning): (Option<ResMut<crate::nis_camera::NisFlash>>, Option<Res<crate::nis_camera::NisFlashTuning>>),
 ) {
     if replay.exporting || export.as_ref().is_some_and(|e| e.busy()) {
         input.discard_gameplay();
@@ -1526,11 +1590,18 @@ pub(crate) fn controls(
         r.cursor = cursor;
         for _ in 0..shots {
             r.reel_photo_shots += 1;
+            if let (Some(flash), Some(tuning)) = (flash.as_deref_mut(), flash_tuning.as_deref()) {
+                let now = r.reel_shot.as_ref().map(|s| s.colour.at(crate::colour_matrix::reel_time(s, r.cursor))).unwrap_or_default();
+                flash.fire(&tuning.photo, &now);
+            }
             info!("REPLAY_REEL photo shot {} at {:.2} s (held {:.2} s)", r.reel_photo_shots, r.cursor, r.reel_hold);
         }
         if (replay.cursor >= end && replay.reel_hold <= 0.0) || !replay.active {
             replay.reel_end = None;
             replay.reel_done = true;
+            if let Some(flash) = flash.as_deref_mut() {
+                *flash = Default::default();
+            }
             if replay.active && std::mem::take(&mut replay.reel_keep_still) && !replay.reel_skipped {
                 replay.reel_still = true;
                 replay.playing = false;
@@ -1944,6 +2015,7 @@ fn publish_feed(replay: Res<Replay>, mut feed: ResMut<ReplayFeed>) {
         help_turns: replay.help_turns,
         mode: replay.editor.as_ref().map_or(5, |e| e.mode()),
         camera_row: replay.editor.as_ref().map_or(editor::GAME_CAMERA_ROW as u32, |e| e.active_row(replay.cursor) as u32),
+        zoom: replay.editor.as_ref().map_or(0, |e| e.zoom_mm(replay.cursor)),
         segments: replay.editor.as_ref().map_or_else(Vec::new, |e| e.segments()),
         keys: replay.editor.as_ref().map_or_else(Vec::new, |e| e.key_fractions()),
         heads: replay.editor.as_ref().map_or((0, 0), |e| e.head_frames()),

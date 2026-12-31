@@ -1758,6 +1758,29 @@ impl Library {
         safe_relative(&entry.file).then(|| (self.root.join(&entry.file), gain))
     }
 
+    /// The chase's sting with its volume, and the music's control for one chaser / for more (8249DE98: the record's value + 1).
+    pub(crate) fn chase_music(&self) -> super::music_zones::ChaseMusic {
+        let settings = &self.manifest.music_settings;
+        let overlay = settings.get("C37B3862A94AFF2E").and_then(|r| {
+            let entry = self.manifest.music_overlays.get(r.fields.get("8A5B99BA28348132")?.as_str()?)?;
+            let gain = r.fields.get("0B91E756EA46FB6C").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+            safe_relative(&entry.file).then(|| (self.root.join(&entry.file), gain))
+        });
+        let level = |n: usize| settings.get("default")?.fields.get("A8A0F38E15BE962C")?.as_array()?.get(n)?.as_i64().map(|v| v as i32 + 1);
+        let retail = super::music_zones::ChaseMusic::default().controls;
+        super::music_zones::ChaseMusic { overlay, controls: [level(0).unwrap_or(retail[0]), level(1).unwrap_or(retail[1])] }
+    }
+
+    /// Seconds of music left when the next piece is picked (field F30DA7C3D67C2BC6, 8249A0D0: the first float for game.mpf,
+    /// the second for the other sets).
+    pub(crate) fn music_lookahead(&self, game: bool) -> f32 {
+        let at = if game { 0 } else { 8 };
+        self.manifest.music_settings.get("default")
+            .and_then(|r| r.fields.get("F30DA7C3D67C2BC6")?.get("data")?.as_str()?.get(at..at + 8))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok()).map(f32::from_bits)
+            .filter(|s| s.is_finite() && *s > 0.0).unwrap_or(3.0)
+    }
+
     /// A race's music tuning (`default` when the race names none).
     pub(crate) fn race_tuning(&self, key: Option<&str>) -> Option<super::music_zones::RaceTuning> {
         key.and_then(|k| self.manifest.race_music.get(k)).or_else(|| self.manifest.race_music.get("default")).cloned()

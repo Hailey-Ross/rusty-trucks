@@ -5,8 +5,10 @@
 use crate::challenges::{Start, Volume};
 use crate::hud_challenge::{ChallengeHudState, Component, DpoSlot, DpoValue, LeaderboardHud, LeaderboardRow, LEADERBOARD_RANK_NAME_TIME};
 use skate_core::challenges::dpo::{self, DpoFormat};
+use crate::challenge_objectives::{DataObjectives, FeedInput, ObjectiveFeed};
 use bevy::prelude::*;
 use serde::Deserialize;
+use skate_core::challenges::objectives::Event as GroupEvent;
 use skate_core::challenges::race::{Course, RaceTracker, RaceTuning};
 use skate_core::challenges::race_run::{Banner, Command, Event, Params, RaceRun, State};
 use skate_core::challenges::timers::TICKS_PER_SECOND;
@@ -94,7 +96,7 @@ pub(crate) struct Race {
     /// any disc race and is skipped.
     #[serde(default)]
     pub competitors: Vec<CompetitorRow>,
-    /// Race.eRaceType (RaceType; 0 on every disc row, TrickForTime 4).
+    /// Race.eRaceType (RaceType; 0 on every disc row, TrickForTime 1).
     #[serde(default)]
     pub race_type: i32,
     /// TeamIntroductionDelay (framework default; race_shared countdown@398-405), else the run's 3 s.
@@ -112,6 +114,55 @@ pub(crate) struct Race {
     /// C.IntroPresentationEvents: the group nis_overview plays first (b1080 section 1).
     #[serde(default)]
     pub intro: crate::challenge_objectives::EventList,
+    /// C.Objectives: the completion row and its respawn hints (four disc races; doc 42 "Race objectives").
+    #[serde(default)]
+    pub objectives: Vec<crate::challenge_objectives::ObjectiveData>,
+    #[serde(default = "crate::challenge_objectives::default_flow")]
+    pub objective_flow: [u32; 2],
+    /// The volumes the rows test, from the race's own hull.
+    #[serde(default)]
+    pub objective_volumes: Vec<Volume>,
+    /// The hints' TeleportLocalPlayer locators by name.
+    #[serde(default)]
+    pub locators: std::collections::HashMap<String, [[f32; 4]; 4]>,
+}
+
+/// The race's objective group (race_shared UseObjectives; doc 42 "Race objectives"): evaluated from run_heat to the
+/// player's finish.
+struct RaceObjectives {
+    group: DataObjectives,
+    feed: ObjectiveFeed,
+    evaluating: bool,
+    /// The volume changes since the last evaluation (IsInVolume is a live query, so a volume entered before counts).
+    entered: Vec<u64>,
+    exited: Vec<u64>,
+    carry: f32,
+}
+
+impl RaceObjectives {
+    fn new(race: &Race, trick_groups: crate::challenge_objectives::TrickGroups) -> Option<Self> {
+        // Only the race's own hull is loaded: a name from another hull stays unresolved.
+        let volumes = race.objective_volumes.iter().filter_map(|v| Some((v.name.clone(), split_id(v)?))).collect();
+        let mut group = DataObjectives::new(&race.id, &race.objectives, volumes, trick_groups)?;
+        group.set_flow(race.objective_flow);
+        group.activate_flow();
+        Some(Self { group, feed: ObjectiveFeed::default(), evaluating: false, entered: Vec::new(), exited: Vec::new(), carry: 0.0 })
+    }
+
+    fn step(&mut self, input: &FeedInput, world_steps: bool) -> Vec<GroupEvent> {
+        for &v in input.exited {
+            self.entered.retain(|&e| e != v);
+            self.exited.push(v);
+        }
+        for &v in input.entered {
+            self.exited.retain(|&e| e != v);
+            self.entered.push(v);
+        }
+        let evaluate = self.evaluating && world_steps;
+        let (entered, exited) = if evaluate { (std::mem::take(&mut self.entered), std::mem::take(&mut self.exited)) } else { Default::default() };
+        let events = self.feed.step(&mut [&mut self.group], &FeedInput { entered: &entered, exited: &exited, ..*input }, evaluate);
+        events.into_iter().map(|(_, e)| e).collect()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -211,6 +262,8 @@ pub(crate) struct RaceState {
     first: bool,
     /// The outro is playing; the end dialog's results wait for its end.
     outro: Option<(skate_core::challenges::results::ResultsView, bool)>,
+    /// Its scene goes on behind the end dialog.
+    scene_behind: bool,
     dialog_open: bool,
     /// Seconds the dialog has been open (the autopilot answers it after `AUTOPILOT_DIALOG_SECONDS`).
     dialog_seconds: f32,
@@ -221,6 +274,9 @@ pub(crate) struct RaceState {
     overview: Option<(String, Vec<Command>)>,
     /// Seconds the start has waited for the race's course (None = not waiting).
     course_wait: Option<f32>,
+    objectives: Option<RaceObjectives>,
+    /// The pause menu's Restart or Quit, for the next update.
+    menu_request: Option<crate::challenge_menu::Request>,
 }
 
 #[derive(Resource, Default)]
@@ -236,10 +292,23 @@ pub(crate) struct Races {
     /// Mission music triggers for the audio (eSk8MissionMusicTrigger codes, `game_audio::music_zones`).
     pub music: Vec<u8>,
     pub result: Option<String>,
-    graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
+    /// A hint's TeleportLocalPlayer is moving the player.
+    hint_teleport: bool,
+    graph: crate::challenge_graph_runtime::GraphCache,
     /// The fe_map_icons records (read at the first race start) and the gate icon rules (retail defaults).
     map_icons: Option<std::collections::BTreeMap<String, skate_data::challenge_map::MapIcon>>,
     gate_icons: skate_core::challenges::race::GateIcons,
+}
+
+impl RaceState {
+    pub(crate) fn menu_request(&mut self, request: crate::challenge_menu::Request) {
+        self.menu_request = Some(request);
+    }
+
+    /// The team that won, once the outro plays.
+    pub(crate) fn winning_team(&self) -> Option<usize> {
+        self.team_names.as_ref().filter(|_| self.outro.is_some() || self.scene_behind).map(|_| crate::nis_overlays::race_winner(self.run.team_points().1))
+    }
 }
 
 impl Races {
@@ -247,6 +316,7 @@ impl Races {
     pub(crate) fn offers<'a>(&'a self, map: Option<&'a std::path::Path>) -> impl Iterator<Item = crate::challenges::Offer> + 'a {
         self.races.iter().filter_map(move |r| r.sign_up.offer(&r.id, "races", Some(&r.map), r.title_id.as_ref(), r.title.as_ref(), map).map(|mut o| {
             o.team_size = r.teams.then(|| r.competitors.iter().filter(|c| c.kind == 0).count());
+            o.team_gvr = r.team_row.gvr;
             o
         }))
     }
@@ -292,7 +362,8 @@ fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes
     if races.map_icons.is_none() {
         races.map_icons = Some(skate_data::collections::Collections::load(assets).map(|c| skate_data::challenge_map::map_icons(&c)).unwrap_or_default());
     }
-    for v in race.heats.iter().flat_map(|h| h.legs.iter()).flat_map(|l| l.splits.iter().chain(l.gates.iter().map(|g| &g.volume))) {
+    for v in race.heats.iter().flat_map(|h| h.legs.iter()).flat_map(|l| l.splits.iter().chain(l.gates.iter().map(|g| &g.volume)))
+        .chain(&race.objective_volumes) {
         if volumes.get(&v.id).is_none() {
             volumes.map.push(crate::trigger_volumes::TriggerVolume::from_record(&v.volume));
         }
@@ -315,14 +386,15 @@ fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes
     let profiles = std::fs::read(assets.join("private/living_world/skater_profiles.json"))
         .map(|b| crate::living_world::npc_voices(&b)).unwrap_or_default();
     let voices = std::iter::once(None).chain(names.iter().map(|r| looks.get(r).and_then(|l| profiles.get(&l.look).copied()))).collect();
-    races.run = Some(RaceState { race, team_names, pass: Default::default(), pass_delay: None, speech: Vec::new(), voices, team_logos: Default::default(), run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, dialog_open: false, dialog_seconds: 0.0, killed: false, intro: None, overview: None, course_wait: None });
+    let objectives = (!race.objectives.is_empty()).then(|| RaceObjectives::new(&race, crate::challenge_objectives::trick_groups(assets))).flatten();
+    races.run = Some(RaceState { menu_request: None, objectives, race, team_names, pass: Default::default(), pass_delay: None, speech: Vec::new(), voices, team_logos: Default::default(), run, tracker, ai, tick_carry: 0.0, player_name, leaderboard_age: 0.0, results: String::new(), gate_leg: None, gates_passed: 0, gates_dirty: false, end_results: None, first: false, outro: None, scene_behind: false, dialog_open: false, dialog_seconds: 0.0, killed: false, intro: None, overview: None, course_wait: None });
     commands
 }
 
 /// Graph Challenges for a race: the run on `race_shared`, or None (opt-in off, data missing, a mod changed the row, a
 /// row the translation does not cover, the graph setting up another competitor count than the host); every reason but
 /// the opt-in is logged.
-fn race_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
+fn race_graph_run(cache: &mut crate::challenge_graph_runtime::GraphCache, graph_assets: Option<&std::path::Path>,
     challenges: Option<&crate::challenges::Challenges>, race: &Race, ai: usize, best: f32) -> Option<crate::challenge_graph_races::GraphRace> {
     use crate::challenge_graph_races::{port_only, GraphRace, GRAPH};
     let assets = graph_assets?;
@@ -373,6 +445,7 @@ fn arm(
     mut presenter: Option<ResMut<crate::presentation_run::Presenter>>,
     courses: Option<Res<crate::course_hulls::CourseHulls>>,
     living: Option<Res<crate::living_world::LivingWorldSettings>>,
+    poster: Option<Res<crate::poster_host::PosterScreen>>,
 ) {
     let mut wanted = None;
     if races.generation != Some(map.generation) {
@@ -386,8 +459,8 @@ fn arm(
         }
         if let Some(run) = races.run.take() {
             info!("SKATE_RACE {} dropped by the map change", run.race.id);
-            crate::contest_host::stop_intro(run.intro.is_some(), presenter.as_deref());
-            if let (Some(_), Some(p)) = (run.overview.as_ref(), presenter.as_deref_mut()) {
+            crate::contest_host::stop_intro(run.intro.is_some() || run.outro.is_some() || run.scene_behind, presenter.as_deref());
+            if let Some(p) = presenter.as_deref_mut().filter(|_| run.overview.is_some() || run.objectives.is_some()) {
                 p.manager.remove_owner(&run.race.id, &mut p.handlers);
             }
             *hud = ChallengeHudState::default();
@@ -416,8 +489,11 @@ fn arm(
     // The line-up shuffle (which character stands on which start slot) is rolled new at every start; one authority
     // picks it (b987 §3).
     let seed = crate::race_ai_host::start_seed(map.generation);
-    let teammates: Vec<String> = career.as_deref().map(|c| c.career.team.teammates.iter().filter(|t| t.joined).map(|t| t.character.clone()).collect())
-        .unwrap_or_default();
+    let joined = career.as_deref().map(|c| crate::poster_host::joined(&c.career.team)).unwrap_or_default();
+    let teammates = match poster.as_deref() {
+        Some(p) => p.riders(&race.id, joined),
+        None => joined,
+    };
     // setup_code @303-341: a single player race names team 1 after the player's team and team 2 from TeamNames; it
     // has no IsGVR branch.
     let team_names = race.teams.then(|| crate::contest_host::team_display_names(&crate::contest_host::TeamsRow { gvr: false, ..race.team_row.clone() },
@@ -474,14 +550,18 @@ fn update(
     mut minimap: Option<ResMut<crate::hud_minimap::MinimapIcons>>,
     mut ribbons: Option<ResMut<crate::visual_indicators::RaceIndicators>>,
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
-    (autopilot, mut presenter, courses): (Option<Res<crate::autopilot::Autopilot>>, Option<ResMut<crate::presentation_run::Presenter>>,
-        Option<Res<crate::course_hulls::CourseHulls>>),
+    (autopilot, mut presenter, courses, mut scene_dialog): (Option<Res<crate::autopilot::Autopilot>>, Option<ResMut<crate::presentation_run::Presenter>>,
+        Option<Res<crate::course_hulls::CourseHulls>>, Option<ResMut<crate::nis_player::SceneEndDialog>>),
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
     let Some(state) = races.run.as_mut() else { return };
     if hud.team_logos != state.team_logos {
         hud.team_logos.clone_from(&state.team_logos);
+    }
+    let names = state.team_names.clone().unwrap_or_default();
+    if hud.team_names != names {
+        hud.team_names = names;
     }
     let mut held = Vec::new();
     // nis_overview.presentationeventgroupfinished -> wait_for_assetload -> the team intro or the course wait.
@@ -528,6 +608,12 @@ fn update(
         }
     }
     let mut commands = held;
+    if let Some(request) = state.menu_request.take() {
+        commands.extend(state.run.handle(match request {
+            crate::challenge_menu::Request::Restart => Event::RestartChallenge,
+            crate::challenge_menu::Request::Quit => Event::Abandon,
+        }));
+    }
     for volume in entered {
         commands.extend(state.run.handle(Event::TriggerEnter { volume }));
     }
@@ -568,7 +654,8 @@ fn update(
         }
     }
     // outro_nis.stateenter@0-57 (b1078): first place plays the heat's outro; its end (played out or skipped alike,
-    // b1084) goes on to cleanup (Continue) without the end dialog.
+    // b1084) goes on to cleanup (Continue). A win scene opens the end dialog first and goes on behind it (doc 43 "Win
+    // scenes and the photo flash").
     if let Some(state) = races.run.as_mut() {
         if state.end_results.is_some() && state.first && state.outro.is_none() {
             let outro = state.race.heats.first().and_then(|h| h.outro_nis.clone());
@@ -585,12 +672,19 @@ fn update(
                 looks.extend(state.ai.iter().flat_map(|ai| ai.racers.iter().map(|r| Some(r.look.clone()))));
                 if crate::contest_host::play_outro(p, &outro, cast, looks) {
                     info!("SKATE_RACE {} outro {}", state.race.id, outro.scene);
+                    if let Some(s) = scene_dialog.as_deref_mut().filter(|_| end_dialog.as_deref().is_some_and(|d| d.available)) {
+                        s.host(&outro.scene);
+                    }
                     state.outro = state.end_results.take();
                 }
             }
         }
         if state.outro.is_some() {
-            if presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| h.finished)) != Some(false) {
+            if scene_dialog.as_deref_mut().is_some_and(|s| s.take_due()) {
+                state.end_results = state.outro.take();
+                (state.first, state.scene_behind) = (false, true);
+                state.run.outro_dialog();
+            } else if presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| h.finished)) != Some(false) {
                 info!("SKATE_RACE {} outro ended", state.race.id);
                 state.outro = None;
                 state.first = false;
@@ -642,6 +736,7 @@ fn update(
                 _ => {}
             }
             if !state.dialog_open {
+                crate::contest_host::stop_intro(std::mem::take(&mut state.scene_behind), presenter.as_deref());
                 if let Some(d) = end_dialog.as_deref_mut() {
                     d.results = None;
                 }
@@ -818,8 +913,8 @@ fn race_variant(race_type: i32) -> &'static str {
     if race_type == RACE_TYPE_TRICK_FOR_TIME { "ID_RACE_VARIANT_TRICKFORTIME" } else { "ID_RACE_VARIANT_DOWNHILL" }
 }
 
-/// Race.eRaceType.TrickForTime (b833).
-const RACE_TYPE_TRICK_FOR_TIME: i32 = 4;
+/// Race.eRaceType.TrickForTime (82855BC8).
+const RACE_TYPE_TRICK_FOR_TIME: i32 = 1;
 
 fn race_stats_dpos(place: i32, racers: usize, elapsed: f32, killed_it_time: f32, hud: &mut ChallengeHudState) {
     if !hud.dpo.iter().any(|d| d.title == "ID_DPO_POSITION") {
@@ -931,12 +1026,20 @@ fn apply(
                 if let Some(ai) = state.ai.as_ref() {
                     ai.add_to(&mut state.tracker);
                 }
+                // outro_nis.hudretry@65-72 ResetObjectives; the first heat's group is fresh anyway.
+                if let Some(o) = state.objectives.as_mut() {
+                    o.group.reset_only();
+                }
             }
             Command::MusicTrigger(code) => races.music.push(code),
             Command::RaceStart => {
                 races.started = true;
                 if let Some(ai) = state.ai.as_mut() {
                     ai.go();
+                }
+                if let Some(o) = state.objectives.as_mut() {
+                    // run_heat.stateenter@199-207 SetEvaluationStatus(true).
+                    o.evaluating = true;
                 }
             }
             Command::RaceStop => {
@@ -952,6 +1055,11 @@ fn apply(
             Command::RaceFinishPlayer { time } => {
                 info!("SKATE_RACE {id} finish time={time:.2} rank={}", state.tracker.rank(PLAYER));
                 state.tracker.finish(PLAYER, time);
+                if let Some(o) = state.objectives.as_mut() {
+                    // The objective tick runs before the trigger update in a step and this message is handled before
+                    // the next tick: the finish crossing itself is never evaluated (doc 42 "Race objectives").
+                    o.evaluating = false;
+                }
             }
             Command::StartTimerHud { .. } => hud.show(Component::Timer, true),
             // setup_heat's DPOs (b995 items 2a / 2b): the KilledIt time when the heat has one; the position with TeamsEnabled.
@@ -972,10 +1080,9 @@ fn apply(
             Command::RacePassTimerUpdate => {
                 let mut order: Vec<u32> = state.tracker.racers.iter().map(|r| r.id).collect();
                 order.sort_by_key(|&c| state.tracker.rank(c));
-                // NOT RETAIL YET: a race without teams gives every racer its own team, so 911 never plays there;
-                // retail's Online.GetTeam (828463D8: slot +0x70, plus 1) is not read for single player.
+                // Without teams every racer is on team 0 (828463D8: slot +0x70 = -1, plus 1), so a passed racer says 911.
                 let teams = state.race.teams;
-                let order: Vec<(u32, usize)> = order.into_iter().map(|c| (c, if teams { state.run.team_of(c) } else { c as usize + 2 })).collect();
+                let order: Vec<(u32, usize)> = order.into_iter().map(|c| (c, if teams { state.run.team_of(c) } else { 0 })).collect();
                 let heat = &state.race.heats[0];
                 if let Some((who, speech)) = state.pass.check(&order, PLAYER, heat.race_speech_ai_pass_code) {
                     state.pass_delay = Some(heat.race_speech_ai_pass_delay as f32);
@@ -1095,10 +1202,115 @@ fn apply(
     messages
 }
 
+/// The race's objective group each frame, after `update` and the presentation tick: evaluation, the success look, the
+/// hint rows' presentations and their respawn teleports (doc 42 "Race objectives").
+#[allow(clippy::too_many_arguments)]
+fn objectives(
+    mut races: ResMut<Races>,
+    mut skater: ResMut<crate::physics::SkaterRuntime>,
+    challenges: Res<crate::challenges::Challenges>,
+    mut hud: ResMut<ChallengeHudState>,
+    mut entered: MessageReader<crate::trigger_volumes::TriggerEntered>,
+    mut exited: MessageReader<crate::trigger_volumes::TriggerExited>,
+    time: Res<Time>,
+    pad: Option<Res<crate::input::ControllerInput>>,
+    physics: Option<Res<crate::physics::GamePhysics>>,
+    guide: Option<Res<crate::trick_guide_host::TrickGuideData>>,
+    mut presenter: ResMut<crate::presentation_run::Presenter>,
+    mut looks: Option<ResMut<crate::screen_looks::ScreenLooks>>,
+) {
+    let id_of = |v: &str| u64::from_str_radix(v, 16).ok();
+    let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER).filter_map(|e| id_of(&e.volume)).collect();
+    let exited: Vec<u64> = exited.read().filter(|e| e.body == crate::trigger_volumes::PLAYER).filter_map(|e| id_of(&e.volume)).collect();
+    // The move ends its event even when the race is over by then.
+    if races.hint_teleport && !skater.teleport_pending() {
+        races.hint_teleport = false;
+        if let Ok(mut t) = presenter.teleport.lock() {
+            t.finished = true;
+        }
+    }
+    let races = &mut *races;
+    let Some(state) = races.run.as_mut() else { return };
+    let Some(o) = state.objectives.as_mut() else { return };
+    let id = state.race.id.as_str();
+    o.carry += time.delta_secs() * TICKS_PER_SECOND;
+    let ticks = o.carry as u32;
+    o.carry -= ticks as f32;
+    let state_id = skater.physical_state_id();
+    let raw = pad.as_ref().map(|p| p.raw_input()).unwrap_or_default();
+    let banked: Vec<(i32, bool)> = challenges.banked_this_frame.iter().map(|s| (s.score, s.wiped_out)).collect();
+    let input = FeedInput {
+        entered: &entered, exited: &exited, banked: &banked, awarded: &challenges.awarded_this_frame, ticks, state_id,
+        in_sequence: skater.scoring.sequence_active() || crate::challenge_objectives::force_line(),
+        markers: &challenges.markers_this_frame, tricks: &challenges.tricks_done_this_frame, began: &challenges.tricks_began_this_frame,
+        right_stick_y: raw.right[1], triggers: raw.triggers, manual: skater.scoring.manual(), pushes: challenges.pushes_this_frame,
+        grinds: &challenges.grinds_this_frame, pump_acceleration: skater.ground.pumping.pump_acceleration,
+        pump_user: skater.ground.pumping.intentional_pumping != 0,
+        grind_rail: (400..=405).contains(&state_id).then_some(skater.player_input.grind.rail_owner).flatten()
+            .and_then(|owner| physics.as_ref().and_then(|p| p.rail_guids(owner))),
+        time_to_grind: {
+            let air = &skater.player_input.physical.air;
+            if air.flag_443 != 0 { air.collision_time_180 - air.time_in_state_176 } else { skate_core::challenges::api::NO_GRIND_TIME }
+        },
+        board_adjust: skater.animation_input.fields.board_adjust,
+        wipeout_over: crate::challenge_objectives::wipeout_over(&skater),
+        physics_teleport: crate::challenge_objectives::physics_teleport(&skater),
+        bail_reset: crate::challenge_objectives::bail_reset(&skater),
+        bail_pose: challenges.last_bail_pose,
+        bail_score: challenges.last_bail_score.map_or(0, |s| s.total),
+        bail: challenges.last_bail,
+        live: crate::challenge_objectives::live_facts(&skater, &raw),
+        ..Default::default()
+    };
+    for event in o.step(&input, presenter.objectives_evaluate()) {
+        match event {
+            GroupEvent::Completed(i) => {
+                info!("SKATE_RACE {id} objective {i} complete {}", state.race.objectives.get(i).map_or("", |r| r.key.as_str()));
+                crate::screen_looks::post(looks.as_deref_mut(), crate::screen_looks::Look::ObjectiveComplete);
+            }
+            // race_shared has no objective message handlers: a hint only plays its presentation (82C755B8).
+            GroupEvent::Hint { objective, row } => {
+                let Some(hint) = state.race.objectives.get(objective).and_then(|r| r.hints.get(row)) else { continue };
+                info!("SKATE_RACE {id} objective {objective} hint row {row} {}", hint.key);
+                crate::challenge_objectives::start_presentation(Some(&mut *presenter), id, &format!("obj{objective}/hint{row}"), &hint.presentation);
+            }
+            _ => {}
+        }
+    }
+    let ours = presenter.manager.playing().and_then(|g| g.strip_prefix(id)).is_some_and(|g| g.starts_with("/obj"));
+    if ours {
+        if let Ok(mut t) = presenter.teleport.lock() {
+            if let Some(name) = t.request.take() {
+                match state.race.locators.get(&name) {
+                    Some(m) => {
+                        info!("SKATE_RACE {id} respawn at {name} {:?}", &m[3][..3]);
+                        if let Err(e) = skater.travel_ex(*m, None, true) {
+                            warn!("SKATE_RACE {id} respawn {e}");
+                        }
+                        races.hint_teleport = true;
+                    }
+                    None => {
+                        warn!("SKATE_RACE {id} respawn: no locator {name} in the export");
+                        t.finished = true;
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(mut c) = presenter.callout.lock() {
+        c.goofy = !skater.animation.regular_stance();
+        c.switch = skater.animation.riding_switch();
+    }
+    crate::hud_challenge::take_callout(&mut hud, &presenter, guide.as_deref());
+}
+
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<Races>()
         .add_systems(PreUpdate, arm.after(crate::map_transition::MapTransitionSet).run_if(crate::challenges::opted_in))
         .add_systems(Update, update.after(crate::trigger_volumes::TriggerSet).in_set(crate::challenges::CareerResultSet)
+            .run_if(crate::challenges::opted_in))
+        // After the tick that starts the presentation events, before play_sfx drops an untaken teleport.
+        .add_systems(Update, objectives.after(crate::presentation_run::tick).before(crate::presentation_run::play_sfx)
             .run_if(crate::challenges::opted_in));
 }
 
@@ -1109,7 +1321,8 @@ mod tests {
     #[test]
     fn the_variant_line_follows_the_race_type() {
         assert_eq!(race_variant(0), "ID_RACE_VARIANT_DOWNHILL");
-        assert_eq!(race_variant(RACE_TYPE_TRICK_FOR_TIME), "ID_RACE_VARIANT_TRICKFORTIME");
+        assert_eq!(race_variant(1), "ID_RACE_VARIANT_TRICKFORTIME");
+        assert_eq!(race_variant(4), "ID_RACE_VARIANT_DOWNHILL", "RandomLegs");
     }
 
     /// Recomp trace b1101_team_race (Deadly Ditch, KilledItTime 75, six racers): slot 1 = (place, 6), slot 0 =
@@ -1155,6 +1368,83 @@ mod tests {
         assert_eq!(p.team_intro_delay, 3.0, "no TeamIntroductionDelay: the run's 3 s");
         let delay: File = serde_json::from_str(&json.replace(r#""map": "university","#, r#""map": "university", "team_intro_delay": 4.5,"#)).unwrap();
         assert_eq!(params(&delay.races[0]).unwrap().team_intro_delay, 4.5);
+    }
+
+    /// A race shaped like race_indu_01's rows: complete inside volume 8 (also a split), a respawn hint on being on foot
+    /// inside barrier volume 9.
+    fn objective_race() -> Race {
+        let volume = |name: &str, id: u64| serde_json::json!({"name": name, "id": format!("{id:016x}"), "volume": {
+            "id": format!("{id:016x}"), "name": name, "group": "challenge", "shape": {"kind": "box", "center": [0, 0, 0], "half_extents": [1, 1, 1]}}});
+        let inside = |name: &str| serde_json::json!({"api": "ObjectiveTrigger.IsInVolume", "args": [{"lit": "1"}, {"lit": format!("DIST_Industrial|{name}")}]});
+        let mut triggers = vec![false; 14];
+        triggers[12] = true;
+        serde_json::from_value(serde_json::json!({"id": "race_o", "map": "industrial", "heats": [],
+            "objective_volumes": [volume("spot", 8), volume("barrier", 9)],
+            "locators": {"spawn": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [3, 0, 0, 1]]},
+            "objectives": [{"key": "race_o_0", "triggers": triggers, "condition": {"locals": 0, "body": [{"return": inside("spot")}]},
+                "hints": [{"key": "race_o_0_0", "condition": {"locals": 0, "body": [
+                    {"return": {"and": [inside("barrier"), {"api": "ObjectiveLocomotion.IsOffBoard", "args": []}]}}]},
+                    "presentation": [{"type": "TeleportLocalPlayer", "args": ["spawn", null], "mask": 0}]}]}]})).unwrap()
+    }
+
+    fn frame(entered: &[u64], state_id: u32) -> FeedInput<'_> {
+        FeedInput { entered, ticks: 1, state_id, ..Default::default() }
+    }
+
+    #[test]
+    fn a_race_objective_runs_only_in_the_heat_and_completes_once() {
+        let race = objective_race();
+        assert_eq!(race.objective_flow, [0, 1]);
+        let mut o = RaceObjectives::new(&race, Default::default()).unwrap();
+        assert!(o.step(&frame(&[8], 100), true).is_empty(), "evaluation off before run_heat");
+        o.evaluating = true;
+        assert!(o.step(&frame(&[], 100), false).is_empty(), "the world is paused");
+        let done = o.step(&frame(&[], 100), true);
+        assert!(done.contains(&GroupEvent::Completed(0)), "still inside from before the heat: {done:?}");
+        assert!(!o.step(&frame(&[8], 100), true).iter().any(|e| matches!(e, GroupEvent::Completed(_))), "once");
+        o.group.reset_only();
+        assert!(o.step(&frame(&[], 100), true).contains(&GroupEvent::Completed(0)), "a retry starts over");
+    }
+
+    /// race_indu_01: the row's volume is also the finish. The finish turns evaluation off before the volume is tested,
+    /// so only riding through it earlier in the heat completes the row.
+    #[test]
+    fn the_finish_crossing_does_not_complete_the_row() {
+        let mut o = RaceObjectives::new(&objective_race(), Default::default()).unwrap();
+        o.evaluating = true;
+        assert!(o.step(&frame(&[], 100), true).is_empty());
+        o.evaluating = false;
+        assert!(o.step(&frame(&[8], 100), true).is_empty());
+        assert!(o.step(&frame(&[], 100), true).is_empty());
+    }
+
+    /// race_indu_03: the volume is only in race_indu_01's hull, so the export has no shape for it.
+    #[test]
+    fn a_volume_from_another_hull_never_completes_the_row() {
+        let mut race = objective_race();
+        race.objective_volumes.retain(|v| v.name != "spot");
+        let mut o = RaceObjectives::new(&race, Default::default()).unwrap();
+        o.evaluating = true;
+        assert!(o.step(&frame(&[8], 100), true).is_empty());
+    }
+
+    #[test]
+    fn a_respawn_hint_fires_in_its_barrier_until_the_row_is_complete() {
+        let race = objective_race();
+        let mut o = RaceObjectives::new(&race, Default::default()).unwrap();
+        o.evaluating = true;
+        assert!(o.step(&frame(&[9], 100), true).is_empty(), "on the board");
+        assert_eq!(o.step(&frame(&[], 500), true), [GroupEvent::Hint { objective: 0, row: 0 }]);
+        let events = race.objectives[0].hints[0].presentation.events();
+        assert_eq!(events[0].args[0].as_deref().and_then(|n| race.locators.get(n)).map(|m| m[3][0]), Some(3.0));
+        o.step(&frame(&[8], 500), true);
+        assert!(o.step(&frame(&[], 500), true).is_empty(), "complete: no more hints");
+    }
+
+    #[test]
+    fn an_older_export_has_no_race_objectives() {
+        let race: Race = serde_json::from_str(r#"{"id": "race_y", "map": "industrial", "heats": []}"#).unwrap();
+        assert!(race.objectives.is_empty() && RaceObjectives::new(&race, Default::default()).is_none());
     }
 
     /// 8256D4F0 fills the player's team slots on every row with the Teams flag (races too): a joined career

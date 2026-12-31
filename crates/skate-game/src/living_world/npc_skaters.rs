@@ -1514,6 +1514,17 @@ pub(crate) fn prop_volumes(id: LivingWorldId, s: &ReplaySample) -> [(u64, skate_
     [(actor, body), (actor, board)]
 }
 
+/// The EEntityType of another skater in the context sets (82DA76F8).
+const SKATER_ENTITY: u32 = 15;
+
+/// 82760C20: the middle of head and hips, then the middle of hips and feet. NOT RETAIL YET: replay-tier NPCs, which
+/// have no body to read.
+fn passing_shape(body: &skate_net::packed::BodyState) -> Option<skate_core::challenges::context_set::PassingShape> {
+    let part = |i: usize| body.bodies.get(skate_core::physics::board::BODY_COUNT + i).map(|b| Vec3::from_array(b.pose.p));
+    let (head, hips, left, right) = (part(1)?, part(23)?, part(15)?, part(19)?);
+    Some(skate_core::challenges::context_set::PassingShape::Body([((head + hips) * 0.5).to_array(), ((hips * 2.0 + left + right) * 0.25).to_array()]))
+}
+
 /// Add the NPC proxies to the skater solve (after the network proxies were rebuilt), and their
 /// push volumes to the prop step ([`prop_volumes`]).
 pub(crate) fn push_proxies(
@@ -1540,6 +1551,12 @@ pub(crate) fn push_proxies(
             proxies.append_solid(solid, &physics, &skater, false);
         }
     }
+    physics.passing.extend(sims.iter().filter_map(|(n, sim)| Some(skate_core::challenges::context_set::Passing {
+        group: skate_core::challenges::context_set::GROUP_SKATERS,
+        id: n.id.serial,
+        entity: SKATER_ENTITY,
+        shape: passing_shape(sim.last_body()?)?,
+    })));
     // Simulated NPCs: their own body from their last step, the whole skeleton and board like a multiplayer peer's, so
     // the player and they bump and knock each other down through each one's own skeleton contact and wipeout check
     // (retail: both are full skaters, group 5; research m7, b125). Appended last: their own solves swap them out.
@@ -1828,6 +1845,19 @@ impl FadeMaterial for StandardMaterial {
     }
     fn fade_opaque(&self) -> bool {
         matches!(self.alpha_mode, AlphaMode::Opaque)
+    }
+}
+
+/// A created look (teammates); its shader puts the tag on after the outfit's own alpha.
+impl FadeMaterial for crate::customiser_material::SkaterMaterial {
+    fn fade_base(&self) -> f32 {
+        self.base.fade_base()
+    }
+    fn set_fade(&mut self, alpha: f32) {
+        self.base.set_fade(alpha);
+    }
+    fn fade_opaque(&self) -> bool {
+        self.base.fade_opaque()
     }
 }
 
@@ -2261,7 +2291,7 @@ pub(crate) fn install(app: &mut App) {
             FixedUpdate,
             push_proxies.after(crate::multiplayer::prepare).after(crate::app::SimulationSet::Controls).before(crate::app::SimulationSet::Physics),
         )
-        .add_systems(Update, (super::npc_outfits::present_outfits, present_looks, present_pose, present_fade::<StandardMaterial>, present_fade::<super::ped_material::PedMaterial>).chain().after(crate::app::FrameSet::Animation));
+        .add_systems(Update, (super::npc_outfits::present_outfits, present_looks, present_pose, present_fade::<StandardMaterial>, present_fade::<super::ped_material::PedMaterial>, present_fade::<crate::customiser_material::SkaterMaterial>).chain().after(crate::app::FrameSet::Animation));
 }
 
 #[cfg(test)]

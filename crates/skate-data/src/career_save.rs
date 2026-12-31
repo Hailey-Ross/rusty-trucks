@@ -166,6 +166,9 @@ pub struct CareerFile {
     /// Challenges the career activated (gating).
     #[serde(default)]
     pub active: Vec<String>,
+    /// Activated and not played yet (the Challenge Map's `new` rows).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new: Vec<String>,
     #[serde(default, skip_serializing_if = "is_default_boot")]
     pub boot: BootFile,
     /// Career flags: absent = unset (retail nil), so a flag never set is not `false` (research b889).
@@ -181,7 +184,7 @@ pub struct CareerFile {
 impl Default for CareerFile {
     fn default() -> Self {
         Self { format: FORMAT.into(), version: VERSION, challenges: BTreeMap::new(), counters: Counters::default(),
-            actions: Actions::default(), rewards: Rewards::default(), team: TeamFile::default(), unlocks: Vec::new(), active: Vec::new(), flags: BTreeMap::new(),
+            actions: Actions::default(), rewards: Rewards::default(), team: TeamFile::default(), unlocks: Vec::new(), new: Vec::new(), active: Vec::new(), flags: BTreeMap::new(),
             imported: None, boot: BootFile::default(),
             extra: Map::new() }
     }

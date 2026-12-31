@@ -304,6 +304,8 @@ pub struct LivingWorldAudio {
     /// The same named by a mod (`sdk.world_audio.announcer`; cleared when the mod stops). The
     /// engine's wins.
     pub mod_announcer: Option<u32>,
+    /// The running challenge's own line, which a cutscene asks for by a stand-in id (`nis_take_speech`).
+    pub challenge_line: Option<u32>,
 }
 
 impl LivingWorldAudio {

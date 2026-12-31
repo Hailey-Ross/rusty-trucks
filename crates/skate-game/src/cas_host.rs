@@ -8,11 +8,81 @@ pub(crate) const TOP_MENU: usize = 15;
 /// Edit Style (gesture slots, Stance, Style, Posture).
 const EDIT_STYLE: usize = 16;
 
-/// Who wants FE 15 open (the boot flow's Customize row); `done` once it closed.
+/// Who wants FE 15 open (the boot flow's Customize row, a teammate card's Create row); `done` once it closed.
 #[derive(bevy::prelude::Resource, Default, Debug)]
 pub(crate) struct CasScreen {
     pub open: bool,
     pub done: bool,
+    /// The teammate being edited (8264FC70 puts the slot at S+0x1774); None = the player, slot 0.
+    pub session: Option<Session>,
+    /// Frames until the stage counts as gone (`stage_ready` refills it).
+    stage: u32,
+}
+
+/// One teammate's edit session, from the Create row until FE 15 closed and its save arrived.
+#[derive(Debug)]
+pub(crate) struct Session {
+    pub slot: usize,
+    /// The look it starts from, resolved.
+    pub look: serde_json::Value,
+    map: Option<u64>,
+    closed: u32,
+}
+
+/// How a session ended: `saved` holds the look when Yes was picked on the exit confirmation.
+#[derive(Debug, PartialEq)]
+pub(crate) struct SessionEnd {
+    pub slot: usize,
+    pub saved: Option<serde_json::Value>,
+}
+
+const STAGE_GONE_FRAMES: u32 = 120;
+/// Frames a closed session waits for its save (`sync_look` runs up to two frames after Yes).
+const SAVE_FRAMES: u32 = 10;
+
+impl CasScreen {
+    pub(crate) fn open_player(&mut self) {
+        (self.open, self.done, self.session) = (true, false, None);
+    }
+
+    pub(crate) fn open_teammate(&mut self, slot: usize, look: serde_json::Value) {
+        (self.open, self.done) = (true, false);
+        self.session = Some(Session { slot, look, map: None, closed: 0 });
+    }
+
+    /// The menu stage runs and has FE 15's movie (called every frame).
+    pub(crate) fn stage_ready(&mut self) {
+        self.stage = STAGE_GONE_FRAMES;
+    }
+
+    pub(crate) fn ready(&self) -> bool {
+        self.stage > 0 && retail_enabled()
+    }
+
+    /// One frame. A session ends when FE 15 closed, the map changed or the stage is gone; the player's look is back on
+    /// the skater when this returns its end. `map`: the loaded map's generation.
+    pub(crate) fn step(&mut self, map: u64, customiser: &mut crate::customiser::Customiser) -> Option<SessionEnd> {
+        self.stage = self.stage.saturating_sub(1);
+        let Some(s) = self.session.as_mut() else {
+            customiser.end_guest();
+            return None;
+        };
+        let saved = customiser.take_guest_save(s.slot);
+        let lost = *s.map.get_or_insert(map) != map || self.stage == 0;
+        if saved.is_none() && !lost {
+            if self.open {
+                return None;
+            }
+            s.closed += 1;
+            if s.closed < SAVE_FRAMES {
+                return None;
+            }
+        }
+        let slot = s.slot;
+        customiser.end_guest();
+        (self.open, self.session) = (false, None);
+        Some(SessionEnd { slot, saved })
+    }
 }
 
 /// The exit confirmation's callback (82603290 -> 82604748).
@@ -634,8 +704,8 @@ fn load_cameras(data: &skate_data::collections::Collections) -> std::collections
 
 /// The brand logos setup exported (`private/menu-movies/assets/data/fe/cas/logos/<name>`).
 
-/// The look between the screen and the skater: brought in from the customizer's draft when the screen opens; a pick
-/// is resolved through the parts library (its dependencies: hair under hats, sleeves, socks) into the draft, which
+/// The look between the screen and the skater: brought in from the edited slot's look when the screen opens; a pick
+/// is resolved through the parts library (its dependencies: hair under hats, sleeves, socks) into that look, which
 /// the skater wears (customiser_parts); Yes on the exit confirmation saves it. A removed slot the look cannot do
 /// without gets the body's default part [inferred; retail's OuterTorso fallback in 825377E0 is not ported].
 pub(crate) fn sync_look(host: &mut CasHost, customiser: &mut crate::customiser::Customiser, parts: &crate::customiser_parts::Parts) {
@@ -722,8 +792,12 @@ pub(crate) fn sync_look(host: &mut CasHost, customiser: &mut crate::customiser::
                 .map(|mat| (m.clone(), mat.flag("DeckColour").to_owned()))).filter(|(_, c)| !c.is_empty()).collect::<Vec<_>>()))
             .filter(|(_, d)| !d.is_empty()).collect();
     }
+    let slot = host.session.as_ref().map_or(0, |(n, _)| *n);
     if host.open && host.look.is_null() {
-        host.look = customiser.draft.clone();
+        if let Some((n, look)) = &host.session {
+            customiser.begin_guest(*n, look);
+        }
+        host.look = customiser.look_of(slot).cloned().unwrap_or_default();
         host.look_copy = host.look.clone();
         host.face_preset = None;
         host.male = host.look["gender"].as_str() != Some("female");
@@ -744,28 +818,39 @@ pub(crate) fn sync_look(host: &mut CasHost, customiser: &mut crate::customiser::
     if std::mem::take(&mut host.look_changed) {
         match resolve(&host.look) {
             Ok(look) => {
-                customiser.draft = look.clone();
-                customiser.enabled = true;
+                customiser.put_look(slot, look.clone());
+                if slot == 0 {
+                    customiser.enable_player();
+                }
                 host.look = look;
             }
             Err(e) => {
                 bevy::log::warn!("RETAIL_MENUS CreateASkater look not applied: {e}");
-                host.look = customiser.draft.clone();
+                if let Some(look) = customiser.look_of(slot) {
+                    host.look = look.clone();
+                }
             }
         }
     }
-    // The highlight preview is shown, never saved: the draft gets the committed look back before a save.
+    // The highlight preview is shown, never saved: the slot gets the committed look back before a save.
     if std::mem::take(&mut host.preview_changed) || host.save_requested && host.preview.take().is_some() {
         match host.preview.as_ref().map(resolve) {
             Some(Ok(look)) => {
-                customiser.draft = look;
-                customiser.enabled = true;
+                customiser.put_look(slot, look);
+                if slot == 0 {
+                    customiser.enable_player();
+                }
             }
             Some(Err(e)) => bevy::log::warn!("RETAIL_MENUS CreateASkater preview not shown: {e}"),
-            None => customiser.draft = host.look.clone(),
+            None => customiser.put_look(slot, host.look.clone()),
         }
     }
     if std::mem::take(&mut host.save_requested) {
+        if slot != 0 {
+            let taken = host.look.is_object() && customiser.save_guest(slot, host.look.clone());
+            bevy::log::info!("RETAIL_MENUS CreateASkater teammate {slot} look {}", if taken { "saved" } else { "not saved: its session is over" });
+            return;
+        }
         match customiser.save_look() {
             Ok(()) => bevy::log::info!("RETAIL_MENUS CreateASkater look saved"),
             Err(e) => bevy::log::warn!("RETAIL_MENUS CreateASkater look not saved: {e}"),
@@ -920,6 +1005,8 @@ pub(crate) struct CasHost {
     /// {asset_id, material_id}). `sync_look` brings it in on open and puts picks on the skater.
     pub look: serde_json::Value,
     pub look_changed: bool,
+    /// The teammate slot being edited and the look it starts from; None = the player.
+    pub session: Option<(usize, serde_json::Value)>,
     /// The highlight preview (825FEDB8 / 825FBAE8 / 825FEEA0): the look with the highlighted grid part on, shown on
     /// the skater only; None = the skater shows `look`.
     pub preview: Option<serde_json::Value>,
@@ -2397,8 +2484,18 @@ impl CasHost {
         self.current().map(|m| self.menus[m].panel)
     }
 
+    /// Opens for the player or for a teammate's session.
+    pub(crate) fn open_for(&mut self, screen: Option<&CasScreen>) {
+        self.session = screen.and_then(|s| s.session.as_ref()).map(|s| (s.slot, s.look.clone()));
+        self.begin();
+    }
+
     /// Opens on the top menu with the table's initial highlights.
     pub(crate) fn begin(&mut self) {
+        // A teammate's session leaves the player's dirt alone.
+        if self.session.is_none() {
+            crate::dirt::WASH.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         self.open = true;
         self.look = serde_json::Value::Null;
         self.look_changed = false;
@@ -3617,6 +3714,127 @@ mod tests {
         assert_eq!((body.fov_degrees, body.eye, body.target), (35.0, [-3.8, 0.88, -7.6], [49.0, 0.7, -9.0]));
         assert_eq!(cameras["256799DCA03F926D"].fov_degrees, 45.0);
         assert_eq!(logos["dc"], "fe\\source\\images\\sponsor_logos\\dc");
+    }
+
+    /// Parts whose looks need one head: `own` for the player, `mate` / `mate2` for a teammate.
+    fn look_parts() -> crate::customiser_parts::Parts {
+        let model = |id: &str| serde_json::json!({"slot": "Rostral", "name": id, "flags": {}, "materials": ["m"], "scene": ""});
+        crate::customiser_parts::Parts::for_test(serde_json::from_value(serde_json::json!({
+            "models": {"own": model("own"), "mate": model("mate"), "mate2": model("mate2")},
+            "materials": {"m": {"name": "m", "flags": {}, "diffuse": "", "alpha": false, "tint": [1.0, 1.0, 1.0], "metallic": 0.0, "roughness": 0.5}},
+            "defaults": {}, "morphs": []
+        })).unwrap())
+    }
+
+    fn head(id: &str) -> serde_json::Value {
+        serde_json::json!({"gender": "male", "selections": {"Rostral": {"asset_id": id, "material_id": "m"}}})
+    }
+
+    fn pick(h: &mut CasHost, id: &str) {
+        h.look["selections"]["Rostral"]["asset_id"] = serde_json::json!(id);
+        h.look_changed = true;
+    }
+
+    /// A customizer whose saved player look is `own`, and its folder.
+    fn customiser(name: &str) -> (crate::customiser::Customiser, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("skate3rust-cas-{name}-{}", std::process::id()));
+        let mut c = crate::customiser::Customiser::for_test(look_parts().resolve(&head("own")).unwrap(), true, dir.join("character.json"));
+        c.save_look().unwrap();
+        (c, dir)
+    }
+
+    fn worn_head(look: &serde_json::Value) -> &str {
+        look["selections"]["Rostral"]["asset_id"].as_str().unwrap_or("")
+    }
+
+    #[test]
+    fn the_players_session_edits_and_saves_the_player_as_before() {
+        let (mut c, dir) = customiser("player");
+        let (parts, mut h, mut screen) = (look_parts(), host(), CasScreen::default());
+        screen.open_player();
+        h.open_for(Some(&screen));
+        sync_look(&mut h, &mut c, &parts);
+        assert_eq!((worn_head(&h.look), c.guest()), ("own", None));
+        pick(&mut h, "mate");
+        sync_look(&mut h, &mut c, &parts);
+        assert_eq!(worn_head(&c.draft), "mate");
+        h.save_requested = true;
+        sync_look(&mut h, &mut c, &parts);
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("character.json")).unwrap()).unwrap();
+        assert_eq!(worn_head(&saved), "mate");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_teammates_session_edits_its_slot_and_gives_the_player_back() {
+        let (mut c, dir) = customiser("teammate");
+        let (parts, mut h, mut screen) = (look_parts(), host(), CasScreen::default());
+        let (own, file) = (c.draft.clone(), std::fs::read(dir.join("character.json")).unwrap());
+        screen.stage_ready();
+        screen.open_teammate(2, head("mate"));
+        h.open_for(Some(&screen));
+        sync_look(&mut h, &mut c, &parts);
+        assert_eq!((worn_head(&h.look), worn_head(&c.draft), c.guest()), ("mate", "mate", Some(2)));
+        pick(&mut h, "mate2");
+        sync_look(&mut h, &mut c, &parts);
+        assert_eq!((worn_head(&c.draft), c.player_look()), ("mate2", &own));
+        // No on the exit confirmation: the edits stay.
+        h.begin();
+        sync_look(&mut h, &mut c, &parts);
+        assert_eq!(worn_head(&h.look), "mate2");
+        // A highlight preview is not saved.
+        h.preview = Some(head("own"));
+        h.preview_changed = true;
+        sync_look(&mut h, &mut c, &parts);
+        assert_eq!(worn_head(&c.draft), "own");
+        assert_eq!(screen.step(1, &mut c), None);
+        // Yes: the screen closes, the save follows.
+        h.save_requested = true;
+        screen.open = false;
+        assert_eq!(screen.step(1, &mut c), None);
+        h.open = false;
+        sync_look(&mut h, &mut c, &parts);
+        let end = screen.step(1, &mut c).unwrap();
+        assert_eq!((end.slot, worn_head(end.saved.as_ref().unwrap())), (2, "mate2"));
+        assert!(screen.session.is_none() && c.guest().is_none());
+        assert_eq!((&c.draft, c.enabled), (&own, true));
+        assert_eq!(std::fs::read(dir.join("character.json")).unwrap(), file);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_map_change_or_a_lost_stage_ends_a_teammates_session_without_a_save() {
+        let (mut c, dir) = customiser("lost");
+        let (parts, own) = (look_parts(), c.draft.clone());
+        for map_change in [true, false] {
+            let (mut h, mut screen) = (host(), CasScreen::default());
+            screen.stage_ready();
+            screen.open_teammate(1, head("mate"));
+            h.open_for(Some(&screen));
+            sync_look(&mut h, &mut c, &parts);
+            assert_eq!(screen.step(4, &mut c), None);
+            let end = if map_change {
+                screen.step(5, &mut c)
+            } else {
+                (0..STAGE_GONE_FRAMES).find_map(|_| screen.step(4, &mut c))
+            };
+            assert_eq!(end, Some(SessionEnd { slot: 1, saved: None }));
+            assert!(!screen.open);
+            assert_eq!((&c.draft, c.guest()), (&own, None));
+            // The stage still holds the screen: late picks and a late Yes reach nobody.
+            pick(&mut h, "mate2");
+            sync_look(&mut h, &mut c, &parts);
+            h.save_requested = true;
+            sync_look(&mut h, &mut c, &parts);
+            // A late No starts the menu again; the next frame takes the look off.
+            h.begin();
+            sync_look(&mut h, &mut c, &parts);
+            assert_eq!(screen.step(5, &mut c), None);
+            assert_eq!((&c.draft, c.guest()), (&own, None));
+        }
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("character.json")).unwrap()).unwrap();
+        assert_eq!(saved, own);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

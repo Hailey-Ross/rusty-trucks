@@ -342,7 +342,7 @@ fn stage_camera(world: &mut World, viewer: &mut Viewer, stage: &MarqueeStage) {
         if let Some(mut projection) = world.get_mut::<Projection>(camera) {
             if let Projection::Perspective(p) = &mut *projection {
                 viewer.fov.get_or_insert(p.fov);
-                p.fov = stage.fov_degrees.to_radians();
+                p.fov = skate_core::camera_track::projected_fov(stage.fov_degrees.to_radians());
             }
         }
     }

@@ -20,6 +20,8 @@ pub mod movie_state {
     pub const REFRESH_EFFECTS: i32 = 5;
     pub const UPDATE_EFFECTS: i32 = 6;
     pub const MAIN_EDIT: i32 = 9;
+    /// kUpdateZoom: the movie reads `GetCameraZoomString` again.
+    pub const UPDATE_ZOOM: i32 = 11;
     /// kMoveStartMarker / kMoveEndMarker (the in / out head moved), and the LB move state (b386: 1005).
     pub const MOVE_START: i32 = 1000;
     pub const MOVE_END: i32 = 1001;
@@ -56,6 +58,8 @@ pub struct ReplayScreenFeed {
     pub mode: u8,
     /// The clip camera's menu row (`GetCurrentCameraEditIndex`; b401: 0 Follow, 1 Tripod, 2 Game, 3 Free).
     pub camera_row: u32,
+    /// The camera's lens at the cursor, mm.
+    pub zoom: u32,
     /// The timeline's camera keys as fractions of the recording (b403), and the band's segments (start fraction,
     /// camera type 0 Follow / 1 Tripod / 2 Free / 3 Game).
     pub keys: Vec<f32>,
@@ -141,6 +145,9 @@ impl ReplayMenuHost {
                 _ => {}
             }
         }
+        if matches!(feed.mode, 7..=10) && last.as_ref().is_some_and(|l| l.mode != feed.mode || l.zoom != feed.zoom) {
+            self.states.push(movie_state::UPDATE_ZOOM);
+        }
         if let Some(l) = last.as_ref().filter(|l| l.mode == 11 && feed.mode == 11) {
             if l.row != feed.row {
                 self.states.push(movie_state::REFRESH_EFFECTS);
@@ -223,8 +230,9 @@ impl ReplayMenuHost {
             "GetCurrentCameraEditIndex" => Value::Number(f64::from(feed.camera_row)),
             "GetStartHeadPosition" => Value::Number(f64::from(feed.heads.0)),
             "GetEndHeadPosition" => Value::Number(f64::from(feed.heads.1)),
-            // NOT RETAIL YET: "Zoom {0:d} mm" with the camera lens (b376); the camera keys are not ported.
-            "GetCameraZoomString" => Value::Text(String::new()),
+            "GetCameraZoomString" => Value::Text(
+                crate::fe_language::template(language, "ID_REPLAYEDITOR_ZOOM").replacen("{0:d}", &feed.zoom.to_string(), 1),
+            ),
             // The Create pack's screen (replay_editor3; b410 / b411): the edit channel and its label id, the channel's
             // raw value and slider notch, the tint cursor, the selected component raw, and each component as a notch
             // (snapped to 25, `8250B0B8`: (v * 0.04 + 0.5) truncated).
@@ -330,6 +338,17 @@ mod tests {
             assert_eq!(std::mem::take(&mut host.states), expect, "mode {mode} row {row} speed {speed}");
         }
         assert_eq!(host.call(&mut vm, &language, "FEReplayMenu", "GetSimpleSpeedSetting"), Some(Value::Number(90.0)));
+        let zoom_text = std::collections::BTreeMap::from([("ID_REPLAYEDITOR_ZOOM".to_owned(), "Zoom {0:d} mm".to_owned())]);
+        (host.feed.mode, host.feed.zoom) = (8, 24);
+        host.post_changes();
+        assert!(host.states.contains(&movie_state::UPDATE_ZOOM));
+        host.states.clear();
+        host.post_changes();
+        assert!(host.states.is_empty());
+        host.feed.zoom = 50;
+        host.post_changes();
+        assert_eq!(std::mem::take(&mut host.states), [movie_state::UPDATE_ZOOM]);
+        assert_eq!(host.call(&mut vm, &zoom_text, "FEReplayMenu", "GetCameraZoomString"), Some(Value::Text("Zoom 50 mm".into())));
         host.open = false;
         assert_eq!(host.call(&mut vm, &language, "FEReplayMenu", "Ready"), None, "closed: not ours");
     }

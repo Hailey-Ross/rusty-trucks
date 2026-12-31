@@ -49,6 +49,8 @@ pub(crate) const CREDITS_SCREEN: &str = "0bdb6ab1cb803a1b";
 /// The SpawnSkater screen's id (TU3 FE id 62, template 107 `cas/spawnskater.swf`; info record 0x83026088 + 62 * 24,
 /// disc index 60; b543).
 pub(crate) const SPAWN_SKATER_SCREEN: &str = "6abd6ed78ce7e627";
+/// The New Park screen's id (TU3 FE id 58, template 101 `skatepark/parksetup.swf`; disc index 56, b1240).
+pub(crate) const PARK_SETUP_SCREEN: &str = "68c7493f437ab5d2";
 /// The Free Play options screen's id (TU3 FE id 34, template 13 `main/freeskate_options.swf`; info record 0x83026088 +
 /// 34 * 24, disc index 32; b548 / b564).
 pub(crate) const FREE_SKATE_SCREEN: &str = "898675eacd78bf05";

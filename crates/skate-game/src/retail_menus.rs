@@ -30,6 +30,16 @@ pub(crate) const SCREEN: &str = "screen:";
 /// Settings screen; TU3 id 56's sibling, screen id = its info record key).
 pub(crate) const SCREEN_ITEMS: [(&str, &str); 1] = [("GameSettings", crate::fe_backdrop::SETTINGS_SCREEN)];
 
+/// The On-Screen Help item: its sub-option rows switch the trick analyzer and the manual meter (`hud_analyser`). The
+/// engine handler enables it and takes the select.
+pub(crate) const HELP: &str = "help:";
+/// Owner of the skate.Park item's sub option rows (park_setup.rs).
+pub(crate) const PARK: &str = "park:";
+pub(crate) const HELP_ITEM: &str = "OnScreenHelp";
+/// Owner and item of the Save Park row (park_save.rs).
+pub(crate) const PARK_SAVE: &str = "park_save:";
+pub(crate) const PARK_SAVE_ITEM: &str = "SavePark";
+
 /// The PC overlay's Debug Menus switch (not retail) as the `debug_menus` menu fact, so retail's debug-only entries
 /// show while it is on; a mod's own visibility hooks still stack on top.
 fn sync_debug_menus(menu: Option<Res<crate::graphics_menu::Menu>>, menus: Option<ResMut<RetailMenus>>) {
@@ -48,6 +58,15 @@ pub(crate) struct RetailMenus {
     pub context: MenuContext,
     /// Whether the retail tables were found (setup ran the extraction).
     pub loaded: bool,
+    /// On-Screen Help rows the player selected, for `hud_analyser` to apply.
+    pub(crate) help_rows: Vec<i32>,
+    /// The player selected Save Park / said Yes to leaving a park with unsaved changes, for `park_save` to act on.
+    pub(crate) save_park: bool,
+    pub(crate) left_park: bool,
+    /// The Restart / Quit Challenge row the player confirmed, for `challenge_menu`.
+    pub(crate) challenge_request: Option<crate::challenge_menu::Request>,
+    /// The mode behind a challenge's page.
+    behind: Option<String>,
     /// Events for mods, sent at the next mod update: (mod id, on_event payload).
     pending: Vec<(String, Value)>,
     /// Entries each mod touched (limit and cleanup bookkeeping).
@@ -59,7 +78,8 @@ pub(crate) struct RetailMenus {
 }
 
 impl RetailMenus {
-    pub(crate) fn new(data: MenuData, loaded: bool) -> Self {
+    pub(crate) fn new(mut data: MenuData, loaded: bool) -> Self {
+        crate::challenge_menu::add_mode(&mut data);
         let mut registry = MenuRegistry::new(data);
         for (item, section) in OVERLAY_ITEMS {
             if registry.data().item(item).is_some() {
@@ -67,13 +87,27 @@ impl RetailMenus {
                 registry.register_handler(EntryRef::item(item), Handler { owner, select: true, highlight: false, callback: None });
             }
         }
+        if registry.data().item(PARK_SAVE_ITEM).is_some() {
+            let owner = Owner::Engine(PARK_SAVE.into());
+            registry.register_handler(EntryRef::item(PARK_SAVE_ITEM), Handler { owner, select: true, highlight: false, callback: None });
+        }
         for (item, screen) in SCREEN_ITEMS {
             if registry.data().item(item).is_some() {
                 let owner = Owner::Engine(format!("{SCREEN}{screen}"));
                 registry.register_handler(EntryRef::item(item), Handler { owner, select: true, highlight: false, callback: None });
             }
         }
+        if registry.data().item(HELP_ITEM).is_some() {
+            let owner = Owner::Engine(HELP.into());
+            registry.register_handler(EntryRef::item(HELP_ITEM), Handler { owner, select: true, highlight: false, callback: None });
+        }
+        crate::challenge_menu::register(&mut registry);
         Self {
+            help_rows: Vec::new(),
+            save_park: false,
+            left_park: false,
+            challenge_request: None,
+            behind: None,
             registry,
             context: MenuContext::new("FreePlay"),
             loaded,
@@ -86,6 +120,16 @@ impl RetailMenus {
 
     /// Apply a menu action (from the menu UI, or replayed from another peer) in
     /// the current context; events for mods are queued.
+    /// The game's own mode, without the park or challenge page over it.
+    pub(crate) fn base_mode(&self) -> &str {
+        crate::object_dropper::park_save::base_mode(self.behind.as_deref().unwrap_or(&self.context.mode))
+    }
+
+    pub(crate) fn set_mode(&mut self, mode: String) {
+        self.behind = (mode == crate::challenge_menu::MODE).then(|| self.base_mode().to_owned());
+        self.context.mode = mode;
+    }
+
     pub(crate) fn act(&mut self, action: MenuAction) -> Outcome {
         let context = self.context.clone();
         let outcome = self.registry.dispatch(action, &context);
@@ -190,6 +234,7 @@ pub(crate) struct ChallengeMapData {
     pub debug: std::collections::BTreeSet<String>,
     /// The challenge folders (b1054) and the map's challenge pool (the skatercollections `challenges` rows in order).
     pub folders: Vec<skate_data::challenge_map::ChallengeFolder>,
+    pub categories: std::collections::BTreeMap<u64, skate_data::challenge_map::Category>,
     pub pool: Vec<String>,
 }
 
@@ -200,6 +245,8 @@ pub(crate) struct ChallengeLeaves {
     /// The tree without challenge leaves.
     base: Vec<skate_core::menus::MapNode>,
     folders: Vec<skate_data::challenge_map::ChallengeFolder>,
+    /// The list headings by key hash.
+    pub categories: std::collections::BTreeMap<u64, skate_data::challenge_map::Category>,
     pub rules: std::collections::BTreeMap<String, skate_data::challenge_map::FolderRule>,
     pub items: Vec<skate_data::challenge_map::ChallengeItem>,
     pool: Vec<String>,
@@ -220,7 +267,7 @@ pub(crate) fn map_items(asset_root: &Path) -> Vec<skate_data::challenge_map::Cha
 impl ChallengeLeaves {
     /// The tree for this status: the leaves in their folders, empty challenge folders dropped (b1054 §2), a tab's team
     /// spacer only after a non-empty team folder.
-    pub(crate) fn nodes(&self, active: &dyn Fn(&str) -> bool, passed: &dyn Fn(&str) -> bool) -> Vec<skate_core::menus::MapNode> {
+    pub(crate) fn nodes(&self, active: &dyn Fn(&str) -> bool, passed: &dyn Fn(&str) -> bool, new: &dyn Fn(&str) -> bool) -> Vec<skate_core::menus::MapNode> {
         let items: std::collections::BTreeMap<&str, &skate_data::challenge_map::ChallengeItem> = self.items.iter().map(|i| (i.id.as_str(), i)).collect();
         // The items setup marked as in the pool (the full vault list); an export without the marks falls back to the
         // collections' rows (setup keeps only a few of them there).
@@ -229,7 +276,7 @@ impl ChallengeLeaves {
         } else {
             self.pool.iter().filter_map(|id| items.get(id.as_str()).copied()).filter(|i| !i.debug_only).collect()
         };
-        let (leaves, empty) = skate_data::challenge_map::challenge_leaves(&self.folders, &self.rules, &pool, active, passed, &|_| None);
+        let (leaves, empty) = skate_data::challenge_map::challenge_leaves(&self.folders, &self.rules, &self.categories, &pool, active, passed, new, &|_| None);
         let empty_teams: Vec<&EntryRef> = self.folders.iter().filter(|f| f.filter == "sp_team" && empty.contains(&f.folder)).map(|f| &f.tab).collect();
         let folders: Vec<&EntryRef> = self.folders.iter().map(|f| &f.folder).collect();
         let tabs: Vec<&EntryRef> = self.folders.iter().map(|f| &f.tab).collect();
@@ -271,17 +318,18 @@ fn sync_challenge_leaves(menus: Option<ResMut<RetailMenus>>, leaves: Option<ResM
     let passed = |id: &str| career.and_then(|c| c.status.get(id)).is_some_and(|s| *s != skate_core::challenges::Completion::Abandoned)
         || challenges.as_deref().is_some_and(|c| c.records.get(id).completion.is_some());
     let active = |id: &str| career.is_some_and(|c| c.active.contains(id)) && !passed(id);
+    let new = |id: &str| career.is_some_and(|c| c.new.contains(id));
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for i in &leaves.items {
-        (active(&i.id), passed(&i.id)).hash(&mut h);
+        (active(&i.id), passed(&i.id), new(&i.id)).hash(&mut h);
     }
     let key = h.finish();
     if leaves.last == Some(key) {
         return;
     }
     leaves.last = Some(key);
-    let nodes = leaves.nodes(&active, &passed);
+    let nodes = leaves.nodes(&active, &passed, &new);
     for n in nodes.iter().filter(|n| n.entry.kind == EntryKind::Challenge) {
         let owner = Owner::Engine(format!("{SIGN_UP}{}", n.entry.id));
         menus.registry.register_handler(n.entry.clone(), Handler { owner, select: true, highlight: false, callback: None });
@@ -302,12 +350,13 @@ fn challenge_map(asset_root: &std::path::Path, world_maps: &std::collections::BT
         rows.iter().filter_map(|d| Some((d.label_key.as_deref()?, d.name.as_str()))).collect();
     let label_text = |label: &str| texts.get(label).map(|t| (*t).to_owned());
     let mut debug = std::collections::BTreeSet::new();
-    let (mut folders, mut pool) = (Vec::new(), Vec::new());
+    let (mut folders, mut categories, mut pool) = (Vec::new(), std::collections::BTreeMap::new(), Vec::new());
     let (nodes, pictures, markers) = match skate_data::collections::Collections::load(asset_root) {
         Ok(c) => {
             debug = skate_data::challenge_map::debug_listings(c.entries());
             folders = skate_data::challenge_map::challenge_folders(c.entries(), "progression",
                 &skate_data::challenge_map::retail_folder_rules(), &skate_data::challenge_map::retail_tab_rules());
+            categories = skate_data::challenge_map::categories(c.entries());
             pool = skate_data::challenge_map::pool(c.entries());
             (
             skate_data::challenge_map::load(c.entries(), "progression", &skate_data::challenge_map::LocationRules::default(),
@@ -339,7 +388,7 @@ fn challenge_map(asset_root: &std::path::Path, world_maps: &std::collections::BT
             }
         }
     }
-    ChallengeMapData { nodes, pictures, markers, teleports, debug, folders, pool }
+    ChallengeMapData { nodes, pictures, markers, teleports, debug, folders, categories, pool }
 }
 
 impl RetailMenus {
@@ -370,7 +419,7 @@ fn load(mut commands: Commands, config: Res<crate::config::Config>) {
     let world_maps = crate::retail_menu_movies::world_maps(&crate::retail_menu_movies::set_root(&config));
     let map = challenge_map(&config.asset_root, &world_maps);
     let teleports = map.teleports;
-    commands.insert_resource(ChallengeLeaves { base: map.nodes.clone(), folders: map.folders, rules: skate_data::challenge_map::retail_folder_rules(),
+    commands.insert_resource(ChallengeLeaves { base: map.nodes.clone(), folders: map.folders, categories: map.categories, rules: skate_data::challenge_map::retail_folder_rules(),
         items: map_items(&config.asset_root), pool: map.pool, last: None });
     data.map_nodes = map.nodes;
     data.map_debug = map.debug;
@@ -408,9 +457,8 @@ const STORED_OWNER: &str = "settings";
 /// Rows with a retail rule whose effect the engine does not have yet (user, 2026-10-13: gray them like the other
 /// unported items). They get no stored layer, so they stay grayed and show retail's default; a mod's value layer
 /// still enables them. Remove an id here when its feature lands (doc 31 "Stored settings").
-const NO_EFFECT_YET: [&str; 7] = [
+const NO_EFFECT_YET: [&str; 6] = [
     "ID_GAMESETTINGS_CAM_MAN_TOGGLE",
-    "ID_GAMESETTINGS_HOM_MODE_OPTIONS",
     "ID_GAMESETTINGS_TRANSPARENCY_TOGGLE",
     "ID_GAMESETTINGS_SKATEFEED_BOOTFLOW",
     "ID_GAMESETTINGS_SKATEFEED_CHYRON",
@@ -426,13 +474,28 @@ pub(crate) struct StoredSettings {
 }
 
 impl StoredSettings {
-    fn load(path: std::path::PathBuf) -> Self {
+    pub(crate) fn load(path: std::path::PathBuf) -> Self {
         let values = std::fs::read_to_string(&path)
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Map<String, Value>>(&t).map_err(|e| warn!("Game settings {}: {e}", path.display())).ok())
             .map(|map| map.into_iter().filter_map(|(id, v)| json_value(&v).map(|v| (id, v))).collect())
             .unwrap_or_default();
         Self { path, values }
+    }
+
+    /// A saved switch that is no menu row.
+    pub(crate) fn flag(&self, id: &str) -> Option<bool> {
+        match self.values.get(id)? {
+            SettingValue::Bool(on) => Some(*on),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn save_flags(&mut self, flags: impl IntoIterator<Item = (&'static str, bool)>) {
+        self.values.extend(flags.into_iter().map(|(id, on)| (id.to_owned(), SettingValue::Bool(on))));
+        if let Err(e) = self.save() {
+            warn!("RETAIL_MENUS: game settings not saved: {e}");
+        }
     }
 
     fn save(&self) -> Result<(), String> {
@@ -463,6 +526,11 @@ pub(crate) fn setting(menus: &RetailMenus, id: &str) -> Option<SettingValue> {
 /// Game Settings > Units: imperial (distances in feet).
 pub(crate) fn imperial(menus: &RetailMenus) -> bool {
     matches!(setting(menus, "ID_GAMESETTINGS_UNITS_TOGGLE"), Some(SettingValue::Int(1) | SettingValue::Bool(true)))
+}
+
+/// Game Settings > Hall of Meat mode (settings +184).
+pub(crate) fn hall_of_meat_mode(menus: &RetailMenus) -> bool {
+    matches!(setting(menus, "ID_GAMESETTINGS_HOM_MODE_OPTIONS"), Some(SettingValue::Int(1) | SettingValue::Bool(true)))
 }
 
 /// Binds every stored row once the tables are in, then saves a row the menu changed (the engine layer's own

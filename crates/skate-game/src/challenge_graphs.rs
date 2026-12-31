@@ -101,6 +101,12 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// A file an index names, inside its own folder.
+pub(crate) fn inside(dir: &Path, file: &str) -> Result<PathBuf, String> {
+    let plain = !file.is_empty() && Path::new(file).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    if plain { Ok(dir.join(file)) } else { Err(format!("{}: {file:?} is not a file in this folder", dir.display())) }
+}
+
 impl GraphLibrary {
     /// The private install's `challenge_graphs` folder: `<assets>/private/challenge_graphs`.
     pub(crate) fn retail_folder(assets: &Path) -> PathBuf {
@@ -148,11 +154,11 @@ impl GraphLibrary {
                 splines.insert(hex("spline", &key)?, spline);
             }
             for (name, entry) in index.graphs {
-                let file: GraphFile = read_json(&dir.join(&entry.json))?;
+                let file: GraphFile = read_json(&inside(dir, &entry.json)?)?;
                 if file.name != name {
                     return Err(format!("{}: index names {name}, the file says {}", dir.display(), file.name));
                 }
-                let chunks_path = dir.join(&entry.chunks);
+                let chunks_path = inside(dir, &entry.chunks)?;
                 let chunks = std::fs::read(&chunks_path).map_err(|e| format!("{}: {e}", chunks_path.display()))?;
                 let def = GraphDef {
                     name: file.name,

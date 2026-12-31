@@ -373,4 +373,5 @@ fn world_vertex_inputs_match_the_pinned_attribute_locations() {
 fn exposure_and_tone_shaders_validate() {
     validate(include_str!("retail_exposure.wgsl"), &[]);
     validate(include_str!("retail_tone.wgsl"), &[]);
+    validate(include_str!("retail_bloom.wgsl"), &[]);
 }

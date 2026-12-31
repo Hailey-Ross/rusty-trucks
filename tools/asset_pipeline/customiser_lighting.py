@@ -28,6 +28,14 @@ def material_data(model, collections, parser, specular=None):
                 specular=specular)
 
 
+def dirt_channel(effect):
+    """The texture channel a character program blends in by the bail dirt amount (research b1168, b1242)."""
+    effect = effect or ''
+    if effect.startswith(('cac_cloth', 'cacstamp_cloth', 'cacstamp_skin')):
+        return 'decal2'
+    return 'decal' if effect.startswith('cac_face') else None
+
+
 def prepare(game, assets, directory, library):
     tools = Path(__file__).resolve().parents[1]
     parser = import_rx2_parser(tools/'vendor/utt')
@@ -58,6 +66,19 @@ def prepare(game, assets, directory, library):
             raw.unlink(); decoded.unlink()
         return out.relative_to(assets).as_posix()
 
+    def dirt(tid):
+        tid = (tid or '').removeprefix('0x')
+        entry = cac_entries.get(f'data/content/createacharacter/texture/0x{tid}.rx2')
+        if entry is None:
+            return None
+        out = masks/('dirt-'+tid+'.png')
+        if not out.exists():
+            raw = masks/('dirt-'+tid+'.rx2')
+            raw.write_bytes(cac.read(entry))
+            decode_texture(parser, raw, out)
+            raw.unlink()
+        return out.relative_to(assets).as_posix()
+
     for component in catalog['components']:
         for model in component['models']:
             if model['id'] not in library['models']:
@@ -70,6 +91,9 @@ def prepare(game, assets, directory, library):
                     continue
                 textures = {t['channel']: t['id'] for t in catalog['materials'][mid]['textures']}
                 data = {**authored, 'specular': mask(cac, cac_entries, 'createacharacter', textures.get('specular'))}
+                soiled = dirt(textures.get(dirt_channel(authored['effect'])))
+                if soiled:
+                    data['dirt'] = soiled
                 material = library['materials'][mid]
                 if 'lighting' in material and material['lighting'] != data:
                     raise ValueError('Shared material has conflicting authored shader parameters: '+mid)

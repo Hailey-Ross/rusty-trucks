@@ -97,7 +97,14 @@ impl ContestAi {
         paths: &skate_core::challenges::path_filter::RoundPaths, population: &mut PopulationState) -> bool {
         let Some(i) = self.riders.iter().position(|r| r.id == competitor) else { return false };
         let valid = paths.valid_lines(self.lines.keys());
-        let placed = self.place_one(i, start, slots, valid.as_deref(), &[], &[], population).is_some();
+        // The other skaters where they ride now count as crowding (8246C230).
+        let own = self.riders[i].npc;
+        let (mut others, mut in_use) = (Vec::new(), Vec::new());
+        for s in population.skater_lines.iter().filter(|s| Some(s.0) != own) {
+            others.push((s.1, s.2));
+            in_use.push(s.1);
+        }
+        let placed = self.place_one(i, start, slots, valid.as_deref(), &others, &in_use, population).is_some();
         population.contest_riders = self.riders.iter().filter_map(|r| r.npc).collect();
         placed
     }

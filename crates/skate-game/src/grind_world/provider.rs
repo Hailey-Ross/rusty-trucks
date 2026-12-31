@@ -169,6 +169,22 @@ impl StaticProvider {
         Ok(self)
     }
 
+    /// This provider with its placed pieces' rails swapped for `pieces` (a piece changed its style).
+    pub fn replace_pieces(&self, pieces: &[crate::park_layout::PieceRails]) -> Result<Self, String> {
+        let mut out = self.clone();
+        if let Some(first) = out.primitives.iter().position(|p| p.owner >= super::props::PIECE_OWNER_TAG) {
+            out.primitives.truncate(first);
+            out.metadata.truncate(first);
+            out.assets.retain(|a| a.indices.first().is_none_or(|&i| i < first));
+            #[cfg(test)]
+            {
+                out.source_for_primitive.truncate(first);
+                out.source_rail_indices.truncate(first);
+            }
+        }
+        out.with_pieces(pieces)
+    }
+
     /// This provider plus challenge courses' rails after it (doc 42 "Challenge courses"); each course's rail owners
     /// move past the rails before them so `spline_guids` keeps resolving.
     pub fn merged<'a>(&self, courses: impl IntoIterator<Item = &'a StaticProvider>) -> Self {

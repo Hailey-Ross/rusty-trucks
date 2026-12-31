@@ -18,10 +18,7 @@ use skate_audio::music::pathfinder::stream::Stream;
 
 use super::native::Native;
 
-/// Seconds of music the host keeps decoded ahead of the play position.
-const AHEAD: f32 = 6.0;
-/// The music stream's base level under the Music option (user 2026-11-10: full scale was too loud against the game).
-/// NOT RETAIL YET: retail's level comes from a MixMap output not identified (b1015); a mod may change it.
+/// The stream's level under the Music option without a MixMap in the install.
 pub(crate) const MUSIC_LEVEL: f32 = 0.35;
 /// The soundtrack set and its play event (the id the game posts for a track, b1016 §3; data-driven names).
 pub(crate) const SOUNDTRACK_SET: &str = "ipod";
@@ -30,6 +27,26 @@ const SOUNDTRACK_PLAY: u32 = 0x16D750;
 /// The soundtrack's replay section (ipod.mpf `ipodsection` = 2, entry `$replay`: a shorter excerpt of the same song),
 /// posted while a replay runs (retail `8249F718`, research b1015 / b1016).
 const SOUNDTRACK_REPLAY: u32 = 0x37F4CB;
+
+/// The music object's MixMap output (`keys::MUSIC` level) each kind of music plays at (824A02E0, 824D17F0).
+pub(crate) mod output {
+    pub(crate) const CHASE: u32 = 0;
+    pub(crate) const RACE: u32 = 1;
+    pub(crate) const DJ_ZONE: u32 = 3;
+    /// The chase's sting (8249F130 reads the level cached at +0x28; the race's reads +0x20, output 1).
+    pub(crate) const CHASE_STING: u32 = 3;
+    pub(crate) const SONG_ZONE: u32 = 25;
+    pub(crate) const MENU: u32 = 4;
+    pub(crate) const MUSIC_PLAYER: u32 = 5;
+    pub(crate) const CHALLENGE: u32 = 18;
+}
+
+/// How loud a graph track plays: its MixMap output and its own gain in the playlist (824A0118).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TrackMix {
+    pub output: u32,
+    pub gain: f32,
+}
 
 /// One track of the queue.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,7 +57,7 @@ pub(crate) enum Track {
     Bank { bank: PathBuf, first: u32, count: u32, name: String, artist: String },
     /// A retail graph piece started by a variable and an event (id24): a DJ world music piece (`world`, `dj` = the
     /// DJINTERACTIVE value, event 0x15EEFA7) or a licensed location song (`ipod`, retail 8249D070).
-    Graph { set: String, var: String, value: i32, play: u32 },
+    Graph { set: String, var: String, value: i32, play: u32, mix: TrackMix },
 }
 
 /// What plays now.
@@ -65,6 +82,17 @@ pub(crate) struct Sequencer {
     pub once: bool,
     /// Queue indices the player turned off in the Music Player (skipped while at least one stays on).
     pub off: Vec<usize>,
+}
+
+impl Track {
+    /// A Music Player song takes its gain from the every-song playlist (8249C8D0); a player's own track plays at 1.
+    fn mix(&self, song_gain: impl Fn(i32) -> f32) -> TrackMix {
+        match self {
+            Track::Graph { mix, .. } => *mix,
+            Track::Retail { track, .. } => TrackMix { output: output::MUSIC_PLAYER, gain: song_gain(*track as i32) },
+            Track::Bank { .. } => TrackMix { output: output::MUSIC_PLAYER, gain: 1.0 },
+        }
+    }
 }
 
 impl Sequencer {
@@ -104,7 +132,7 @@ impl Sequencer {
                 Playing::Retail { set: set.clone(), stream: Box::new(stream) }
             }
             Track::Bank { bank, first, count, .. } => Playing::Bank { bank: bank.clone(), next: *first, end: first + count },
-            Track::Graph { set, var, value, play } => {
+            Track::Graph { set, var, value, play, .. } => {
                 let Some(g) = graphs.get(set) else { return false };
                 let mut stream = Stream::new(g, self.random());
                 if !stream.set_var(g, var, *value) || !stream.post(g, *play) {
@@ -157,6 +185,12 @@ impl Sequencer {
             self.start(track, graphs);
         }
         None
+    }
+
+    /// Beats of the graph segment [`Self::next`] returned last.
+    fn beats(&self, graphs: &HashMap<String, Arc<Graph>>) -> Option<u32> {
+        let Some(Playing::Retail { set, stream }) = &self.playing else { return None };
+        Some(graphs.get(set.as_str())?.nodes.get(stream.node? as usize)?.beats)
     }
 
     /// Ends the playing track: the next call starts the following one.
@@ -238,8 +272,12 @@ pub(crate) enum MusicRequest {
     Queue { tracks: Vec<Track>, once: bool },
     /// The playing graph's branch control value (the DJ world music's intensity).
     Control(i32),
-    /// A one-shot sting over the music (a decoded overlay WAV) at a gain.
-    Overlay { file: PathBuf, gain: f32 },
+    /// The engine's music fades to silence over the seconds (8295A4F0, curve 2 of 8295A380); the next start is at full
+    /// volume again.
+    FadeOut(f32),
+    /// A one-shot sting over the music (a decoded overlay WAV) at its gain and the level its MixMap output has when it starts
+    /// (8249F130). `sync`: it waits for the song's next beat ([`beat_delay`]).
+    Overlay { file: PathBuf, mix: TrackMix, sync: bool },
     /// Plays the queue's track `index` (0-based) now; the queue goes on after it (the Music Player on a mod's queue).
     PlayIndex(usize),
     /// The queue tracks the player turned off (0-based; the Music Player on a mod's queue).
@@ -258,6 +296,32 @@ pub(crate) enum Source {
 }
 
 type Decoded = Arc<Mutex<Option<Result<Pcm, String>>>>;
+
+/// The music under a menu that silences the game (82D15320 requests 3 and 4: linear, setup field 3265D5585CC4B8E5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MenuFade {
+    pub seconds: f32,
+    left: f32,
+}
+
+impl Default for MenuFade {
+    fn default() -> Self {
+        Self { seconds: 0.6, left: 1.0 }
+    }
+}
+
+impl MenuFade {
+    /// False once the music is out.
+    pub(crate) fn step(&mut self, out: bool, seconds: f32) -> bool {
+        let by = if self.seconds > 0.0 { seconds / self.seconds } else { 1.0 };
+        self.left = (self.left + if out { -by } else { by }).clamp(0.0, 1.0);
+        !out || self.left > 0.0
+    }
+
+    pub(crate) fn gain(&self) -> f32 {
+        self.left
+    }
+}
 
 #[derive(Resource, Default)]
 pub(crate) struct Music {
@@ -278,12 +342,24 @@ pub(crate) struct Music {
     /// queue's current track was already set.
     announce: bool,
     marks: HashMap<u32, Track>,
+    /// The mix of the track being decoded, the first segment of each queued mix, and the one heard now.
+    decoding_mix: Option<TrackMix>,
+    mixes: HashMap<u32, TrackMix>,
+    heard_mix: Option<TrackMix>,
+    /// Beats of the segment being decoded and of the queued ones (graph segments only).
+    decoding_beats: Option<u32>,
+    beats: HashMap<u32, u32>,
+    /// Song ids by track number (menu tables), for the songs' gains.
+    song_ids: Option<super::music_zones::EnumIds>,
     /// Requests to apply on the next frame (engine systems and mods).
     pub(crate) requests: Vec<MusicRequest>,
     /// The mod that set the queue (None: the engine's default).
     pub(crate) owner: Option<String>,
     /// A volume a mod set: (mod, 0..2).
     pub(crate) volume: Option<(String, f32)>,
+    /// [`MusicRequest::FadeOut`]: seconds run and its length.
+    fade: Option<(f32, f32)>,
+    pub(crate) menu_fade: MenuFade,
     /// The track heard now.
     pub(crate) playing: Option<MusicTrackStarted>,
     /// `music_track_started` events for the mods (newest 64).
@@ -294,7 +370,7 @@ pub(crate) struct Music {
     pub(crate) soundtrack_playlist: Option<Vec<u32>>,
     pub(crate) soundtrack_off: bool,
     /// Overlay stings to start this frame.
-    overlays: Vec<(PathBuf, f32)>,
+    overlays: Vec<(PathBuf, TrackMix, bool)>,
     /// The FE screen playlist playing now (`MenuPlaylist`), the queue it replaced, and each playlist's queue between
     /// visits.
     menu_key: Option<String>,
@@ -431,6 +507,18 @@ impl Music {
         Some(Sequencer::new(tracks, true, self.seed))
     }
 
+    /// The fade's gain after `seconds` more; a restart ends it.
+    fn fade_gain(&mut self, restart: bool, seconds: f32) -> f32 {
+        if restart {
+            self.fade = None;
+        }
+        self.fade.as_mut().map_or(1.0, |(at, length)| {
+            *at += seconds;
+            let t = if *length > 0.0 { (*at / *length).min(1.0) } else { 1.0 };
+            1.0 - t * t
+        })
+    }
+
     /// Applies the queued requests; true when the stream must start over (a new queue, a skip, a stop).
     fn apply(&mut self) -> bool {
         let mut restart = false;
@@ -508,7 +596,7 @@ impl Music {
                     self.owner = None;
                     restart = true;
                 }
-                MusicRequest::Overlay { file, gain } => self.overlays.push((file, gain)),
+                MusicRequest::Overlay { file, mix, sync } => self.overlays.push((file, mix, sync)),
                 MusicRequest::PlayIndex(index) => {
                     let graphs = self.graphs.clone();
                     let started = self.sequencer.as_mut().and_then(|seq| {
@@ -555,6 +643,11 @@ impl Music {
                         seq.set_control(value);
                     }
                 }
+                MusicRequest::FadeOut(seconds) => {
+                    if self.owner.is_none() {
+                        self.fade = Some((0.0, seconds));
+                    }
+                }
                 MusicRequest::ClearOwner(id) => {
                     if self.owner.as_deref() == Some(id.as_str()) {
                         self.owner = None;
@@ -571,6 +664,8 @@ impl Music {
             self.decoding = None;
             self.decoding_track = None;
             self.marks.clear();
+            self.mixes.clear();
+            self.beats.clear();
             self.playing = None;
         }
         restart
@@ -597,11 +692,13 @@ impl Music {
         }
     }
 
-    fn start_decode(&mut self) {
+    fn start_decode(&mut self, song_gain: impl Fn(i32) -> f32) {
         let graphs = self.graphs.clone();
         let before = self.sequencer.as_ref().and_then(|s| s.current.clone());
         let Some((source, index)) = self.sequencer.as_mut().and_then(|s| s.next(&graphs)) else { return };
         let now = self.sequencer.as_ref().and_then(|s| s.current.clone());
+        self.decoding_beats = self.sequencer.as_ref().and_then(|s| s.beats(&graphs));
+        self.decoding_mix = now.as_ref().map(|t| t.mix(song_gain));
         // A track that just started: its first segment is this one.
         self.decoding_track = if now != before || std::mem::take(&mut self.announce) { now } else { None };
         let Some((path, bank)) = self.bank(&source) else { return };
@@ -619,9 +716,17 @@ impl Music {
     }
 }
 
+/// How long a race sting waits, in ms: until the song's next beat, or the segment's end when it gives no beats; at once
+/// when that is 2 seconds or more (8295DFD0, 8249F130).
+fn beat_delay(length: u32, left: u32, beats: u32) -> u32 {
+    let beat = length / beats.max(1);
+    if beat == 0 { return 0; }
+    Some((left + 1) % beat).filter(|ms| *ms < 2000).unwrap_or(0)
+}
+
 pub(super) fn frame(mut music: ResMut<Music>, native: Option<Res<Native>>, library: Option<Res<super::Library>>,
                     settings: Option<Res<super::AudioSettings>>, mut started: MessageWriter<MusicTrackStarted>,
-                    replay: Option<Res<crate::replay::Replay>>) {
+                    replay: Option<Res<crate::replay::Replay>>, config: Res<crate::config::Config>, time: Res<Time>) {
     let (Some(native), Some(library)) = (native, library) else { return };
     let in_replay = replay.is_some_and(|r| r.active);
     if music.sequencer.as_ref().is_some_and(|s| s.replay != in_replay) {
@@ -632,32 +737,58 @@ pub(super) fn frame(mut music: ResMut<Music>, native: Option<Res<Native>>, libra
         music.load(&library);
     }
     let restart = music.apply();
+    let fade = music.fade_gain(restart, time.delta_secs()) * music.menu_fade.gain();
     let ready = music.decoding.as_ref().and_then(|(_, _, cell)| cell.lock().ok().and_then(|mut c| c.take()));
     let Ok(mut rt) = super::timing::lock(&native.shared, &super::timing::GAME_LOCK) else { return };
     if restart {
         rt.music.clear();
     }
-    for (file, gain) in std::mem::take(&mut music.overlays) {
+    let level_of = |mix: Option<TrackMix>| match (&native.mixmap, mix) {
+        (Some(m), Some(mix)) => m.level(skate_audio::mixmap::keys::MUSIC, mix.output as usize) as f32 / 32767.0,
+        _ => MUSIC_LEVEL * settings.as_ref().map_or(1.0, |s| s.retail_volume(super::RetailVolume::Music)),
+    };
+    let to_beat = rt.music.heard().and_then(|(id, length, left)| Some(beat_delay(length, left, *music.beats.get(&id)?)));
+    for (file, mix, sync) in std::mem::take(&mut music.overlays) {
         match std::fs::read(&file).map_err(|e| e.to_string()).and_then(|b| skate_audio::music::bank::wav16(&b)) {
             Ok(seg) => {
                 let channels = seg.channels.max(1) as usize;
                 let planar = (0..channels)
                     .map(|c| seg.samples.iter().skip(c).step_by(channels).map(|&s| f32::from(s) / 32768.0).collect())
                     .collect();
-                rt.music.overlay(Pcm { rate: seg.rate, channels: planar }, gain);
+                rt.music.overlay(Pcm { rate: seg.rate, channels: planar }, mix.gain * level_of(Some(mix)).max(0.0), to_beat.filter(|_| sync).unwrap_or(0));
             }
             Err(e) => warn!("AUDIO_MUSIC overlay {}: {e}", file.display()),
         }
     }
     let mod_volume = music.volume.as_ref().map_or(1.0, |v| v.1);
-    rt.music.gain = MUSIC_LEVEL * mod_volume * settings.as_ref().map_or(1.0, |s| s.retail_volume(super::RetailVolume::Music));
+    // 824A0118, 824A0040: the MixMap output of the music heard (the Music option and the ducks are in it).
+    let level = level_of(music.heard_mix);
+    rt.music.gain = (level * mod_volume * fade).max(0.0);
+    rt.music.sting_gain = (mod_volume * fade).max(0.0);
     if let Some(result) = ready {
         let (source, index, _) = music.decoding.take().expect("ready implies decoding");
         let id = music.next_id;
         music.next_id = music.next_id.wrapping_add(1);
-        match result.and_then(|pcm| rt.music.push(id, pcm)) {
+        let mix = music.decoding_mix.take();
+        if let Some(beats) = music.decoding_beats.take() {
+            music.beats.insert(id, beats);
+        }
+        let gain = mix.map_or(1.0, |m| m.gain);
+        let scaled = result.map(|mut pcm| {
+            if gain != 1.0 {
+                pcm.channels.iter_mut().flatten().for_each(|s| *s *= gain);
+            }
+            pcm
+        });
+        match scaled.and_then(|pcm| rt.music.push(id, pcm)) {
             Ok(()) => {
                 music.queued += 1;
+                if let Some(mix) = mix {
+                    music.mixes.insert(id, mix);
+                    if music.heard_mix.is_none() {
+                        music.heard_mix = Some(mix);
+                    }
+                }
                 if let Some(track) = music.decoding_track.take() {
                     music.marks.insert(id, track);
                 }
@@ -666,6 +797,10 @@ pub(super) fn frame(mut music: ResMut<Music>, native: Option<Res<Native>>, libra
         }
     }
     for id in rt.music.take_started() {
+        music.beats.retain(|&k, _| k >= id);
+        if let Some(mix) = music.mixes.remove(&id) {
+            music.heard_mix = Some(mix);
+        }
         if let Some(track) = music.marks.remove(&id) {
             let (title, artist, custom) = match &track {
                 Track::Bank { name, artist, .. } => (name.clone(), artist.clone(), true),
@@ -684,18 +819,39 @@ pub(super) fn frame(mut music: ResMut<Music>, native: Option<Res<Native>>, libra
     }
     let ahead = rt.music.queued_seconds();
     drop(rt);
-    if music.decoding.is_none() && ahead < AHEAD && music.sequencer.is_some() {
-        music.start_decode();
+    let game = matches!(music.sequencer.as_ref().and_then(|s| s.current.as_ref()), Some(Track::Graph { set, .. }) if set == super::music_zones::GAME_SET);
+    if music.decoding.is_none() && ahead < library.music_lookahead(game) && music.sequencer.is_some() {
+        let ids = music.song_ids.get_or_insert_with(|| super::music_zones::enum_ids(&config.asset_root)).clone();
+        music.start_decode(|k| library.music_zones().song_gain(&ids, k));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_kind_of_track_has_its_output_and_gain() {
+        let gain = |k: i32| if k == 2 { 0.7 } else { 1.0 };
+        let retail = |k| Track::Retail { set: SOUNDTRACK_SET.into(), track: k };
+        assert_eq!(retail(2).mix(gain), TrackMix { output: output::MUSIC_PLAYER, gain: 0.7 });
+        assert_eq!(bank("a", 0).mix(gain), TrackMix { output: output::MUSIC_PLAYER, gain: 1.0 });
+        let mix = TrackMix { output: output::DJ_ZONE, gain: 1.8 };
+        assert_eq!(Track::Graph { set: "world".into(), var: "dj".into(), value: 2, play: 1, mix }.mix(gain), mix);
+    }
     use skate_audio::music::pathfinder::format::{Action, Branch, Event, Kind, Node, Operand};
 
     fn bank(name: &str, first: u32) -> Track {
         Track::Bank { bank: PathBuf::from("mine.bank"), first, count: 1, name: name.into(), artist: "Band".into() }
+    }
+
+    #[test]
+    fn a_race_sting_waits_for_the_next_beat() {
+        assert_eq!(beat_delay(1600, 1000, 4), 201, "400 ms beats");
+        assert_eq!(beat_delay(1600, 1599, 4), 0, "on the beat");
+        assert_eq!(beat_delay(1600, 700, 0), 701, "no beats: the segment's end");
+        assert_eq!(beat_delay(9504, 9000, 0), 0, "too far off: at once");
+        assert_eq!(beat_delay(0, 0, 4), 0);
     }
 
     /// Ask 677: an FE screen's playlist replaces the zones' queue, the zones' queue comes back after, and the playlist
@@ -745,7 +901,7 @@ mod tests {
 
     /// A soundtrack graph of two tracks (entry -> two segments -> stop), its play event as the disc's.
     fn soundtrack() -> HashMap<String, Arc<Graph>> {
-        let node = |kind, target| Node { kind, section: 1, loops: 0, random: false, owner: 0,
+        let node = |kind, target| Node { kind, section: 1, loops: 0, random: false, beats: 0, owner: 0,
             branches: vec![Branch { lo: 0, hi: 127, target }] };
         let g = Graph {
             slot: 2,
@@ -766,8 +922,8 @@ mod tests {
         let mut graphs = soundtrack();
         let g = Arc::get_mut(graphs.get_mut(SOUNDTRACK_SET).expect("set")).expect("one owner");
         let n = g.nodes.len();
-        g.nodes.push(Node { kind: Kind::Entry, section: 2, loops: 0, random: false, owner: 0, branches: vec![Branch { lo: 0, hi: 127, target: Some((n + 1) as _) }] });
-        g.nodes.push(Node { kind: Kind::Audio(7), section: 2, loops: 0, random: false, owner: 0, branches: vec![Branch { lo: 0, hi: 127, target: None }] });
+        g.nodes.push(Node { kind: Kind::Entry, section: 2, loops: 0, random: false, beats: 0, owner: 0, branches: vec![Branch { lo: 0, hi: 127, target: Some((n + 1) as _) }] });
+        g.nodes.push(Node { kind: Kind::Audio(7), section: 2, loops: 0, random: false, beats: 0, owner: 0, branches: vec![Branch { lo: 0, hi: 127, target: None }] });
         g.events.push(Event { id: SOUNDTRACK_REPLAY, actions: vec![Action::Goto { node: Operand::Var(0), section: Some(Operand::Const(2)), cut: false }] });
         let set = |seg| Some((Source::Set(SOUNDTRACK_SET.into()), seg));
         let mut s = Sequencer::new(vec![Track::Retail { set: SOUNDTRACK_SET.into(), track: 1 }], false, 1);
@@ -793,6 +949,39 @@ mod tests {
         let file = |seg| Some((Source::File("mine.bank".into()), seg));
         let walk: Vec<_> = (0..6).map(|_| s.next(&graphs)).collect();
         assert_eq!(walk, [set(2), set(3), file(3), file(4), set(2), set(3)]);
+    }
+
+    #[test]
+    fn a_menu_fades_the_music_out_and_back_in() {
+        let mut f = MenuFade::default();
+        assert!(f.step(true, 0.3), "still heard");
+        assert!((f.gain() - 0.5).abs() < 1e-6);
+        assert!(f.step(false, 0.15), "closed halfway: it comes back from there");
+        assert!((f.gain() - 0.75).abs() < 1e-6);
+        assert!(!f.step(true, 5.0));
+        assert_eq!(f.gain(), 0.0);
+        assert!(f.step(false, 0.6));
+        assert_eq!(f.gain(), 1.0);
+        let mut f = MenuFade { seconds: 0.0, ..Default::default() };
+        assert!(!f.step(true, 0.0), "no time: cut");
+    }
+
+    #[test]
+    fn a_fade_out_ends_silent_and_the_next_start_is_at_full_volume() {
+        let mut m = Music { graphs: soundtrack(), loaded: true, ..Default::default() };
+        m.requests.push(MusicRequest::FadeOut(3.0));
+        let restart = m.apply();
+        assert!(!restart);
+        assert_eq!(m.fade_gain(restart, 1.5), 0.75);
+        assert_eq!(m.fade_gain(false, 2.0), 0.0);
+        assert_eq!(m.fade_gain(false, 60.0), 0.0, "stays silent");
+        m.requests.push(MusicRequest::Stop { owner: None });
+        let restart = m.apply();
+        assert_eq!(m.fade_gain(restart, 0.1), 1.0);
+        m.owner = Some("mod_a".into());
+        m.requests.push(MusicRequest::FadeOut(3.0));
+        let restart = m.apply();
+        assert_eq!(m.fade_gain(restart, 3.0), 1.0, "a mod's music is its own");
     }
 
     #[test]

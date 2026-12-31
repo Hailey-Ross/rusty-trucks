@@ -96,6 +96,8 @@ pub(crate) struct FilmAnswers {
     pub(crate) completed: f32,
     pub(crate) total: f32,
     pub(crate) track_unique: bool,
+    /// Challenge.EActivityCompletionType the run starts from.
+    pub(crate) stored: f32,
     pub(crate) failure_text: Option<String>,
     pub(crate) highlights: u32,
     pub(crate) completing_killed: bool,
@@ -115,9 +117,9 @@ fn register_film(registry: &mut NativeRegistry, film: &Arc<Mutex<FilmAnswers>>) 
         r.register(name, move |_: &mut NativeCtx, _: &[Value], _: &mut Heap| Ok(vec![f(&l.lock().unwrap())]));
     };
     answer(registry, "Challenge.IsReplayingChallenge", |_| Value::Bool(false));
-    // Challenge.EActivityCompletionType.Abandoned: the run starts from nothing completed (the port has no replay mode).
-    answer(registry, "Progression.GetChallengeCompletionType", |_| Value::Num(0.0));
-    answer(registry, "Progression.GetDesiredReplayType", |_| Value::Num(0.0));
+    // Challenge.EActivityCompletionType: `stored` already is a picked replay's type (challenge_map::stored_result).
+    answer(registry, "Progression.GetChallengeCompletionType", |f| Value::Num(f.stored));
+    answer(registry, "Progression.GetDesiredReplayType", |f| Value::Num(f.stored));
     answer(registry, "SimulPlay.GetSimulPlayCompletionType", |_| Value::Num(0.0));
     answer(registry, "Entity.DoesSkaterExist", |f| Value::Bool(f.ai_exist));
     answer(registry, "FollowTheLeader.GetDistance", |f| Value::Num(f.distance));
@@ -235,7 +237,7 @@ pub(crate) fn texts(row: &crate::ftl_host::FtlData) -> RowTexts {
 }
 
 pub(crate) fn start_for(row: &crate::ftl_host::FtlData, p: &skate_core::challenges::film_run::Params) -> Start {
-    Start { track_unique: p.track_unique, failure_text: None, objectives: row.objectives.owned.len().max(1) as u32 }
+    Start { track_unique: p.track_unique, stored: p.stored as i32 as f32, failure_text: None, objectives: row.objectives.owned.len().max(1) as u32 }
 }
 
 /// One step's commands: the port's twins, and the graph-only calls (as text).
@@ -365,6 +367,7 @@ pub(crate) struct Step {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Start {
     pub(crate) track_unique: bool,
+    pub(crate) stored: f32,
     pub(crate) failure_text: Option<String>,
     /// The objective count per group (GetTotalNumObjectives).
     pub(crate) objectives: u32,
@@ -392,6 +395,7 @@ impl GraphFilm {
         let answers = Arc::new(Mutex::new(Answers::default()));
         let film = Arc::new(Mutex::new(FilmAnswers {
             track_unique: start.track_unique,
+            stored: start.stored,
             failure_text: start.failure_text,
             total: start.objectives.max(1) as f32,
             photo_shots: 1,
@@ -527,8 +531,8 @@ impl GraphFilm {
                 let g = self.group(killed);
                 self.post("allobjectivecomplete", &[("ObjectiveGroup", g)], &mut errors)
             }
-            Event::ObjectiveFailed => {
-                let g = self.group(false);
+            Event::ObjectiveFailed { killed } => {
+                let g = self.group(killed);
                 self.post("objectivefailed", &[("ObjectiveGroup", g), ("ObjectiveIndex", Value::Num(0.0)), ("FailedIndex", Value::Num(0.0))], &mut errors)
             }
             Event::NotEnoughPoints => {
@@ -539,8 +543,8 @@ impl GraphFilm {
             Event::LineTimerStarted => self.post("linetimerstarted", &[player], &mut errors),
             Event::LineTimerExpired => self.post("linetimerexpired", &[player, ("OnWipeOut", Value::Bool(false))], &mut errors),
             Event::UseMarker => self.post("usemarker", &[player], &mut errors),
-            Event::LeftScoringBoundary => {
-                let g = self.group(false);
+            Event::LeftScoringBoundary { killed } => {
+                let g = self.group(killed);
                 self.post("leftobjectivescoringboundary", &[player, ("ObjectiveGroup", g)], &mut errors)
             }
             Event::NisChallengeNotify => self.post("nischallengenotify", &[], &mut errors),

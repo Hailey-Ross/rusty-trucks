@@ -92,6 +92,10 @@ pub struct Params {
     /// IsTrackingUniqueTrick (make_objectives: Objectives.IsTrackedUniqueTrickGroup, 82C60630): the row's
     /// TrackUniqueTrickGroup resolves to a trick group (b1056).
     pub track_unique: bool,
+    /// StoredCompletionType (make_objectives@22-44): the saved result, or the goals picked for a replay.
+    pub stored: Completion,
+    /// The row has a killed it group.
+    pub killed_group: bool,
     /// Graph constants (b875 / b1006): the FTL window after the leader finishes, the owned banner's wait for a
     /// killed completion, the wipeout and objective-failed re-arm delays, the AI restart delays, the asset poll.
     pub ftl_window: f32,
@@ -136,6 +140,8 @@ impl Params {
             reset_ai_on_marker: true,
             use_line_timer: false,
             track_unique: false,
+            stored: Completion::Abandoned,
+            killed_group: false,
             ftl_window: 10.0,
             owned_pending: 0.5,
             wipeout_delay: 1.5,
@@ -146,6 +152,25 @@ impl Params {
             ai_poll: 0.25,
             central_message_delay: 1.5,
         }
+    }
+
+    pub fn replay(&self) -> bool {
+        self.stored != Completion::Abandoned
+    }
+
+    /// prefilm_display.hudloaded: a replay lists the killed it goals when the row has them.
+    pub fn shows_killed(&self) -> bool {
+        self.replay() && self.killed_group
+    }
+
+    /// challenge_running.allobjectivecomplete@77-98: on a replay the owned group ends the run only without a killed group.
+    fn completes(&self, killed: bool) -> bool {
+        killed || !self.shows_killed()
+    }
+
+    /// challenge_running.objectivefailed@38-66: only the listed group fails the run.
+    fn fails(&self, killed: bool) -> bool {
+        killed == self.shows_killed()
     }
 }
 
@@ -278,14 +303,14 @@ pub enum Event {
     TriggerExit { volume: u64 },
     ObjectiveComplete { killed: bool, last: bool },
     AllObjectivesComplete { killed: bool },
-    ObjectiveFailed,
+    ObjectiveFailed { killed: bool },
     NotEnoughPoints,
     Wipeout,
     LineTimerStarted,
     LineTimerExpired,
     UseMarker,
     /// Photos: the player left the PhotoChallengeBoundary (leftobjectivescoringboundary).
-    LeftScoringBoundary,
+    LeftScoringBoundary { killed: bool },
     /// The photo NIS reached its pick point (cMsgNISChallengeNotify 0x95C091D3).
     NisChallengeNotify,
     NisComplete,
@@ -790,7 +815,7 @@ impl FilmRun {
                 out.push(Command::AddHighlight { killed });
                 self.completed_one = true;
             }
-            (State::ChallengeRunning, Event::AllObjectivesComplete { killed }) if !self.locked_out || killed => {
+            (State::ChallengeRunning, Event::AllObjectivesComplete { killed }) if (!self.locked_out || killed) && p.completes(killed) => {
                 self.locked_out = true;
                 out.push(Command::PauseMenu(false));
                 out.push(Command::SessionMarkerUse(false));
@@ -817,7 +842,7 @@ impl FilmRun {
                 out.push(Command::FailAllObjectives);
                 out.push(Command::Evaluation(false));
             }
-            (State::ChallengeRunning, Event::ObjectiveFailed) if !self.locked_out && !p.allow_objective_failure => {
+            (State::ChallengeRunning, Event::ObjectiveFailed { killed }) if !self.locked_out && !p.allow_objective_failure && p.fails(killed) => {
                 out.push(Command::FailAllObjectives);
                 out.push(Command::CentralMessage(Message::ObjectiveFailure));
                 self.result = Flow::Lose;
@@ -831,7 +856,8 @@ impl FilmRun {
                     self.change(State::ChallengeCleanup);
                 }
             }
-            (State::ChallengeRunning, Event::LeftScoringBoundary) if p.kind.photo() => {
+            // leftobjectivescoringboundary@54-73 has no fallback: a replay without a killed group never fails here.
+            (State::ChallengeRunning, Event::LeftScoringBoundary { killed }) if p.kind.photo() && killed == p.replay() => {
                 out.push(Command::FailAllObjectives);
                 self.result = Flow::Lose;
                 if self.selector(out) {

@@ -68,6 +68,11 @@ class ObjectiveLua(unittest.TestCase):
         self.assertEqual(p['body'][1], {'return': {'cmp': 'ne', 'args': [
             {'index': [{'local': 0}, {'lit': 'count'}]}, {'lit': 0}]}})
 
+    def test_entity_types_follow_the_retail_order(self):
+        from tools.asset_pipeline.objective_lua import ENUMS
+        kind = 'ObjectiveContextual.EEntityType.'
+        self.assertEqual([ENUMS[kind + n] for n in ('MaleTeen', 'Dumpster', 'Rail', 'DLC020')], [0, 25, 35, 77])
+
     def test_outside_the_subset_is_reported(self):
         for text in ('return a * b', 'local function f() end', 'while true do end', 'return x:y()'):
             self.assertIn('syntax_error', translate(text), text)

@@ -14,6 +14,7 @@ mod menu;
 mod observation;
 mod engine_access;
 mod participation;
+mod ped_areas;
 mod camera_stream;
 pub(crate) use participation::{player_suspended, peer_suspended};
 mod session;
@@ -23,6 +24,7 @@ mod text;
 mod challenges;
 mod music;
 mod minimap;
+mod faces;
 mod world_audio;
 pub(crate) mod world_tuning;
 mod triggers;
@@ -129,6 +131,7 @@ struct CameraOverride {
     saved_near: Option<f32>,
     follow: Option<(String, String, Vec3)>,
     fixed: Option<(Vec3, Option<Vec3>)>,
+    car: Option<(skate_core::living_world::LivingWorldId, Vec3)>,
     watch: Option<u64>,
 }
 
@@ -205,6 +208,7 @@ impl Plugin for ModdingPlugin {
                 present_camera
                     .in_set(ModCameraSet)
                     .after(crate::camera::present)
+                    .after(crate::living_world::vehicles::present_car_pose)
                     .after(update)
                     .after(bridge::sync_network)
                     .after(crate::multiplayer::RemoteRenderSet)
@@ -248,23 +252,29 @@ impl Mods {
         self.busy_reason().is_some()
     }
 
-    /// Whether the per-frame snapshot has a reader (a running mod or state mods left); proxies alone do not count.
-    fn snapshot_has_reader(&self) -> bool {
-        self.busy_reason_except_proxies().is_some()
+    /// Whether the rendered frame's snapshot has a reader: a script that runs this frame, or state mods left. Building
+    /// it costs about 2 ms, so proxies alone and scripts that only act at load do not count.
+    fn frame_snapshot_has_reader(&self) -> bool {
+        self.mod_state_left() || self.manager.packages.values().any(|p| p.reads_frame())
     }
 
-    /// Whether the mods' Rapier world steps this tick: same rule as [`Self::snapshot_has_reader`].
+    /// The same for the fixed step's snapshot.
+    fn fixed_snapshot_has_reader(&self) -> bool {
+        self.mod_state_left() || self.manager.packages.values().any(|p| p.reads_fixed())
+    }
+
+    /// Whether the mods' Rapier world steps this tick.
     fn needs_dynamics_step(&self) -> bool {
-        self.snapshot_has_reader()
+        self.fixed_snapshot_has_reader() || self.frame_snapshot_has_reader()
     }
 
-    fn busy_reason_except_proxies(&self) -> Option<&'static str> {
-        self.busy_reasons().find_map(|(busy, why)| (busy && why != PROXIES).then_some(why))
+    fn mod_state_left(&self) -> bool {
+        self.busy_reasons().any(|(busy, why)| busy && why != PROXIES && why != RUNNING)
     }
 
     fn busy_reasons(&self) -> impl Iterator<Item = (bool, &'static str)> {
         [
-            (self.manager.packages.values().any(|p| p.running()), "a running mod"),
+            (self.manager.packages.values().any(|p| p.running()), RUNNING),
             (!self.manager.commands.is_empty(), "pending commands"),
             (!self.manager.retired.is_empty(), "retired mods"),
             (!self.bodies.is_empty(), "bodies"),
@@ -488,6 +498,7 @@ fn ensure_ground(world: &mut World, mods: &mut Mods) -> Result<(), String> {
 }
 
 const PROXIES: &str = "skater proxies";
+const RUNNING: &str = "a running mod";
 
 fn maintenance(world: &mut World) {
     world.resource_scope(|world, mut mods: Mut<Mods>| {
@@ -541,6 +552,18 @@ fn audio_reloads(world: &mut World, mods: &mut Mods) {
     }
 }
 
+/// The running mods' challenge graph folders (`challenge_graphs/`, doc 42), in mod id order.
+fn sync_challenge_graphs(mods: &Mods) {
+    static KEYS: std::sync::Mutex<Vec<(std::path::PathBuf, u64)>> = std::sync::Mutex::new(Vec::new());
+    let keys: Vec<_> = mods.manager.packages.values().filter(|p| p.running())
+        .map(|p| (p.root.join("challenge_graphs"), p.content_fingerprint())).collect();
+    let mut last = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != keys {
+        crate::challenge_graph_runtime::set_mod_folders(keys.iter().map(|(f, _)| f.clone()).filter(|f| f.is_dir()).collect());
+        *last = keys;
+    }
+}
+
 /// Audio content overlays follow the running mods (`game_audio::AudioContent`): a mod that
 /// starts, changes, stops or fails changes the set, and the audio restarts once at the next pass.
 /// The career's progression overlays follow the same set.
@@ -552,6 +575,7 @@ fn sync_audio_content(world: &mut World, mods: &Mods) {
     }
     career::sync_content(world, mods);
     text::sync_content(mods);
+    sync_challenge_graphs(mods);
 }
 
 fn camera_position(world: &mut World) -> Option<[f32; 3]> {
@@ -650,6 +674,7 @@ fn snapshot_ro(world: &World, mods: &mut Mods, camera: Option<[f32; 3]>) -> serd
         "triggers": triggers::snapshot(world),
         "challenges": challenges::snapshot(world),
         "career": career::snapshot(world),
+        "career_stats": career::stats_snapshot(world),
         "music": music::snapshot(world),
         "menus": crate::retail_menus::snapshot(world),
         "tick": physics.ticks,
@@ -688,7 +713,7 @@ fn fixed(world: &mut World) {
     world.resource_scope(|world, mut mods: Mut<Mods>| {
         bridge::take_reactions(&mut mods, &mut world.resource_mut::<crate::physics::GamePhysics>());
         let camera = camera_position(world);
-        if mods.snapshot_has_reader() {
+        if mods.fixed_snapshot_has_reader() {
             mods.manager.snapshot = std::sync::Arc::new(snapshot_ro(world, &mut mods, camera));
         }
         if let Err(e) = bevy::log::tracing::info_span!("mods.ensure_ground").in_scope(|| ensure_ground(world, &mut mods)) {
@@ -698,15 +723,18 @@ fn fixed(world: &mut World) {
         bevy::log::tracing::info_span!("mods.triggers").in_scope(|| triggers::dispatch(world, &mut mods));
         challenges::dispatch(world, &mut mods);
         career::dispatch(world, &mut mods);
+        for event in crate::object_dropper::park_save::take_events(world) {
+            mods.manager.dispatch("on_event", event);
+        }
         music::dispatch(world, &mut mods);
         let ids: Vec<_> = mods
             .manager
             .packages
             .iter()
-            .filter(|(_, p)| p.running())
+            .filter(|(_, p)| p.has_callback("on_fixed_update"))
             .map(|(id, _)| id.clone())
             .collect();
-        let player_shapes = if mods.suspended_by.is_empty() && mods.attach.is_none() {
+        let player_shapes = if !ids.is_empty() && mods.suspended_by.is_empty() && mods.attach.is_none() {
             bevy::log::tracing::info_span!("mods.player_shapes").in_scope(|| bridge::player_shapes(world))
         } else { Vec::new() };
         for id in ids {
@@ -836,6 +864,11 @@ fn fixed(world: &mut World) {
     });
 }
 
+/// Mod time stands still: the menu is open or a replay runs.
+fn paused_now(world: &World) -> bool {
+    world.resource::<crate::graphics_menu::Menu>().open || world.resource::<crate::replay::Replay>().active
+}
+
 fn update(world: &mut World) {
     let _span = bevy::log::tracing::info_span!("mods.update").entered();
     world.resource_scope(|world, mut mods: Mut<Mods>| {
@@ -847,12 +880,16 @@ fn update(world: &mut World) {
         if !mods.runtime_busy() {
             return;
         }
-        // Proxies only: no work below, except building the snapshot while the overlay is open or around a folder scan.
+        // No reader: no work below, except building the snapshot while the overlay is open or around a folder scan.
         let frame = world.resource::<Time<Real>>().delta();
-        if !mods.snapshot_has_reader()
+        if !mods.frame_snapshot_has_reader()
             && !world.resource::<crate::graphics_menu::Menu>().open
             && !mods.manager.scan_due_within(frame * 2)
         {
+            // `sdk.time.elapsed` still runs.
+            if !paused_now(world) {
+                dispatch_profiled(&mut mods.manager, "on_update", json!({"dt": frame.as_secs_f64().min(0.25)}));
+            }
             return;
         }
         let camera = camera_position(world);
@@ -959,6 +996,8 @@ fn clear_runtime(world: &mut World, mods: &mut Mods) {
     clear_camera_angle(world, None);
     clear_water_look(world, None);
     clear_chase_alerts(world, None);
+    ped_areas::clear(world, None);
+    faces::clear(world, None);
     world.resource_mut::<crate::physics::GamePhysics>().set_external_queries(None);
     mods.world = DynamicsWorld::default();
     mods.ground_ready = false;
@@ -995,6 +1034,7 @@ fn apply(world: &mut World, mods: &mut Mods) {
         world_tuning::clear_owner(world, id);
         graphics_dynamic::clear_owner(world, id);
         world_props::clear_owner(world, id);
+        crate::object_dropper::park_edit::clear_owner(world, id);
         if let Some(mut replay) = world.get_resource_mut::<crate::replay::Replay>() { replay.clear_owner(id); }
         volumes::clear_owner(world, mods, id);
         minimap::clear_owner(world, mods, id);
@@ -1007,6 +1047,8 @@ fn apply(world: &mut World, mods: &mut Mods) {
         clear_camera_angle(world, Some(id));
         clear_water_look(world, Some(id));
         clear_chase_alerts(world, Some(id));
+        ped_areas::clear(world, Some(id));
+        faces::clear(world, Some(id));
         player_physics::clear(world,Some(id));
         mods.custom_menus.retain(|(owner,_),_|owner!=id);
         crate::retail_menus::clear_owner(world, id);
@@ -1083,6 +1125,7 @@ fn apply(world: &mut World, mods: &mut Mods) {
             world_tuning::clear_owner(world, &id);
             graphics_dynamic::clear_owner(world, &id);
             world_props::clear_owner(world, &id);
+            crate::object_dropper::park_edit::clear_owner(world, &id);
             if let Some(mut replay) = world.get_resource_mut::<crate::replay::Replay>() { replay.clear_owner(&id); }
             volumes::clear_owner(world, mods, &id);
             minimap::clear_owner(world, mods, &id);
@@ -1095,6 +1138,8 @@ fn apply(world: &mut World, mods: &mut Mods) {
             clear_camera_angle(world, Some(&id));
             clear_water_look(world, Some(&id));
             clear_chase_alerts(world, Some(&id));
+            ped_areas::clear(world, Some(&id));
+            faces::clear(world, Some(&id));
             player_physics::clear(world,Some(&id));
             mods.custom_menus.retain(|(owner,_),_|owner!=&id);
             crate::retail_menus::clear_owner(world, &id);
@@ -1124,6 +1169,7 @@ fn apply(world: &mut World, mods: &mut Mods) {
             world_tuning::clear_owner(world, &id);
             graphics_dynamic::clear_owner(world, &id);
             world_props::clear_owner(world, &id);
+            crate::object_dropper::park_edit::clear_owner(world, &id);
             if let Some(mut replay) = world.get_resource_mut::<crate::replay::Replay>() { replay.clear_owner(&id); }
             volumes::clear_owner(world, mods, &id);
             minimap::clear_owner(world, mods, &id);
@@ -1136,6 +1182,8 @@ fn apply(world: &mut World, mods: &mut Mods) {
             clear_camera_angle(world, Some(&id));
             clear_water_look(world, Some(&id));
             clear_chase_alerts(world, Some(&id));
+            ped_areas::clear(world, Some(&id));
+            faces::clear(world, Some(&id));
             player_physics::clear(world,Some(&id));
             mods.custom_menus.retain(|(owner,_),_|owner!=&id);
             crate::retail_menus::clear_owner(world, &id);
@@ -1203,6 +1251,7 @@ fn apply_one(
             player_physics::impulse(world,&body,impulse,point,angular)?;
         }
         Command::UiCanvas { key, options } => canvas::set(world, &mut mods.canvases, id, key, options)?,
+        Command::FaceSet { target, id: npc, poses } => faces::set(world, id, &target, npc, poses.as_deref()),
         Command::UiChaseAlerts { enabled } => {
             if let Some(mut alerts) = world.get_resource_mut::<crate::living_world::ped_alerts::PedAlerts>() {
                 if enabled { alerts.clear_owner(Some(id)); } else { alerts.hidden_by = Some(id.to_owned()); }
@@ -1238,6 +1287,7 @@ fn apply_one(
             mods.camera.claim(id)?;
             mods.camera.follow = None;
             mods.camera.fixed = None;
+            mods.camera.car = None;
             mods.camera.watch = None;
             if let Some(rig) = mods.camera.rig.as_mut().filter(|r| r.body == body) {
                 rig.configure(options);
@@ -1332,6 +1382,22 @@ fn apply_one(
                 p.manager.skip(&format!("mod:{id}/{key}"), &mut p.handlers);
             }
         }
+        Command::WorldSetParkPiece { id: piece, color, style } => {
+            crate::object_dropper::park_edit::set_piece(world, id, piece, color, style.as_deref())?;
+        }
+        Command::WorldResetParkPiece { id: piece } => crate::object_dropper::park_edit::reset_pieces(world, id, piece),
+        Command::WorldSavePark { name } => crate::object_dropper::park_save::save_for_mod(world, &name)?,
+        Command::WorldLoadPark { id: park, discard } => crate::object_dropper::park_save::load_for_mod(world, &park, discard)?,
+        Command::WorldPlayLook { look } => {
+            use crate::screen_looks::{Look, ScreenLooks};
+            let look = match look.as_str() {
+                "objective_complete" => Look::ObjectiveComplete,
+                "challenge_success" => Look::ChallengeSuccess,
+                _ => Look::ChallengeFailed,
+            };
+            crate::screen_looks::post(world.get_resource_mut::<ScreenLooks>().as_deref_mut(), look);
+        }
+        Command::WorldCloseToPeds { areas } => ped_areas::set(world, id, &areas.unwrap_or_default())?,
         Command::WorldPauseSimulation { on } => {
             if world.get_resource_mut::<crate::pause_man::ThePauseMan>().is_some_and(|mut p| p.hold_for_mod(id, on)) {
                 info!("MODS {id} {} the world step", if on { "pauses" } else { "releases" });
@@ -1597,10 +1663,21 @@ fn apply_one(
                 resolve_body(mods, id, &body)?;
                 mods.camera.claim(id)?;
                 mods.camera.fixed = None;
+                mods.camera.car = None;
                 mods.camera.rig = None;
                 mods.camera.watch = None;
                 mods.camera.follow = Some((id.to_owned(), body, Vec3::from_array(offset)));
             } else if mods.camera.owner.as_deref() == Some(id) {
+                mods.camera.clear();
+            }
+        }
+        Command::CameraFollowCar { car, offset } => {
+            if let Some(car) = car {
+                let car = car.parse().ok().and_then(skate_core::living_world::LivingWorldId::from_u64).ok_or("invalid car id")?;
+                mods.camera.claim(id)?;
+                (mods.camera.rig, mods.camera.follow, mods.camera.fixed, mods.camera.watch) = (None, None, None, None);
+                mods.camera.car = Some((car, Vec3::from_array(offset)));
+            } else if mods.camera.owner.as_deref() == Some(id) && mods.camera.car.is_some() {
                 mods.camera.clear();
             }
         }
@@ -1609,6 +1686,7 @@ fn apply_one(
             mods.camera.rig = None;
             mods.camera.follow = None;
             mods.camera.watch = None;
+            mods.camera.car = None;
             mods.camera.fixed = Some((
                 Vec3::from_array(position),
                 look_at.map(Vec3::from_array),
@@ -1646,6 +1724,7 @@ fn apply_one(
                     mods.camera.watch = None;
                     if mods.camera.follow.is_none()
                         && mods.camera.fixed.is_none()
+                        && mods.camera.car.is_none()
                         && mods.camera.rig.is_none()
                     {
                         mods.camera.clear();
@@ -1657,6 +1736,7 @@ fn apply_one(
                 mods.camera.claim(id)?;
                 mods.camera.follow = None;
                 mods.camera.fixed = None;
+                mods.camera.car = None;
                 mods.camera.rig = None;
                 mods.camera.watch = Some(pid);
             }
@@ -1711,6 +1791,12 @@ fn apply_one(
         Command::ChallengeConfigure { id: challenge, options } => challenges::configure(world, id, challenge, options)?,
         Command::ChallengeAdd { id: challenge, definition } => challenges::add(world, id, &challenge, definition)?,
         Command::ChallengeRemove { id: challenge } => challenges::remove(world, id, &challenge)?,
+        Command::ChallengeHostSet { challenge, element, entity, map, position, yaw, flag, challenge_spot } => {
+            let spot = skate_mods::ChallengePlace { position, yaw };
+            challenges::set_host(world, id, (challenge, element), entity, map, &spot, flag, challenge_spot.as_ref())?
+        }
+        Command::ChallengeHostRemove { challenge, element } => challenges::remove_host(world, id, (challenge, element))?,
+        Command::ChallengeHostReset { challenge, element } => challenges::reset_host(world, id, (challenge, element))?,
         Command::MusicPlaylist { path, queue, soundtrack, shuffle } => music::playlist(world, mods, id, &path, queue, soundtrack, shuffle)?,
         Command::MusicSoundtrack { track } => music::soundtrack(world, id, track)?,
         Command::MusicStop {} => music::stop(world, id)?,
@@ -1734,6 +1820,8 @@ fn apply_one(
         Command::CareerTeammateName { n, name } => career::team_name(world, id, Some(n as usize), &name)?,
         Command::CareerTeammatePreset { n, id: preset } => career::teammate_preset(world, id, n as usize, &preset)?,
         Command::CareerTeammateLook { n, profile } => career::teammate_look(world, id, n as usize, profile)?,
+        Command::CareerTeamPicks { id: challenge, characters } => career::team_picks(world, id, &challenge, characters)?,
+        Command::CareerMapRules { options } => career::map_rules(world, id, options)?,
         Command::CameraCapture { key, options } => { capture::set(world, id, key, options)?; }
         c @ (Command::MenuCategory { .. } | Command::MenuItem { .. } | Command::MenuSetting { .. } | Command::MenuHide { .. }
             | Command::MenuHandle { .. } | Command::MenuUnhandle { .. } | Command::MenuSetValue { .. }) => {
@@ -2087,6 +2175,7 @@ fn present_camera(world: &mut World) {
                 mods.camera.watch = None;
                 if mods.camera.follow.is_none()
                     && mods.camera.fixed.is_none()
+                    && mods.camera.car.is_none()
                     && mods.camera.rig.is_none()
                 {
                     mods.camera.clear();
@@ -2134,6 +2223,14 @@ fn present_camera(world: &mut World) {
                     *t = Transform::from_translation(eye).looking_at(sample.position + Vec3::Y * 0.5, Vec3::Y);
                 }
             } else { mods.camera.clear(); }
+        } else if let Some((car, offset)) = mods.camera.car {
+            let mut cars = world.query::<(&crate::living_world::vehicles::TrafficCar, &Transform)>();
+            match cars.iter(world).find(|(c, _)| c.id == car).map(|(_, t)| *t) {
+                Some(pose) => if let Some(mut t) = world.get_mut::<Transform>(camera) {
+                    *t = Transform::from_translation(pose.translation + pose.rotation * offset).looking_at(pose.translation + Vec3::Y * 0.7, Vec3::Y);
+                },
+                None => mods.camera.clear(),
+            }
         } else if let Some((position, look_at)) = mods.camera.fixed {
             if let Some(mut t) = world.get_mut::<Transform>(camera) {
                 if let Some(target) = look_at { *t = Transform::from_translation(position).looking_at(target, Vec3::Y); }
@@ -2269,16 +2366,45 @@ mod snapshot_reader_tests {
     fn skater_proxies_alone_need_no_snapshot() {
         let dir = std::env::temp_dir().join(format!("skate-snapshot-reader-{}", std::process::id()));
         let mut mods = Mods::new(skate_mods::Manager::new(dir.clone(), dir));
-        assert!(!mods.runtime_busy() && !mods.snapshot_has_reader(), "nothing at all");
+        assert!(!mods.runtime_busy() && !mods.frame_snapshot_has_reader() && !mods.fixed_snapshot_has_reader(), "nothing at all");
         mods.skater_proxies.insert(3, 7);
         assert!(mods.runtime_busy(), "the proxies still step and sync");
         assert_eq!(mods.busy_reason(), Some(PROXIES));
-        assert!(!mods.snapshot_has_reader(), "but no mod reads the snapshot");
+        assert!(!mods.frame_snapshot_has_reader() && !mods.fixed_snapshot_has_reader(), "but no mod reads the snapshot");
         mods.volumes.insert(("m".into(), "v".into()), volumes::Volume { position: Vec3::ZERO, size: Vec3::ONE, rotation: Quat::IDENTITY, visible: false, color: [1.; 3], opacity: 1., entity: None });
-        assert!(mods.snapshot_has_reader(), "a reason after the proxies in the list still counts");
+        assert!(mods.frame_snapshot_has_reader() && mods.fixed_snapshot_has_reader(), "a reason after the proxies in the list still counts");
         mods.volumes.clear();
         mods.bodies.insert(("m".into(), "b".into()), 9);
-        assert!(mods.snapshot_has_reader(), "a mod's body");
+        assert!(mods.frame_snapshot_has_reader() && mods.fixed_snapshot_has_reader(), "a mod's body");
+    }
+
+    /// (entry script, reads in frames, reads in fixed steps, the dynamics world steps).
+    #[test]
+    fn only_scripts_that_run_need_a_snapshot() {
+        for (n, (script, frame, fixed)) in [
+            ("return {on_load=function() end}", false, false),
+            ("return {on_settings=function() end, on_unload=function() end}", false, false),
+            ("return {on_load=function() sdk.time.after('k', 5, function() end) end}", true, false),
+            ("return {on_update=function() end}", true, false),
+            ("return {on_ui_update=function() end}", true, false),
+            ("return {on_fixed_update=function() end}", false, true),
+            ("return {on_event=function() end}", true, true),
+        ].into_iter().enumerate() {
+            let dir = std::env::temp_dir().join(format!("skate-snapshot-need-{}-{n}", std::process::id()));
+            let package = dir.join("mods/m");
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::write(package.join("mod.json"), r#"{"id":"m","api":2,"name":"M","version":"1.0.0","author":"t","description":"t","entry":"main.lua"}"#).unwrap();
+            std::fs::write(package.join("main.lua"), script).unwrap();
+            let mut mods = Mods::new(skate_mods::Manager::new(dir.join("mods"), dir.join("settings")));
+            mods.manager.scan(true);
+            assert!(mods.manager.packages["m"].running(), "{script}: {:?}", mods.manager.packages["m"].error);
+            mods.manager.commands.clear();
+            assert!(mods.runtime_busy());
+            assert_eq!((mods.frame_snapshot_has_reader(), mods.fixed_snapshot_has_reader()), (frame, fixed), "{script}");
+            assert_eq!(mods.needs_dynamics_step(), frame || fixed, "{script}");
+            drop(mods);
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     /// No mod and nothing mod-made: the mods' world (ground + skater proxies only) does not step (ask 79).

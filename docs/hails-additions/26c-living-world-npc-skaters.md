@@ -1185,7 +1185,7 @@ Skater fade-in after every placement ("ghost"), retail sub_82594488 / sub_825926
 - **Draw** (`Update`): while the local player's opacity is below 1 every mesh under [`PlayerRoot`] (body, hair, clothes, board parts) draws a blended copy of its material with the alpha scaled; at 1.0 the original material handle goes back, so solid frames draw exactly the materials they drew before this feature.
 - **Mods**: world tuning domain `ghost` {enabled, fade_in_seconds, hold_alpha} writes [`GhostTuning`] (retail defaults, reset on mod stop).
 
-NOT RETAIL YET: the 0.68 hold condition (state byte 71) is undecoded and never set here; the render-side smoother sub_8278C4D8 (15/s up, 5/s down toward the published opacity) is not ported (the 1 s ramp is slower than it, so the drawn opacity follows the published one). NPC skaters do not use this path: their own spawn fade-in is `living_world::npc_skaters::NpcFade`.
+NOT RETAIL YET: the 0.5 hold condition (state byte 71) is never set here; the render-side smoother sub_8278C4D8 (15/s up, 5/s down toward the published opacity) is not ported (the 1 s ramp is slower than it, so the drawn opacity follows the published one). NPC skaters do not use this path: their own spawn fade-in is `living_world::npc_skaters::NpcFade`.
 
 ## Code reference: player/ghost.rs
 
@@ -1196,15 +1196,15 @@ Detail moved out of the code comments of `crates/skate-core/src/player/ghost.rs`
 Skater fade-in after every placement ("ghost"), TU3 sub_82594488.
 
 Retail keeps a fade-in timer in seconds per skater placement component (owner +1868). The place-skater handler sub_825926F8 sets it to 0 (and counts the placement, +1864); the component constructor sub_82590DC0 starts it at 0 too, so a fresh skater fades in. Each tick sub_82594488(owner, dt) publishes the opacity (record +190 = opacity * 255, read by the character shaders as `i_params.x`) and then adds dt:
-- timer < 1: opacity = clamp(timer, 0, 1), and the timer stays put while state byte 71 is set and timer > 0.68 (0x82099764),
+- timer < 1: opacity = clamp(timer, 0, 1), and the timer stays put while state byte 71 is set and timer > 0.5 (0x8209975C; an earlier reading said 0.68, corrected 2026-12-30),
 - else a fade-out timer (+1872, constructor FLT_MAX = off) would apply; nothing in our port starts it,
 - else 1.0.
 
 **Default off.** The skater must be fully faded in when the screen shows it. Our respawns and same-map teleports have no screen cover to hide the 1 s ramp, so `GhostSettings::default()` has `enabled: false` and a placed skater draws solid at once. This follows the user's account of retail play; it differs from the earlier reading that the ramp is partly visible in retail (the trace and the RPCS3 video in [09-water.md](09-water.md)). A mod can turn the ramp on with `ghost.enabled`.
 
-Generalized for mods: opacity = clamp(timer / fade_in_seconds, 0, 1) and the hold compares the opacity with `hold_alpha` (retail 1.0 s and 0.68, where both forms are the same). Time-based, so the curve is the same at any tick rate.
+Generalized for mods: opacity = clamp(timer / fade_in_seconds, 0, 1) and the hold compares the opacity with `hold_alpha` (retail 1.0 s and 0.5, where both forms are the same). Time-based, so the curve is the same at any tick rate.
 
-NOT RETAIL YET: who sets state byte 71 (the 0.68 hold) is undecoded; hosts pass `hold = false`.
+NOT RETAIL YET: who sets state byte 71 (the 0.5 hold) is undecoded; hosts pass `hold = false`.
 
 ## Code reference: skate-game/src/living_world/npc_tests.rs
 

@@ -27,9 +27,16 @@ ENUMS.update({f'ObjectiveHOM.EDamageLevel.{n}': i for i, n in enumerate(
 ENUMS.update({f'ObjectiveHOM.EWipeoutBodyTweakIndex.{n}': i for i, n in enumerate(('Cannonball', 'SwanDive', 'Judokick', 'Tweak4'))})
 ENUMS.update({'Pedestrian.ePedestrianState.Idle': 0, 'Pedestrian.ePedestrianState.KnockDown': 1})
 # ObjectiveContextual (research b1100): eContextualAchievementType (82C6A828) and EEntityType (82C6A9E0, sequential;
-# Dumpster is entry 25, constant 8209994C = 25.0). The other 77 entity names are not read yet.
+# Dumpster is entry 25, constant 8209994C = 25.0), the names in the builder's order.
 ENUMS.update({f'ObjectiveContextual.eContextualAchievementType.{n}': i for i, n in enumerate(('AirOnto', 'AirOff', 'AirOver', 'Grind'))})
-ENUMS.update({'ObjectiveContextual.EEntityType.Dumpster': 25})
+ENUMS.update({f'ObjectiveContextual.EEntityType.{n}': i for i, n in enumerate((
+    'MaleTeen', 'FemaleTeen', 'FemaleAdult', 'MaleAdult', 'BusinessMan', 'BusinessWoman', 'FemaleSkater', 'MaleSkater',
+    'FemaleTourist', 'MaleTourist', 'Granny', 'SecurityGuard', 'Bum', 'Jock', 'Pro', 'Skater', 'Car', 'SportsCar',
+    'MuscleCar', 'SUV', 'Truck', 'Barrier', 'Bench', 'Box', 'Chair', 'Dumpster', 'GarbageBin', 'Keg', 'Mailbox',
+    'ManniePad', 'NewspaperBox', 'OilDrum', 'Planter', 'Pylon', 'QuarterPipe', 'Rail', 'Ramp', 'Table',
+    'VendingMachine', 'Staircase', 'Shopping', 'Awning', 'BikeRack', 'BillBoard', 'Bollard', 'Boulder', 'BusShelter',
+    'CableCar', 'CargoContainer', 'ElectricalBox', 'Fence', 'FireHydrant', 'FlagPole', 'HydroLine', 'HydroPole',
+    'LampPole', 'PhoneBooth', 'Sign', *(f'DLC{n:03}' for n in range(1, 21))))})
 
 TOKEN = re.compile(r'''
     (?P<space>\s+)

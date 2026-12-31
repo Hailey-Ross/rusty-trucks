@@ -1,6 +1,6 @@
 //! Native six-word generator82A8AF10 and noise texture827ED7E8.
 //! Independent stream: the original shares this generator with other render work.
-pub(super) struct Noise {
+pub(crate) struct Noise {
     words: [u32; 6],
     pub phases: [f32; 2],
     pub scroll: [f32; 4],
@@ -33,9 +33,13 @@ impl Noise {
         self.words[0]
     }
     pub fn texture(&mut self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(64 * 64 * 4);
-        for _ in 0..64 * 64 * 4 {
-            bytes.push(if (self.next() >> 8) & 255 > 128 {
+        self.texture_with(64, 128)
+    }
+    pub fn texture_with(&mut self, size: u32, threshold: u8) -> Vec<u8> {
+        let count = size as usize * size as usize * 4;
+        let mut bytes = Vec::with_capacity(count);
+        for _ in 0..count {
+            bytes.push(if (self.next() >> 8) & 255 > u32::from(threshold) {
                 255
             } else {
                 0
@@ -44,7 +48,10 @@ impl Noise {
         bytes
     }
     pub fn advance(&mut self) {
-        for (phase, delta) in self.phases.iter_mut().zip([0.045f32, 0.06]) {
+        self.advance_by([0.045, 0.06]);
+    }
+    pub fn advance_by(&mut self, deltas: [f32; 2]) {
+        for (phase, delta) in self.phases.iter_mut().zip(deltas) {
             *phase += delta;
             if *phase >= 4. {
                 *phase -= 4.;

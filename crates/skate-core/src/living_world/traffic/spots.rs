@@ -77,7 +77,7 @@ pub struct LaneCar {
     pub speed: f32,
 }
 
-/// `sub_82E14928`: may a car of half extent `ext` at `d` moving at `speed` enter the lane holding `cars` (sorted by
+/// `sub_82E14928`: may a car of length `ext` at `d` moving at `speed` enter the lane holding `cars` (sorted by
 /// distance)? `lane_ok` covers the lane count tests.
 pub fn gap_free(road_length: f32, lane_ok: bool, d: f32, ext: f32, speed: f32, cars: &[LaneCar], p: &SpotParams) -> bool {
     if !lane_ok || d < ext || d > road_length - ext {
@@ -139,6 +139,10 @@ mod tests {
         assert!(!gap_free(100.0, true, 40.0, 2.0, 10.0, &[LaneCar { distance: 31.0, length: 4.0, speed: 5.0 }], &p));
         // Exactly at the limit is still free (strict test): 30 + 4 + 5 = 40 - 1.
         assert!(gap_free(100.0, true, 40.0, 2.0, 10.0, &[LaneCar { distance: 30.0, length: 4.0, speed: 5.0 }], &p));
+        // A longer car needs more room ahead: 40 + 4 + 10 < 57 - 2, 40 + 6 + 10 > 57 - 2.
+        let ahead = [LaneCar { distance: 57.0, length: 4.0, speed: 5.0 }];
+        assert!(gap_free(100.0, true, 40.0, 4.0, 10.0, &ahead, &p));
+        assert!(!gap_free(100.0, true, 40.0, 6.0, 10.0, &ahead, &p));
         // Near the road ends or no lane.
         assert!(!gap_free(100.0, true, 1.0, 2.0, 10.0, &[], &p));
         assert!(!gap_free(100.0, false, 40.0, 2.0, 10.0, &[], &p));

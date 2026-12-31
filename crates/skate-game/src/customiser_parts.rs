@@ -516,6 +516,7 @@ impl Parts {
         let mut extension = SkinStamp {
             hair_opacity: material.extension.hair_opacity.clone(),
             retail: material.extension.retail.clone(), retail_mask: material.extension.retail_mask.clone(),
+            dirt_texture: material.extension.dirt_texture.clone(),
             enabled: if source.opacity.is_some() {Vec4::Y} else {Vec4::ZERO}, ..default()
         };
         if extension.retail.options.z < 0. || extension.retail.tint.w > 0. {
@@ -548,6 +549,16 @@ impl Parts {
         }
         material.extension=extension; Some(material)
     }
+    /// Covers the worn outfit's dirt pictures by `amount` (0 to 1).
+    pub(crate) fn set_dirt(&self, amount: f32, materials: &mut Assets<SkaterMaterial>) {
+        let worn = self.applied["selections"].as_object().into_iter().flat_map(|s| s.values());
+        for (handle, _) in worn.filter_map(|v| self.materials.get(v["material_id"].as_str()?)) {
+            let changed = materials.get(handle).is_some_and(|m| m.extension.dirt_texture.is_some() && m.extension.dirt.x != amount);
+            if let Some(m) = changed.then(|| materials.get_mut(handle)).flatten() {
+                m.extension.dirt.x = amount;
+            }
+        }
+    }
     pub(crate) fn material_ready(&self, mid: &str, server: &AssetServer) -> bool {
         self.materials.get(mid).is_some_and(|(_,images)|images.iter().all(|h|server.is_loaded_with_dependencies(h.id())))
     }
@@ -578,6 +589,7 @@ impl Parts {
         let rough = m.rough.as_ref().map(|p| load(p, true));
         let opacity = m.opacity.as_ref().map(|p| load(p, true));
         let retail_mask = m.lighting.as_ref().and_then(|l| l.specular.as_ref()).map(|p| load(p, true));
+        let dirt_texture = m.lighting.as_ref().and_then(|l| l.dirt.as_ref()).map(|p| load(p, true));
         let retail = m.lighting.as_ref().filter(|l| l.params.len() == 9).map(|l| {
             let mut tint = Vec4::from_array(Color::srgb(m.tint[0], m.tint[1], m.tint[2]).to_linear().to_f32_array());
             tint.w = 1.;
@@ -617,6 +629,7 @@ impl Parts {
             extension: SkinStamp {
                 retail,
                 retail_mask,
+                dirt_texture,
                 hair_opacity: opacity,
                 enabled: if m.opacity.is_some() {
                     Vec4::Y

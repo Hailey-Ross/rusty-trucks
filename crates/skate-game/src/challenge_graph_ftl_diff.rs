@@ -32,7 +32,7 @@ fn scenarios(p: &Params) -> Vec<Scenario> {
             Step::Ticks(60)], owned_to_end(p), vec![ev(Continue)]])),
         sc("leader_finishes_and_the_window_runs_out", cat(vec![to_run(p), vec![ev(TriggerEnter { volume: end, competitor: 1 }),
             Step::Ticks(Timers::ticks(p.ftl_window) + 1), Step::Ticks(Timers::ticks(p.central_message_delay) + 1), ev(Continue)]])),
-        sc("losing_the_leader_fails_then_retry_and_quit", cat(vec![to_run(p), vec![ev(ObjectiveFailed),
+        sc("losing_the_leader_fails_then_retry_and_quit", cat(vec![to_run(p), vec![ev(ObjectiveFailed { killed: false }),
             Step::Ticks(Timers::ticks(p.central_message_delay) + 1), ev(Retry)], rerun(p), vec![ev(Abandon)]])),
         sc("bail_rides_on_then_owned", cat(vec![to_run(p), vec![ev(Wipeout), Step::Ticks(Timers::ticks(p.wipeout_delay) + 1)],
             owned_to_end(p), vec![ev(Continue)]])),

@@ -246,7 +246,8 @@ impl PedTables {
             let anim_set = fields.and_then(|f| f.values().find(|v| v["class"] == "livingworld_entity_animation")).and_then(|v| v["key"].as_str()).map(String::from);
             let refers = |class: &str| fields.and_then(|f| f.values().find(|v| v["class"] == class)).and_then(|v| v["key"].as_str()).map(String::from);
             let (postadjust, head_tracking) = (refers("livingworld_entity_animation_postadjust"), refers("livingworld_entity_headtracking"));
-            t.catalog.entities.insert(k.clone(), PedEntity { model, anim_set, postadjust, head_tracking });
+            let ai_graph = row["fields"]["ai_graph"].as_str().map(String::from);
+            t.catalog.entities.insert(k.clone(), PedEntity { model, anim_set, postadjust, head_tracking, ai_graph });
         }
         // The head look-at records (b1019), each over its parent's values.
         let postadjust = class("livingworld_entity_animation_postadjust");
@@ -283,6 +284,7 @@ impl PedTables {
                     tints_b: tints("chassis_colours", "Hash_12026E2EED18CC8D"),
                     lod_near: pair(&f["Hash_73B6874C7B46C7C6"]),
                     lod_far: pair(&f["Hash_9FCFDBEA56BA4733"]),
+                    category: f["category"].as_u64().map(|v| v as u32),
                 },
             );
         }

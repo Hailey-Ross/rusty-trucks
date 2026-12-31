@@ -3,6 +3,8 @@
 //! the row's look into the screen's slot and the screen closes. Details:
 //! docs/hails-additions/47-movie-player.md#preset-skaters
 
+/// The teammate card's mode (FE 66's Preset row: slot n, 8264F750).
+pub const MODE_TEAMMATE: u32 = 1;
 /// The boot flow step's mode (FE 67's Presets row: slot 0, mode 2).
 pub const MODE_FIRST_TEAM_MEMBER: u32 = 2;
 /// The movie's states (its SetState constants).
@@ -156,6 +158,7 @@ mod tests {
         assert!(!s.back(), "busy");
         s.applied();
         assert_eq!(s.stage, Stage::Closing);
+        assert_eq!(ImportSkater::new(2, MODE_TEAMMATE).select(1), Some(CONFIRM_PRESET_TEXT));
         assert_eq!(ImportSkater::new(0, 0).select(1), Some(CONFIRM_IMPORT_TEXT));
         assert_eq!(ImportSkater::new(0, 3).select(1), None);
         assert!(ImportSkater::new(0, 2).back());

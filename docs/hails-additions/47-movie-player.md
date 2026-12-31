@@ -104,6 +104,12 @@ and `MOVIE_SUBTITLE <s> <label>` per cue. Mods: cues are labels, so a mod's stri
 or Lua control is not wired yet. NOT RETAIL YET: the game language word (the movie language stands in, as for the
 audio).
 
+**Cutscenes.** An in-engine scene plays its own cue list from the same file, found by scene name (8282A8F8), against
+the scene time before each frame's step, so a take's slow motion slows the captions too (8282BA80, 8263E6B0). 128 of
+the 503 scene records have one. `nis_player` drives it (`movie_player::scene_subtitler`), clears the line when the scene
+ends or is skipped, and logs `NIS_SUBTITLE <s> <label>`. Retail fires at most one due cue a frame; ours fires the last
+one due. Not seen in game yet.
+
 **Verification.** `skate_data::subtitles` tests (cue timing, English fallback, first page) and
 `tools/asset_pipeline/test_subtitles.py` (record order, hash to label, clears). Release run
 (`.local/poc-tests/movie-run.ps1 -Subtitles`): intro_movie logs 56 cues, `SUBTITLE_INTRO_VIDEO_10` at 3.5 s, the

@@ -32,7 +32,21 @@ fn frame(tick: u32, category: FilteredCategory, descriptor: Option<AttributeName
         wheels: 4,
         revert_exited: false,
         metrics_124: true,
+        hips: [0.; 3],
+        ground: None, over: Default::default(),
     }
+}
+
+#[test]
+fn passing_over_things_multiplies_an_air_once_per_kind() {
+    let scalar = |offset: u16| match offset {
+        0x644 | 0x64c => 1.5,
+        0x654 | 0x65c => 1.15,
+        _ => panic!("{offset:x}"),
+    };
+    assert_eq!(over_factor([0; 5], scalar), 1.);
+    assert_eq!(over_factor([0, 3, 0, 0, 2], scalar), 1.5);
+    assert!((over_factor([2, 1, 0, 1, 0], scalar) - 1.5 * 1.15 * 1.15).abs() < 1e-6);
 }
 
 #[test]

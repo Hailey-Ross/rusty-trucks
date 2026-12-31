@@ -142,6 +142,12 @@ pub(crate) struct Contest {
     /// C.IntroPresentationEvents: the group nis_overview plays first (b1080 section 1).
     #[serde(default)]
     pub intro: crate::challenge_objectives::EventList,
+    /// The scene of the first sign-up, before the contest starts (SignupPresentationManager 8255CCB0).
+    #[serde(default)]
+    pub sign_up_events: crate::challenge_objectives::EventList,
+    /// The record that keeps whether that scene was seen; None = the contest's own.
+    #[serde(default)]
+    pub sign_up_seen: Option<String>,
     #[serde(default)]
     pub teams: TeamsRow,
     /// CentralMessageHALIDNewLeadYou / CentralMessageHALIDNewLead (UpdateScore@611-631).
@@ -159,6 +165,9 @@ pub(crate) struct Contest {
     /// The challenge's announcer character (its local data row, audio system +1036, research b1095); 104 = nobody.
     #[serde(default)]
     pub announcer: Option<u32>,
+    /// The line its cutscenes ask for as the challenge's own (audio system +936); exports before 2026-12-31 lack it.
+    #[serde(default)]
+    pub announcer_line: Option<u32>,
 }
 
 /// A round's tSpeechInfo: the speaking character and the script line id (b1096).
@@ -370,6 +379,7 @@ fn sync_announcer(contests: Res<Contests>, audio: Option<ResMut<crate::world_aud
         info!("SKATE_CONTEST announcer {wanted:?}");
         *last = wanted;
         audio.announcer = wanted;
+        audio.challenge_line = contests.run.as_ref().and_then(|s| s.contest.announcer_line);
     }
 }
 
@@ -548,6 +558,12 @@ pub(crate) struct ContestState {
     dialog_seconds: f32,
     /// The win's OutroNIS is playing (the run waits for its end, b1078).
     outro: bool,
+    /// Its scene goes on behind the end dialog.
+    scene_behind: bool,
+    /// The next setup_round fades in: docs/hails-additions/42-challenges.md#round-fades
+    fade_in_due: bool,
+    /// The pause menu's Restart or Quit, for the next update.
+    menu_request: Option<crate::challenge_menu::Request>,
     /// Per competitor (player 0): run_round's volume state, reset at setup_round.
     gates: Vec<skate_core::challenges::contest_run::Gates>,
     /// Per competitor: inside the round boundary, and which spot volumes hold it (bit per volume), last tick.
@@ -556,6 +572,8 @@ pub(crate) struct ContestState {
     player_sequence: bool,
     /// UpdateScore's PointsScoredInThisRound: some competitor scored points this round (reset at the round's start).
     points_this_round: bool,
+    /// The demo's objective completed this round (setup_round resets it).
+    demo_complete: bool,
     /// NewLeaderTimerID: seconds left on the new leader line's timer.
     new_leader_timer: Option<f32>,
     /// Each competitor's voice for the lead lines' skater (the player 0).
@@ -573,8 +591,12 @@ pub(crate) struct ContestState {
     oob_put_back: Option<[[f32; 4]; 4]>,
     /// The team intro plays: the start commands wait for its end (nis_with_characters.nischallengenotify).
     intro: Option<Vec<Command>>,
+    /// The sign-up scene plays, before anything else: as `overview`.
+    sign_up_scene: Option<(String, Vec<Command>, bool)>,
     /// nis_overview's intro group plays: its id, the held start commands and the player's stance for the team intro.
     overview: Option<(String, Vec<Command>, bool)>,
+    /// wait_for_assetload's 0.5 s after that group (WaitOnPresEntitiesTimerID): seconds left, then as `overview`.
+    asset_wait: Option<(f32, Vec<Command>, bool)>,
     /// The player inside the round's PathEndVolume, last tick.
     in_path_end: bool,
     /// The player's bail as run_round sees it: wipeout on the fall (state 300), wipeoutover when it closes.
@@ -613,7 +635,18 @@ pub(crate) struct Contests {
     /// The last finished contest's result line (tests, the autopilot).
     pub result: Option<String>,
     pending: Vec<Command>,
-    graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
+    graph: crate::challenge_graph_runtime::GraphCache,
+}
+
+impl ContestState {
+    pub(crate) fn menu_request(&mut self, request: crate::challenge_menu::Request) {
+        self.menu_request = Some(request);
+    }
+
+    /// The team that won, once the outro plays.
+    pub(crate) fn winning_team(&self) -> Option<usize> {
+        if (self.outro || self.scene_behind) && self.run.teams() { crate::nis_overlays::contest_winner(self.run.team_totals()) } else { None }
+    }
 }
 
 impl Contests {
@@ -622,6 +655,7 @@ impl Contests {
         self.contests.iter().filter_map(move |c| c.sign_up.offer(&c.id, if c.demo { "demos" } else { "contests" }, c.map.as_deref(),
             c.title_id.as_ref(), c.title.as_ref(), map).map(|mut o| {
                 o.team_size = (c.teams.enabled && !c.demo).then_some(c.competitors.len());
+                o.team_gvr = c.teams.gvr;
                 o
             }))
     }
@@ -631,9 +665,10 @@ impl Contests {
 /// sign-up (the prompt at the contest's sign-up sphere) starts its contest when nothing else runs.
 fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: Res<crate::map_transition::CurrentMap>,
     mut population: Option<ResMut<crate::living_world::PopulationState>>,
-    mut signed: MessageReader<crate::challenges::ChallengeSignUp>, challenges: Option<Res<crate::challenges::Challenges>>,
+    mut signed: MessageReader<crate::challenges::ChallengeSignUp>, mut challenges: Option<ResMut<crate::challenges::Challenges>>,
     career: Option<Res<crate::career::CareerState>>, skater: Option<Res<crate::physics::SkaterRuntime>>,
-    mut presenter: Option<ResMut<crate::presentation_run::Presenter>>, living: Option<Res<crate::living_world::LivingWorldSettings>>) {
+    mut presenter: Option<ResMut<crate::presentation_run::Presenter>>, living: Option<Res<crate::living_world::LivingWorldSettings>>,
+    poster: Option<Res<crate::poster_host::PosterScreen>>) {
     let mut wanted = None;
     if contests.generation != Some(map.generation) {
         contests.generation = Some(map.generation);
@@ -645,9 +680,12 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
             });
         }
         if let Some(mut run) = contests.run.take() {
+            if let Some(p) = presenter.as_deref().filter(|_| run.fade_in_due) {
+                p.clear_fade();
+            }
             info!("SKATE_CONTEST {} dropped by the map change", run.contest.id);
-            stop_intro(run.intro.is_some(), presenter.as_deref());
-            if let (Some(_), Some(p)) = (run.overview.as_ref(), presenter.as_deref_mut()) {
+            stop_intro(run.intro.is_some() || run.outro || run.scene_behind, presenter.as_deref());
+            if let (Some(_), Some(p)) = (run.overview.as_ref().or(run.sign_up_scene.as_ref()), presenter.as_deref_mut()) {
                 p.manager.remove_owner(&run.contest.id, &mut p.handlers);
             }
             if let (Some(ai), Some(pop)) = (run.ai.as_mut(), population.as_deref_mut()) {
@@ -675,8 +713,11 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
         return;
     }
     let seed = (map.generation as u32).wrapping_mul(2_654_435_761) | 1;
-    let teammates: Vec<String> = career.as_deref().map(|c| c.career.team.teammates.iter().filter(|t| t.joined).map(|t| t.character.clone()).collect())
-        .unwrap_or_default();
+    let joined = career.as_deref().map(|c| crate::poster_host::joined(&c.career.team)).unwrap_or_default();
+    let teammates = match poster.as_deref() {
+        Some(p) => p.riders(&contest.id, joined),
+        None => joined,
+    };
     let rows = rider_rows(&contest, &teammates, skater.as_deref().is_some_and(|s| s.animation.regular_stance()));
     let port = ContestRun::new(params(&contest, seed, rows.len()));
     let looks = crate::race_ai_host::looks(&config.asset_root);
@@ -719,13 +760,24 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     });
     let team_logos = team_logo_assets(&contest.teams, career.as_deref().and_then(|c| c.career.team.logo.as_deref()),
         !skater.as_deref().is_some_and(|s| s.animation.regular_stance()));
-    contests.run = Some(ContestState { contest, run, team_names, team_logos, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false,
+    contests.run = Some(ContestState { contest, run, team_names, team_logos, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false, scene_behind: false, fade_in_due: true, menu_request: None,
         gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false,
-        points_this_round: false, new_leader_timer: None, voices, leader: 0, round_winners: Vec::new(), end_warning_timer: None,
-        out_of_bounds_timer: None, oob_static: None, oob_put_back: None, in_path_end: false, was_bailing: false, bails_seen: challenges.as_deref().map_or(0, |c| c.bails_closed), intro: None, overview: None, held: Vec::new(), held_for: 0.0, released: false });
+        points_this_round: false, demo_complete: false, new_leader_timer: None, voices, leader: 0, round_winners: Vec::new(), end_warning_timer: None,
+        out_of_bounds_timer: None, oob_static: None, oob_put_back: None, in_path_end: false, was_bailing: false, bails_seen: challenges.as_deref().map_or(0, |c| c.bails_closed), intro: None, sign_up_scene: None, overview: None, asset_wait: None, held: Vec::new(), held_for: 0.0, released: false });
     let regular = skater.as_deref().is_some_and(|s| s.animation.regular_stance());
     if let Some(state) = contests.run.as_mut() {
         let id = state.contest.id.clone();
+        let seen = state.contest.sign_up_seen.clone().unwrap_or_else(|| id.clone());
+        if challenges.as_deref().is_some_and(|c| c.records.get(&seen).discovery != crate::challenge_records::SEEN_INTRO)
+            && let Some(group) = crate::challenge_objectives::start_presentation(presenter.as_deref_mut(), &id, "sign_up", &state.contest.sign_up_events)
+        {
+            info!("SKATE_CONTEST {id} sign-up scene {group}");
+            if let Some(c) = challenges.as_deref_mut() {
+                c.mark_seen(&seen);
+            }
+            state.sign_up_scene = Some((group, commands, regular));
+            return;
+        }
         if let Some(group) = crate::challenge_objectives::start_presentation(presenter.as_deref_mut(), &id, "intro", &state.contest.intro) {
             info!("SKATE_CONTEST {id} intro presentation {group}");
             state.overview = Some((group, commands, regular));
@@ -744,7 +796,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
 /// Graph Challenges for a contest: the run on `contest_shared`, or None (opt-in off, data missing, a mod changed the
 /// row, a row the translation does not cover, the graph setting up another competitor count than the host); every
 /// reason but the opt-in is logged.
-fn contest_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
+fn contest_graph_run(cache: &mut crate::challenge_graph_runtime::GraphCache, graph_assets: Option<&std::path::Path>,
     challenges: Option<&crate::challenges::Challenges>, contest: &Contest, ai: usize) -> Option<crate::challenge_graph_contests::GraphContest> {
     use crate::challenge_graph_contests::{port_only, GraphContest, GRAPH};
     let assets = graph_assets?;
@@ -799,16 +851,29 @@ fn update(
         Query<&mut crate::living_world::npc_skaters::NpcRaceClock>,
         Commands,
     ),
-    (mut career, mut presenter, mut announce): (MessageWriter<crate::career::ChallengeResult>, Option<ResMut<crate::presentation_run::Presenter>>,
-        MessageWriter<crate::world_audio::AnnouncerSpeechEvent>),
+    (mut career, mut presenter, mut announce, mut looks, mut scene_dialog): (MessageWriter<crate::career::ChallengeResult>, Option<ResMut<crate::presentation_run::Presenter>>,
+        MessageWriter<crate::world_audio::AnnouncerSpeechEvent>, Option<ResMut<crate::screen_looks::ScreenLooks>>,
+        Option<ResMut<crate::nis_player::SceneEndDialog>>),
 ) {
     let mut commands = contests.take_pending();
     let Some(state) = contests.run.as_mut() else { return };
     if hud.team_logos != state.team_logos {
         hud.team_logos.clone_from(&state.team_logos);
     }
+    let names = state.team_names.clone().unwrap_or_default();
+    if hud.team_names != names {
+        hud.team_names = names;
+    }
     // The outro's end (NISMan_Complete -> cMsgNISChallengeNotify, b1078 / b1084): played out or skipped alike, the
-    // single player handler goes on to cleanup_challenge, so the contest completes without the end dialog.
+    // single player handler goes on to cleanup_challenge. A win scene opens the end dialog first and goes on behind it
+    // (docs/hails-additions/43-career.md "Win scenes and the photo flash").
+    if state.outro && scene_dialog.as_deref_mut().is_some_and(|s| s.take_due()) {
+        if let Some(d) = end_dialog.as_deref_mut() {
+            open_end_options(state, d, true);
+            state.run.outro_dialog();
+            (state.outro, state.scene_behind, state.dialog_open, state.dialog_seconds) = (false, true, true, 0.0);
+        }
+    }
     if state.outro {
         match presenter.as_deref().and_then(|p| p.nis.lock().ok().map(|h| h.finished)) {
             Some(false) => return,
@@ -819,6 +884,23 @@ fn update(
             }
         }
     }
+    if let Some((group, _, _)) = state.sign_up_scene.as_ref() {
+        if !presenter.as_deref_mut().is_none_or(|p| p.take_finished(group)) {
+            return;
+        }
+        let Some((_, held, regular)) = state.sign_up_scene.take() else { return };
+        let id = state.contest.id.clone();
+        info!("SKATE_CONTEST {id} sign-up scene ended");
+        if let Some(group) = crate::challenge_objectives::start_presentation(presenter.as_deref_mut(), &id, "intro", &state.contest.intro) {
+            state.overview = Some((group, held, regular));
+            return;
+        }
+        if presenter.as_deref().is_some_and(|p| play_intro(state, p, regular)) {
+            state.intro = Some(held);
+            return;
+        }
+        commands.extend(held);
+    }
     // nis_overview.presentationeventgroupfinished -> wait_for_assetload -> the team intro or setup_challenge.
     if let Some((group, _, _)) = state.overview.as_ref() {
         if !presenter.as_deref_mut().is_none_or(|p| p.take_finished(group)) {
@@ -826,6 +908,14 @@ fn update(
         }
         let Some((_, held, regular)) = state.overview.take() else { return };
         info!("SKATE_CONTEST {} intro presentation ended", state.contest.id);
+        state.asset_wait = Some((ASSET_WAIT_SECONDS, held, regular));
+    }
+    if let Some((left, _, _)) = state.asset_wait.as_mut() {
+        *left -= time.delta_secs();
+        if *left > 0.0 {
+            return;
+        }
+        let Some((_, held, regular)) = state.asset_wait.take() else { return };
         if presenter.as_deref().is_some_and(|p| play_intro(state, p, regular)) {
             state.intro = Some(held);
             return;
@@ -838,6 +928,20 @@ fn update(
         }
         info!("SKATE_CONTEST {} intro ended", state.contest.id);
         commands.extend(state.intro.take().unwrap_or_default());
+    }
+    if let Some(request) = state.menu_request.take() {
+        use crate::challenge_menu::Request;
+        commands.extend(state.run.handle(match request {
+            Request::Restart => Event::RestartChallenge,
+            Request::Quit => Event::Abandon,
+        }));
+        if request == Request::Restart {
+            // restartchallenge @143-158: a short fade out, and setup_round fades back in.
+            if let Some(p) = presenter.as_deref() {
+                p.start_fade(skate_core::presentation_fade::FadeMode::Out, RESTART_FADE_OUT_SECONDS);
+            }
+            state.fade_in_due = true;
+        }
     }
     if state.dialog_open {
         use skate_core::challenges::end_dialog::Action;
@@ -860,6 +964,8 @@ fn update(
                 if let Some(event) = event {
                     (d.results, d.other) = (None, None);
                     state.dialog_open = false;
+                    stop_intro(std::mem::take(&mut state.scene_behind), presenter.as_deref());
+                    state.fade_in_due |= event == Event::Retry;
                     commands.extend(state.run.handle(event));
                 }
             }
@@ -1078,6 +1184,11 @@ fn update(
             commands.extend(state.run.handle(Event::Air { competitor: c, points, air }));
         }
     }
+    let target = state.contest.rounds.get(state.run.round().saturating_sub(1)).and_then(|r| r.demo_target).filter(|_| state.contest.demo);
+    if demo_objective(&mut state.demo_complete, state.run.state() == State::RunRound, state.run.round_scores()[0], target) {
+        info!("SKATE_CONTEST demo target {target:?} reached: its objective completes");
+        crate::screen_looks::post(looks.as_deref_mut(), crate::screen_looks::Look::ObjectiveComplete);
+    }
     if state.run.state() == State::RunRound && !state.ai_scored && state.run.round_ticks().is_some_and(|t| t <= TICKS_PER_SECOND as i32) {
         state.ai_scored = true;
         let player = state.run.round_scores()[0];
@@ -1164,6 +1275,11 @@ fn update(
     } else {
         state.held_for += time.delta_secs();
     }
+    if state.run.state() == State::CleanupRound && !std::mem::replace(&mut state.fade_in_due, true) {
+        if let Some(p) = presenter.as_deref() {
+            p.start_fade(skate_core::presentation_fade::FadeMode::Out, ROUND_FADE_OUT_SECONDS);
+        }
+    }
     let playlist = state.contest.music_playlist.clone();
     let mut music = Vec::new();
     let mut finished = None;
@@ -1187,6 +1303,9 @@ fn update(
             Command::TeleportToStart { round } => {
                 // setup_round @173-224: every competitor starts the round in bounds, in no spot volume.
                 state.released = false;
+                if let Some(p) = presenter.as_deref().filter(|_| std::mem::take(&mut state.fade_in_due)) {
+                    p.start_fade(skate_core::presentation_fade::FadeMode::In, ROUND_FADE_IN_SECONDS);
+                }
                 state.gates.iter_mut().for_each(|g| *g = Default::default());
                 state.inside.iter_mut().for_each(|i| *i = (true, 0));
                 state.in_path_end = false;
@@ -1351,6 +1470,9 @@ fn update(
                         order.sort_by(|a, b| totals[*b].partial_cmp(&totals[*a]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(b)));
                         if play_outro(p, outro, order.iter().map(|&c| c as i32).collect(), slot_looks(state)) {
                             info!("SKATE_CONTEST {id} outro {}", outro.scene);
+                            if let Some(s) = scene_dialog.as_deref_mut().filter(|_| end_dialog.as_deref().is_some_and(|d| d.available)) {
+                                s.host(&outro.scene);
+                            }
                             state.outro = true;
                             continue;
                         }
@@ -1394,6 +1516,11 @@ fn update(
 }
 
 const AUTOPILOT_DIALOG_SECONDS: f32 = 3.0;
+/// contest_shared cleanup_round.stateenter@159-164 and setup_round.presentationeventgroupfinished@12-17.
+const ROUND_FADE_OUT_SECONDS: f32 = 0.3;
+const RESTART_FADE_OUT_SECONDS: f32 = 0.1;
+const ROUND_FADE_IN_SECONDS: f32 = 1.0;
+const ASSET_WAIT_SECONDS: f32 = 0.5;
 
 /// results_screen.stateenter@220-450 (single player, no elimination, no teams): block FinalResults = the standings by
 /// total (title CONTEST_STANDINGS, Continue / Previous), block RoundResults = this round by round score (title
@@ -1475,7 +1602,7 @@ fn team_final_results(state: &ContestState) -> Option<skate_core::challenges::re
 /// end_options.stateenter (single player, no elimination, no teams; contest_shared @0-80, 192-212, 399-440, 659-757,
 /// read 2026-11-11): block FinalResults, slots Continue_Retry / Retry_Quit / ChangeDifficulty after a loss, title
 /// CONTEST_STANDINGS, rows by total (BestTrickNonElimInt), the last round's columns, no rows for a demo;
-/// OpenContinueRetryDialog(won). NOT RETAIL YET: a win plays the row's OutroNIS first (parameters field OutroNIS, Sk8::tNISPlaybackDefinition: scene index, flags 0x100, position, direction; set on all 24 disc contests and 9 of 10 races, checked 2026-12-03; not exported or played yet).
+/// OpenContinueRetryDialog(won). A win plays the row's OutroNIS first (`Command::EndOptions`).
 fn open_end_options(state: &ContestState, d: &mut crate::end_dialog_host::EndDialogScreen, won: bool) {
     use skate_core::challenges::end_dialog::{CHANGE_DIFFICULTY, CONTINUE_RETRY, NONE, RETRY_QUIT};
     use skate_core::challenges::results::{contest_results, ContestScore, MENU_FINAL_RESULTS};
@@ -1670,15 +1797,51 @@ pub(crate) fn register(app: &mut App) {
         .add_systems(PreUpdate, arm.after(crate::map_transition::MapTransitionSet).run_if(crate::challenges::opted_in))
         .add_systems(Update, update.after(crate::challenges::CareerResultSet).run_if(crate::challenges::opted_in))
         .add_systems(Update, sync_announcer.after(update))
+        .init_resource::<crate::manual_connector::ManualConnector>()
+        .add_systems(Update, crate::manual_connector::sync.after(crate::challenges::CareerResultSet).before(score_gate))
         .add_systems(Update, score_gate.after(update));
 }
 
-/// Score input bit 30 (82DA3C68 -> Ground +0x3B1): set in free skate, clear while a contest or race runs (research b1104, b1105).
-fn score_gate(contests: Res<Contests>, races: Option<Res<crate::race_host::Races>>, mut skater: ResMut<crate::physics::SkaterRuntime>) {
-    let gate = contests.run.is_none() && races.is_none_or(|r| r.run.is_none());
+/// Manuals connect tricks into one line (ChallengeManager.SetManualsAreConnectors, score input bit 30): always in free
+/// skate, never in a race, in a contest only while a spot volume holds that competitor, in the other kinds as their row
+/// says (manual_connector.rs). Doc 42 "Manuals as connectors".
+fn score_gate(
+    contests: Res<Contests>,
+    races: Option<Res<crate::race_host::Races>>,
+    connector: Res<crate::manual_connector::ManualConnector>,
+    mut skater: ResMut<crate::physics::SkaterRuntime>,
+    index: Option<Res<crate::living_world::npc_skaters::NpcSkaterIndex>>,
+    mut sims: Query<&mut crate::living_world::npc_sim::NpcSim>,
+    living: Option<Res<crate::living_world::LivingWorldSettings>>,
+) {
+    let running = contests.run.is_some() || races.as_ref().is_some_and(|r| r.run.is_some());
+    let off = !running && living.is_some_and(|l| !l.user_opt_ins.challenges);
+    let connects = |s: &ContestState, c: usize| s.gates.get(c).is_some_and(|g| g.in_spot_volumes > 0);
+    let gate = off || match &contests.run {
+        Some(s) => connects(s, 0),
+        None => races.is_none_or(|r| r.run.is_none()) && connector.connects_at(crate::trigger_volumes::player_points(&skater)[2]),
+    };
     if skater.scoring.score_gate != gate {
         skater.scoring.score_gate = gate;
     }
+    let (Some(s), Some(index)) = (&contests.run, index) else { return };
+    for r in s.ai.iter().flat_map(|ai| &ai.riders) {
+        if let Some(mut sim) = r.npc.and_then(|id| index.0.get(&id)).and_then(|e| sims.get_mut(*e).ok()) {
+            sim.set_manuals_connect(connects(s, r.id as usize));
+        }
+    }
+}
+
+/// UpdateScore's demo branch (setup_code fn1 @776-808): the player's round score at DemoTargetScore forces the demo's
+/// objective complete, once until setup_round resets it. True on the completing frame.
+fn demo_objective(done: &mut bool, running: bool, score: f32, target: Option<i32>) -> bool {
+    if !running {
+        *done = false;
+        return false;
+    }
+    let completes = !*done && target.is_some_and(|t| score >= t as f32);
+    *done |= completes;
+    completes
 }
 
 #[cfg(test)]
@@ -1871,9 +2034,9 @@ mod tests {
     fn rows_become_params_with_solo_runs_and_timed_runs() {
         let row = |run_type, solo_runs| ContestRound { run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
             solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, demo_sponsors: false, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
-        let c = Contest { id: "street_univ_01".into(), map: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
+        let c = Contest { id: "street_univ_01".into(), map: None, sign_up_events: Default::default(), sign_up_seen: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
             music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None, intro_nis: None, intro: Default::default(),
-            teams: Default::default(), announcer: Some(36), lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };
+            teams: Default::default(), announcer: Some(36), announcer_line: None, lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };
         let p = params(&c, 7, c.competitors.len());
         assert_eq!((p.ai, p.teams), (3, false));
         let mut t = c.clone();
@@ -1903,6 +2066,17 @@ mod tests {
         assert_eq!((p.rounds[0].round_time, p.rounds[0].ai_adjustment, p.rounds[0].cumulative), (90.0, 0.75, true));
     }
 
+    #[test]
+    fn a_demo_objective_completes_once_per_round_at_its_target() {
+        let mut done = false;
+        assert!(!demo_objective(&mut done, true, 4999.0, Some(5000)));
+        assert!(demo_objective(&mut done, true, 5000.0, Some(5000)));
+        assert!(!demo_objective(&mut done, true, 9000.0, Some(5000)), "already complete");
+        assert!(!demo_objective(&mut done, false, 9000.0, Some(5000)));
+        assert!(demo_objective(&mut done, true, 5000.0, Some(5000)), "the next round starts over");
+        assert!(!demo_objective(&mut false, true, 9000.0, None), "a street contest has no target");
+    }
+
     /// contest_shared setup_round@380-389: a demo round with UseDemoSponsorCompetitors makes the row's pros ride;
     /// the run still scores only the player (standings skipped for a demo @844).
     #[test]
@@ -1910,9 +2084,9 @@ mod tests {
         let round = |sponsors| ContestRound { run_type: 0, variant: 0, round_time: 90, ai_adjustment: 1.0, cumulative: true, cumulative_min: 0,
             solo_runs: 1, solo_ai_min: 0, solo_ai_max: 0, demo_target: Some(5000), demo_sponsors: sponsors, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
         let pro = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0 };
-        let mut c = Contest { id: "demo_indu_01".into(), map: None, demo: true, competitors: vec![pro("puig_contests"), pro("carroll_contests")],
+        let mut c = Contest { id: "demo_indu_01".into(), map: None, sign_up_events: Default::default(), sign_up_seen: None, demo: true, competitors: vec![pro("puig_contests"), pro("carroll_contests")],
             music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![round(true)], outro_nis: None, intro_nis: None, intro: Default::default(),
-            teams: Default::default(), announcer: Some(35), lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };
+            teams: Default::default(), announcer: Some(35), announcer_line: None, lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };
         let rows = rider_rows(&c, &[], true);
         assert_eq!(rows, ["puig_contests", "carroll_contests"]);
         assert_eq!(crate::challenge_graph_contests::port_only(&c), None, "the graph's competitor count (Competitors.Count + 1) matches the host's");
