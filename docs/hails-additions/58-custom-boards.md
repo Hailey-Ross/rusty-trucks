@@ -78,6 +78,20 @@ drifting stars (`logo_sheet.png`, 110 frames). The settings in the mod menu, whi
 | Bearings | Standard, Red, Black, Bronze, Purple, Charcoal, Red on black, Blackout, Slime |
 | Bolts | Standard, Gold star screws |
 
+In the game:
+
+| ![The underside of the board: a pink and purple sky with a round mountain logo](../images/screenshots/board-nebula.jpg) | ![The underside of the board: a mouth full of long teeth](../images/screenshots/board-monster-mouth.jpg) |
+|---|---|
+| Deck graphic Nebula, with the moving logo | Deck graphic Monster mouth, gold star screws, Slime bearings |
+
+![Black griptape seen from above, with teal cracks spreading from one point](../images/screenshots/board-grip-cut.jpg)
+
+Black griptape, cut Cracked glass, teal in the cuts.
+
+| ![The board from the side with plain bolts and bearings](../images/screenshots/board-standard-bolts.jpg) | ![The same board with gold bolts and glowing teal bearings](../images/screenshots/board-gold-bolts-slime.jpg) |
+|---|---|
+| Standard bolts and bearings | Gold star screws and the glowing Slime bearings |
+
 `tools/mod-kit` turns a picture into deck art and a GIF into a moving picture, and starts a new mod.
 
 ## How it works
@@ -109,7 +123,8 @@ file checks, model bones, materials, and a part drawn and given back. `customise
 `SKATE_CAC_TEST_BEVY_SOURCES` is set.
 
 ## Open
-- Nothing here has been seen in the game yet.
+- Seen in the game: the deck, trucks, wheels and bearings, two deck graphics, the griptape cut and the bolts above. Not seen yet: the other
+  choices, and the player's own board coming back when the mod is turned off.
 - A changed GLB under the same name may need the mod off and on; pictures are read again on every reload.
 - Pictures have no mipmaps, so fine detail can shimmer from afar.
 - Other players do not see the board.
