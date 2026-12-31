@@ -492,8 +492,7 @@ mod tests {
         assert_eq!(r.unresolved.len(), 1);
     }
 
-    /// Loads the decoded retail menu movies (local, never committed; see
-    /// `.claude/skills/recomp-research/tools/apt_actions_json.py`) and resolves every import.
+    /// Loads the decoded retail menu movies (local, never committed) and resolves every import.
     #[test]
     fn retail_menu_movies_resolve_every_import() {
         let dir = std::env::var("SKATE3_FE_ACTIONS").unwrap_or_else(|_| {

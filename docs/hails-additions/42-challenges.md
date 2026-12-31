@@ -2844,7 +2844,7 @@ popup; the map's Sign Up is in `challenge_map.rs` (retail's arrival path skips t
 - Laptop (autopilot-20261108-2053, the pull still on): DownTown 722 m over 15 lines, Industrial 262 m over 8, University
   336 m over 7 (the given line's fallback works); no panics, the player visible and followed by the camera; wedged on a
   curb lip (~28 s) and against a planter ledge (~14 s, then a bail), bails from the air, one bail from a car.
-- Next (`.claude/todo/player-autopilot.md`): wedge / crawl recovery, traffic, races as a racer, free-roam line lists,
+- Next: wedge / crawl recovery, traffic, races as a racer, free-roam line lists,
   the challenge-aware layer, `sdk.player.autopilot` (the `JumpRules` there too).
 - Tests: `autopilot::tests::the_pick_is_the_nearest_node_heading_the_players_way`,
   `autopilot::tests::a_line_id_parses_from_32_hex_digits`, skate-core `ai_record` (the record without the speed step),
@@ -3797,6 +3797,9 @@ modules pass (37); not run in game yet.
   Hall of Meat mode on.
 - Texts: `{0:speed}` (824FE968) is the speed times 3.6 with ID_COMMON_KMPH, or times 2.25 with ID_COMMON_MPH, no decimals;
   `{0:distance}` is 824FE848; the times go through 8290EB38.
+  Goal texts use it too (`fe_language::retail_typed`): "Stay within 50.0 m", or 150.0 ft with imperial units. NOT RETAIL
+  YET: a placeholder without a precision (three goals, `{0:distance}`) shows 1 decimal. Retail keeps the precision its
+  shared placeholder table (82F81408 sets 3 at start) got from the last text that named one; 8290DA38 never resets it.
 
 **Ours.** `hall_of_meat::BailHud` is one tick's values and `HudFeed` carries them from the fixed step to the frame:
 `BailRecord::hud` (career_stats.rs) fills them, `career_stats_host.rs` feeds `Challenges::hom_feed`, `hud_hom.rs` hosts the

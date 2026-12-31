@@ -248,13 +248,8 @@ fn visit(
         };
         let tags = vm.get(id, crate::apt_movie::BUTTON_TAGS).text();
         let tags: Vec<&str> = if tags.is_empty() { Vec::new() } else { tags.split('\n').collect() };
-        // Inline icons are laid out from the field's own font (its capital height and middle, X), the same in both
-        // passes so the shadow and the sharp text stay together.
         let field_height = text["font_height"].as_f64().ok_or("Invalid text height")? as f32;
-        let field_sy = font.scale[1] * field_height;
-        let (cap, middle) = font.glyph('X').map_or((font.ascent * 0.7 * field_sy, font.ascent * 0.5 * field_sy), |g| {
-            (g.height * field_sy, (font.ascent - g.y_offset + g.height * 0.5) * field_sy)
-        });
+        let (cap, middle) = capital(font, field_height);
         for (pass, (font, shadow, advance_x)) in passes.into_iter().enumerate() {
             let mut tag = 0;
             let height = text["font_height"].as_f64().ok_or("Invalid text height")? as f32;
@@ -371,6 +366,16 @@ const BUTTON_ICON_LEAD: f32 = 0.08;
 const BUTTON_ICON_SIZE: f32 = 1.57;
 const BUTTON_ICON_TRAIL: f32 = -0.13;
 
+/// The capital height and middle inline icons are laid out from, the same in both passes: the sharp glyphs' X, as a
+/// glow font's X includes its blur (39 units against 29). With it the pen moves retail's `48 x sx - 2`.
+fn capital(font: &crate::apt_text::Font, height: f32) -> (f32, f32) {
+    let font = font.foreground.as_deref().unwrap_or(font);
+    let sy = font.scale[1] * height;
+    font.glyph('X').map_or((font.ascent * 0.7 * sy, font.ascent * 0.5 * sy), |g| {
+        (g.height * sy, (font.ascent - g.y_offset + g.height * 0.5) * sy)
+    })
+}
+
 /// One inline button icon: white, centered on the line's middle `cy`. The field alpha on the icon is ours
 /// (824FA608 not read).
 fn button_icon(name: &str, x: f32, cy: f32, cap: f32, matrix: [f32; 6], alpha: f32) -> Draw {
@@ -397,3 +402,24 @@ fn last_digits(name: &str) -> Option<usize> {
 pub(crate) const MAP_MARKERS: &str = "map-markers/";
 /// The replay editor timeline placeholder (`CustomTimeline`), expanded by the stage from the replay screen's feed.
 pub(crate) const REPLAY_TIMELINE: &str = "replay-timeline/";
+
+#[cfg(test)]
+mod icon_tests {
+    use crate::apt_text::{Font, Glyph};
+
+    fn font(cap: f32, foreground: Option<Box<Font>>) -> Font {
+        let x = Glyph { glyph_index: 0, width: 1., height: cap, x_offset: 0., y_offset: 30., x_advance: 20., atlas_bounds: [0.; 4] };
+        Font {
+            foreground, texture: String::new(), size: [1, 1], scale: [0.028; 2], offset: [0.; 2], ascent: 37., line_height: 50.,
+            line_spacing: 1., glyphs: [('X' as u32, x)].into_iter().collect(),
+        }
+    }
+
+    #[test]
+    fn a_glow_texts_icon_is_sized_by_the_sharp_letters() {
+        let sharp = super::capital(&font(29., None), 20.);
+        assert_eq!(super::capital(&font(39., Some(Box::new(font(29., None)))), 20.), sharp);
+        let pen = (super::BUTTON_ICON_LEAD + super::BUTTON_ICON_SIZE + super::BUTTON_ICON_TRAIL) * sharp.0;
+        assert!((pen - (48. * 0.028 * 20. - 2.)).abs() < 0.3, "retail's pen move: {pen}");
+    }
+}

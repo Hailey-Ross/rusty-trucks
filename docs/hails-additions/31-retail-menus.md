@@ -274,7 +274,7 @@ handlers decide the details above (integer results, the '.' rule, atoi-style str
   and the existing HUD tests unchanged.
 - `apt_vm::tests::retail_menu_movies_use_no_unknown_opcode` (skipped when no local data): runs every action stream
   of the 16 decoded movies (183 streams) with a stub host and executes every opcode they contain in isolation; no
-  "Unsupported APT opcode". Data: `python tools/claude-skills/recomp-research/tools/apt_actions_json.py
+  "Unsupported APT opcode". Data: `python apt_actions_json.py
   <fedata.big> .local/research/fe-menus/actions <movie paths>` (local only, never committed); the test reads
   `SKATE3_FE_ACTIONS` or `.local/research/fe-menus/actions`.
 
@@ -343,7 +343,7 @@ character id). Source paths are relative to `data/fe/` (`source/controls/button_
   reaches the loaded state; whether it waits forever or gives up was not traced) and with import cycles (each movie
   would wait for the other). Ours reports both and links nothing for them; no retail movie has either. The limits
   above are ours (safety).
-- Tool: `tools/claude-skills/recomp-research/tools/apt_actions_json.py` now also writes `imports`, `exports` and the
+- Tool: `apt_actions_json.py` now also writes `imports`, `exports` and the
   local character ids; the 4 libraries reached only through imports (image_renderer, menu_part_arrow,
   menu_part_glow, button_menu) were decoded as well (20 movies, local only, never committed).
 
@@ -470,8 +470,13 @@ handlers), which `apt_display.rs` refused, and 4 import one of them (button_menu
 - `apt_vm.rs`: opcode 0xA6.
 - Mod movies use the same path (same JSON, same limits).
 - NOT RETAIL (timing): retail runs Initialize / Construct inside the placing action; ours right after the running
-  action, still before every other queued action. NOT RETAIL YET (order): retail queues a parent's frame actions
-  before its new children tick (Load); our seek places children first (existing frame-action order).
+  action, still before every other queued action.
+- Order of a new or moved timeline (2026-12-31, [code] tick 82E5B640): removed clips' Unload while placing (82E810B8),
+  the clip's own frame actions (82E81438), its Load, then its children's first ticks (82E7C658). Ours queued the
+  children first, so in a career without a milestone the pause menu's `gotoAndPlay("welcome")` came after the panel's
+  `stop()` and the panel played on to "progress" with the movie's placeholder numbers (4/7, 307,850). Retail shows the
+  Port Carverton banner there (PS3 recording, new profile). Tests `apt_parent_frame_actions_run_before_its_new_childrens`,
+  `retail_screen_manager_opens_a_screen`.
 
 ### Verification
 - `cargo test -p skate-game --bin skate3rust -- apt hud menu` with `SKATE3_MENU_MOVIES` at a scratch export:
@@ -1673,7 +1678,7 @@ set. Ours showed the gameplay world behind the menu.
 ### Verification
 - `cargo test -p skate-core animation::raw`; ignored data tests `crates/skate-data/tests/scene_clip.rs` (all 312
   decode, T-pose stands, upright ends) and `tests/trick_guide_checklist.rs` (217 trick rows, all with a clip); script
-  `tools/claude-skills/retail-menus/tools/check_trick_clips.sh`.
+  `check_trick_clips.sh`.
 - In game (default skater and a custom model): the set, the dome and the skater playing the noseblunt
   (local screenshots); gameplay after the change unchanged (Downtown screenshot).
   Closing the guide in a run was not checked (injected keys arrive before the guide takes input); play test pending.
@@ -3292,7 +3297,7 @@ MovieClip.createTextField(name, depth, x, y, width, height): a new, empty text f
 
 Problem: 195 language strings carry retail's inline button markup (`<B:A> Skip <B:B> Cancel`, `<B:~A_hud>`, 44 distinct names) and drew it as raw text (first seen on the movie skip chyron, 2026-11-16). Retail (research b491, SkateAptString 82CA14D0 and the font draw 82808708 / 82808E58): `<B` + one skipped character + an optional `~` + the name up to `>` becomes `||` in the laid-out string (so width, wrap and alignment measure two `|` glyphs), at most 16 tags (the text after the 16th is dropped), names up to 48 characters, and `<` with any other letter drops those two characters. Drawing: at each `||` the icon is drawn white, centered on (x + 20, y + 21) of the pen position, and the pen advances `48 x sx - 2`.
 
-Change: `apt_text::button_tags` does the parse when a field's text changes (`apt_movie` `text_changed`, every text path), storing the substituted text in `_displayText` and the names in `_buttonTags`; `apt_scene` draws one `prompt/<name>` quad per `||` on the first font pass only, and names our glyph table does not know take the advance and draw nothing (retail draws nothing when its texture lookup fails). The menu stage already turns `prompt/<name>` into the connected pad's glyph; the gameplay HUD now does the same through the shared `PromptImages` cache. NOT RETAIL YET: the icon geometry. Taken literally (unscaled 48-unit cell, center at pen + (20, 21), 38.4 units), b491's read put the icons below the box and over the next word on the 20-unit movie chyron. The layout is now measured from the PS3 skip chyron (RPCS3 frame 2026-11-16, `.local/research/rpcs3-new-profile-2026-11-16/`) in units of the line's capital height: 0.08 from the pen to the icon, a 1.57 icon, then -0.13 (the frame's gaps of 0.90 and 0.69 include the 0.82 space the strings put around a tag), the icon centered on the capital height and measured from the field's own font so the shadow and sharp passes stay together. The panel itself matched retail exactly (stage x 831..1178 vs ours 830..1178). Retail's real offsets and button texture size stay open (b491). Also ours: the field alpha on the icon (the icons fade with their text). Mods get the tags in their own strings for free; images of their own behind a tag name are not wired yet.
+Change: `apt_text::button_tags` does the parse when a field's text changes (`apt_movie` `text_changed`, every text path), storing the substituted text in `_displayText` and the names in `_buttonTags`; `apt_scene` draws one `prompt/<name>` quad per `||` on the first font pass only, and names our glyph table does not know take the advance and draw nothing (retail draws nothing when its texture lookup fails). The menu stage already turns `prompt/<name>` into the connected pad's glyph; the gameplay HUD now does the same through the shared `PromptImages` cache. NOT RETAIL YET: the icon geometry. Taken literally (unscaled 48-unit cell, center at pen + (20, 21), 38.4 units), b491's read put the icons below the box and over the next word on the 20-unit movie chyron. The layout is now measured from the PS3 skip chyron (RPCS3 frame 2026-11-16, `.local/research/rpcs3-new-profile-2026-11-16/`) in units of the line's capital height: 0.08 from the pen to the icon, a 1.57 icon, then -0.13 (the frame's gaps of 0.90 and 0.69 include the 0.82 space the strings put around a tag), the icon centered on the capital height and measured once per field so the shadow and sharp passes stay together. The capital height is the sharp font's: a glow font's X includes its blur (39 against 29 units), which made the icons of glow texts a third too large and pushed right-aligned tips past their panel; with the sharp X the pen moves 24.7 units at height 20 against retail's 24.9 (`48 x sx - 2`). The panel itself matched retail exactly (stage x 831..1178 vs ours 830..1178). Retail's real offsets and button texture size stay open (b491). Also ours: the field alpha on the icon (the icons fade with their text). Mods get the tags in their own strings for free; images of their own behind a tag name are not wired yet.
 
 Verification: parser tests in `apt_text` (`button_tag_tests`: substitution, `~`, other tags, the 48 / 16 caps, an unclosed tag, the icon advance); release run `SKATE_MOVIE=intro_movie SKATE_MOVIE_PROMPT=1` shows the chyron as the A glyph, Skip, the B glyph, Cancel.
 

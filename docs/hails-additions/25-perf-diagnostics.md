@@ -65,7 +65,7 @@ the lows and the hitch count are what describe stutter; a mean cannot.
   wall_unix_s  frame  frame_ms  fixed_steps  fixed_ms  main_ms  hitch  median_ms
   ```
   `wall_unix_s` (UTC) lines rows up with `logs\game-*.stderr.log` and the audio state log; `hitch` is `HITCH` or
-  empty. Reading tool (fork-local): `tools/claude-skills/optimization/tools/frame_log_summary.py`.
+  empty. Reading tool (fork-local): `tools/dev-bench/frame_log_summary.py`.
 - `graphics_menu.rs`: row 28 "Frame-time counter On/Off" in GRAPHICS (after the audio controls), saved as
   `frame_stats` in `settings/graphics.json`, **off by default** (old files load as off).
 - Moddability: `sdk.snapshot.frame` (read-only): `frame, ms, fixed_steps, main_ms, fixed_ms, hitch, window_s,
@@ -543,7 +543,7 @@ approaching skater") and the camera slow-motion subject gate (doc 21 "Camera slo
   `(tick + serial) % every`), loops over the few observers and probes the navmesh only for a qualifying approach; the
   clip vectors are built only when an avoid starts. The slow-motion gate does less work than before (no Update
   without the subject). No file I/O, parsing or uploads were added.
-- **Desktop runs** (28 threads; `tools/claude-skills/optimization-pass/tools/frame-time-run.ps1`, muted, University
+- **Desktop runs** (28 threads; `tools/dev-bench/frame-time-run.ps1`, muted, University
   with a switch to DownTown at 25 s, 70 s, before = 956bb2da, after = 8bd84c24, alternating):
 
   | run | median ms | p90 ms | p99 ms | max ms |
@@ -1279,7 +1279,7 @@ Change (`crates/skate-game/src/system_timing.rs`, research b214 / b268):
 - Verification: test `the_fixed_step_system_is_found_by_name` pins the step system's name; trace-all tests pass
   (`SKATE_FIXED_TIMING` in its switch list). Used in the fixed step executor runs (2026-10-24, "Fixed step executor").
 - Open: nested spans (physics phases, per-mod callbacks) are not split (v2). The run tool
-  (`tools/claude-skills/optimization-pass/tools/frame-time-run.ps1`) keeps the whole stderr log, FIXED_TIMING lines included.
+  (`tools/dev-bench/frame-time-run.ps1`) keeps the whole stderr log, FIXED_TIMING lines included.
 
 ## Launcher in a window; the launcher and the game come to the front; a steady splash (2026-10-19)
 

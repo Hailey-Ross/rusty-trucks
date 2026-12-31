@@ -700,6 +700,7 @@ fn advance(
     mut counters: Local<Vec<(String, Option<i32>)>>,
 ) {
     let imperial = menus.as_deref().is_some_and(crate::retail_menus::imperial);
+    crate::fe_language::set_imperial(imperial);
     let Some(mut hud) = hud else {
         messages.clear();
         return;

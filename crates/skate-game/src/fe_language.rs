@@ -1,6 +1,7 @@
 //! FELanguage formatting natives (registrar 825AA5E8): `{N:type[.P]}` placeholders, data separators.
 //! Details and gaps: docs/hails-additions/31-retail-menus.md#felanguage-formatting
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NumberFormat {
@@ -176,12 +177,29 @@ pub fn format_typed(format: &NumberFormat, template: &str, args: &[String], type
 }
 
 /// The typed formats a challenge text uses beyond d / i / f (824FE848 registers them): `points` (handler 824FEA28)
-/// prints the int with the thousands separator and no suffix (research b1020). Other types: None (the argument as is).
+/// prints the int with the thousands separator and no suffix (research b1020), `distance` (824FE848) meters or feet.
+/// Other types: None (the argument as is).
 pub fn retail_typed(format: &NumberFormat, kind: &str, arg: &str) -> Option<String> {
     match kind {
         "points" => Some(format.int(c_atoi(arg))),
+        "distance" => {
+            let word = |id: &str, default: &str| crate::language::string(id).filter(|w| !w.is_empty()).unwrap_or_else(|| default.to_owned());
+            Some(distance_typed(format, arg, IMPERIAL.load(Ordering::Relaxed), &word("ID_COMMON_METRIC_DISTANCE", "m"), &word("ID_COMMON_METRIC_NEW_FEET", "ft")))
+        }
         _ => None,
     }
+}
+
+/// Game Settings > Units is imperial, kept current by the HUD.
+static IMPERIAL: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_imperial(on: bool) {
+    IMPERIAL.store(on, Ordering::Relaxed);
+}
+
+fn distance_typed(format: &NumberFormat, arg: &str, imperial: bool, metres: &str, feet: &str) -> String {
+    let value = arg.trim().parse().unwrap_or(0.0);
+    skate_core::career_stats::distance_text(value, imperial, &|x, d| format.float(x, d), metres, feet)
 }
 
 /// The TEAMMATE type (824FEAB8): teammate v's name while 0 < v <= the names given, else `unknown`.
@@ -283,6 +301,18 @@ mod tests {
         let points = |k: &str, a: &str| retail_typed(&f, k, a);
         assert_eq!(format_typed(&f, "Do a {0:points} point bail", &["50000".into()], points), format!("Do a {} point bail", f.int(50000)));
         assert_eq!(format_typed(&f, "Bail into a vehicle", &["1".into()], points), "Bail into a vehicle");
+    }
+
+    #[test]
+    fn a_goal_distance_has_its_unit() {
+        let f = NumberFormat::default();
+        let text = |template: &str, arg: &str, imperial: bool| {
+            format_typed(&f, template, &[arg.into()], |k, a| (k == "distance").then(|| distance_typed(&f, a, imperial, "m", "ft")))
+        };
+        assert_eq!(text("Stay within {0:distance.1}", "50", false), "Stay within 50.0 m");
+        assert_eq!(text("Stay within {0:distance.1}", "50", true), "Stay within 150.0 ft");
+        assert_eq!(text("Do a {0:distance} Grind", "18", false), "Do a 18.0 m Grind");
+        assert!(retail_typed(&f, "distance", "50").is_some_and(|t| t.starts_with("50.0 ")));
     }
 
     #[test]

@@ -104,7 +104,7 @@ cancels the fade), not to the line end.
   height > 1000 m) and the per-skater check `sub_8245A9B8` (fading state below opacity 0.2; character wanted
   elsewhere while over budget). [recomp] measured lives 13-28 s median, despawn distance median 115-123 m.
 - [data] 742 of 760 DownTown lines (406 / 423 Industrial, 484 / 508 University) have another line's start within
-  4 m of their end; median end-to-start distance 0.1 m (tool `tools/claude-skills/living-world/tools/line_ends.py`).
+  4 m of their end; median end-to-start distance 0.1 m (tool `line_ends.py`).
 
 **Change.** At the last node the cursor continues on the next line exactly like that: unused lines whose start
 lies within `ChainConfig::radius` (retail 4 m) of the end, at most 16 in id order (deterministic; retail walks a

@@ -1881,7 +1881,7 @@ Peds carried their hand props but never used them, so the phone ring, the call l
 - **Moddability:** new mod block `living_world.ped_nav {steer_rate, turn_edges, stall_seconds, stuck_distance,
   stuck_seconds, crosswalk}`, held in `LivingWorldSettings` (reset when the mod is disabled) and copied into the nav
   settings; before this no ped nav value (crosswalk rule included) was reachable from a mod.
-- **Tools:** `tools/claude-skills/recomp-research/tools/ped_face_rate.py` (PEDFACE) and `ped_turn_rate.py` (PEDXYZ);
+- **Tools:** `ped_face_rate.py` (PEDFACE) and `ped_turn_rate.py` (PEDXYZ);
   local recomp input scripts pedface_pcu_library / pedface_stand. Credit: the skate3recomp static
   recompilation and its research hooks.
 - **Verification:** `ped_nav_is_mod_reachable_and_reset_on_disable`; ped suites (see the commit). Not play-tested yet:
@@ -3100,8 +3100,7 @@ The graph op `SendChaseStateMessage` (`826A77A8`) posts {ped, state} for a playe
   modifier for cars within 4.0 m of the ped (the vehicle manager's query, so the 10 m flee test may in practice be
   capped at 4 m: a reading, not proven). A close hit (t < 0.4, car speed squared > 0.09) queues Avoid + Jump + Back:
   the ped jumps back (`AvoidJumpBack`). A far hit sets flags no reader was found for: no steer, no stop. Not ported:
-  it needs each car's 4 corner vectors (IVehicle iface+0xE30, writer not read); todo
-  `.claude/todo/living-world-ped-vehicle-steer-around.md`.
+  it needs each car's 4 corner vectors (IVehicle iface+0xE30, writer not read).
 - Open: who clears `+3424` 0x04; IVehicle vf0x20 is the car's velocity by its use (b822, medium).
 
 ## Greet and warn gestures, StopChannel on collision (2026-10-29, research b677)

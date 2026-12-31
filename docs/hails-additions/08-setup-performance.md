@@ -321,7 +321,7 @@ the workers next (it changes the customizer fingerprint, so every install redoes
   (`versions.fingerprints` before and after); the customizer's did (one customizer redo per install).
 - **Laptop:** the gain should show there (maps end about 103 s, the customizer ran on alone with 3 workers to about
   131 s); measured with second-pc-testing.md "Machine-aware budget test".
-- `setup_bench.py` (`.local/perf-bench`, published copy `tools/claude-skills/setup-bench/tools`) now reruns itself in
+- `setup_bench.py` (`.local/perf-bench`, published copy `tools/dev-bench`) now reruns itself in
   a setup venv (`.local/venv-setup` of the checkout or a parent, or `.local/versions/hails-additions`) when the
   Python it was started with has no numpy / Pillow (the laptop's system Python 3.13 failed in extract_default_skater).
   An install folder was about 4.9 GB on the laptop (desktop bench installs include more). A snapshot outside a
