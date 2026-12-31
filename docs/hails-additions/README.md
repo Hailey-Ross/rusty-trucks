@@ -1,9 +1,8 @@
 # Hails' additions
 
-Changes made in the [Hailey-Ross fork](https://github.com/Hailey-Ross/rusty-trucks)
-of SK8-ENGINE/skate-3-rust-engine, documented so upstream maintainers have the
-full context when reviewing a pull request: what broke, why, what changed, how
-it was verified, and what is still open.
+The documents of [Rusty Trucks](https://github.com/Hailey-Ross/rusty-trucks): what each change is for, where its
+values come from, what changed, how it was verified and what is still open. The project started from
+SK8-ENGINE/skate-3-rust-engine; "upstream" in these documents means that project.
 
 Each document stands alone. File paths are relative to the repository root.
 

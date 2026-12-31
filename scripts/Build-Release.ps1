@@ -80,8 +80,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Setup packaging failed' }
     & $packagePython tools/mixamo_to_skate/check_package.py --setup "$stage/support/skate3setup.exe"
     if ($LASTEXITCODE -ne 0) { throw 'Packaged character importer verification failed' }
-    # The repository that publishes this build (a fork's CI sets SKATE3RUST_REPOSITORY); release.json names it.
-    $repository = if ($env:SKATE3RUST_REPOSITORY) { $env:SKATE3RUST_REPOSITORY } else { 'SK8-ENGINE/skate-3-rust-engine' }
+    # The repository that publishes this build (CI sets SKATE3RUST_REPOSITORY); release.json names it.
+    $repository = if ($env:SKATE3RUST_REPOSITORY) { $env:SKATE3RUST_REPOSITORY } else { 'Hailey-Ross/rusty-trucks' }
     if ($repository -notmatch '^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$') { throw "Invalid release repository '$repository'" }
     # GitHub run number is monotonic across releases, including prereleases. Re-runs
     # deliberately retain identity; publish a new run/tag for a new eligible build.

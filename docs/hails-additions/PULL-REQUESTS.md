@@ -1,4 +1,7 @@
-# Planned upstream pull requests
+# Upstream pull requests (history)
+
+**Archived 2026-12-31.** Rusty Trucks is its own project now and sends no more pull requests to
+SK8-ENGINE/skate-3-rust-engine. This page stays as the record of what went there and which document covers it.
 
 The fork's changes go to SK8-ENGINE/skate-3-rust-engine as themed pull requests;
 each row is one bundle. Status 2026-12-03: the open upstream PRs of ours are #52 (living world, retail menus, world shading, instant replay, DLC support, setup speed, start-up and frame-time passes) on `world/living-world` and #68 (career mode, challenges and music on every OS, draft) on `world/challenges`; their heads, contents and tests are in the PR descriptions. Upstream has not moved since 2026-10-09, so the other open upstream PRs we held back are taken in directly, authorship kept: #67 (stock skater) and #56 were already in, #66 (map decode memory) and #54 (startup and mod snapshot speed-ups) are merged into `world/challenges` (checked: tests pass, every installed map decodes identically); #9, #15 and #16 are not taken (covered by our own work or they would replace retail ports). Each row links its

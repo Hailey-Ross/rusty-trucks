@@ -6,7 +6,7 @@ The Skate launcher installs and updates releases (tools/skate-launcher: the full
 import os
 import re
 
-DEFAULT_REPO = 'SK8-ENGINE/skate-3-rust-engine'
+DEFAULT_REPO = 'Hailey-Ross/rusty-trucks'
 PACKAGE = 'skate3rust-windows-x64.zip'
 PREFIX = 'skate3rust-windows-x64/'
 PROTECTED = {'data', 'assets', 'maps', 'logs', 'saves', 'settings', 'mods', 'custom-models', 'screenshots'}

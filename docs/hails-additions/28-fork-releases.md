@@ -1,5 +1,9 @@
 # 28. Release builds from a fork
 
+**Update 2026-12-31:** Rusty Trucks is its own project now. Without `SKATE3RUST_REPOSITORY`, `Build-Release.ps1` and
+`tools/release_meta.py` name `Hailey-Ross/rusty-trucks`; a fork still sets the variable to its own repository. The text
+below describes the first version.
+
 ## Problem
 
 The Windows release workflow (`.github/workflows/release.yml`) could not publish a fork's own build. The

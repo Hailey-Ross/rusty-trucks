@@ -10,7 +10,9 @@
   <a href="https://github.com/Hailey-Ross/rusty-trucks/actions/workflows/rusty-trucks-macos.yml"><img src="https://github.com/Hailey-Ross/rusty-trucks/actions/workflows/rusty-trucks-macos.yml/badge.svg" alt="Rusty Trucks macOS build"></a>
 </p>
 
-Rusty Trucks is a custom flavor of the [Skate 3 Rust Engine](https://github.com/SK8-ENGINE/skate-3-rust-engine), the Rust and Bevy rewrite of Skate 3. It's where I build and try out new things: a living city to skate through, Skate 3's own menus, the instant replay, your DLC, and now career mode and challenges. The `hails-additions` branch is the rolling build, so whatever I'm working on lands here first.
+Rusty Trucks is a Rust and Bevy rewrite of Skate 3 that you play with your own copy of the game. It's where I build and try out new things: a living city to skate through, Skate 3's own menus, the instant replay, your DLC, and now career mode and challenges. The `hails-additions` branch is the rolling build, so whatever I'm working on lands here first.
+
+It started from the [Skate 3 Rust Engine](https://github.com/SK8-ENGINE/skate-3-rust-engine) by dumbad and its contributors, and it wouldn't exist without their work. That project has been quiet since October 2026, so Rusty Trucks now carries on as its own project, under the same license and with full credit to everyone who built the engine ([History and credits](#history-and-credits)).
 
 Why the name? It's written in Rust, and trucks are the bits that hold your wheels on. It felt right.
 
@@ -64,7 +66,7 @@ Everything here is in the `hails-additions` build, and the [release notes](https
 - **Create-a-Skater:** Skate 3's own screen, with the item grids, colors, face presets and shape sliders, tattoos, Edit Style (stance, style, posture, trucks and wheels) and your four gestures, which your skater shows as you pick them.
 - **Every OS:** the game builds for Windows, Linux and macOS, and the Skate launcher is now one app for all three.
 - **Opt-ins:** anything that's off by default or not quite Skate 3 lives in one place, the Opt-Ins section of the Guide / F1 / Esc menu.
-- **Already upstream:** the audio engine, water, retail map spawns, trigger volumes, camera angles, SDL3 gamepads, grind bails at rail bends, see-through fences and the retail menus foundation started here and are now in upstream `main`.
+- **Given back:** the audio engine, water, retail map spawns, trigger volumes, camera angles, SDL3 gamepads, grind bails at rail bends, see-through fences and the retail menus foundation started here and are also part of the original Skate 3 Rust Engine.
 
 ## What I'm working on
 
@@ -141,7 +143,7 @@ This is where you can help the most. A few things I'd love a second pair of eyes
 
 **Crash and usage reports:** the launcher can send a crash report for you. After a crash it shows you the report and asks first (**Send** or **Don't send**), and it takes out passwords, tokens and keys. Daily usage counts (game starts, minutes played, which maps load, setup runs, updates, crashes, mods on; no names, no files, no text) stay off unless you turn them on in **Tools > Crash and usage reports**, where you can also delete your report key. Nothing is sent from builds you make yourself.
 
-## History
+## History and credits
 
 Before this rewrite existed, **dumbad** spent more than two years reverse
 engineering Skate 3 and building the tools needed to understand and work with
@@ -156,6 +158,12 @@ recompilation and a custom renderer based on dumbad's earlier renderer work,
 before moving into the Rust/Bevy rewrite. The rewrite's development time tells
 only part of the story: the knowledge and tools it relies on took years of
 work to establish.
+
+The code of the original [Skate 3 Rust Engine](https://github.com/SK8-ENGINE/skate-3-rust-engine) comes from
+[chasmlol](https://github.com/chasmlol), [Ethanw05](https://github.com/Ethanw05),
+[dylan-gluck](https://github.com/dylan-gluck) and the other people in its
+[contributor list](https://github.com/SK8-ENGINE/skate-3-rust-engine/graphs/contributors). Rusty Trucks keeps their
+commits and copyright notices.
 
 ## AI usage
 
@@ -233,7 +241,7 @@ game folder) to prepare the assets in `data/`, then `./PLAY.sh`. Setup runs
 headless and downloads the Linux builds of the same pinned extract-xiso and
 vgmstream releases (the release packages carry them, so a packaged setup
 downloads nothing). The character importer, updater and Steam relay remain
-Windows-only.
+Builds for Windows, Linux and macOS.
 
 Custom animations and climbing support remain available, but no custom clips
 are shipped. The included format-demo map is original procedural content.
