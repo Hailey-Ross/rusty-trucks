@@ -84,6 +84,8 @@ SPAWN_OFFBOARD = _field('SpawnOffboard')
 PERSISTENT = _field('Persistent')
 PRESENTATION = {'intro': _field('IntroPresentationEvents'), 'outro': _field('OutroPresentationEvents'),
                 'restart': _field('RestartPresentationEvents')}
+# A ContestRounds row's groups: before its countdown (setup_round.timerexpired) and at its start (run_round.stateenter@240).
+ROUND_PRESENTATION = {'intro': _field('IntroPresentationEvents'), 'start': _field('RoundPresentationEvents')}
 IGNORE_REPOSITION = _field('IgnoreInitialTutorialReposition')
 # Played when an objective becomes active / complete (82C73FC8 plays +0xF78 on state 4 and +0xF7C on state 8).
 ACTIVATION_EVENTS = _field('ActivationEvents')
@@ -1501,6 +1503,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 result_columns=[(r.get(c) or {}).get('data') or '' for c in RESULT_COLUMNS],
                 speech=round_speech(r),
                 hulls=required_hulls(r, binary, ROUND_HULLS),
+                presentation={k: e for k, f in ROUND_PRESENTATION.items() if (e := decoded_events(r.get(f), binary, bank_binary))},
                 ai_paths=dict(names=names,
                               all_paths=struct.unpack_from('>I', paths, 0x320)[0] == 1 if len(paths) >= 0x328 else True,
                               param=struct.unpack_from('>I', paths, 0x324)[0] if len(paths) >= 0x328 else 0)))

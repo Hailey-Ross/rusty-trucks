@@ -293,6 +293,10 @@ impl Presenter {
         }
     }
 
+    pub fn fading_out(&self) -> bool {
+        self.fade.lock().is_ok_and(|f| f.fade.going_out())
+    }
+
     /// Ends every fade at once, clear (82D5C080).
     pub fn clear_fade(&self) {
         if let Ok(mut f) = self.fade.lock() {

@@ -159,6 +159,11 @@ impl Fade {
         vec![FadeMsg::Alpha(0.0)]
     }
 
+    /// A FadeOut runs or holds.
+    pub fn going_out(&self) -> bool {
+        self.slots[FadeMode::Out as usize].active
+    }
+
     pub fn held(&self) -> bool {
         self.slots[FadeMode::Out as usize].held
     }

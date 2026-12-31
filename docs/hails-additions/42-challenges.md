@@ -4226,6 +4226,33 @@ Tests: `a_list_shows_its_states_and_what_lingers`, `a_lingering_goal_hides_the_o
 `a_state_change_lingers_for_60_group_updates`, `a_rows_list_values_reach_its_groups_and_an_older_export_lists_everything`,
 `test_objective_listing_reads_the_rows_masks_and_retails_defaults`.
 
+## Contest round start
+
+2026-12-31. contest_shared's `setup_round`, read from its chunks:
+
+1. The entry places every competitor and loads the round's hulls. When both are in, `LoadDelayTimerID` runs 0.5 s
+   (`skaterteleportcomplete`, `additionalhullloadcomplete`).
+2. Its end starts `RoundIntroPresentationGroups[CurRoundNum]`: the `ContestRounds` row's own `IntroPresentationEvents`.
+3. The group's end fades in over 1.0 s, closes the loading screen and starts `PostNISTimerID`, 1.5 s.
+4. That timer's end goes to the countdown.
+
+`run_round`'s entry then starts the row's `RoundPresentationEvents`. A SoloRun's next attempt skips all of it
+(`teleporttransitionfinished` goes straight to the countdown).
+
+Ours: `RoundWait` in `contest_host.rs` holds the commands after the placement; the run's own timers wait with it. The
+screen goes dark at the placement where retail still shows its loading screen. The rows' events are exported per round
+as `presentation.intro` / `presentation.start`; an export without them has the timers and no group.
+
+**The flyovers.** 65 of the disc's 66 contest rounds have an intro group, each with one `NIS`: a camera scene over the
+round's course (`street_dwtn_01_r1` .. `_r3`, `maloof_street_r1`, `monster_r1`; street_dtwn_01 uses street_dwtn_02's,
+street_dwtn_04 `TestFlythrough1`). They have no actors and one camera take, 3 to 22 s. `nis_player.rs` plays a scene
+without an actor's clip when it has a take (before, it ended at once). Three University contests also show a callout
+after it (`ShowTutorialCalloutHUD`). No round has `RoundPresentationEvents`. A mod can start any of them by name
+through its presentation events (`NIS`).
+
+Seen in game (street_dwtn_01 round 1): the flyover plays 16.67 s, the round is set up 1.5 s after it, the countdown
+runs 3 s. Test: `the_installed_round_flyovers_have_a_camera` (installed data).
+
 ## Round fades
 
 2026-12-30. The challenge scripts start screen fades with `Effects.StartEffect(FadeOut / FadeIn, seconds)`; retail draws no
@@ -4235,7 +4262,7 @@ overlay for them, the amount drives the grade and the audio. Every call in the e
 |---|---|---|
 | 1up | setup_run entry / timer | out 0.5 s, in 0.5 s |
 | 1up | round_highlight entry | out 0.3 s |
-| contest_shared | setup_round, its presentation done | in 1.0 s |
+| contest_shared | setup_round, its presentation done ([round start](#contest-round-start)) | in 1.0 s |
 | contest_shared | cleanup_round entry (another round follows) | out 0.3 s |
 | contest_shared | restartchallenge | out 0.1 s |
 | tutorials | challenge_running entry (no reposition) | in 0.25 s |

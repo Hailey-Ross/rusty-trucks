@@ -69,6 +69,25 @@ pub(crate) struct ContestRound {
     /// RestartOnWipeout: the riders respawn at the start (setup_round@192-207, @229-252; AI.SetAIRespawnBehaviour).
     #[serde(default)]
     pub restart_on_wipeout: bool,
+    #[serde(default)]
+    pub presentation: RoundPresentation,
+}
+
+/// The round's own groups: before its countdown, and at its start (doc 42 "Contest round start").
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(crate) struct RoundPresentation {
+    #[serde(default)]
+    pub intro: crate::challenge_objectives::EventList,
+    #[serde(default)]
+    pub start: crate::challenge_objectives::EventList,
+}
+
+/// Where a round's setup stands between the placement and its countdown (doc 42 "Contest round start").
+#[derive(Clone, Debug, PartialEq)]
+enum RoundWait {
+    Load(f32),
+    Intro(String),
+    PostNis(f32),
 }
 
 /// `ai_paths` as exported: `{names, all_paths, param}`, or a bare name list (exports before 2026-11-11, which did not
@@ -607,6 +626,8 @@ pub(crate) struct ContestState {
     held: Vec<Command>,
     held_for: f32,
     released: bool,
+    /// The round's setup after the placement, with the commands that follow it.
+    round_wait: Option<(RoundWait, Vec<Command>)>,
 }
 
 /// The current round's own course pieces while the round is set up, run and scored; none once it cleans up (retail
@@ -685,7 +706,8 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
             }
             info!("SKATE_CONTEST {} dropped by the map change", run.contest.id);
             stop_intro(run.intro.is_some() || run.outro || run.scene_behind, presenter.as_deref());
-            if let (Some(_), Some(p)) = (run.overview.as_ref().or(run.sign_up_scene.as_ref()), presenter.as_deref_mut()) {
+            if (run.overview.is_some() || run.sign_up_scene.is_some() || run.round_wait.is_some())
+                && let Some(p) = presenter.as_deref_mut() {
                 p.manager.remove_owner(&run.contest.id, &mut p.handlers);
             }
             if let (Some(ai), Some(pop)) = (run.ai.as_mut(), population.as_deref_mut()) {
@@ -763,7 +785,7 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
     contests.run = Some(ContestState { contest, run, team_names, team_logos, carry: 0.0, rng: seed, ai_scored: false, names, go_shown: 0.0, ai, dialog_open: false, dialog_seconds: 0.0, outro: false, scene_behind: false, fade_in_due: true, menu_request: None,
         gates: vec![Default::default(); n], inside: vec![(true, 0); n], wrong: Default::default(), player_sequence: false,
         points_this_round: false, demo_complete: false, new_leader_timer: None, voices, leader: 0, round_winners: Vec::new(), end_warning_timer: None,
-        out_of_bounds_timer: None, oob_static: None, oob_put_back: None, in_path_end: false, was_bailing: false, bails_seen: challenges.as_deref().map_or(0, |c| c.bails_closed), intro: None, sign_up_scene: None, overview: None, asset_wait: None, held: Vec::new(), held_for: 0.0, released: false });
+        out_of_bounds_timer: None, oob_static: None, oob_put_back: None, in_path_end: false, was_bailing: false, bails_seen: challenges.as_deref().map_or(0, |c| c.bails_closed), intro: None, sign_up_scene: None, overview: None, asset_wait: None, held: Vec::new(), held_for: 0.0, released: false, round_wait: None });
     let regular = skater.as_deref().is_some_and(|s| s.animation.regular_stance());
     if let Some(state) = contests.run.as_mut() {
         let id = state.contest.id.clone();
@@ -931,6 +953,10 @@ fn update(
     }
     if let Some(request) = state.menu_request.take() {
         use crate::challenge_menu::Request;
+        if state.round_wait.take().is_some()
+            && let Some(p) = presenter.as_deref_mut() {
+            p.manager.remove_owner(&state.contest.id, &mut p.handlers);
+        }
         commands.extend(state.run.handle(match request {
             Request::Restart => Event::RestartChallenge,
             Request::Quit => Event::Abandon,
@@ -1258,7 +1284,36 @@ fn update(
     }
     let id = state.contest.id.clone();
     let courses_ready = |state: &ContestState| courses.as_deref().is_none_or(|c| c.ready_for(&state.contest.id, &round_hulls(state)));
-    if state.held.is_empty() {
+    if let Some((mut wait, after)) = state.round_wait.take() {
+        // Contest round start: docs/hails-additions/42-challenges.md#contest-round-start
+        let done = match &mut wait {
+            RoundWait::Load(left) | RoundWait::PostNis(left) => {
+                *left -= time.delta_secs();
+                *left <= 0.0
+            }
+            RoundWait::Intro(group) => presenter.as_deref_mut().is_none_or(|p| p.take_finished(group)),
+        };
+        let mut next = Some(wait.clone()).filter(|_| !done);
+        if done && matches!(wait, RoundWait::Load(_)) {
+            let n = state.run.round();
+            let events = state.contest.rounds.get(n.saturating_sub(1)).map(|r| r.presentation.intro.clone()).unwrap_or_default();
+            next = crate::challenge_objectives::start_presentation(presenter.as_deref_mut(), &id, &format!("round_intro_{n}"), &events)
+                .map(RoundWait::Intro);
+        }
+        if done && next.is_none() && !matches!(wait, RoundWait::PostNis(_)) {
+            if let Some(p) = presenter.as_deref().filter(|_| std::mem::take(&mut state.fade_in_due)) {
+                p.start_fade(skate_core::presentation_fade::FadeMode::In, ROUND_FADE_IN_SECONDS);
+            }
+            next = Some(RoundWait::PostNis(POST_NIS_SECONDS));
+        }
+        match next {
+            Some(wait) => state.round_wait = Some((wait, after)),
+            None => {
+                info!("SKATE_CONTEST {id} round {} set up", state.run.round());
+                commands.splice(0..0, after);
+            }
+        }
+    } else if state.held.is_empty() {
         state.carry += time.delta_secs() * TICKS_PER_SECOND;
         while state.carry >= 1.0 {
             state.carry -= 1.0;
@@ -1303,8 +1358,12 @@ fn update(
             Command::TeleportToStart { round } => {
                 // setup_round @173-224: every competitor starts the round in bounds, in no spot volume.
                 state.released = false;
-                if let Some(p) = presenter.as_deref().filter(|_| std::mem::take(&mut state.fade_in_due)) {
-                    p.start_fade(skate_core::presentation_fade::FadeMode::In, ROUND_FADE_IN_SECONDS);
+                // A SoloRun's next attempt goes straight to its countdown (teleporttransitionfinished@1-10).
+                if state.run.attempt() == 1 {
+                    state.round_wait = Some((RoundWait::Load(LOAD_DELAY_SECONDS), Vec::new()));
+                    if let Some(p) = presenter.as_deref().filter(|p| state.fade_in_due && !p.fading_out()) {
+                        p.start_fade(skate_core::presentation_fade::FadeMode::Out, 0.0);
+                    }
                 }
                 state.gates.iter_mut().for_each(|g| *g = Default::default());
                 state.inside.iter_mut().for_each(|i| *i = (true, 0));
@@ -1340,7 +1399,16 @@ fn update(
                     }
                 }
             }
+            c @ (Command::StartCountdownHud { .. } | Command::TeamBanner { .. }) if state.round_wait.is_some() => {
+                if let Some((_, after)) = state.round_wait.as_mut() {
+                    after.push(c);
+                    after.extend(queue.drain(..));
+                }
+            }
             Command::RoundStart { round, run, ticks } => {
+                if let Some(r) = state.contest.rounds.get(round.saturating_sub(1)) {
+                    crate::challenge_objectives::start_presentation(presenter.as_deref_mut(), &id, &format!("round_start_{round}"), &r.presentation.start);
+                }
                 state.ai_scored = false;
                 state.points_this_round = false;
                 state.new_leader_timer = None;
@@ -1520,6 +1588,9 @@ const AUTOPILOT_DIALOG_SECONDS: f32 = 3.0;
 const ROUND_FADE_OUT_SECONDS: f32 = 0.3;
 const RESTART_FADE_OUT_SECONDS: f32 = 0.1;
 const ROUND_FADE_IN_SECONDS: f32 = 1.0;
+/// setup_round's LoadDelayTimerID and PostNISTimerID.
+const LOAD_DELAY_SECONDS: f32 = 0.5;
+const POST_NIS_SECONDS: f32 = 1.5;
 const ASSET_WAIT_SECONDS: f32 = 0.5;
 
 /// results_screen.stateenter@220-450 (single player, no elimination, no teams): block FinalResults = the standings by
@@ -1726,7 +1797,7 @@ fn leaderboard_scores(hud: &mut ChallengeHudState, round: &[f32]) {
 
 /// The 3-2-1-GO (the countdown state's 3 s HUD countdown, GO for a second into the round) and the round timer.
 fn contest_hud(state: &mut ContestState, hud: &mut ChallengeHudState, dt: f32) {
-    let seconds = match state.run.countdown_hud_ticks() {
+    let seconds = match state.run.countdown_hud_ticks().filter(|_| state.round_wait.is_none()) {
         Some(t) => Some((t.max(0) + TICKS_PER_SECOND as i32 - 1) / TICKS_PER_SECOND as i32),
         None if state.run.state() == State::RunRound && state.go_shown < skate_core::challenges::race_run::GO_DISPLAY_TIME && hud.is_shown(Component::Countdown) => {
             state.go_shown += dt;
@@ -2032,7 +2103,7 @@ mod tests {
 
     #[test]
     fn rows_become_params_with_solo_runs_and_timed_runs() {
-        let row = |run_type, solo_runs| ContestRound { run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
+        let row = |run_type, solo_runs| ContestRound { presentation: Default::default(), run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
             solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, demo_sponsors: false, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
         let c = Contest { id: "street_univ_01".into(), map: None, sign_up_events: Default::default(), sign_up_seen: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
             music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None, intro_nis: None, intro: Default::default(),
@@ -2081,7 +2152,7 @@ mod tests {
     /// the run still scores only the player (standings skipped for a demo @844).
     #[test]
     fn a_demo_with_sponsor_riders_rides_its_pros() {
-        let round = |sponsors| ContestRound { run_type: 0, variant: 0, round_time: 90, ai_adjustment: 1.0, cumulative: true, cumulative_min: 0,
+        let round = |sponsors| ContestRound { presentation: Default::default(), run_type: 0, variant: 0, round_time: 90, ai_adjustment: 1.0, cumulative: true, cumulative_min: 0,
             solo_runs: 1, solo_ai_min: 0, solo_ai_max: 0, demo_target: Some(5000), demo_sponsors: sponsors, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
         let pro = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0 };
         let mut c = Contest { id: "demo_indu_01".into(), map: None, sign_up_events: Default::default(), sign_up_seen: None, demo: true, competitors: vec![pro("puig_contests"), pro("carroll_contests")],
