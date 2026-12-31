@@ -76,6 +76,16 @@ pub(crate) fn finish(overrides: &VehicleOverrides, key: &str, seed: u64) -> f32 
     f[Rng::new(derive(seed, &[0x4649_4e53])).modulo(f.len() as u32) as usize]
 }
 
+/// The body color of a traffic car. The record's index counts the export's colors, so a shape with its own list draws
+/// from the record's seed over that whole list instead.
+pub(crate) fn color_index(overrides: &VehicleOverrides, key: &str, seed: u64, exported: u32) -> u32 {
+    use skate_core::living_world::rng::{derive, Rng};
+    match overrides.shapes.get(key).and_then(|s| s.colors.as_ref()).filter(|c| !c.is_empty()) {
+        Some(c) => Rng::new(derive(seed, &[0x434f_4c52])).modulo(c.len() as u32),
+        None => exported,
+    }
+}
+
 /// The model record a car is built from, and the same again when a mod gave the record a shape (the car keeps it).
 pub(crate) fn model_of(data: &VehicleData, overrides: &VehicleOverrides, key: &str) -> (VehicleModel, Option<Arc<VehicleModel>>) {
     match overrides.shapes.get(key) {
@@ -251,6 +261,19 @@ mod tests {
         assert!(model_of(&data(), &o, "vehicle_sedan01").1.is_none());
     }
 
+    #[test]
+    fn a_shapes_whole_color_list_is_used_and_a_record_keeps_its_color() {
+        let shape = |v: serde_json::Value| CarShape::from_patch("m", &serde_json::from_value(v).unwrap(), |_| Err("missing".into()));
+        let mut o = VehicleOverrides::default();
+        let colors: Vec<_> = (0..26).map(|i| [i as f32 / 26.0, 0.0, 0.0]).collect();
+        o.shapes.insert("mix".into(), shape(serde_json::json!({"base": "vehicle_sedan01", "colors": colors})));
+        o.shapes.insert("plain".into(), shape(serde_json::json!({"base": "vehicle_sedan01"})));
+        // The record's index only reaches the base's few colors.
+        let drawn: std::collections::BTreeSet<u32> = (0..2000).map(|s| color_index(&o, "mix", s, s as u32 % 8)).collect();
+        assert_eq!(drawn, (0..26).collect());
+        assert_eq!(color_index(&o, "mix", 7, 0), color_index(&o, "mix", 7, 5));
+        assert!((0..8).all(|i| color_index(&o, "plain", 3, i) == i && color_index(&o, "vehicle_sedan01", 3, i) == i));
+    }
     #[test]
     fn cars_of_one_shape_get_different_finishes_and_a_record_keeps_its_own() {
         let shape = |v: serde_json::Value| CarShape::from_patch("m", &serde_json::from_value(v).unwrap(), |_| Err("missing".into()));

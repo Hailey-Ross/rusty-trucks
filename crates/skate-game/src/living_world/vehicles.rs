@@ -553,8 +553,7 @@ pub(crate) fn car_from_record(
         let c = overrides.colours.get(&id).copied().or_else(|| colours.get(i as usize).copied()).unwrap_or(base);
         (id, c)
     };
-    // The record's index counts the export's colors.
-    let chassis = if own.is_some() { *chassis % m.chassis.len().max(1) as u32 } else { *chassis };
+    let chassis = super::vehicle_shapes::color_index(overrides, model_key, record.seed, *chassis);
     let (chassis_id, chassis_c) = pick(&m.chassis_ids, &m.chassis, chassis, [0.0, 0.0, 1.0, 1.0]);
     let (secondary_id, secondary_c) = pick(&m.secondary_ids, &m.secondary, *secondary, [1.0, 0.0, 0.0, 1.0]);
     let base = overrides.bases.get(entity).unwrap_or(entity);
