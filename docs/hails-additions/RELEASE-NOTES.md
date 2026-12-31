@@ -4,14 +4,16 @@
 
 The Skate launcher: the flip-out LCD panel of a mid-2000s camcorder. It swings open, shows its menu and folds shut with POWER.
 
+**New here? Use the [step by step guide on the website](https://hailey-ross.github.io/rusty-trucks/start.html).** It is easier to follow than this page, and it also shows [how to copy your disc to your PC](https://hailey-ross.github.io/rusty-trucks/disc.html).
+
 ## Setup (with the Skate launcher, recommended)
 
 The Skate launcher keeps you on the newest build: every start checks the fork, downloads the new build when there is one and keeps a session log of every game, so reports always have one.
 
-1. **You need** Windows 10 or 11 (64-bit), Linux (64-bit) or macOS (Apple Silicon), a Skate 3 Xbox 360 disc image (`.iso`) or an extracted game folder with `default.xex`, a controller, and about 15 GB free (the build and the converted game files).
+1. **You need** Windows 10 or 11 (64-bit), Linux (64-bit) or macOS (Apple Silicon), a Skate 3 Xbox 360 disc image (`.iso`), a USB stick you installed the disc to on an Xbox 360, or an extracted game folder with `default.xex`, a controller, and about 15 GB free (the build and the converted game files).
 2. **Download** `skate-launcher.zip` below and extract it to a folder of its own (for example `C:\Games\SkateLauncher`, not inside Program Files).
 3. **Install:** on Windows double-click `INSTALL.bat`; on macOS double-click `INSTALL.command`; on Linux open a terminal in the folder and type `sh install.sh`. It downloads the Skate launcher for your computer, installs what is missing (it asks once for permission) and starts the launcher. Run it again any time to repair the launcher.
-4. **Set up:** the first start opens **Set up the launcher**: pick the game folder (where versions and builds go), the space builds may use, your Skate 3 ISO or `default.xex`, and, if you have them, Skate 3 Recompiled and RPCS3 for comparing. If Git is missing, **Install what is missing** installs it (Windows asks once).
+4. **Set up:** the first start opens **Set up the launcher**: pick the game folder (where versions and builds go), the space builds may use, your Skate 3 ISO, USB stick or `default.xex`, and, if you have them, Skate 3 Recompiled and RPCS3 for comparing. If Git is missing, **Install what is missing** installs it (Windows asks once).
 5. **Play.** The first play downloads the newest `hails-additions` build and converts the game files from your disc once (Skate 3's setup window shows the progress); later starts download a new build only when there is one.
 6. **Optional:** add `SkateLauncher.exe` (Linux and macOS: `skate-launcher`) to Steam as a non-Steam game to start it from the couch with the controller. Everything set up in step 4 can be changed later in **Tools > Set up the launcher**.
 
@@ -98,6 +100,14 @@ Everything below is ported from Skate 3's own code. Items marked "not play-teste
 - **Traffic manners:** hitting a parked car with your board sets off its alarm, cars let you get closer when you reach out to grab them, wait for a bigger gap before changing lanes, and look at which way your board points instead of which way you are moving, as in Skate 3. Not play-tested yet.
 - **Mods cost less:** a mod that only changes things when it loads, like new cars, no longer slows the game down while you play.
 - **New example mod, BetterCarsExample:** swaps some of the traffic for four new, more detailed cars (a sedan, a wagon, a hatchback and an SUV), in 26 colors and in matte or glossy paint. It comes with the game and is off until you turn it on in the mods list. Its files show how to add your own cars. Not play-tested yet. [See the first car in the city](https://github.com/Hailey-Ross/rusty-trucks/blob/hails-additions/docs/images/screenshots/bettercars-sedan-sun.jpg).
+- **New example mod, CustomBoardsExample:** your own skateboard. Pick the graphic under the deck, the grip tape color and one of 19 cut patterns for it, the bearings and the bolts. It's off until you turn it on in the mods list.
+- **Discord status:** while you play, your Discord profile shows Rusty Trucks, what you're doing, the map and for how long. Turn it off with Discord Status in the overlay (F1).
+- **New logo:** a skateboard made for Rusty Trucks, on the game, the setup and the website.
+- **New example mod, CustomPropsExample:** eight ramps for the Object Dropper: a giant skateboard, a wrecked car, a volcano, a sun billboard, a barrier, a trailer, a pool corner and a wave. Turn it on in the mods list, then look for Custom props in the Object Dropper.
+- **Make your own mods more easily:** `tools/mod-kit` starts a new mod for you and lays your pictures out for a deck.
+- **Mods are made for one game now:** every mod has to say which game it's for. Skate 3 mods keep working once they have the line `"game": "skate3"` in their `mod.json`. An older mod without it doesn't start, and the mods list tells you so: look for a newer version of it.
+- **Your disc without extra tools:** install Skate 3 to a USB stick on your Xbox 360, plug the stick into your PC and pick it during setup. It is new and has not been tried with a stick from a real console yet, so please tell me how it goes.
+- **Session timer:** the time sits in the middle of its box.
 - **Starting the game:** when the game asks for your language, it now does so before the logo video instead of on top of it. Not play-tested yet.
 - **Challenge and chase music:** contest music fades near the end of a round, a security chase has its own music and ending, short music hits play at the volume Skate 3 gives them, and music changes come up to 3 seconds sooner. The short music hit in a race now lands on the beat. The menu music fades in and out. Not play-tested yet.
 - **Camera view:** the picture is now as wide as Skate 3's, so everything looks a little farther away than before. Highlight clips use Skate 3's second camera lens and follow their subject. Not play-tested yet.

@@ -20,6 +20,13 @@ __pycache__/
 
 # Local investigation notes (icons kept for release packaging).
 /docs/*.md
+!/docs/features.md
+!/docs/roadmap.md
+!/docs/what-to-test.md
+!/docs/building.md
+!/docs/installing.md
+!/docs/goals.md
+!/docs/history-and-credits.md
 
 # Local extraction, animation authoring, archives and credentials.
 *.zip
