@@ -162,8 +162,8 @@ More: [custom props](hails-additions/59-custom-props.md)
   <img src="images/screenshots/board-nebula.jpg" alt="The Nebula deck graphic with its moving logo" width="400">
   <img src="images/screenshots/board-monster-mouth.jpg" alt="The Monster mouth deck graphic with gold star screws" width="400">
   <img src="images/screenshots/board-grip-cut.jpg" alt="Black griptape with the Cracked glass cut, teal in the cuts" width="400">
-  <img src="images/screenshots/board-standard-bolts.jpg" alt="The board from the side with plain bolts and bearings" width="400">
-  <img src="images/screenshots/board-gold-bolts-slime.jpg" alt="Gold star screws and the glowing Slime bearings" width="400">
+  <img src="images/screenshots/board-standard-bearings.jpg" alt="The board from the side with standard bearings" width="400">
+  <img src="images/screenshots/board-slime-bearings.jpg" alt="Green griptape with the Barbed wire cut and the glowing Slime bearings" width="400">
 </p>
 
 More: [custom boards](hails-additions/58-custom-boards.md)

@@ -88,9 +88,9 @@ In the game:
 
 Black griptape, cut Cracked glass, teal in the cuts.
 
-| ![The board from the side with plain bolts and bearings](../images/screenshots/board-standard-bolts.jpg) | ![The same board with gold bolts and glowing teal bearings](../images/screenshots/board-gold-bolts-slime.jpg) |
+| ![The board from the side with plain bearings](../images/screenshots/board-standard-bearings.jpg) | ![The board with green griptape and glowing green bearings](../images/screenshots/board-slime-bearings.jpg) |
 |---|---|
-| Standard bolts and bearings | Gold star screws and the glowing Slime bearings |
+| Standard bearings, griptape cut Cracked glass | Glowing Slime bearings, green griptape cut Barbed wire |
 
 `tools/mod-kit` turns a picture into deck art and a GIF into a moving picture, and starts a new mod.
 
