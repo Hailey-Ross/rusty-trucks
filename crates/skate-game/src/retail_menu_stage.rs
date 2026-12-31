@@ -177,6 +177,7 @@ const OBJECT_DROPPER: (&str, &str, &str) = ("source/screens/objectdropper/object
 /// FE 54 ObjectQuickMenu (doc 31, "Object Dropper quick menu").
 const QUICK_MENU: (&str, &str, &str) = ("source/screens/objectdropper/objectquickmenu", "objectdropper/objectquickmenu.swf", "ObjectQuickMenu");
 const LANGUAGE_SELECT: (&str, &str, &str) = ("source/screens/languages/languageselect", "languages/languageselect.swf", crate::language_select::TEMPLATE);
+const ESRB: (&str, &str, &str) = ("source/screens/bootflow/esrb", "bootflow/esrb.swf", crate::language_select::ESRB_TEMPLATE);
 const MAP_TUTORIAL: (&str, &str, &str) = ("source/screens/tutorial_videos/map_tutorial", "tutorial_videos/map_tutorial.swf", crate::map_tutorial::TEMPLATE);
 /// FE 9 WelcomeFlow, the new career's difficulty / camera screen (template 9, fedynamic only; research b1007).
 const WELCOME: (&str, &str, &str) = ("source/screens/bootflow/welcomescreen", "bootflow/welcomescreen.swf", "WelcomeFlow");
@@ -259,8 +260,8 @@ pub(crate) struct MenuStage {
     failed: bool,
     /// A stopped stage has given gameplay back and is rebuilt next (`restart_failed_stage`).
     restart_due: bool,
-    /// `SKATE3_RETAIL_MENUS_OPEN=1`: open the pause menu once the world has run 4 s (screenshot checks).
-    auto_open: bool,
+    /// `SKATE3_RETAIL_MENUS_OPEN`: open the pause menu once, 4 s in (`1`) or at that second (screenshot checks).
+    auto_open: Option<f32>,
     /// The pause menu's AS screen id (600 + template index; retail 669).
     crossbar_id: i32,
     /// The Game Settings screen's AS id (retail 690) and state; its titles from the menu tables.
@@ -339,6 +340,10 @@ pub(crate) struct MenuStage {
     language_id: Option<i32>,
     language_open: bool,
     language_shown: bool,
+    /// FE 5 ESRB (language_select.rs).
+    esrb_id: Option<i32>,
+    esrb_open: bool,
+    esrb_frames: u32,
     language_frames: u32,
     /// FE 9 WelcomeFlow's AS id, whether it is open / shown, and updates since it opened.
     welcome_id: Option<i32>,
@@ -907,7 +912,8 @@ fn setup(
                 slots: Vec::new(),
                 failed: false,
                 restart_due: false,
-                auto_open: std::env::var("SKATE3_RETAIL_MENUS_OPEN").as_deref() == Ok("1"),
+                auto_open: std::env::var("SKATE3_RETAIL_MENUS_OPEN").ok().and_then(|v| v.parse::<f32>().ok()).filter(|s| *s > 0.0)
+                    .map(|s| if s == 1.0 { 4.0 } else { s }),
                 crossbar_id: as_id(CROSSBAR),
                 options_id: as_id(OPTIONS),
                 trick_guide_id: as_id(TRICK_GUIDE),
@@ -978,6 +984,9 @@ fn setup(
                 map_tutorial_frames: 0,
                 language_id: templates.iter().position(|n| n == LANGUAGE_SELECT.2).filter(|_| movies.movies.contains_key(LANGUAGE_SELECT.0)).map(|i| 600 + i as i32),
                 language_open: false,
+                esrb_id: templates.iter().position(|n| n == ESRB.2).filter(|_| movies.movies.contains_key(ESRB.0)).map(|i| 600 + i as i32),
+                esrb_open: false,
+                esrb_frames: 0,
                 language_shown: false,
                 language_frames: 0,
                 welcome_id: templates.iter().position(|n| n == WELCOME.2).filter(|_| movies.movies.contains_key(WELCOME.0)).map(|i| 600 + i as i32),
@@ -1136,7 +1145,7 @@ fn update(
     mut warned: Local<bool>,
     skater: Option<Res<crate::physics::SkaterRuntime>>,
     // Mods' Trick Guide and Skate Profile layers (one parameter: the system is at Bevy's 16).
-    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen, mut lessons, mut map_tutorial, mut language_select, career_state)): (
+    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen, mut lessons, mut map_tutorial, mut language_select, mut esrb_screen, career_state)): (
         Res<crate::trick_guide_host::TrickGuideMods>,
         Res<crate::offline_profile_host::ProfileMods>,
         Res<crate::extras_host::CreditsMods>,
@@ -1148,7 +1157,7 @@ fn update(
         Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
         Option<ResMut<crate::poster_host::PosterScreen>>,
         (Option<ResMut<crate::photo_picker::PhotoScreen>>, Option<ResMut<crate::photo_picker::MagazineScreen>>, Option<ResMut<crate::lesson_card::LessonCards>>,
-            Option<ResMut<crate::map_tutorial::MapTutorial>>, Option<ResMut<crate::language_select::LanguageSelect>>, Option<Res<crate::career::CareerState>>),
+            Option<ResMut<crate::map_tutorial::MapTutorial>>, Option<ResMut<crate::language_select::LanguageSelect>>, Option<ResMut<crate::language_select::EsrbScreen>>, Option<Res<crate::career::CareerState>>),
     ),
     // The Trick Guide's demo and the text entry's keyboard (one parameter: the system is at Bevy's 16).
     (mut demo, mut text_entry, mut marquee, mut dropper): (ResMut<crate::trick_guide_scene::TrickGuideDemo>, ResMut<crate::extras_host::TextEntryView>, ResMut<crate::marquee_preview::MarqueeView>, Option<ResMut<crate::object_dropper::Session>>),
@@ -1621,6 +1630,25 @@ fn update(
             ms.language_shown = false;
             ms.language_frames = 0;
         }
+        if let Some(esrb) = esrb_screen.as_mut() {
+            if esrb.tick(time.delta_secs()) {
+                info!("BOOT_SCREEN ESRB closed after {} s", crate::language_select::ESRB_SECONDS);
+            }
+            if esrb.open && ms.esrb_id.is_none() {
+                warn!("RETAIL_MENUS ESRB not in this install (Refresh Game Files adds it): skipped");
+                esrb.open = false;
+            }
+            if let Some(id) = ms.esrb_id.filter(|_| esrb.open != ms.esrb_open) {
+                if esrb.open {
+                    info!("RETAIL_MENUS open {} (FE 5)", ESRB.2);
+                    open_screen(&mut ms.stage, ESRB.1, ESRB.2, &mut fe)?;
+                } else {
+                    close(&mut ms.stage, id, &mut fe)?;
+                }
+                ms.esrb_open = esrb.open;
+                ms.esrb_frames = 0;
+            }
+        }
         // The map tutorial video (FE 71): up while a ShowMapTutorial push waits; A or B closes it (map_tutorial.rs).
         let wanted_map = map_tutorial.as_ref().is_some_and(|t| t.wanted());
         if let Some(id) = ms.map_tutorial_id.filter(|_| wanted_map != ms.map_tutorial_open) {
@@ -1879,14 +1907,14 @@ fn update(
         }
         fe.welcome.open = ms.welcome_open || ms.coach_open || ms.ftm_open || ms.ims_open;
         fe.welcome.team_state = welcome_screen.as_ref().map_or(0, |w| w.logic.team_state());
-        let auto =ms.auto_open && time.elapsed_secs() > 4.0;
-        ms.auto_open &= !auto;
+        let auto = ms.auto_open.is_some_and(|at| time.elapsed_secs() > at);
         if auto {
+            ms.auto_open = None;
             fired.insert(0, (APT_START, 0));
         }
         ms.injected_triggers = [0.0; 2];
         ms.injected_stick = 0.0;
-        if ms.stack.input_target().is_some() || ms.end_open.is_some() || ms.reward_open.is_some() || ms.poster_open || ms.welcome_open || ms.coach_open || ms.ftm_open || ms.ims_open || ms.team_open || ms.cas_open || ms.map_tutorial_open || ms.language_open {
+        if ms.stack.input_target().is_some() || ms.end_open.is_some() || ms.reward_open.is_some() || ms.poster_open || ms.welcome_open || ms.coach_open || ms.ftm_open || ms.ims_open || ms.team_open || ms.cas_open || ms.map_tutorial_open || ms.language_open || ms.esrb_open {
             match ms.injected.pop_front().flatten() {
                 Some(k @ (INJECTED_LT | INJECTED_RT)) => ms.injected_triggers[(k - INJECTED_LT) as usize] = 1.0,
                 Some(INJECTED_SL) => ms.injected_stick = -1.0,
@@ -1916,6 +1944,10 @@ fn update(
             // FE 53: the dropper reads the pad itself (825CAC18 and the other state handlers run in C++, b1174).
             // A popup over it takes the keys below.
             if ms.object_dropper_open && ms.popups.shown().is_none() {
+                continue;
+            }
+            // FE 5 takes no button.
+            if ms.esrb_open {
                 continue;
             }
             // FE 47 (82639440): Up / Down move the row (the screen state), A sets the row's language.
@@ -3057,6 +3089,9 @@ fn update(
                 ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
             }
         }
+        if let (Some(id), Some(s)) = (ms.language_id.filter(|_| !ms.language_open), language_select.as_mut().filter(|s| s.leaving)) {
+            s.leaving = !take_call(&mut fe, &format!("Game.OnScreenOutroComplete({id})"));
+        }
         if let Some(id) = ms.language_id.filter(|_| ms.language_open) {
             ms.language_frames += 1;
             let loaded = take_call(&mut fe, &format!("Game.OnScreenLoaded({id})"));
@@ -3070,6 +3105,16 @@ fn update(
                 }
                 ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
                 set_state(&mut ms.stage, id, row as i32, &mut fe)?;
+            }
+        }
+        if let (Some(id), Some(esrb)) = (ms.esrb_id.filter(|_| ms.esrb_open), esrb_screen.as_mut()) {
+            ms.esrb_frames += 1;
+            let loaded = take_call(&mut fe, &format!("Game.OnScreenLoaded({id})"));
+            let intro = take_call(&mut fe, &format!("Game.OnScreenIntroComplete({id})"));
+            if !esrb.shown && (loaded || intro || ms.esrb_frames > SHOW_FALLBACK_FRAMES) {
+                info!("RETAIL_MENUS show ESRB {id} (loaded {loaded}, intro {intro}, frames {})", ms.esrb_frames);
+                esrb.shown = true;
+                ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
             }
         }
         if let Some(id) = ms.map_tutorial_id.filter(|_| ms.map_tutorial_open) {

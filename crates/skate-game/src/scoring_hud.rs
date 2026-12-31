@@ -1002,7 +1002,7 @@ fn render_hud(
     // Inline button tags in HUD text (`prompt/<retail button>`): the first connected pad's glyphs, as the menus.
     if let Some(mut cache) = prompt_images {
         let pad = controllers.as_deref().and_then(crate::prompt_glyphs::first_pad);
-        for name in draws.iter().chain(&central_draws).filter_map(|d| d.texture.strip_prefix("prompt/")) {
+        for name in draws.iter().chain(&central_draws).chain(challenge_draws.iter().flatten()).filter_map(|d| d.texture.strip_prefix("prompt/")) {
             if let Some(handle) = cache.get(&mut images, name, pad.as_deref()) {
                 if hud.textures.get(&format!("prompt/{name}")) != Some(&handle) {
                     hud.textures.insert(format!("prompt/{name}"), handle);

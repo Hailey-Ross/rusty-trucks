@@ -2898,7 +2898,7 @@ Detail moved out of the code comments of `crates/skate-game/src/retail_menu_stag
 
 Dev view of the retail pause menu on the front-end stage (doc 31, Milestone 6).
 
-On unless `SKATE3_RETAIL_MENUS=0` (`SKATE3_RETAIL_MENUS_OPEN=1` also opens it after 4 s). Start and F8 open / close the retail pause menu (core_menu through the retail screen manager, retail CrossBar arguments); while it is open the arrow keys, Enter and Backspace drive the ported crossbar handler (skate_core::crossbar), whose sounds play as fe records and whose SetState goes to the movie through `_global.ScreenManager.SetScreenState` like retail's C++. The PC overlay (`graphics_menu`) stays on Guide / F1 / Escape, and takes Start too while the retail pause menu cannot open (`RetailPause`).
+On unless `SKATE3_RETAIL_MENUS=0` (`SKATE3_RETAIL_MENUS_OPEN=1` also opens it after 4 s, any other number at that second). Start and F8 open / close the retail pause menu (core_menu through the retail screen manager, retail CrossBar arguments); while it is open the arrow keys, Enter and Backspace drive the ported crossbar handler (skate_core::crossbar), whose sounds play as fe records and whose SetState goes to the movie through `_global.ScreenManager.SetScreenState` like retail's C++. The PC overlay (`graphics_menu`) stays on Guide / F1 / Escape, and takes Start too while the retail pause menu cannot open (`RetailPause`).
 
 Input: the pad (all four controllers) and the keyboard (arrows = d-pad, Enter = A, Backspace = B, F8 = Start) feed retail's Apt actions (`skate_core::fe_input`); `SKATE3_RETAIL_MENUS_KEYS=13,13,2` injects key indices once the menu is ready (screenshot checks). Repeat: retail's tick rule (fe_input; tick rate assumed).
 
