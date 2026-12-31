@@ -8,8 +8,7 @@
 //! A frame here is one iteration of the app's main loop, timed with its own
 //! clock from the start of `First` to the start of the next `First`: what the
 //! player sees, never the fixed 60 Hz physics step (which catches up after a
-//! hitch and so always looks smooth, the trap of the audio state log, see
-//! `.claude/todo/frame-timing.md`). Each frame carries its own main-thread CPU
+//! hitch and so always looks smooth, the trap of the audio state log). Each frame carries its own main-thread CPU
 //! split: `main_ms` (First..Last schedules) and `fixed_ms` / `fixed_steps` (the
 //! physics loop inside them). A frame much longer than `main_ms` waited outside
 //! the schedules: for the render thread / GPU / present, or the OS. The steps

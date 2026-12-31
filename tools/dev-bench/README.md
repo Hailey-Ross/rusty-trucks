@@ -68,5 +68,5 @@ the shell scripts run in Git Bash, the `.ps1` scripts in Windows PowerShell 5.1,
 | `falls-capture.sh <out.png> <on\|off> "<player>" "<eye>" "<look>"` | The same for any spot, writing its camera mod per run. |
 | `crop-stats.py <png> x0 y0 x1 y1` | Color statistics of a rectangle in a capture. |
 
-The audio benches (render cost, byte-identity of the native audio) are in `tools/audio-bench`, the map / spawn /
-customizer checks in `tools/regression-checks`, and the per-topic helpers in `tools/claude-skills/<skill>/tools`.
+The audio benches (render cost, byte-identity of the native audio) are in `tools/audio-bench` and the map / spawn /
+customizer checks in `tools/regression-checks`.

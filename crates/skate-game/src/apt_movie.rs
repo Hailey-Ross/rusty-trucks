@@ -278,6 +278,9 @@ impl Movie {
                 vm.objects[id].prototype = Some(proto);
             }
         }
+        // The queue slot after the clip's own frame actions, before its children's.
+        let own = c.frames.first().map_or(0, |f| f.controls.iter().filter(|c| c.type_name == "do_action" && c.actions_offset != 0).count());
+        let after_own = self.pending.len() + own;
         if !c.frames.is_empty() {
             self.seek(vm, id, 0, depth + 1)?;
         }
@@ -289,11 +292,11 @@ impl Movie {
             });
         }
         // Retail sub_82E5B640: the first tick of a new clip dispatches load (not
-        // enterFrame), after that frame's actions were queued.
-        // NOT RETAIL YET (order): retail ticks children after the parent queued its own
-        // frame actions; our seek places (and loads) children first, as for frame actions.
+        // enterFrame), after that frame's actions were queued and before its children tick (82E7C658).
         if sprite {
+            let children = self.pending.split_off(after_own);
             self.queue_events(id, events, clip_event::LOAD, false);
+            self.pending.extend(children);
         }
         Ok(id)
     }
@@ -583,6 +586,7 @@ impl Movie {
             .map(|c| c.actions_offset)
             .collect();
         let list = self.states[&instance.character][frame].clone();
+        let queued = self.pending.len();
         let mut children = BTreeMap::new();
         for (depth, placement) in list.depths {
             // An import no library resolved stays absent, like retail's null slot: nothing is placed.
@@ -655,13 +659,12 @@ impl Movie {
         current.children = children;
         vm.set(id, "_currentframe", Value::Number((frame + 1) as f64))?;
         vm.set(id, "_totalframes", Value::Number(frame_count as f64))?;
-        for offset in actions {
-            self.pending.push_back(Pending {
-                object: id,
-                offset,
-                event: 0,
-            });
-        }
+        // Retail's tick (82E5B640): removed clips' unload while placing, the clip's own frame actions (82E81438), then
+        // its new children's first ticks (82E7C658).
+        let (unloads, placed): (Vec<_>, Vec<_>) = self.pending.drain(queued..).partition(|p| p.event == clip_event::UNLOAD);
+        self.pending.extend(unloads);
+        self.pending.extend(actions.into_iter().map(|offset| Pending { object: id, offset, event: 0 }));
+        self.pending.extend(placed);
         Ok(())
     }
     pub fn advance(&mut self, vm: &mut Vm) -> Result<(), String> {
@@ -1253,6 +1256,30 @@ mod clip_action_tests {
         m.method(&mut vm, root, "gotoAndStop", &[Value::Number(2.0)]).unwrap();
         assert_eq!(m.instances[&root].frame, 1);
         assert_eq!(drain(&mut m), [(14, false)]);
+    }
+
+    /// core_menu's progression panel: the parent's script plays the child from its first frame, then the child's own
+    /// `stop()` of that frame runs, so it stays there.
+    #[test]
+    fn apt_parent_frame_actions_run_before_its_new_childrens() {
+        let mut m = Movie::load(&serde_json::json!({
+            "characters": [
+                {"id": 0, "type_name": "movie", "frames": [{"controls": [
+                    {"type_name": "place_object2", "flags": 0x80 | 0x20 | 2, "depth": 1, "character_id": 2, "name": "panel",
+                        "actions_offset": 999, "clip_actions": events()},
+                    {"type_name": "do_action", "actions_offset": 10}]}]},
+                {"id": 2, "type_name": "sprite", "frames": [
+                    {"controls": [{"type_name": "do_action", "actions_offset": 50},
+                        {"type_name": "place_object2", "flags": 2, "depth": 1, "character_id": 3}]},
+                    {"controls": []}]},
+                {"id": 3, "type_name": "sprite", "frames": [{"controls": [{"type_name": "do_action", "actions_offset": 60}]}]}
+            ],
+            "actions": {"10": [], "11": [], "12": [], "14": [], "20": [], "30": [], "40": [], "50": [], "60": []},
+            "language": {}
+        })).unwrap();
+        m.initialize(&mut Vm::new()).unwrap();
+        // Initialize and construct at once, then parent, child, the child's load, grandchild.
+        assert_eq!(drain(&mut m).iter().map(|p| p.0).collect::<Vec<_>>(), [20, 40, 10, 50, 11, 60]);
     }
 
     #[test]

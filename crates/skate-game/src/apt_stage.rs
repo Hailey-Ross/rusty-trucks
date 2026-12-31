@@ -2004,7 +2004,11 @@ traces (last 40): {:?}", game.calls, &traces[traces.len().saturating_sub(40)..])
         eprintln!("levels: {:?}", stage.levels().iter().map(|l| &l.key).collect::<Vec<_>>());
         eprintln!("game calls: {:?}", game.calls);
         eprintln!("unhandled: {:?}", stage.unhandled());
-        assert!(stage.levels().iter().any(|l| l.key == "source/screens/main/core_menu"));
+        let menu = stage.levels().iter().find(|l| l.key == "source/screens/main/core_menu").expect("core_menu loaded");
+        // No milestone yet (GetProgressionData [0] < 0): the panel stays on its first frame, "welcome".
+        let (panel, _) = menu.movie.instances.iter()
+            .find(|(_, i)| i.placement.as_ref().is_some_and(|p| p.name == "mProgressionPanel")).expect("progression panel");
+        assert_eq!(stage.vm.get(*panel, "_currentframe"), Value::Number(1.0));
         // The open pause menu draws, and every texture it names resolves in the exported set.
         let draws = stage.draw(|key, movie| set.scene(key, movie)).unwrap();
         let missing: Vec<_> = draws

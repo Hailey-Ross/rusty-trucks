@@ -65,7 +65,7 @@ ledge) were replaced by this.
   traced and smoothed once per start, `FilmerCut`), and parodies of skate brand stickers (Blickey, Spitball Wheels, Supremely Mid, Thrashed).
 - **Game stickers replace the parody set:** PNGs in the state folder's `stickers\` folder are used instead when there
   are any (same place and angle, creases too). Finding the retail stickers and exporting them there is the
-  living-world TODO `.claude/todo/living-world-stickers.md`; nothing from the game is committed.
+  living-world to-do item; nothing from the game is committed.
 
 ## Cost
 

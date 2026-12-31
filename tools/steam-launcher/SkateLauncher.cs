@@ -1658,8 +1658,8 @@ class LauncherForm : Form {    const ushort UP = 0x0001, DOWN = 0x0002, LEFT = 0
     // ---------- the sticker (USER-ASKS 487) ----------
     // One sticker slapped on the camera years ago, picked once per user at the first start and kept in
     // camcorder-sticker.txt in the state folder: design, zone (0 bezel, 1 lens, 2 body print), place, angle, wear seed.
-    // Placeholders: PNGs in the state folder's stickers\ (the game's own stickers, once the asset export finds them:
-    // .claude/todo/living-world-stickers.md) replace the parody set below.
+    // Placeholders: PNGs in the state folder's stickers\ (the game's own stickers, once the asset export finds them)
+    // replace the parody set below.
     const int StickerCount = 5;
     float[] sticker; Bitmap[] gameStickers;
     float[] StickerSpec() {

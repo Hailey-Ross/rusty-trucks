@@ -93,9 +93,12 @@ loaded keeps its text until it loads again. A bad file is skipped with a warning
   advance) and the menus' text table rebuild from their English base with the new language and the mods' strings
   over it. Like retail the choice is not saved; `settings/language.json` still sets the start language.
   The start waits on it as retail's boot flow does (826FDD70 language, 826FDE48 ESRB, 826FDEF0 logo movie): black
-  behind it, the world step held, then the `ea_intro` movie, then a new career's screens. The ESRB screen between
-  them is not ported. A screen that cannot show within 5 s is skipped.
-  `SKATE_LANGUAGE_SELECT=0` and `SKATE_AUTOPILOT=1` skip the screen (ours, for test runs). NOT RETAIL YET: the
+  behind it, the world step held, then FE 5, the `ea_intro` movie and a new career's screens. A screen that cannot show within 5 s is skipped.
+  FE 5 ESRB (`bootflow/esrb`, init 82608E00) shows the rating and copyright texts on black; its update 82608E38 adds
+  the frame time and lets the boot flow go on at 4000 ms [code]. Ours counts from when the screen is up
+  (`EsrbScreen`). NOT RETAIL YET: whether a button closes it early (its input slot is not read), and the movie's
+  `PALMode` layout for European discs (ours always shows the `esrb` one).
+  `SKATE_LANGUAGE_SELECT=0` and `SKATE_AUTOPILOT=1` skip both screens (ours, for test runs). NOT RETAIL YET: the
   row the screen starts on (its enter is not read; ours starts on the current language), and its look is not
   checked against retail. Its row table (0x821FC8D4, dumped 2026-12-29) lists rows 0..5 as language ids 0, 1, 3, 2, 4, 5 (English,
   French, Italian, German, Spanish, Dutch); confirm (button 2) maps the row through it and calls SetLanguage 82D08330.
