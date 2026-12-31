@@ -475,3 +475,21 @@ fn shipped_dev_mods_are_off_by_default() {
     }
     assert!(checked > 0);
 }
+
+/// The bundled car example: off by default, its cars pass validation and every file they name is in the folder.
+#[test]
+fn better_cars_example_loads_with_its_files() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/BetterCarsExample");
+    let (manifest, _) = crate::validate_package_content(&root).unwrap();
+    assert!(!manifest.enabled_by_default);
+    let mut vm = crate::vm::Vm::new(&root, &manifest, &Default::default(), &json!({})).unwrap();
+    let commands = vm.call("on_load", json!({}), &json!({})).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert!(commands[0].validate());
+    let text = format!("{:?}", commands[0]);
+    let files: Vec<_> = text.split("mods://BetterCarsExample/").skip(1).filter_map(|s| s.split(['"', '\\']).next()).collect();
+    assert!(files.len() >= 2, "{text}");
+    for file in files {
+        assert!(root.join(file).is_file(), "{file}");
+    }
+}

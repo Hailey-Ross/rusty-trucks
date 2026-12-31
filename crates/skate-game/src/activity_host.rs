@@ -1,9 +1,8 @@
 //! Own the lot activities in play (doc 42 "The activities"): the `freeskate_activities` rows of challenges.json run on
 //! skate-core's `ActivityRun` (the retail freeskate_ol graphs, research b1088). The rows share the films' row reader,
 //! objective groups and highlight reel (`ftl_host.rs`); the run lives in the `FollowTheLeader` resource, so the player
-//! pin and the "a challenge runs" checks cover it. NOT RETAIL YET: a run starts from `SKATE_ACTIVITY=<id>` only (the
-//! lot list screen 0x1B that starts it in retail is not ported), the lot's sign-up presentation is not hosted
-//! (logged).
+//! pin and the "a challenge runs" checks cover it. A lot's sign-up opens its list (screen 0x1B) and the picked row
+//! starts; `SKATE_ACTIVITY=<id>` starts one directly. The first activity of a lot plays the lot's sign-up scene.
 
 use crate::challenge_objectives::{FeedInput, ObjectiveData, ObjectiveFeed};
 use crate::ftl_host::{FollowTheLeader, FtlData, FtlGroup};
@@ -39,6 +38,9 @@ pub(crate) struct LotRow {
     pub id: String,
     #[serde(default)]
     pub title_id: Option<String>,
+    /// The scene of the lot's first sign-up (`tChallengePresentationEvent`, research b872 section 5).
+    #[serde(default)]
+    pub sign_up_events: crate::challenge_objectives::EventList,
     #[serde(default)]
     pub children: Vec<LotChildRow>,
 }
@@ -103,6 +105,8 @@ pub(crate) struct ActivityState {
     groups: Vec<FtlGroup>,
     solo: Option<Vec<FtlGroup>>,
     lot: Option<String>,
+    /// The lot's sign-up scene plays: its group; the run waits for its end.
+    intro_group: Option<String>,
     evaluating: bool,
     pub pinned: bool,
     awaiting_teleport: bool,
@@ -118,6 +122,22 @@ pub(crate) struct ActivityState {
     in_sequence: bool,
     /// The grind distance of the line in progress (GetCompletedSequenceGrindDistance at its end).
     line_grind: f32,
+}
+
+impl ActivityState {
+    /// The solo goals when the row has them, as on the HUD.
+    pub(crate) fn goals(&self) -> Vec<crate::challenge_objectives_screen::Side<'_>> {
+        match (self.solo.as_ref(), self.data.activity.as_ref()) {
+            (Some(groups), Some(a)) => crate::challenge_objectives_screen::sides(&a.objectives_solo, &[], groups),
+            _ => crate::challenge_objectives_screen::sides(&self.data.objectives.owned, &self.data.objectives.killed, &self.groups),
+        }
+    }
+
+    /// The pause menu's Restart (else Quit).
+    pub(crate) fn menu_request(&mut self, restart: bool) {
+        let commands = self.run.handle(if restart { Event::Restart } else { Event::Abandon });
+        self.queued.extend(commands);
+    }
 }
 
 fn volume_id(v: &Option<crate::challenges::Volume>) -> Option<u64> {
@@ -271,9 +291,11 @@ fn start(ftl: &mut FollowTheLeader, id: String, config: &crate::config::Config, 
     let lot = parent.as_ref().map(|l| Lot { passed: passed(&l.id), count: l.children.len() as u32,
         not_passed: l.children.iter().filter(|c| !passed(&c.id)).map(|c| c.id.clone()).collect() });
     let best = records.and_then(|r| r.get(&id).best_time).unwrap_or(0.0);
-    let port = ActivityRun::new(params(&data, variant, accumulation, lot, best));
+    let lot_intro = parent.as_ref().is_some_and(|l| plays_sign_up(l, records.map_or(0, |r| r.get(&l.id).discovery)));
+    let port = ActivityRun::new(Params { lot_intro, ..params(&data, variant, accumulation, lot, best) });
     let start_values = crate::challenge_graph_activities::Start {
         personal_best: best,
+        lot_intro,
         passed: parent.iter().flat_map(|l| l.children.iter().map(|c| &c.id).chain([&l.id])).filter(|c| passed(c)).cloned().collect(),
         ..Default::default()
     };
@@ -285,15 +307,20 @@ fn start(ftl: &mut FollowTheLeader, id: String, config: &crate::config::Config, 
     let queued = run.start();
     info!("SKATE_ACTIVITY start {id} variant={variant:?} lot={:?} goals={} limit={:?} boundary={:?} graph={}", parent.as_ref().map(|l| &l.id),
         data.objectives.owned.len(), data.time_limit, data.boundary.as_ref().map(|v| &v.name), run.on_graph());
-    ftl.activity = Some(ActivityState { data, run, groups, solo, lot: parent.map(|l| l.id), evaluating: false, pinned: false,
+    ftl.activity = Some(ActivityState { data, run, groups, solo, lot: parent.map(|l| l.id), intro_group: None, evaluating: false, pinned: false,
         awaiting_teleport: false, more_activities: false, carry: 0.0, eval_carry: 0.0, feed: ObjectiveFeed::default(), queued, course_wait: Some(0.0), dialog_open: false,
         reel: Default::default(), highlight_start: 0.0, in_sequence: false, line_grind: 0.0 });
+}
+
+/// show_nis: the lot has sign-up events and was not seen yet.
+fn plays_sign_up(lot: &LotRow, discovery: u32) -> bool {
+    !lot.sign_up_events.events().is_empty() && discovery != crate::challenge_records::SEEN_INTRO
 }
 
 /// Graph Challenges for an activity: the run on its retail leaf graph, or None (opt-in off, a leaf not on the graph
 /// yet, data missing, a mod changed the row, no parent lot); every reason but the opt-in and the leaf is logged.
 #[allow(clippy::too_many_arguments)]
-fn graph_run(cache: &mut std::collections::BTreeMap<&'static str, Option<Result<crate::challenge_graph_runtime::Loaded, String>>>,
+fn graph_run(cache: &mut std::collections::BTreeMap<&'static str, crate::challenge_graph_runtime::GraphCache>,
     graph_assets: Option<&std::path::Path>, challenges: Option<&crate::challenges::Challenges>, id: &str, variant: Variant,
     lot: Option<&str>, start: crate::challenge_graph_activities::Start) -> Option<crate::challenge_graph_activities::GraphActivity> {
     let assets = graph_assets?;
@@ -350,20 +377,29 @@ pub(crate) fn update(
     ),
     mut hud: ResMut<ChallengeHudState>,
     mut end_dialog: Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
-    (time, mut oob, courses): (Res<Time>, Option<ResMut<crate::oob_static::OobStatic>>, Option<Res<crate::course_hulls::CourseHulls>>),
+    (time, mut oob, courses, mut looks): (Res<Time>, Option<ResMut<crate::oob_static::OobStatic>>, Option<Res<crate::course_hulls::CourseHulls>>,
+        Option<ResMut<crate::screen_looks::ScreenLooks>>),
     mut challenges: Option<ResMut<crate::challenges::Challenges>>,
     (mut autopilot, pad): (Option<ResMut<crate::autopilot::Autopilot>>, Option<Res<crate::input::ControllerInput>>),
-    (mut replay, mut pause, tuning, config, mut world_speech): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
+    (mut presenter, mut replay, mut pause, tuning, config, mut world_speech): (Option<ResMut<crate::presentation_run::Presenter>>, Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
         Option<Res<crate::ftl_host::ChallengeTuning>>, Res<crate::config::Config>, Option<ResMut<crate::game_audio::WorldSpeech>>),
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
     let exited: Vec<u64> = exited.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
+    let ftl = &mut *ftl;
     let Some(state) = ftl.activity.as_mut() else { return };
     let id = state.data.id.clone();
     if crate::ftl_host::hold_for_course(&mut state.course_wait, courses.as_deref(), &id, time.delta_secs()) {
         return;
+    }
+    if let Some(group) = state.intro_group.as_deref() {
+        if presenter.as_deref_mut().is_some_and(|p| !p.take_finished(group)) {
+            return;
+        }
+        info!("SKATE_ACTIVITY {id} sign-up scene ended");
+        state.intro_group = None;
     }
     let mut commands = std::mem::take(&mut state.queued);
     if state.dialog_open {
@@ -440,6 +476,7 @@ pub(crate) fn update(
                     .filter(|s| **s == skate_core::challenges::objectives::State::Complete).count() as i32);
                 let sequence = last_banked.map(|score| SequenceValues { score, grind_distance: state.line_grind, ..Default::default() });
                 info!("SKATE_ACTIVITY {id} objective {o} complete ({completed} done) sequence={sequence:?}");
+                crate::screen_looks::post(looks.as_deref_mut(), crate::screen_looks::Look::ObjectiveComplete);
                 commands.extend(state.run.handle(Event::ObjectiveComplete { index: o, completed, sequence }));
             }
             GroupEvent::AllComplete => {
@@ -468,6 +505,17 @@ pub(crate) fn update(
             break;
         }
         match c {
+            Command::LotIntroPresentation => {
+                let Some(lot) = state.lot.as_ref().and_then(|l| ftl.lots.iter().find(|r| r.id == *l)) else { continue };
+                state.intro_group = crate::challenge_objectives::start_presentation(presenter.as_deref_mut(), &lot.id, "sign_up", &lot.sign_up_events);
+                if let Some(c) = challenges.as_deref_mut() {
+                    c.mark_seen(&lot.id);
+                }
+                if state.intro_group.is_some() {
+                    state.queued = queue.into();
+                    return;
+                }
+            }
             Command::PinPlayer(on) => state.pinned = on,
             Command::CreateHud => queue.extend(state.run.handle(Event::HudLoaded)),
             Command::RepositionToLocation => {
@@ -603,9 +651,7 @@ pub(crate) fn update(
             Some(g) => (state.data.activity.as_ref().map_or(&[][..], |a| &a.objectives_solo[..]), g),
             None => (&state.data.objectives.owned[..], &state.groups),
         };
-        let owned = groups.first();
-        let states = owned.map(|g| g.objectives.states()).unwrap_or_default();
-        let rows = crate::ftl_host::objective_rows(list, &states, owned.map_or(&[][..], |g| g.objectives.counts()));
+        let rows = groups.first().map(|g| crate::ftl_host::group_rows(list, &g.objectives)).unwrap_or_default();
         if hud.objectives != rows {
             hud.objectives = rows;
         }
@@ -651,6 +697,16 @@ mod tests {
     }
 
     #[test]
+    fn a_lots_sign_up_scene_plays_until_it_was_seen() {
+        let lot = |events: serde_json::Value| serde_json::from_value::<LotRow>(serde_json::json!({ "id": "otl_dwtn_01", "sign_up_events": events })).unwrap();
+        let scene = lot(serde_json::json!([{ "type": "cutscene", "args": ["scene", null], "mask": 0 }]));
+        assert!(plays_sign_up(&scene, 0) && plays_sign_up(&scene, 1));
+        assert!(!plays_sign_up(&scene, crate::challenge_records::SEEN_INTRO));
+        assert!(!plays_sign_up(&lot(serde_json::json!(0)), 0));
+        assert!(!plays_sign_up(&serde_json::from_value(serde_json::json!({ "id": "otl_dwtn_01" })).unwrap(), 0), "an older export");
+    }
+
+    #[test]
     fn the_activity_type_picks_the_leaf_graph() {
         assert_eq!(variant(Some(0)), Some(Variant::Accumulation));
         assert_eq!((variant(Some(1)), variant(Some(2))), (Some(Variant::GapTag), Some(Variant::GapTag)));
@@ -692,7 +748,7 @@ mod tests {
     #[test]
     fn a_lot_list_groups_its_activities_under_type_headers() {
         let child = |id: &str, t: u32| LotChildRow { id: id.into(), activity_type: Some(t), title_id: Some(format!("ID_{id}")) };
-        let lot = LotRow { id: "otl_x".into(), title_id: Some("ID_OTL_X".into()), children: vec![child("gap", 1), child("acc", 0), child("acc2", 0)] };
+        let lot = LotRow { id: "otl_x".into(), sign_up_events: Default::default(), title_id: Some("ID_OTL_X".into()), children: vec![child("gap", 1), child("acc", 0), child("acc2", 0)] };
         let list = lot_list(&lot, &[], |id| id == "acc2");
         let rows: Vec<(&str, u8)> = list.rows.iter().map(|r| (r.text_id.as_str(), r.status)).collect();
         assert_eq!(rows, [("ID_CHALLENGE_TYPE_ACCUMULATION", 2), ("ID_acc", 0), ("ID_acc2", 1), ("ID_CHALLENGE_TYPE_GAP", 2), ("ID_gap", 0)]);

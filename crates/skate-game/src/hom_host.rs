@@ -16,6 +16,8 @@ use skate_core::challenges::Completion;
 pub(crate) struct HomState {
     pub data: FtlData,
     run: HomRun,
+    /// The run counts (and shows) the killed it goals only: `ShowKilledItObj`.
+    killed_goals: bool,
     groups: Vec<FtlGroup>,
     evaluating: bool,
     /// PinPlayer: held from the setup until the countdown releases it.
@@ -36,12 +38,28 @@ pub(crate) struct HomState {
     highlight_start: f64,
 }
 
+impl HomState {
+    pub(crate) fn goals(&self) -> Vec<crate::challenge_objectives_screen::Side<'_>> {
+        crate::challenge_objectives_screen::sides(&self.data.objectives.owned, &self.data.objectives.killed, &self.groups)
+    }
+
+    /// The pause menu's Restart (else Quit).
+    pub(crate) fn menu_request(&mut self, restart: bool) {
+        let commands = self.run.handle(if restart { Event::Restart } else { Event::Abandon });
+        self.queued.extend(commands);
+    }
+}
+
 fn volume_id(v: &Option<crate::challenges::Volume>) -> Option<u64> {
     v.as_ref().and_then(|v| u64::from_str_radix(&v.id, 16).ok())
 }
 
-/// The row's values over the graph's defaults. NOT RETAIL YET: the stored result (the replay rule ShowKilledItObj)
-/// is not read from the career yet, so every run is a first attempt.
+/// [`params`] of a run whose row has the saved result `stored`.
+fn params_after(d: &FtlData, stored: Option<Completion>) -> Params {
+    Params { stored: stored.unwrap_or(Completion::Abandoned), ..params(d) }
+}
+
+/// The row's values over the graph's defaults, as a first attempt.
 pub(crate) fn params(d: &FtlData) -> Params {
     let r = Params::retail();
     Params {
@@ -61,7 +79,8 @@ pub(crate) fn params(d: &FtlData) -> Params {
 /// Loads the rows with the map; `SKATE_HOM=<id>` (tests) or a sign-up starts one when nothing else runs.
 fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map: Res<crate::map_transition::CurrentMap>,
     mut volumes: ResMut<crate::trigger_volumes::TriggerVolumes>, mut signed: MessageReader<crate::challenges::ChallengeSignUp>,
-    challenges: Option<Res<crate::challenges::Challenges>>, mut generation: Local<Option<u64>>) {
+    challenges: Option<Res<crate::challenges::Challenges>>, mut score_hud: Option<ResMut<crate::hud_hom::HomHud>>, mut generation: Local<Option<u64>>,
+    mut travel: Option<ResMut<crate::challenge_map::ChallengeMapTravel>>) {
     let mut wanted = Vec::new();
     if *generation != Some(map.generation) {
         *generation = Some(map.generation);
@@ -70,6 +89,9 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
             info!("SKATE_HOM rows={}", ftl.hom_rows.len());
         }
         if let Some(run) = ftl.hom.take() {
+            if let Some(h) = score_hud.as_mut() {
+                h.leave_challenge();
+            }
             info!("SKATE_HOM {} dropped by the map change", run.data.id);
         }
         wanted.extend(std::env::var("SKATE_HOM").ok());
@@ -81,6 +103,9 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
         }
         if busy {
             info!("SKATE_HOM sign-up {} ignored: a challenge is running", s.challenge);
+            if let Some(t) = travel.as_deref_mut() {
+                crate::challenge_map::stored_result(&mut t.replay, &s.challenge, None);
+            }
             continue;
         }
         info!("SKATE_HOM sign-up {}", s.challenge);
@@ -110,12 +135,19 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
     for g in &mut groups {
         g.objectives.set_wipeout_points(true);
     }
-    let mut run = HomRun::new(params(&data));
+    let saved = challenges.as_deref().and_then(|c| c.records.get(id).record().completion);
+    let stored = match travel.as_deref_mut() {
+        Some(t) => t.start_result(id, saved),
+        None => saved,
+    };
+    let params = params_after(&data, stored);
+    let killed_goals = params.show_killed_it();
+    let mut run = HomRun::new(params);
     let queued = run.start();
-    info!("SKATE_HOM start {id} at {} groups={} limit={:?} boundary={:?}", data.start.locator, groups.len(),
+    info!("SKATE_HOM start {id} saved={stored:?} killed_goals={killed_goals} at {} groups={} limit={:?} boundary={:?}", data.start.locator, groups.len(),
         data.time_limit, data.boundary.as_ref().map(|v| &v.name));
     let bails_seen = challenges.as_deref().map_or(0, |c| c.bails_closed);
-    ftl.hom = Some(HomState { data, run, groups, evaluating: false, pinned: false, awaiting_teleport: false, carry: 0.0,
+    ftl.hom = Some(HomState { data, run, killed_goals, groups, evaluating: false, pinned: false, awaiting_teleport: false, carry: 0.0,
         eval_carry: 0.0, feed: ObjectiveFeed::default(), last_state: 0, bails_seen, queued, course_wait: Some(0.0), dialog_open: false,
         reel: Default::default(), highlight_start: 0.0 });
 }
@@ -149,7 +181,8 @@ fn update(
     (mut autopilot, pad): (Option<ResMut<crate::autopilot::Autopilot>>, Option<Res<crate::input::ControllerInput>>),
     (mut replay, mut pause, tuning, config): (Option<ResMut<crate::replay::Replay>>, Option<ResMut<crate::pause_man::ThePauseMan>>,
         Option<Res<crate::ftl_host::ChallengeTuning>>, Res<crate::config::Config>),
-    (world, courses): (Option<Res<crate::world_script_runtime::WorldScriptSnapshot>>, Option<Res<crate::course_hulls::CourseHulls>>),
+    (world, courses, mut looks, mut score_hud): (Option<Res<crate::world_script_runtime::WorldScriptSnapshot>>,
+        Option<Res<crate::course_hulls::CourseHulls>>, Option<ResMut<crate::screen_looks::ScreenLooks>>, Option<ResMut<crate::hud_hom::HomHud>>),
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
         .filter_map(|e| u64::from_str_radix(&e.volume, 16).ok()).collect();
@@ -239,6 +272,7 @@ fn update(
         match e {
             GroupEvent::Completed(o) => {
                 info!("SKATE_HOM {id} objective {o} complete (killed it group: {killed})");
+                crate::screen_looks::post(looks.as_deref_mut(), crate::screen_looks::Look::ObjectiveComplete);
                 commands.extend(state.run.handle(Event::ObjectiveComplete));
             }
             GroupEvent::AllComplete => {
@@ -364,8 +398,17 @@ fn update(
                 }
             }
             Command::Complete(c) => finished = Some(c),
-            // NOT RETAIL YET (logged): the homscoring HUD group, the DPO bar,
-            // the session marker set at the countdown, the pause menu switches.
+            Command::HomHudInChallenge(on) => {
+                if let Some(h) = score_hud.as_mut() {
+                    h.set_in_challenge(on);
+                }
+            }
+            Command::DisableHomVisuals => {
+                if let Some(h) = score_hud.as_mut() {
+                    h.disable_visuals();
+                }
+            }
+            // NOT RETAIL YET (logged): the DPO bar, the session marker set at the countdown, the pause menu switches.
             other => info!("SKATE_HOM {id} {other:?}"),
         }
     }
@@ -377,9 +420,10 @@ fn update(
         }
     }
     if hud.is_shown(Component::Objective) {
-        let owned = state.groups.iter().find(|g| !g.killed);
-        let states = owned.map(|g| g.objectives.states()).unwrap_or_default();
-        let rows = crate::ftl_host::objective_rows(&state.data.objectives.owned, &states, owned.map_or(&[][..], |g| g.objectives.counts()));
+        let killed = state.killed_goals;
+        let shown = state.groups.iter().find(|g| g.killed == killed);
+        let goals = if killed { &state.data.objectives.killed } else { &state.data.objectives.owned };
+        let rows = shown.map(|g| crate::ftl_host::group_rows(goals, &g.objectives)).unwrap_or_default();
         if hud.objectives != rows {
             hud.objectives = rows;
         }
@@ -387,6 +431,9 @@ fn update(
     if let Some(c) = finished {
         let mut done = ftl.hom.take().expect("the run");
         done.reel.stop(replay.as_deref_mut(), pause.as_deref_mut());
+        if let Some(h) = score_hud.as_mut() {
+            h.leave_challenge();
+        }
         info!("SKATE_HOM end {id} completion={c:?} best bail {}", done.run.competitor().highest_score);
         ftl.result = Some(format!("hom={id} completion={c:?}"));
         for h in [Component::Timer, Component::Countdown, Component::OwnedIt, Component::KilledIt, Component::Objective] {
@@ -426,5 +473,13 @@ mod tests {
         assert!(timed.time_limited());
         assert_eq!(params(&row(serde_json::json!({"time_limit": 0.0}))).time_limit, None, "TimeLimit 0 is no limit");
         assert!(!params(&row(serde_json::json!({}))).has_killed_group);
+        let plain = row(serde_json::json!({}));
+        assert!(!params_after(&plain, Some(Completion::Killed)).show_killed_it(), "no killed group to show");
+        let mut both = plain;
+        both.objectives.killed = both.objectives.owned.clone();
+        if !both.objectives.killed.is_empty() {
+            assert!(!params_after(&both, None).show_killed_it(), "a first attempt");
+            assert!(params_after(&both, Some(Completion::Owned)).show_killed_it());
+        }
     }
 }

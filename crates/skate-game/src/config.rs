@@ -122,7 +122,10 @@ impl Config {
         };
         if !explicit_map {
             if let Some(path) = crate::map_library::default_map(&config.asset_root)? {
-                let (map, hash) = load_map(&path)?;
+                let (mut map, hash) = load_map(&path)?;
+                if let Some(world) = crate::map_library::default_world(&config.asset_root, &path) {
+                    crate::park_layout::attach(&mut map, &config.asset_root, Some(&world));
+                }
                 config.map = Some(map);
                 fingerprint = Some(hash);
                 config.map_path = Some(path.canonicalize().map_err(|e| e.to_string())?);

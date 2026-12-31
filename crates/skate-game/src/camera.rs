@@ -24,6 +24,7 @@ pub(crate) use graph_subject::CameraGraphEnvironment;
 pub(crate) use runtime::CameraRuntime;
 pub(crate) use angle::{CameraAngle, CameraAngleSettings};
 use bevy::prelude::*;
+use skate_core::camera_track::projected_fov;
 use crate::{app::FrameSet, config::Config};
 
 #[derive(Component)]
@@ -70,7 +71,7 @@ pub(crate) fn present(mut runtime: ResMut<CameraRuntime>, windows: Query<&Window
     history: Res<crate::presentation::Presentation>, time: Res<Time<Fixed>>,
     replay: Res<crate::replay::Replay>,
     customiser: Option<Res<crate::customiser::Customiser>>,
-    mut guard: Local<crate::replay::CameraGuard>,
+    (mut guard, mut near): (Local<crate::replay::CameraGuard>, Local<Option<f32>>),
     physics: Option<Res<crate::physics::GamePhysics>>,
     (watch, npcs): (Option<Res<CameraWatch>>, Query<(&crate::living_world::npc_skaters::NpcSkater, &crate::living_world::npc_sim::NpcSim)>),
     mut cameras: Query<(&mut Camera, &mut Transform, &mut Projection), With<GameplayCamera>>) {
@@ -94,12 +95,12 @@ pub(crate) fn present(mut runtime: ResMut<CameraRuntime>, windows: Query<&Window
             // A highlight reel clip shows its NIS scene's camera around the recorded skater (research b1050).
             let root = crate::presentation::blend(previous.root, current.root, alpha);
             let turn = if replay.reel_still { replay.photo_avatar_degrees } else { [0.0; 2] };
-            if let Some((pose, fov)) = replay.reel_shot.as_ref().and_then(|s| s.camera_turned(replay.cursor(), &root, turn)) {
+            if let Some((pose, fov)) = replay.reel_shot.as_ref().and_then(|s| s.camera_turned(replay.cursor(), &root, turn, |t| replay.root_at(t))) {
                 *transform = pose;
                 if let Projection::Perspective(p) = &mut *projection {
                     // The shot picker's lens on a held photo NIS (82676D48: degrees added to the take's view angle).
                     let lens = if replay.reel_still { replay.photo_lens_degrees.to_radians() } else { 0.0 };
-                    p.fov = (fov + lens).max(0.01);
+                    p.fov = projected_fov((fov + lens).max(0.01));
                     fov_set = true;
                 }
                 *guard = Default::default();
@@ -117,11 +118,12 @@ pub(crate) fn present(mut runtime: ResMut<CameraRuntime>, windows: Query<&Window
                     *transform = pose;
                 }
                 if let (Some(fov), Projection::Perspective(p)) = (fov, &mut *projection) {
-                    p.fov = fov;
+                    p.fov = projected_fov(fov);
                     fov_set = true;
                 }
                 // The editor's Shake row: retail multiplies the shake into the camera matrix (`82C8AF50`, b399).
-                if let Some(shake) = replay.shake() {
+                let view = fov.unwrap_or(previous.fov + (current.fov - previous.fov) * alpha);
+                if let Some(shake) = replay.shake(view) {
                     *transform = *transform * shake;
                 }
             }
@@ -133,13 +135,17 @@ pub(crate) fn present(mut runtime: ResMut<CameraRuntime>, windows: Query<&Window
         }
         // The recorded view angle, unless the reel shot or the editor key set its own (audit b1116).
         if let (false, Projection::Perspective(p)) = (fov_set, &mut *projection) {
-            p.fov = previous.fov + (current.fov - previous.fov) * alpha;
+            p.fov = projected_fov(previous.fov + (current.fov - previous.fov) * alpha);
+        }
+        if let Projection::Perspective(p) = &mut *projection {
+            let take = replay.reel_shot.as_ref().filter(|_| replay.active).map(|s| s.near(replay.cursor()));
+            crate::nis_camera::hold_near(p, take, &mut near);
         }
         // The watched skater's camera, blended by the overstep like the player's (it stepped at 60 Hz).
         if let Some((before, after)) = watched {
             *transform = crate::presentation::blend(crate::presentation::camera_transform(before), crate::presentation::camera_transform(after), alpha);
             if let Projection::Perspective(p) = &mut *projection {
-                p.fov = (before.field_of_view_degrees + (after.field_of_view_degrees - before.field_of_view_degrees) * alpha).to_radians();
+                p.fov = projected_fov((before.field_of_view_degrees + (after.field_of_view_degrees - before.field_of_view_degrees) * alpha).to_radians());
             }
         }
         if let Some(customiser) = customiser.as_ref().filter(|c| c.open) {

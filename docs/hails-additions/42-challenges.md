@@ -25,7 +25,7 @@ setup exported was the teleport family (doc 24, `teleporters.py`).
   PointRequirement give killed it, else owned it. The owned it / killed it banners are the `challenge/ownthespot` and
   `challenge/killedit` movies (they take no text or score).
 
-Port decision (user, 2026-11-06): each family is re-implemented in Rust with the retail graph as the specification
+Port decision (2026-11-06): each family is re-implemented in Rust with the retail graph as the specification
 and the retail values as data; no retail Lua interpreter. Mods add challenges through the Lua SDK API 2.
 
 ## Change: the setup export (`tools/asset_pipeline/challenges.py`)
@@ -43,6 +43,7 @@ Writes `assets/private/challenges.json` (format `skate3rust.challenges`, version
 | `start` | StartLocation (local data) -> the 0x00EB0009 locator in the hull, else the district's global locators |
 | `location`, `sign_up_radius`, `discovery_radius` | Location (the challenge locator, global locators) and the family's GlobalActivateRadius (10 m sign-up sphere) / DiscoveryActivateRadius (100 m: leaving it abandons a run, research b843) |
 | `owned_points`, `killed_points` | PointRequirement of the ObjectivesOwned / ObjectivesKilledIt groups |
+| `manuals_connect`, `connector_volumes` | SetManualAndWalkAsConnector (bank) and, when it is off, the volume list 0A67561520C85C04 (local data) -> the volumes in the hull; see "Manuals as connectors". Also on the film, photo, follow the leader, activity, 1-Up and Hall of Meat rows |
 
 Details:
 - Objective group rows whose key string is not in `names.txt` keep their hash as the key (`Hash_<16 hex>`); the
@@ -69,10 +70,10 @@ the leader, Hall of Meat, activities) and `one_up` try it first and keep their o
 Newly exported (re-export 2026-12-16, no other challenge's hull-derived fields changed): film_univ_09 (hull
 `tut_univ_01`), 1up_bbpk_01 (`_1up_bbx_01`), otl_dwtn_02_simu_01 (`otl_dwtn_02_simul_01`), otl_univ_01_simul_01
 (`otl_univ_01_gap_02`), hom_univ_08_sp (`hom_univ_09`). film_skpk_univ_01 finds its hull `tut_skpk_univ_01` but its
-start locator is not in it. Not applied yet: the tutorial, race, contest and own the spot paths (their rows that
-differ: tut_skpk_01..05 -> `tut_park_0N`, street_dwtn_01 -> `street_dtwn_01`, street_indu_01 -> `street_ind_01`,
-vert_indu_01 -> `vert_ind_01`, tut_sksc_11 -> `tut_sksc_05` + `tut_sksc_11`). Only the first listed hull that exists
-is read; retail loads every entry. Test `test_required_hulls_name_the_hull_folders`.
+start locator is not in it. The tutorials use it too (see "Park tutorials"), which gives tut_sksc_11 both its hulls.
+Not applied yet: the race, contest and own the spot paths (their rows that differ: street_dwtn_01
+-> `street_dtwn_01`, street_indu_01 -> `street_ind_01`, vert_indu_01 -> `vert_ind_01`). Outside the tutorials only the
+first listed hull that exists is read; retail loads every entry. Test `test_required_hulls_name_the_hull_folders`.
 
 ## Change: the challenge HUD movies (`tools/prepare_hud.py`)
 
@@ -167,8 +168,7 @@ port also runs the challenge when the graph data does not load, the row's StateG
 overrides the challenge's values (`sdk.challenges`; those reach only the port, r0 is the disc row).
 
 Not ported: the graph-only calls listed above stay recorded and unused (session marker, leaderboard, results screen,
-presentation groups, indicators). Mods: the graph comes from the install's `private/challenge_graphs` only, the same
-gap as Graph Teleporters (mod graph folders are not wired into the runtime yet). Tests (ignored, need the install):
+presentation groups, indicators). Mods: see "Mod challenge graphs" below. Tests (ignored, need the install):
 the driver in graph mode against the port on four scenarios, on every disc row that runs this graph (an owned win and
 an out-of-bounds abandon), and the fallback after a missing native. In game: not checked yet.
 
@@ -227,7 +227,7 @@ What the graph needs from the host, read from the exported handlers:
 - OTL.GetOTLChallengeParent answers the parent lot's provider row: show_nis reads its Name, cleanup_challenge and
   end_options its OnlineFreeSkateActivities list, and ChallengeStatus.IsChallengePassed answers per row name from the
   save (the lot and its passed children). ChallengePresentation.ActivityHasSignupPresentationEvents answers the
-  port's `lot_intro` (false today: the host does not host the sign-up presentation).
+  port's `lot_intro` (the lot has sign-up events and was not seen).
 - ChallengeTimer.AddHUDCountdownTimer is a real countdown whose id comes back in timerexpired; GetCountdownTime
   answers its remaining seconds (the finish time is TimeLimit minus it, as in the port).
 - The teleport message is `skaterteleportcomplete`; objectivecomplete reads Objectives.GetNumCompletedObjectivesForScoring
@@ -627,7 +627,8 @@ policy differs only in these points, not pinned yet (the step diff is the handof
 The graph's flow before the countdown (nis_overview, wait_for_assetload,
 nis_with_characters, setup_challenge, setup_round with its 0.5 s LoadDelay, the round intro presentation and the 1.5 s
 PostNIS timer) has no step in the port, which goes from start() straight to the countdown; the diff needs a decision
-there (the host's intro / course hold already waits in front of the port).
+there (the host's intro / course hold already waits in front of the port). The host keeps wait_for_assetload's 0.5 s
+(WaitOnPresEntitiesTimerID) between the intro presentation and the team intro (2026-12-30, `ContestState::asset_wait`).
 
 Tests (`challenge_graph_contests_diff.rs`, need the install): every disc contest row from the start to its first
 round's run_round with the host answering each wait (intro and round intro presentations, the asset load, every
@@ -779,8 +780,8 @@ Fourth pass (2026-12-27): air and grind rounds, run type 5, TimedRunSingle.
   line chosen from there as at setup_round, still riding if it was; logged SKATE_CONTEST ... back to its start slot).
   The call's last two arguments are RepositionAI's camera-slot flag and fade time (8284A950 -> 82D54C90, b987 [code]):
   false posts no camera slot event, and a 0.0 fade is under the queue threshold 82063A48 = 0.001 (dumped, avoid
-  research 1112), so the move is immediate, as ours. NOT RETAIL YET: the other riders do not count as crowding for
-  the line choice.
+  research 1112), so the move is immediate, as ours. The other skaters count as
+  crowding for the line choice where they ride at that moment (8246C230; since 2026-12-30).
 - Step diff scenarios: the air and grind rounds score airs / grinds (a lower one, then a higher one for the player, so
   UpdateScore runs twice); on a loss in a round with its own boundary, rider 1 leaves it for good and the player leaves
   and comes back 2 s later; on a win the player reaches a TimedRunSingle path end.
@@ -870,10 +871,9 @@ Fifth pass (2026-12-27): team rows.
   three-rider team rows, so the team win path was not reached before).
 - Still on the port: street_dwtn_02 (team row with a TimedRunMulti round), demo_indu_01, vert_ind_01, street_dwtn_04,
   street_dtwn_01 (reasons above).
-- Left: TeamIntroductionDelay is not exported (the port's 3 s default is the disc's only value; a mod cannot change it
-  yet, `tools/asset_pipeline` not touched in this pass); the end options' and results' team calls (Results.SetWinningTeam,
-  the team leaderboard values) are graph extras, the host keeps building the team screens from the port's state (it
-  runs alongside); no in-game check of a team row on the graph yet.
+- TeamIntroductionDelay is exported as `team_intro_delay` (the port's 3 s default is the disc's only value).
+  Left: the end options' and results' team calls (Results.SetWinningTeam, the team leaderboard values) are graph
+  extras, the host keeps building the team screens from the port's state (it runs alongside); no in-game check of a team row on the graph yet.
 
 ### Races on the retail graph (2026-12-27)
 
@@ -995,20 +995,20 @@ D-pad Up press (826660F0 mode 0 -> 82D52D68) signs up with no popup and no sound
   one frame's final prompt.
 - `--verify` runs: `SKATE_VERIFY_CHALLENGE=<id>` places the skater at the challenge's locator and presses for them
   once the prompt has shown 30 frames.
-- Several challenges in range (research b851, checked by main in 826660F0): retail lists every challenge whose sphere
+- Several challenges in range (research b851, checked in 826660F0): retail lists every challenge whose sphere
   holds the player, create-a-spot (eChallengeTypes 35) last in query order and the others before them in reverse
   order (82D29C38). The overlay then shows the Challenge state 1 with `ID_SIGNUP_MULTIPLIESIGNUP_SIGNUPHUD`
   ("Multiple Challenges", 82665DA0), and D-pad Up opens a popup (82D0A8D0): that title, an empty body (`#`), up to 4
   entries labeled by each challenge's Title id (create-a-spot: `#CreateASpot Needs A Name!`), cancelable; a pick
   signs up for that challenge (82D52D68, no second confirm), B starts nothing; no sound on the press path.
-- The prompt's show and the re-press delay (research b854, checked by main in Ghidra): the prompt component's show
+- The prompt's show and the re-press delay (research b854, checked in Ghidra): the prompt component's show
   (82665CD0) plays the fe sound `object_r1_options` (hash 0xFD2DC6E9E25D123D) every time the prompt appears, any
   prompt kind (the component is shared, so the teleporter prompt too), and sets a 15-tick delay (+0x7C) during which a
   press is ignored; hide (82665D48) clears it. Ours: the menu stage plays the sound when a sign-up state appears
   (`SIGNUP_SHOW_SOUND`), and `REPRESS_DELAY_SECONDS` (15 at 30 a second) holds the challenge press. Not ported:
   retail's early press also blocks further presses until an input bit 0x10000 arrives (probably the release; not
   traced), the teleporter prompt's delay, and the Disabled state (mode 3, overlay state 6, `ID_MESSAGE_PLEASE_WAIT`,
-  D-pad Up does nothing): the gate 82D53058 asks registered listeners (research b856, not yet checked by main):
+  D-pad Up does nothing): the gate 82D53058 asks registered listeners (research b856, not yet checked):
   16 challenge-system managers, 10 of which always say yes (the teleport manager too); the vetoes are the
   presentation director (a challenge presentation playing or queued), the Hall of Meat manager (two skater flags),
   BEManager (a screen layer, a central HUD flag and two globals), the living world manager (an unidentified world
@@ -1090,8 +1090,9 @@ The challenges are on by default on hails-additions (2026-11-20; off before): a 
 Graphics overlay's Opt-Ins turns them off (saved with the other opt-ins; a choice saved earlier stays), and for one
 run `SKATE_CHALLENGES=0` turns them off and `SKATE_CHALLENGES=1` on (`SKATE_CHALLENGE=<id>` and
 `SKATE_VERIFY_CHALLENGE=<id>` turn it on too). While it is off nothing arms, no prompt shows and nothing is
-discovered or saved; switching it off mid-run drops the run, its HUD and the prompt, and switching it on arms the map
-again. The session log shows `OPT_IN_CHANGED challenges ...` like the other opt-ins. Not retail: an opt-in of ours.
+discovered or saved; switching it on arms the map again. Switched off during a contest, race, film, one up, activity, Hall of Meat run or tutorial, it takes effect when
+that challenge ends or is quit (`challenges::opted_in`); an own the spot run is dropped at once. The session log shows
+`OPT_IN_CHANGED challenges ...` like the other opt-ins. Not retail: an opt-in of ours.
 
 ## Change: the mod entry (`modding/challenges.rs`, `sdk.challenges`)
 
@@ -1103,6 +1104,11 @@ mod id order). Events: discovered, started, personal best, ended. Every hide and
 when it stops. Multiplayer: the commands act on the local player's challenge; records stay per player.
 
 **A mod's own challenges (2026-11-20, ours).** `sdk.challenges.add(id, definition)` (capability `challenge_add`) builds an own the spot row as setup writes them (family `own_the_spots`, type 9): the boundary, spot and scoring boxes (center, full size, a turn about the up axis) as challenge trigger volumes, the start and sign-up places, the radii (10 / 100 m) and the points (1000 / 1500) and out of bounds time (5 s) by default, the title as the poster and HUD text; its id is `mod:<mod>/<id>`. It joins the list of its map (the loaded one by default) with its boundary armed at once, so it is discovered, signed up for, run, scored and saved like a disc challenge; `sdk.challenges.remove(id)` or the mod stopping takes it out with its volumes (a run of it is aborted), and it survives the first map's load (`arm` keeps the mods' rows). Test `a_mods_own_challenge_joins_the_map_and_goes_with_the_mod`; the VM checks the definition. Desktop run 2026-11-20 22:49 (hails-local 6cde4d6d, DownTown, dev mod `mods/challenge-test`, settings backed up and hash-checked after): the challenge was added at the start, joined the map's list and its sign-up prompt showed at once; `sdk.challenges.start` was refused (the VM's id check), fixed in 14926bbc (`valid_challenge_id`). Rerun 2026-11-20 23:09 (hails-local f9e2d0d9): listed (family own_the_spots, 200 / 400), started from the mod (HUD target 200, BeatOwnSpot), teleported to its start, its boundary volume entered; settings hash-checked after. Not there yet: the other families (races, contests, films) as mod rows, and a mod's own objective rows.
+
+**Peds and cars in a mod's challenge (2026-12-30, ours).** `living_world` in the definition (capability `challenge_add` 2, at
+most 32 entries) holds the disc rows' operations in order: `{operation = "clear_all"}` (0), `{operation = "clear", area = box}` (1)
+and `{operation = "close", area = box}` (2). They run like a disc row's: see
+[A challenge start clears peds and cars](26g-living-world-ped-interactions.md#a-challenge-start-clears-peds-and-cars).
 
 ## Decision: objectives as data, not Lua
 
@@ -1151,8 +1157,8 @@ other call errors, so its condition gives the default). The group follows b841's
 first pass, PointsValid adding the line's score to an objective that just completed, the second pass when something
 completed, then the per-sequence reset; a bail or a session-marker line is not evaluated. Its result becomes the state
 machine's AllObjectivesComplete / NotEnoughPoints. An export without objectives, or a row whose program does not load,
-keeps the native check. Which group retail swaps in for the killed it target is not read: the owned rows run for
-both [inferred; the two sets have the same shape]. Failure and hint rows: see the tutorials section; local-table fields (the shared
+keeps the native check. The owned rows run for the killed it target
+too, as in retail [data: `ownthespot_shared_mlui` make_objective builds only `ObjectivesOwned`]. Failure and hint rows: see the tutorials section; local-table fields (the shared
 world-script variables of three Hall of Meat rows and one park tutorial) translate as indexes the engine cannot answer
 yet, so those conditions give their default. Side effects a condition
 has on its group (Flow, Reset, fraction counters) still need a command path from the API into `objectives.rs`.
@@ -1235,7 +1241,7 @@ The interpreter (`crates/skate-core/src/challenges/graph_vm/`, a port of the Lua
   only set `h_<hex>` to a closure.
 - Numbers are f32 as in retail (b869); text from numbers is `%.14g` of the f32 widened to f64. Tables keep Lua 5.1's
   array / hash split so `table.getn` follows the same border rule. `table.sort` is Lua 5.1's `auxsort` step for step
-  (not stable, so ties come out as in retail; main checked one tie case with an independent port). `string.format`
+  (not stable, so ties come out as in retail; checked one tie case with an independent port). `string.format`
   covers the conversions the chunks use: `%d` 419, `%s` 91, `%f` 27, `%i` 21, none with flags, width or precision.
 - `runner.rs`: the current state's handlers run first, then `global`'s (the order the hand-ported machines use, b832);
   `ChangeState` applies after the handler returns (stateexit on the old state, stateenter on the new). Game functions
@@ -1253,6 +1259,16 @@ The game side (`crates/skate-game/src/challenge_graphs.rs`) reads `index.json` a
 a list of folders (the install's `private/challenge_graphs` first; a later folder, a mod's, replaces a graph of the
 same name) and builds a graph over its parent chain. Tests: 2 unit tests and an ignored test that loads all 41 retail
 graphs from the install (`SKATE3_ASSET_ROOT`): passed 2026-12-24 on install 8dd0d274.
+
+<a id="mod-challenge-graphs"></a>
+**Mod challenge graphs (2026-12-30).** A running mod's `challenge_graphs/` folder is laid over the install's: `index.json` with
+its graphs, `data.json` with its vault file, `enums.json`, each optional, in the export's own format. A graph of the same name
+replaces the disc's for every challenge that uses it. Folders apply in mod id order; one that does not load is skipped with a
+warning and the rest still runs. Starting, stopping or editing a mod loads the graphs again for the next challenge started; a
+challenge already running keeps the graph it started with (`challenge_graph_runtime.rs` `GraphCache`, `set_mod_folders`). A file
+name in an index must stay inside its folder. Only with Graph Challenges / Graph Teleporters on; a graph under a new name is
+loaded but no host starts it yet. World scripts have no mod folder yet. Tests `a_mods_index_names_files_in_its_own_folder_only`,
+`a_mod_folder_lays_its_graphs_over_the_installed_ones` (ignored, needs the install).
 
 The engine side of r0 (`crates/skate-game/src/challenge_table.rs`) loads data.json and vaults.bin from the same
 folder list (a later folder, a mod's, replaces classes, rows and challenges) and answers the VM's userdata reads: per
@@ -1382,6 +1398,118 @@ and `SKATE_REPORT_CHILD=1`) so a test run never covers what the user has open. N
   `Event::FailureCondition` / `Hint`), `challenge_objectives.rs` (`side_rows`). The rows' tip presentations play
   (`tutorial_run.rs`) and are logged (`SKATE_TUTORIAL <id> objective <i> failure row <r>` / `hint row <r>`).
 
+## Park tutorials
+
+The five skate.Park tutorials (tut_skpk_01 to 05: Fun-in-a-box, Connect the Pipes, Hubba Builder, Cat-walking, Make
+your Mark) run on the same machine as Skate 101. Their goals are judged by what the player does in the Object Dropper.
+Status: export, natives, goals, event playback and the dropper side are written. None has been played to its end yet, and
+tut_skpk_02 needs a setup refresh (its world script is in no older install).
+
+### Export
+
+- The local vault row's name is an unresolved hash (`Hash_A5BEF6811D328211` for tut_skpk_01), so `tutorial` matches it by
+  key hash. The same fix gives tut_sksc_09 its own row: its intro (`NIS tut_sksc_08`) and its reposition flag.
+- The row's World is a world row (`dist_startpark_tutorialsignup`), not a stream district. `world_place` follows it to
+  the district (`dist_startpark`) and the park layout (`startpark_tutorialsignup`).
+- `park` holds the world, the layout and every volume and locator of hull `tut_park_0N` that the scripts name.
+  `object_dropper` is the bank row's EnableObjectDropper.
+- `objective_events` (one entry per objective) holds its ActivationEvents and CompletionEvents. Retail plays them each
+  time the objective becomes active or complete (SetState 82C73FC8). The opening scene, the callouts and the dropper's
+  input filters are there. The Skate 101 lessons play theirs too (since 2026-12-30): the coach's lines, callouts, meters and
+  input limits between the steps. 82C73FC8 has no test for the kind of challenge.
+
+### Natives (`crates/skate-core/src/challenges/park.rs`)
+
+`ParkScene` answers the ObjectDropper, Terrain and DMOs natives the scripts call from a `ParkView`, a copy of the dropper's
+state taken once a frame. Side effects are queued as `ParkCommand`s. The host implements `ParkHost` (`view`, `run`) and is
+asked for items by model and terrain id only. `WithPark` puts these natives in front of `ObjectiveApi` by full name, so
+`Terrain.IsInVolume` does not reach the trigger volume native of the same last name.
+
+| Rule | Retail |
+| --- | --- |
+| Item in a target volume: the item's oriented box touches the volume | 8255D768 |
+| Same turn: the first two axes each agree by a cosine above 0.999 (about 2.6 degrees) | 825CD248 |
+| Same height: less than 0.15 m apart | 825CD470 |
+| No selected or highlighted item: terrain id -1 | 82C62B28, 82C62C30 |
+| Cull removes every piece whose box touches the volume; lock sets a flag on them | 8255CEB8, 8255CF78 |
+| Spawn returns the new piece's id, -1 when it failed | 8255CE50 |
+
+`DropperRules` keeps what the presentation events allow. AddAllObjectDropperInputFilters blocks every input except
+General_Pan and General_Elevate (82579454); RemoveObjectDropperInputFilter opens one and reads only its first argument, so
+the three disc events that carry the name in the second argument do nothing.
+
+The entity types of `ObjectiveContextual.EEntityType` are in the order of the builder 82C6A9E0 (Dumpster 25, Rail 35).
+
+### The dropper side (`crates/skate-game/src/park_tutorial.rs`)
+
+`park_tutorial::update` runs once a frame after the challenge update and before the dropper. While a tutorial with a park scene
+runs, it hands the scripts' commands to the dropper, takes the new view and copies the rules. It also keeps the park's data in
+memory, and the goals wait until that data is read (`ParkHost::ready`): the scripts clear, fill and lock the park once at
+their first evaluation, before the player opens the dropper.
+
+- **Ids.** Scripts hold numbers as 32-bit floats, a layout piece's id takes all 32 bits. The host counts its own script ids
+  from 1. A script id ends with its piece, because the park gives a deleted piece's id out again.
+- **Selected and highlighted.** Selected: the items in hand (825CCD20). Highlighted: the group in the group select, else
+  the item under the view (825CCDB8, 825CCE50). Both stay while the quick menu is up.
+- **Opening.** The dropper opens in a tutorial when the bank row's EnableObjectDropper is set and no event disabled it.
+  DisableObjectDropper only refuses the opening. Leaving the dropper in a challenge does not move the session marker
+  (825CB440).
+- **HUD.** HideObjectDropperUI posts mode 21 (DisableUI) and ShowObjectDropperUI mode 20; `IsUIEnabled` (screen +0x228) and
+  `IsCursorVisible` (+0x2CE) answer from the rules.
+- **Catalog filter** (825CD8D0, 828803D8): only the listed models stay, in any size, and the list cursors go to 0.
+- **Locked pieces** (8255CF78) are not picked. How the pick ray's filter words exclude them in retail is not read.
+- **World script props.** `dmoHandle1` to `dmoHandle3` of tut_skpk_02 are the results of three `Dmo.Spawn` calls in
+  `tutorials/oncommand_spawndmos`: `pylon_dmo` at `Pylon_DMO_1003` and `Pylon_DMO_1004`, `construction_barrier_dmo` at
+  `Construction_Barrier_DMO_1002`. They live in `WorldScriptRuntime.dmos`; `share_script_props` shows them to the dropper
+  and takes the deleted ones out of that list. In a park tutorial they can be aimed at and deleted, not taken, grouped,
+  copied or brought back by undo (NOT RETAIL YET).
+- **The end.** When the tutorial ends or is left, the filters, locks, ids, catalog filter and cached turn are dropped, an open
+  dropper closes, and on the same map the pieces and dropped objects go back to what they were before. A map change drops
+  the state only.
+
+Input filters (names and order at 0x8302C520, mask at screen +0x218):
+
+| Where | Tests |
+| --- | --- |
+| Free cam 825CBB18 | B General_Back, Back General_QuickMenu, Y General_Delete, X General_NewObject; A down needs one of FreeCam_PickUp, FreeCam_GroupSelect, FreeCam_Clone; A up copies with LB and FreeCam_Clone, else takes with FreeCam_PickUp; the hold needs FreeCam_GroupSelect (825C84A8) |
+| Catalog 825CAC18 | Back, B; A Catalog_Select; the lists, tabs and the size need Catalog_Browse |
+| Group select 825C9818 | Back, B; A GroupSelect_Add, Y GroupSelect_Remove (again while held, 825C84A8); X copies with LB and GroupSelect_Clone, else takes with GroupSelect_Confirm |
+| Manipulate 825CA178 | Back, B, Y; A Manipulate_Place, with LB Manipulate_PlaceAndClone; RT Manipulate_Rotate; RB one of the two LockAxes; left stick press Manipulate_Reset |
+| Movement 825C9580 | General_Pan, General_Elevate, Manipulate_Rotate, General_AdvancedModifier; the camera is never filtered |
+| Quick menu 825CF360, 825D02C0 | B QuickMenu_Back; each row has its own |
+| Color page 825CEAF8 | directions ColorMenu_Select, A ColorMenu_Apply, X ColorMenu_ApplyAll, B ColorMenu_Back |
+
+Releases are never filtered. The option page 825CE7E0 and the lists 825CFEE8 test nothing.
+
+### NOT RETAIL YET
+
+- X with an item in hand (retail deletes it and opens the catalog, 825CA178) does nothing.
+- IsOnDMO (82C64DD8) reads group 3 of the scoring context set. Ours answers from the same group
+  (`context_sets::world_objects`), built anew when a script asks. Not seen in game yet.
+- Start leaves the dropper like B and is filtered like it: not checked.
+- Which quick menu pages count for IsInVisualCustomization (82C62660, a virtual call) is not checked: ours takes color,
+  branding and style.
+- Only the rail of tut_skpk_05 is in the dropper's catalog. The other models are terrain pieces.
+- The world script of tut_skpk_02 (`tutorials/oncommand_spawndmos`, instance 2C701706002402ED) is in hull `tut_park_02`.
+  The export scans it now; an install made before needs Refresh Game Files.
+- A movable object's tester stays ready after the object is deleted: not verified. IsTemporaryDMOInVolume does not check
+  that the object is temporary. Which objects ClearDMOsWithinVolume removes is not verified.
+- What retail undoes in the park when a tutorial ends is not verified; ours puts everything back.
+- Not played.
+
+### Moddability
+
+Volumes, locators, models, conditions and events come from `challenges.json`. The tolerances are fields of
+`ParkScene::tolerance` with the retail values as defaults. Mods set them with
+`sdk.world.set_tuning("challenges", {park_axis_cosine = 0.99, park_height = 0.3})` (-1..1, retail 0.999; 0..100 m, retail
+0.15); a running tutorial takes a change on the next frame, and the values go back when the mod stops.
+
+The turn's step and speed are tuning keys of the dropper (doc 31 "Turning the object in hand").
+
+Tests: `challenges::park`, `park_tutorial` (one finishes a goal through the real host), `tutorial_run`
+(`a_park_tutorial_reads_the_dropper_and_plays_its_objectives_events`),
+`test_challenges.py`, `test_objective_lua.py`.
+
 ## Change: install and refresh fixes (laptop runs 2026-11-06)
 
 - `tools/install_prepared_hud.py` copied only the trick display, central message and minimap movies into the
@@ -1438,7 +1566,7 @@ search snippets, research b1107), which matches the export's TimeLimit 180.0 [da
   (obj+0x350, writer 82C74CA8), kept until a full reset; DidAchievement / GetNumAchievements (entity, type) and the
   OfGroup pair answer from them (skate-core `objectives.rs` `Group::record_contextual`, `api.rs`).
 - The skater's context set, group 3 world objects (82DA6F58) [code + trace]: every physics tick (`physics/context_sets.rs`,
-  right after the scoring step) each awake dynamic prop whose type names a `scoring_entities` row with an EEntityType
+  right before the scoring step) each awake dynamic prop whose type names a `scoring_entities` row with an EEntityType
   (DMO type field E356ED00ABF1D7F0, the same RefSpec the peds and cars use) goes through the over test 82DA6DB8: a
   segment from A down 10 m clipped against the prop's box (slab clip 82DA6CB0, hit = where it leaves the box), passing
   when B is more than 0.001 above that point. Two point pairs are tested; a prop passing either counts; at most 8 per
@@ -1447,15 +1575,31 @@ search snippets, research b1107), which matches the export's TimeLimit 180.0 [da
   end AirOff = takeoff - landing, AirOnto = landing - takeoff, AirOver = union - takeoff - landing, recorded in
   82C74738's order (AirOff, AirOnto, AirOver) into every active objective on a clean air end, before AirCompleted
   (`challenge_objectives.rs`). Takeoff and landing use the same air states (200..202) as AirCompleted.
+- The air's points (82DA8550, research b1258) [code]: an air that lands and passed over something multiplies its five
+  metrics (time, height, drop, spin, flips) by one factor per kind of thing, however many: vehicles x1.5, peds x1.15, skaters x1.5
+  (offline only, like the search for peds and cars: 82761460), props x1.15 (`scoring` fields 0x644, 0x654, 0x64C, 0x65C) [data]. Ours: `over_factor` in
+  `scoring_runtime.rs` on `AirCollector::over`; the fields come from the disc, so a mod's scoring data changes them.
+- Peds, cars and other skaters (groups 0 to 2; 82DA7550, 82DA69B0, 82DA76F8, research b1258 / b1260) [code]: a body is
+  two points; within 0.55 m of one of them on the ground plane (0.8 m for a skater), the skater is over it when the
+  test point is higher than both. Test point: the board while riding or grinding, in the air the hips and then the
+  board, else the hips. A ped's points are 0.5 m down from the hips and the middle of head and hips; a skater's are the
+  middles of head and hips and of hips and feet. A car: the hips inside its outline and above 0.51 m in its own frame.
+  Ours: `Passing::passed` in `context_set.rs`, filled by `push_ped_proxies`, `push_vehicle_proxies` and `push_proxies`;
+  the distances are `Tuning` fields. NOT RETAIL YET: replay-tier NPC skaters are not in the set.
 - Exporter: `objective_lua.py` ENUMS gain eContextualAchievementType and EEntityType.Dumpster (25.0 in the image)
   [data]; needs Refresh Game Files so otl_indu_02_gap_04 loads.
 - Moddable: the segment, margin and probe length are `context_set::Tuning` on the skater runtime (retail defaults); a
   mod prop type with a `scoring_entities` row goes through the same path. No Lua entry point for the tuning yet.
-- NOT RETAIL YET: A1 = the filtered center of mass and A2 = the deck body stand in for retail's X+0xC0 / X+0x90
-  [inferred from the b1100_airpts trace, 0.9 m apart]; B = our ground ray under A over the world, props and cars, 500 m
-  (retail's probe is not read; the trace shows B follows the prop's own height); retail's choice of which pair to test
-  by skater state and the X+0x13F / +0x140 flags is not ported (both are tested); the entry flag +0x3D (contact) path,
-  groups 0 / 1 / 2 / 4, the Grind record (82C74528) and the collector -> PhysOut +0x1CE0 copy are not ported or not
+- The two test points are the hips (X+0xC0: part 23's position, cached at +1632 by 82DB63C0, copied by 82DB6EC0) and
+  the deck (X+0x90) [code].
+- By state (82DA6F58, 82DA6DB8) [code]: on the ground and in a grind only the deck point counts, in the air the hips and
+  then the deck, else only the hips. B is the hit of the point's own downward sweep over the ground, props and cars: 100 m,
+  a ball of 0.03 m for the hips (82DB63C0) and 0.15 m for the deck (82C07788); a sweep without a hit switches its point
+  off. Ours: `context_set::over_points`, B from a ray.
+- A prop under a boardslide (state 400 only) counts even when the test fails: 82761100 flags the first object whose linked
+  id is the skater's slide id (entry flag +0x3D), rebuilt every tick, and 82DA6F58 lists flagged entries [code]. Ours takes
+  the prop from the rail's owner. Test `context_sets::tests::only_a_boardslide_counts_its_prop`.
+- NOT RETAIL YET: group 4, the Grind record (82C74528) and the collector -> PhysOut +0x1CE0 copy are not ported or not
   checked; takeoff is the first air tick's set [inferred]. No recomp trace of a real jump over a dumpster yet.
 - Tests: `context_set::tests` (over test: B on the lid 1, B on the box bottom 2, no box 2, box too far 2; a rotated box;
   the set algebra; unique and capped sets), `context_sets::tests::a_turned_prop_pose_tests_in_its_own_frame`,
@@ -1470,7 +1614,7 @@ then the 3.0 s HUD countdown) -> run_challenge (TimeLimit always) -> finish: End
 up: results at once, no highlight, a fail. Results -> cleanup_challenge (personal best by time; the lot: the last
 activity shows Owned It for 3.0 s, else after 1.0 s the green ID_CHALLENGE_OTL_ACTIVITY_PROGRESS n of m for 2.0 s) ->
 end_options (MoreActivities only when the lot is not passed and this run did not complete it; ChangeDifficulty on a
-fail). Abandon goes straight to complete. Only Owned or Abandoned. Main checked in the bytecode: run_challenge
+fail). Abandon goes straight to complete. Only Owned or Abandoned. Checked in the bytecode: run_challenge
 timerexpired (the three timers) and cleanup_challenge stateenter (3.0 / 1.0 s). Ours, not retail: retry and restart
 clear the run's timers (the graph removes none there; whether the native timer manager does is not checked, b1088
 open item 3), so an old clock cannot end the new run. Tests `activity_run::tests` (12).
@@ -1496,13 +1640,13 @@ ChallengeStatus_GetState 82C1D988 != 2 (none) while career gating (vt+0x8, byte 
 sets it]. B on the lot list closes the screen and
 leaves nothing running, the same outcome as retail's quit (825ED410 page 1 -> 82D52C98 -> runner state 10, 0xB, then
 idle state 1; b916 [code]: the runner keeps no lot after it; poster.rs `press` (3, LotList) -> Cancel). NOT RETAIL
-YET: the lot's sign-up presentation, the DPO close status (DPOSetStatus is not modeled in our HUD), the trick
+YET: the DPO close status (DPOSetStatus is not modeled in our HUD), the trick
 type filter, the session marker, the presentation lock, the quit speech and the AI challenge mode are logged, not
 hosted; the air and Hall of Meat accumulation values are not fed (no disc row uses them; such a row is not started); 41 of the 124 rows have no TimeLimit
 (gap 12, tag 7, simul 7, trick 7, survival 5, accumulation 2, list 1) and run with our 120 s default
 (`Params::retail`); retail has no value for them: no row, framework parent, bank parent or class default holds the
 field [data, research b1090], and the params lookup pushes Lua nil for a missing field [code: 82D9D420 / 82D9D508,
-main re-read 2026-12-16]; b1090 reads setup_common multiplying it with no fallback (agent's reading, not re-checked),
+re-read 2026-12-16]; b1090 reads setup_common multiplying it with no fallback (not re-checked),
 so what retail does with these rows (script error, no clock, or another provider first) is open (the recomp run of
 otl_dwtn_01_trick_02 on 2026-12-16 does not answer it: the lot list and the poster match ours, then the run shows no
 clock and no objective HUD, a recomp gap, not retail behavior; the user's retail play is the source); the grind / air / Hall of Meat
@@ -1592,8 +1736,8 @@ what the bonus does while only the hidden warning timer runs is not read, ours t
 bounds. When AI racers come: an AI's time-limit expiry also ends the heat in single player (b985 corrected b982).
 
 Result: first place (PlaceHigherToWin, 1 on every row) in time owns it; also under the heat's KilledItTime kills it;
-placing behind an AI skater or running out of time loses (Abandoned). This is how retail plays (USER-ASKS 516,
-TrueTrophies Skate 3 walkthrough) and the graph's rule [data, b984]: in a normal race the finish does not set
+placing behind an AI skater or running out of time loses (Abandoned). This is how retail plays
+(TrueTrophies Skate 3 walkthrough) and the graph's rule [data, b984]: in a normal race the finish does not set
 PlayerWon (that write at `run_heat.triggerentercollision` pc 385-391 runs only for FollowMe races; Lua 5.1 `EQ 0`
 then `JMP`); `end_heat` pc 213-244 sets it only when the local player is in places 1..PlaceHigherToWin of the
 standings (score = racers - finish position) with a time above 0, and `killed_it` clears KilledIt without it. The
@@ -1692,7 +1836,7 @@ course from the split centers).
 - Title (2026-12-10): Mission.GetTitle answers the running row's title id (`ID_CHALLENGE_RACE_DWTN_01_TITLE`, in the
   export), as on the end dialog; contests answer the setup's localized title first, as their end dialog does.
 - Variant line (2026-12-23): race_shared setup_code @611-629 calls LeaderboardHUDSetVariantString with
-  `ID_RACE_VARIANT_TRICKFORTIME` when RaceType is TrickForTime (4, b833), else `ID_RACE_VARIANT_DOWNHILL` ("Deathrace");
+  `ID_RACE_VARIANT_TRICKFORTIME` when RaceType is TrickForTime (1, 82855BC8), else `ID_RACE_VARIANT_DOWNHILL` ("Deathrace");
   RaceType is 0 on every disc row (probe of the race params, 2026-12-23), so career races show "Deathrace"
   (`race_host::race_variant`; the export's `race_type`, needs a Refresh Game Files, absent = 0). The row slot is
   rank - 1.
@@ -1871,8 +2015,7 @@ course from the split centers).
 - The manager runs once per frame on the frame's game time (the tutorial's 60 Hz ticks), plus zero-time passes so an
   instant group finishes in the frame it starts. Completion and abandon remove the tutorial's groups (82DBA8F8): the
   running event stops, queued ones go unplayed.
-- NOT RETAIL YET: the types without a port are logged stubs done at once (left in the tutorial lists:
-  WorldScriptCommand in the Hall of Meat intros); the manager runs only while a tutorial runs. Ported since: callouts, speech, NIS, sim rate, achievements,
+- A type without a port is a logged stub done at once. The manager runs every frame (`presentation_run::tick`). Ported since: world script commands, callouts, speech, NIS, sim rate, achievements,
   (2026-11-20) SFX and TeleportLocalPlayer, and (2026-11-21) the sim controller's other types, the pin, the session
   marker blocks, CentralMessage and Replay (next section), and (2026-11-22) the minimal scoring HUD:
   - ActivateMinimalScoringHUD (49) / DeactivateMinimalScoringHUD (50) [code]: PresHudGroup_Start (82578A80) finds
@@ -1980,7 +2123,7 @@ course from the split centers).
 
 - Retail [data b858]: make_hud creates the tutorial's HUD group {ObjectiveHUD, TutorialInstructionHUD, OwnedItHUD};
   challenge_running shows ObjectiveHUD, the owned it banner shows at completion.
-- Ours: the tutorial's ShowHud commands (only logged before; the user saw no tutorial HUD in the desktop run) are now
+- Ours: the tutorial's ShowHud commands (only logged before; the desktop run showed no tutorial HUD) are now
   `tutorial_run::Action::ShowHud`; `challenges.rs` shows / hides `Component::OwnedIt` from them. Tests:
   `tutorial_run` (objective HUD requested on arrival, owned it banner at the end).
 - Superseded 2026-11-18: the row texts are the objective definitions' title words (b947, already exported by
@@ -2024,7 +2167,8 @@ course from the split centers).
   plays it once per counter row whose count rose by exactly 1 (a jump or a drop is silent, as retail). Test
   `a_counter_row_ticks_only_on_a_rise_of_exactly_one`. [inferred] a row that is new or shows another objective does
   not tick. Films, photos and follow the leader (`ftl_host`), Hall of Meat (`hom_host`) and the lessons
-  (`tutorial_run`) all build their rows through `objective_rows`.
+  (`tutorial_run`) all build their rows through `objective_rows`. Since 2026-12-30 they call `group_rows`, which lists
+  the goals by the retail rule (see "Which goals are listed").
 - Fix (2026-12-11): with Inactive drawn as disabled, the second start-pad row of tut_sksc_01 ("Skate through the
   gates") drew dim (capture startpad3). Cause: our ActivateChallengeStartObjectives activated row 0 only
   [inferred]. Retail (82C61158, b934) sets every row of the group whose ActivationMode (D7332063BE5CC0EB) is 1 to
@@ -2217,26 +2361,33 @@ course from the split centers).
   (82A8AF10). One stream: a request while a line plays does not play and ends at once (824A5568 posts Started +
   Ended); ours tracks `SpeechLines::playing`.
 - Retail mix [inferred b1014]: 2D on the main cast's stream channel 0 (no actor or position); MixMap Obj:Speech input
-  2 is raised while the scripted-dialogue state (+0x1BD28) is 2, which ducks the music. Subtitles: each take shows
-  string `SPEECH_SCRIPTED_<file>` (our HUD export already holds 884 of them) through message 0x61363201.
+  2 is raised while the scripted-dialogue state (+0x1BD28) is 2, which ducks the music.
 - Playback: `game_audio::nis_speech` takes the picked lines (`Presenter::speech_out`), reads the wav on a thread
   (`nis-speech`), puts it in its own mixer bank (`skate_audio::world::speech::NIS_BANK`, beside the living world /
   main cast / announcer speech banks) and opens a 2D direct voice (gain 1, no position); while it plays,
   `WorldSpeech::scripted` raises MixMap Obj:Speech input 2 (the retail Global then ducks the music). Logged
   `AUDIO_NIS_SPEECH <file> voice ..`.
+- Captions (2026-12-30) [code b1014 section 5, `menus-m6/subtitles.md` section 2]: a take whose text `SPEECH_SCRIPTED_<FILE>` exists
+  shows it while it plays (824A9D38, message 0x61363201) and clears it at the end (824A54D0), with Video Settings > Subtitles
+  on (retail's default is off). A page stays the `[ms]` in front of it, else 45 ms a byte plus one second; the next `[` starts
+  the next page (825E0F60, 825D8B50). 807 of the 927 exported lines have a text [data]. Ours: `subtitles::TimedLine`,
+  `presentation_run::captions`, drawn by the movies' own subtitle movie; the texts follow the player's language and a mod can
+  replace them like any other text. Main-cast lines under id 5000 post no caption in retail either. Cutscene subtitles
+  (SceneSubtitler, 8282A8F8) are not ported. Tests `subtitles::tests::a_timed_line_turns_its_pages_and_ends`,
+  `presentation_run::tests::a_spoken_line_shows_its_caption_while_it_plays`. Not seen in game.
 - Laptop presentation-speech (2026-11-10 12:01): build OK; Refresh Game Files 404 s (environment + audio redone):
   `speech/nis` 927 wav (732 MB), menu-tables speakers 104; menu_tables on the disc data 2, presentation 8, tutorial
   2, setup 12 pass. Startup `104 speakers, 626 lines`. tut_sksc_06: SpeechNoWait SkateCoach 5227 picks
   31_5227_TUT-JORD_1 (2.13 s), the mixer opens its voice 9 ms later; the second line 5213 4 ms later is refused
   (one at a time). tut_sksc_01: 5012 -> 31_5012_TUT-JORD_3 (5.08 s) plays. Runs muted: not judged by ear yet.
-- Desktop run (2026-11-10 12:25, after Refresh Game Files, user watching, sound on): tut_sksc_01's SpeechNoWait
-  SkateCoach 5012 played 31_5012_TUT-JORD_3 0.8 s after the tutorial started; the user heard the line clearly
+- Desktop run (2026-11-10 12:25, after Refresh Game Files, sound on): tut_sksc_01's SpeechNoWait
+  SkateCoach 5012 played 31_5012_TUT-JORD_3 0.8 s after the tutorial started; the line was heard clearly
   ("You'll only need a couple of pushes to get up to speed. Coach Frank uses one." in the retail subtitle string);
   the callout followed 0.2 s later. No music played (the engine has no licensed-music player), so the ducking was
-  not heard. The tutorial's objective HUD did not show: the ShowHud commands are not wired yet (separate item).
+  not heard. The tutorial's objective HUD did not show in that run; `challenges.rs` handles its ShowHud commands now.
 - NOT RETAIL YET / open: the line's gain and the main cast channel's stream DSP (ours: a plain direct voice);
-  subtitles; the `Unknown` speaker's AudioCharacterOverride; the per-character flag (2 / 3 / 0) passed with the
-  line; other languages are not exported.
+  the `Unknown` speaker's AudioCharacterOverride; the per-character flag (2 / 3 / 0) passed with the
+  line; setup exports the speech language it was run with (`world_audio.py` `speech_language`; doc 52).
 - Coach Frank's quit line (2026-12-11, b1014 §1, 824A4EE8): while a line plays, every request is refused except
   SkateCoach (31) 5706, which stops the current line and plays next. The stopped line's Speech event ends with it
   (retail posts cMsgSpeechEnded for the stopped line). Ours: `SpeechLines::may_play` / `QUIT_LINE` in
@@ -2393,8 +2544,8 @@ course from the split centers).
   active player) [code, checked in the recomp code]: the negation of the button remap condition (sub_82619FC0).
   Ours: `skate_core::trick_guide::gestures_flipped`, answered on the tutorial HUD stage (`hud_challenge.rs`, `Tricks` now
   one of its host objects). The flip takes the live riding-switch flag (`SkaterAnimation::riding_switch`, set on the callout host
-  each frame). **NOT RETAIL YET:** whether retail's callout button remap also follows the switch flag is not checked, so
-  `callout_gestures` still gets `alternate` false. The menus never reach this call (the Trick Guide
+  each frame). The buttons follow the same flag: GetTutorialGesturesButtons 82661238 maps
+  each through 82619FC0, which reads it (2026-12-30). The menus never reach this call (the Trick Guide
   mirrors through PlayerStance_IsRegular). Tests: `trick_guide::tests::gestures_flip_exactly_when_the_buttons_do_not_remap`.
 - The 10000 timer is milliseconds [code, 2026-12-10]: TutorialCalloutHud_Update 82667A70 passes its time argument
   unchanged to 82667B58 (adds it to +0x34, hides past 9999). It is slot +0x10 of the callout vtable 82305D8C (slot 0 the
@@ -2439,7 +2590,7 @@ course from the split centers).
   disc races have Teams (race_dwtn_03, race_indu_01, race_univ_02, race_univ_03); the other six show only the KilledIt
   time. Ours: `Params::teams` (the map item's `teams`, read by `race_host::load`), `Command::DpoPosition { of, second }`.
   No race script handler updates the DPOs after setup (the run_heat pass timer only plays the pass speech); native
-  RaceStats_Tick does, every tick (below). Checked 2026-12-22 [data] (disc race_shared, race_based and default graphs, every handler): the only DPO calls are in setup_heat (DPOSetTitle, DPOSetFormatType Ints, DPOSetParams(1, NumCompetitors), DPOSetTeamColour); run_heat and its timer / trigger handlers make none, so a numerator change comes from native code: b1101 (2026-12-22, main re-read the gate and call in the recomp code): the race stats tick 82560170 ends in 82560468, which every tick, when the DPO element +0x680 is set and the HUD element +0x67C has byte +0x232 (LeaderboardHUDInit arg 4 = TeamsEnabled) set, calls the DPO formatter 8266AF68(+0x680, place from 82560108, racer count +0x474, slot = simul ? 1 : 0). The flag +0x65D is StartRaceStats arg 3 = SinglePlayer, else SimulPlay (run_heat.stateenter @22-33), so a single player race uses slot 1. Recomp trace (2026-12-22, session b1101_team_race, Deadly Ditch from Completed > Team Challenges, standing still; hook DPOFMT on 8266AF68, category race): setup gives slot 0 and 1 (0, 75) then slot 1 (1, 6); from the start every tick 82560694 writes slot 1 = (place, 6) (5, then 6) and 8256071C writes slot 0 = (elapsed, max(75 - elapsed, 0)) up to (100.9, 0). Ours (2026-12-22): `race_host::race_stats_dpos` every race tick in run_heat when the position DPO is set (the pass timer no longer touches the DPOs). The recomp is not retail; on screen not checked.
+  RaceStats_Tick does, every tick (below). Checked 2026-12-22 [data] (disc race_shared, race_based and default graphs, every handler): the only DPO calls are in setup_heat (DPOSetTitle, DPOSetFormatType Ints, DPOSetParams(1, NumCompetitors), DPOSetTeamColour); run_heat and its timer / trigger handlers make none, so a numerator change comes from native code: b1101 (2026-12-22, re-read the gate and call in the recomp code): the race stats tick 82560170 ends in 82560468, which every tick, when the DPO element +0x680 is set and the HUD element +0x67C has byte +0x232 (LeaderboardHUDInit arg 4 = TeamsEnabled) set, calls the DPO formatter 8266AF68(+0x680, place from 82560108, racer count +0x474, slot = simul ? 1 : 0). The flag +0x65D is StartRaceStats arg 3 = SinglePlayer, else SimulPlay (run_heat.stateenter @22-33), so a single player race uses slot 1. Recomp trace (2026-12-22, session b1101_team_race, Deadly Ditch from Completed > Team Challenges, standing still; hook DPOFMT on 8266AF68, category race): setup gives slot 0 and 1 (0, 75) then slot 1 (1, 6); from the start every tick 82560694 writes slot 1 = (place, 6) (5, then 6) and 8256071C writes slot 0 = (elapsed, max(75 - elapsed, 0)) up to (100.9, 0). Ours (2026-12-22): `race_host::race_stats_dpos` every race tick in run_heat when the position DPO is set (the pass timer no longer touches the DPOs). The recomp is not retail; on screen not checked.
 - Tests: `dpo::tests` (position texts, time text), `race_run::tests::setup_heat_sets_the_two_dpos_and_racing_refreshes_the_position_every_one_and_a_half_seconds`, `race_host::tests::race_stats_move_the_place_and_the_killed_it_clock`,
   `hud_challenge::tests::dpo_values_become_the_movie_texts_through_the_language`.
 
@@ -2570,7 +2721,8 @@ start) skips it (b939). Rules in skate-core `Poster` (engine free):
 - The CIC menu (825C1E88): Start first, then Pick Teammates when career teammates are usable, then Sign Up Co-op
   when the challenge is co-op capable; `#NO OPTION` alone when the team gate (825EE7A8) fails.
   SetCICMenuOptionIndex stores 2 for entry 1 without teammates (index 2 always means co-op).
-- Keys (825ED410): A on Start (gate passed) starts, B cancels; the first accepted press locks the poster.
+- Keys (825ED410): A on Start (gate passed) starts, A on Pick Teammates opens its page ("Team contests"), B cancels;
+  the first accepted start or cancel locks the poster.
 Tests: `options_follow_the_team_and_coop_flags`, `entry_one_without_teammates_is_coop`,
 `a_starts_b_cancels_and_the_first_press_locks`, and the host's `natives_answer_from_the_view`.
 
@@ -2591,11 +2743,11 @@ switch (`SKATE_RETAIL_POSTER=0` turns it off; the end dialog and reward screens 
 Desktop verify 2026-11-14 (ots_dwtn_03, `SKATE_VERIFY_CHALLENGE`): the press opens it and it draws (title, description,
 Kill it objective, reward, B Decline / A Accept); test `apt_stage::tests::retail_sign_up_poster_draws`. Before, with the
 poster off, a D-pad Up in a sign-up sphere started the challenge at once, so returning to a session marker (LB + D-pad
-Up) near a spot started it (user play 2026-11-14: two unwanted attempts, each ending in the leave countdown). The log now has `SKATE_CHALLENGE sign-up press` and
+Up) near a spot started it (play session 2026-11-14: two unwanted attempts, each ending in the leave countdown). The log now has `SKATE_CHALLENGE sign-up press` and
 `SESSION_MARKER placed` / `returned`. The co-op bonus is online only (0 here); the killed objective row
 is shown when the killed points are above 0 [inferred stand-in for a non-empty ObjectivesKilledIt]; no teammates or
 co-op offline, so Start is the only option. Several challenges in reach keep our pick
-popup; the map's Sign Up is not ported yet (retail's arrival path skips the poster, b913).
+popup; the map's Sign Up is in `challenge_map.rs` (retail's arrival path skips the poster, b913).
 
 ## Change: player autopilot (`autopilot.rs`; ours, not retail, 2026-11-08)
 
@@ -2616,7 +2768,7 @@ popup; the map's Sign Up is not ported yet (retail's arrival path skips the post
   not its hidden line sample (`npc_avoid`).
 - Speed (ours): the record's velocity step (flag bit 28, `82C05868`, up to 0.2 m/s per tick toward the recorded
   skater's velocity) is dropped for the autopilot (`ai_record::without_speed_pull`); position and facing still steer.
-  With it the player gained speed uphill with no push (user, desktop Industrial runs: 2.4 m/s over 12 ticks on a 12 %
+  With it the player gained speed uphill with no push (desktop Industrial runs: 2.4 m/s over 12 ticks on a 12 %
   rise, no push); without it every ground speed-up in a 3 min Industrial run has push ticks or a downhill, at the same
   pace (843 m at 6.0 m/s vs 908 m at 6.1 m/s). `NPC_SKATER_SPEED` now counts the push ticks in its window.
   The laptop recheck (autopilot-speed-20261108-2133) left three more launches, now off for the autopilot too: the spawn
@@ -2785,8 +2937,36 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
   Other rows: slot k = the k-th name of the table at 83043F24 ("teammate_01"..) while career teammates are usable and
   k < unlocked members - 1, else the k-th name of the table at 83043F2C (dumped 2026-12-17: `teammate_01`,
   `teammate_02` / `ambient_skater_01`, `ambient_skater_02`; both ambient skaters are ai_characters rows). Ours:
-  `contest_host::rider_rows` with `FILL_INS`. The poster's Pick Teammates page overwrites slots with picked members
-  (ChallengeMap_OnConfirm 82647830, research b1094); NOT RETAIL YET: that page is not ported, so the defaults ride.
+  `contest_host::rider_rows` with `FILL_INS`. The poster's Pick Teammates page replaces them (next item).
+- **Pick Teammates [code + movie, 2026-12-30]:** a page of the sign-up poster (FE 0x1B page 3, movie state 30, the
+  `controls/pick_teammate` clip inside `challenge_signup`).
+  - Offered (825EE890, 825EEA68) with a usable career, the row's Teams field and not IsGVR; behind the team gate 825EE7A8.
+  - Rows (825C2F80, movie RefreshTeammates): the team name as a header, then the first `unlocked members - 1` team
+    members by name. So the list grows with the story; a member needs no created look to be listed.
+  - Slots (825C3480): the count of 8256D4F0, competitors - 1; the object holds two.
+  - Rows off (825ED218): the header and a member picked already.
+  - A (825ED410, page 3) stores the cursor (S+0x5C, SetTeammateMenuIndex 825BFF98) in slot S+0x60 + 4k. Nothing is
+    written until the last slot: then every slot gets its member's character key (member +0x16) and the poster returns
+    (page 0, or 2 for a type 42 activity; state 20). Start is a separate press.
+  - B empties the last filled slot; with none filled it returns and writes nothing. No other key is handled there.
+  - Not remembered: 825EE0D8 calls 8256D4F0 when a poster opens, which refills the defaults; 826470A0 does the same for
+    the map's challenge panel. A retry shows no poster, so it keeps the riders.
+  - The poster's own rider list: ShowCareerTeammates 825BFE48 (the Teams field), HasUnlockedEnoughTeammates 825C0020,
+    GetSelectedTeammates 825C3128 (a member's name, else the character's).
+  - Ours: `poster.rs` `TeamPick` and `Page::PickTeammates`, natives in `poster_host.rs`, riders from
+    `challenges.rs` `add_offer_team`. A start stores `PosterScreen::selection` (`TeamSelection`: challenge id and
+    character keys); `contest_host` / `race_host` `arm` seat `PosterScreen::riders`. A map sign-up clears it.
+  - Ours, differs from the code read: the cursor also follows OnMenuHilight, and A on a member picked already does
+    nothing. In retail the movie reports the cursor before it moves off the picked row, so a second A at once looks
+    like it would take the same member twice (not checked in a run).
+  - Tests: `the_teammate_page_fills_each_slot_and_returns_to_the_poster`,
+    `b_on_the_teammate_page_empties_a_slot_then_leaves_with_the_riders_kept`,
+    `without_the_entry_the_teammate_page_stays_closed`,
+    `the_teammate_natives_list_the_joined_members_and_the_picks_reach_the_start`,
+    `a_goofy_vs_regular_row_shows_its_riders_without_the_pick_entry`,
+    `retail_pick_teammates_page_moves_past_a_picked_member`.
+  - The Challenge Map's own Pick Teammates (82648C28 kind 2, state 22) uses the same page: doc 31 "Challenge options page".
+  - Mods: `sdk.career.set_team_picks` (doc 43 "Team picks from a mod"). Not seen in game.
 - Race team names (2026-12-23) [code, race_shared setup_code @303-341]: single player only, team 1 =
   Progression.GetTeamName (the player's team), team 2 = a random TeamNames entry, localized with its first character
   cut (string.sub(text, 2)), or "#Missing TeamNames. Fix Data" for an empty list. No IsGVR branch (contests have one;
@@ -2807,8 +2987,8 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
   empty list starts nothing (retail's empty group finishes at once). On the disc (refresh 2026-12-29) five rows have one: street_dtwn_01
   (street_dwtn_02_intro), street_dwtn_04 (TestFlythrough1), vert_ind_01 ("No NIS scenes from Rosetta loaded"),
   vert_univ_04 (05_ProChallenge_DannyWay), race_dwtn_01 (01_ProChallenge_Busentiz); a scene name the NIS table lacks
-  finishes at once (`nis_player.rs` "not in the scene table"). NOT RETAIL YET: wait_for_assetload's wait (the
-  riders spawned at the first start, then 0.5 s) is not ported.
+  finishes at once (`nis_player.rs` "not in the scene table"). wait_for_assetload's 0.5 s wait is
+  `ASSET_WAIT_SECONDS`.
 - **Team races [code, race_shared]:** the single player heat ends at the player's finish (run_heat.triggerentercollision
   @378-391), so riders still racing did not finish. Place i scores N - i (read in the time-up path run_heat @205-221;
   the finish path's scoring is research b1092, not re-read); with teams and N <= 4
@@ -2822,11 +3002,11 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
   RaceSpeechAIPassCode (908, cast event 18); else the player moved up past a racer of its own team -> that racer says
   911 (cast event 290); a line clears the flag for RaceSpeechAIPassDelay seconds (1); setup_heat @20-21 starts
   LastPosition 1, the flag true; `race_run::PassSpeech`, `race_host` with each racer's look voice; the heat fields
-  exported as `race_speech_ai_pass_code` / `_delay`, needs a Refresh Game Files). NOT RETAIL YET: a race without
-  teams never plays 911 in ours; retail compares Online.GetTeam (828463D8: slot +0x70, plus 1), whose single player
-  value is not read.
+  exported as `race_speech_ai_pass_code` / `_delay`, needs a Refresh Game Files). A race without teams plays 911 too:
+  Online.GetTeam (828463D8) is the player slot's team plus 1, and the slots start at -1 (824FA9A0, 824FBAB8), so every
+  racer is on team 0.
 - Team banner (2026-12-18, b1093 section 3, b1097): with teams, countdown.stateenter @0-31 shows on round 1 only HUD2.ShowTeamCentralMessage(CentralMessageHALIDTeamIndication, player team - 1, Normal, the team name). eTeamMessageType Normal / Assignment / Winning = 0 / 1 / 2 [data, 82165A10 / 8231A844 / 82060C50] post the screen events 13 / 15 / 16 (826642C8); hudcentral SetState 13 calls ShowTeamMessage(mTeamMessage, Central_GetTeamMessageData() = [formatted text, team index]) (red for team 1, blue for team 2, the team logo by index); 82664550 hides it after 120 updates (4 s) with the screen event 14. Ours: `CentralMessage::team` and `TEAM_DISPLAY_SECONDS` in `hud_central.rs`, the export's `team_indication` (`ID_CHALLENGE_CENTRAL_MESSAGE_TEAMINDICATION`, "You are on {0:s}", on all 26 contest rows), the host's round 1 countdown with the player's team display name. Checked by main 2026-12-18: the three type values (dump: 0.0 / 1.0 / 2.0) and 82664550 (Ghidra: +0x1F0 counts to 0x78, then the screen event 0xE); the asset test runs SetState 13 / 14 on the retail hudcentral movie. The team logo: Game.ImageRenderer_LoadTeamLogo (825A5B20) loads the team's logo texture by team index (`image_renderer_host::ImageSlots`, since 2026-12-20; see the stance logos and default logo notes below).
-- Team results screen (2026-12-18, b1093 section 2, b1097 section 3): the end dialog opens template 35 endchallenge_teams whenever team results are set (`end_dialog_host.rs` `EndDialogScreen::movie`; a set without the movie keeps the other end movies). Its one native `Mission.GetTeamResultsDataBlock` answers 17 items from `TeamResultsView` (skate-core `challenges/results.rs`): offline flag, table field 0, title, final flag, the player's team, the player's row in its team, the layout (TeamChallengeInt 10 / Float 11); per team its name, rank (by rounds won; equal: both 2), round score, rounds won and its rows. Rows sort by score (825BCDC8 with 825BCD58 / 825BCD90) and get places across both teams (825BCE90: both lists walked together, a tie gives both rows the place and skips one). Checked by main 2026-12-18 in Ghidra: the two comparators, the sort, the place walk, the row builder 825BD398 and the local row 825BD0C8. Contests fill it at each round's results (`contest_host.rs` `team_round_results`). The menu movie export now includes endchallenge_teams (a Refresh Game Files adds it; trial export 2026-12-18: 70 movies). The end options (contest_shared end_options.stateenter @210-398, read by main 2026-12-19) open it too (`team_final_results`): final flag set, title CONTEST_STANDINGS, the team rows ranked by rounds won with the rounds won as their score (3-arg Results_SetPlayerData; the rounds won field is written as 0, how the binding fills a missing 7th arg is not checked), and the member tables in layout Name (13): each team in TeamStandings order (the last round's scores, highest first) with every score 0, so the place walk ties each pair (1, 3, ...), as retail's does. Races with teams fill it at the end dialog (`race_host.rs` `team_race_results`; race_shared build_results.stateenter @3-414 and setup_code's HeatTimeSorter, read by main 2026-12-19): team rows ranked by the heat's points (TeamData Rank / TotalPoints, `RaceRun::team_points`), layout PlaceNameScoreTime (6), each team's racers in HeatTimeSorter order (finishers by time, then the racers without a time) with their race points (`RaceRun::heat_points`); no final flag (build_results never sets it). Team rank (race_shared end_heat.stateenter @486-539, read by main 2026-12-23): more TotalPoints ranks 1; on a tie the team of RoundStandings[1] ranks 1 when that racer has a time, else both teams rank 2 (`RaceRun::team_points` leader). The rows' time item (825BCCB8, read by main 2026-12-19 with a dump of 82165A10 / 822217BC / 822217C8): a time of 0 or more prints as the race rows' time text (82FDE25E through Text_FormatDuration), a negative one as "%s" of ID_RACE_DNF; race rows carry the racer's finish time or -1. The float layout (0xB) shows the distance (825BCC10, read by main 2026-12-23: clamped at 0, `%.1f` at 822217A0 into ID_COMMON_DISTANCE; `results::Cell::Distance`, rendered by `end_dialog_host::cell_value`). Contest rows, which no Results_SetPlayerTime reaches, keep the reset time 0.0 (825EC878 from 825ECD18, read by main 2026-12-23), whose time text (8290EB38) is empty. The DNF byte +0x48 (ID_SCORE_NOT_COUNTED through 825BCB08) stays clear, as in retail single player: its only writer is Results_SetPlayerScoreIgnored (82854E98), called only by turn_based_uniform, spot_battle and hall_of_meat (db.big search 2026-12-23), from PlayerData.ScoreIgnored, which turn_based_uniform setup (closure @23-35) sets only in team play for a team's players ranked past the smaller team's size; the stance logos (2026-12-20, [code] 82561D50 / 8255B050): a row with IsGVR (field 16FD5744C575EB3F, the "type record" byte) shows logo_goofy / logo_regular instead of its list, team 0 goofy when the player check (830CFD94 +0xC4, vt+0x80) is 1 (and when no player is found), else regular; ported (`team_logo_assets` swaps by the player's stance), NOT RETAIL YET: that check read as goofy is not checked, the two textures come from createacharacter.big (0x2c7f3818003700b5 / b6, b1098; fedynamic.big has no copy), exported by setup as `logo_object_team_brand_logo_goofy_mat` / `..._regular_mat` (`prepare_menu_movies.py` `stance_logos`, 2026-12-22; needs a Refresh Game Files); a team challenge without a logo list shows element 0 of online_unranked_red / _blue (825A5B20 takes element v mod 8; v from 82742E78 is not read); the HUD team banner shows the team logo since 2026-12-20: `scoring_hud.rs` loads hudcentral with its import libraries (`hud_central::Runtime::load_linked`, the challenge HUDs' `HudLibraries`, registerClass and the class constructor step), so source/controls/image_renderer's Image_Renderer_Component links; the central bindings answer `Game.ImageRenderer_*` with an image slot set holding the challenge HUD state's `team_logos` (set by the contest and race hosts), and the HUD decodes a `slot/<n>` draw's `asset/<name>` from the menu set's fe/cas/logos images (manifest) on first use. Test: `hud_central::tests::the_team_banner_loads_its_teams_logo_through_the_linked_image_renderer` (data-gated). On screen: not checked yet (needs a Refresh Game Files and a team challenge run). Team logos (2026-12-19, research b1098, its claims checked by main: the disc lists of street_dwtn_02 / race_univ_02 / street_dwtn_01 and the hashes of current_singleplayer, logo_cliche, logo_deluxe; the textures in the install): `challenges.py` exports each team row's logo list (field E10D67CDC096505D, challenge_team_logos rows by hash) as the menu export's texture names (brand rows `logo_object_team_brand_<row>_mat`, team color rows `logo_object_team_<row>_mat`); `contest_host::team_logo_assets` turns `current_singleplayer` / `current` into the career logo and fills the defaults; the team results view carries them to the image slots, and `image_renderer_host` answers LoadTeamLogo(team, slot) with that team's texture (team below 0: nothing, 825A5B20).
+- Team results screen (2026-12-18, b1093 section 2, b1097 section 3): the end dialog opens template 35 endchallenge_teams whenever team results are set (`end_dialog_host.rs` `EndDialogScreen::movie`; a set without the movie keeps the other end movies). Its one native `Mission.GetTeamResultsDataBlock` answers 17 items from `TeamResultsView` (skate-core `challenges/results.rs`): offline flag, table field 0, title, final flag, the player's team, the player's row in its team, the layout (TeamChallengeInt 10 / Float 11); per team its name, rank (by rounds won; equal: both 2), round score, rounds won and its rows. Rows sort by score (825BCDC8 with 825BCD58 / 825BCD90) and get places across both teams (825BCE90: both lists walked together, a tie gives both rows the place and skips one). Checked by main 2026-12-18 in Ghidra: the two comparators, the sort, the place walk, the row builder 825BD398 and the local row 825BD0C8. Contests fill it at each round's results (`contest_host.rs` `team_round_results`). The menu movie export now includes endchallenge_teams (a Refresh Game Files adds it; trial export 2026-12-18: 70 movies). The end options (contest_shared end_options.stateenter @210-398, read 2026-12-19) open it too (`team_final_results`): final flag set, title CONTEST_STANDINGS, the team rows ranked by rounds won with the rounds won as their score (3-arg Results_SetPlayerData; the rounds won field is written as 0, how the binding fills a missing 7th arg is not checked), and the member tables in layout Name (13): each team in TeamStandings order (the last round's scores, highest first) with every score 0, so the place walk ties each pair (1, 3, ...), as retail's does. Races with teams fill it at the end dialog (`race_host.rs` `team_race_results`; race_shared build_results.stateenter @3-414 and setup_code's HeatTimeSorter, read 2026-12-19): team rows ranked by the heat's points (TeamData Rank / TotalPoints, `RaceRun::team_points`), layout PlaceNameScoreTime (6), each team's racers in HeatTimeSorter order (finishers by time, then the racers without a time) with their race points (`RaceRun::heat_points`); no final flag (build_results never sets it). Team rank (race_shared end_heat.stateenter @486-539, read 2026-12-23): more TotalPoints ranks 1; on a tie the team of RoundStandings[1] ranks 1 when that racer has a time, else both teams rank 2 (`RaceRun::team_points` leader). The rows' time item (825BCCB8, read 2026-12-19 with a dump of 82165A10 / 822217BC / 822217C8): a time of 0 or more prints as the race rows' time text (82FDE25E through Text_FormatDuration), a negative one as "%s" of ID_RACE_DNF; race rows carry the racer's finish time or -1. The float layout (0xB) shows the distance (825BCC10, read 2026-12-23: clamped at 0, `%.1f` at 822217A0 into ID_COMMON_DISTANCE; `results::Cell::Distance`, rendered by `end_dialog_host::cell_value`). Contest rows, which no Results_SetPlayerTime reaches, keep the reset time 0.0 (825EC878 from 825ECD18, read 2026-12-23), whose time text (8290EB38) is empty. The DNF byte +0x48 (ID_SCORE_NOT_COUNTED through 825BCB08) stays clear, as in retail single player: its only writer is Results_SetPlayerScoreIgnored (82854E98), called only by turn_based_uniform, spot_battle and hall_of_meat (db.big search 2026-12-23), from PlayerData.ScoreIgnored, which turn_based_uniform setup (closure @23-35) sets only in team play for a team's players ranked past the smaller team's size; the stance logos (2026-12-20, [code] 82561D50 / 8255B050): a row with IsGVR (field 16FD5744C575EB3F, the "type record" byte) shows logo_goofy / logo_regular instead of its list, team 0 goofy when the player check (830CFD94 +0xC4, vt+0x80) is 1 (and when no player is found), else regular; ported (`team_logo_assets` swaps by the player's stance), NOT RETAIL YET: that check read as goofy is not checked, the two textures come from createacharacter.big (0x2c7f3818003700b5 / b6, b1098; fedynamic.big has no copy), exported by setup as `logo_object_team_brand_logo_goofy_mat` / `..._regular_mat` (`prepare_menu_movies.py` `stance_logos`, 2026-12-22; needs a Refresh Game Files); a team challenge without a logo list shows element 0 of online_unranked_red / _blue (825A5B20 takes element v mod 8; v from 82742E78 is not read); the HUD team banner shows the team logo since 2026-12-20: `scoring_hud.rs` loads hudcentral with its import libraries (`hud_central::Runtime::load_linked`, the challenge HUDs' `HudLibraries`, registerClass and the class constructor step), so source/controls/image_renderer's Image_Renderer_Component links; the central bindings answer `Game.ImageRenderer_*` with an image slot set holding the challenge HUD state's `team_logos` (set by the contest and race hosts), and the HUD decodes a `slot/<n>` draw's `asset/<name>` from the menu set's fe/cas/logos images (manifest) on first use. Test: `hud_central::tests::the_team_banner_loads_its_teams_logo_through_the_linked_image_renderer` (data-gated). On screen: not checked yet (needs a Refresh Game Files and a team challenge run). Team logos (2026-12-19, research b1098, its claims checked: the disc lists of street_dwtn_02 / race_univ_02 / street_dwtn_01 and the hashes of current_singleplayer, logo_cliche, logo_deluxe; the textures in the install): `challenges.py` exports each team row's logo list (field E10D67CDC096505D, challenge_team_logos rows by hash) as the menu export's texture names (brand rows `logo_object_team_brand_<row>_mat`, team color rows `logo_object_team_<row>_mat`); `contest_host::team_logo_assets` turns `current_singleplayer` / `current` into the career logo and fills the defaults; the team results view carries them to the image slots, and `image_renderer_host` answers LoadTeamLogo(team, slot) with that team's texture (team below 0: nothing, 825A5B20).
 
 **Problem.** The street / vert contests and demos (eChallengeTypes 8 Street, 0xF Vert, 2 Demo; the career's contest family) had no runner, so their challenges, their results and the contest music could not run.
 
@@ -2838,7 +3018,7 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
 
 **Change (step 3, the host).** `crates/skate-game/src/contest_host.rs`: `SKATE_CONTEST=<id>` arms the contest on its own map (dropped on a map change) and feeds the run the player's banked sequences (`Challenges::banked_this_frame`, taken once per frame by the challenges system). `ContestRun` emits `TeleportToStart` at setup_round (SoloRun: before each run); the host puts the player at the round's `start_matrix`. Music: the contest's triggers go to `music_zones` `contest_trigger` (the playlist branch of 8248B258 -> 8249E1E8): 0 Countdown stops the music, 1 Start queues the challenge's playlist on the soundtrack graph, 12 StopChallengeMusic gives the music back to the zones, which wait while a contest owns it. Tests: contest_host rows to params, music_zones contest trigger.
 
-**Not retail yet (labeled in the code).** The AI competitors' scores are a stand-in (retail's AI riders land their own tricks): solo runs roll from the round's SoloRun ranges (data), and in normal rounds a competitor without a riding NPC scores the player's round score times a seeded 0.7 to 1.3 (contest_host.rs `AiScoreStandIn`; no retail or disc source, audit b1114); the round results and end options screens are not ported, the host continues at once; every banked sequence counts (no trick-type, boundary or spot volume gates); trigger 6 AlmostOver's 3000 ms fade to level 2 is not played (no stream fades yet).
+**Not retail yet (labeled in the code).** The AI competitors' scores are a stand-in (retail's AI riders land their own tricks): solo runs roll from the round's SoloRun ranges (data), and in normal rounds a competitor without a riding NPC scores the player's round score times a seeded 0.7 to 1.3 (contest_host.rs `AiScoreStandIn`; no retail or disc source, audit b1114); every banked sequence counts (no trick-type, boundary or spot volume gates).
 
 **Verification (step 3, 2026-11-11).** Desktop dev build, `SKATE_CHALLENGES=1 SKATE_CONTEST=street_dwtn_04` on DownTown (install given the step 3 contests export, restored and hash-checked after, settings too): three 90 s rounds, the player placed at each round's start locator, a 3 s countdown per round, place points 3 / 6 / 9 to all four with an idle player (the stand-in scales the player's 0), end Owned (ties for first win, b1009 §1). With the soundtrack on no contest music plays (retail: Interactive Mode only); in Interactive Mode trigger 1 queues the challenge's playlist and its first song plays. Trigger 0 at an env start is dropped while the saved music mode is still being applied at map load (test start only).
 
@@ -2894,7 +3074,8 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
 
 **Verification.** Unit tests `path_filter` (names parse like retail, the match rules, a round picking its named lines); contest tests pass. In game: laptop milestone 3 (needs Refresh Game Files for the new export).
 
-**Next.** the trick-type and boundary gates on the player's sequences (b1009 §2); the AlmostOver fade.
+**Next.** the trick-type and boundary gates on the player's sequences (b1009 §2). The AlmostOver fade is in
+(2026-12-30, doc 11 "Contest music near the end of a round").
 
 **Verification.** Unit tests `contest_run` (place points and ties, best vs cumulative and the AI adjustment, ties for the top total win with the music order, SoloRun best run and AI rolls, TimedRunSingle zero and the failed demo).
 
@@ -2946,7 +3127,7 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
 
 **Change.** `crates/skate-core/src/challenges/film_run.rs`: the graph as an engine-independent machine in the own the spot / tutorial runner style (deferred state changes, enter on flush): 18 states (initial .. complete), the per-type rule table (`Rules::retail`), `ChallengeResultSelector` (films repair and go on unless every objective is complete or the film timer ran out; follow the leader ends unless a boundary it has was left [inferred, b875 §5]), the timers (countdown delay 1.5 s, PrefilmTime, the film timer with its low-time warning, out of bounds 5 s, owned pending 0.5 s, wipeout 1.5 s, objective failed 1.5 s, AI restart 1 s / 0.2 s, the FTL window 10 s, check_ai poll 0.25 s), the result mapping (Win -> Owned, Kill -> Killed, Lose -> Abandoned). Every row value and graph constant is in `Params` with the family defaults (`Params::retail`), so a mod row can change them.
 
-**Not yet.** Follow the leader is hosted (next section); films and anywhere films are not. SimulPlay and the photo states are left out.
+**Not yet.** Follow the leader (next section), films and anywhere films are hosted by `ftl_host.rs`. SimulPlay and the photo states are left out.
 
 **Verification.** Tests `follow_the_leader_wins_when_the_owned_objective_completes_and_waits_half_a_second_for_a_kill`, `follow_the_leader_ends_abandoned_when_the_ten_second_window_runs_out_and_a_bail_changes_nothing`, `follow_the_leader_too_far_behind_fails_the_objective_and_ends_the_run`, `a_film_runs_out_of_time_and_a_wipeout_rearms_instead_of_ending`, `leaving_a_films_boundary_counts_down_and_coming_back_cancels_it`, `a_kill_beats_a_pending_owned_and_the_retail_values_are_data`.
 
@@ -2975,35 +3156,101 @@ The band's sign (2026-12-10, recomp 8246F300) [code]: offset = player - leader, 
 
 **Problem.** No challenge named the announcer character, so the announcer channel found no line in any contest (word 0 stayed 0: no record matches), and the wrong trick type warning had no voice.
 
-**Root cause / evidence** (research `.local/research/b1095-contest-announcer.md`, checked by main against the disc data). [code] `sub_82488330` binds the audio system's +1036 from the running challenge's row: its RefSpec 0xD7BB2B160CAF8ED6 leads to the challenge's `challenge_local_data` row (class 0x46A56ADDF284C381, key = the id's hash), field 0x4F16BE5B61BCC625 (type `Sk8::Audio::eSk8Characters`); no running challenge = 104 (nobody). [data] street_dwtn_01 = 36, vert_univ_04 = 4, race_dwtn_01 = 15, demo_indu_01 = 35 (read from the disc vaults by main). Only models 35 / 36 have an announcer id, so contests speak and races do not. [data] Event 24684 = `307_TypeWrong`, 24724 = `483_GloryRun` (the install's announcer events).
+**Root cause / evidence** (research `.local/research/b1095-contest-announcer.md`, checked against the disc data). [code] `sub_82488330` binds the audio system's +1036 from the running challenge's row: its RefSpec 0xD7BB2B160CAF8ED6 leads to the challenge's `challenge_local_data` row (class 0x46A56ADDF284C381, key = the id's hash), field 0x4F16BE5B61BCC625 (type `Sk8::Audio::eSk8Characters`); no running challenge = 104 (nobody). [data] street_dwtn_01 = 36, vert_univ_04 = 4, race_dwtn_01 = 15, demo_indu_01 = 35 (read from the disc vaults by main). Only models 35 / 36 have an announcer id, so contests speak and races do not. [data] Event 24684 = `307_TypeWrong`, 24724 = `483_GloryRun` (the install's announcer events).
 
 **Change.** `challenges.py` writes `announcer` on every challenge row (104 without a row); `contest_host::sync_announcer` sets `LivingWorldAudio::announcer` while a contest runs and clears it after; the wrong type warning sends `AnnouncerSpeechEvent` 24684 with the modifier bit (`type_wrong_words`). A mod still names its own announcer through `sdk.world_audio.announcer` (the engine's wins while a contest runs).
 
-**Glory run (483).** setup_code's UpdateScore closure (@415-503 and @504-731, read by main 2026-12-17): the scorer moves up one place at a time past a competitor with a strictly lower round score; passing into first place sets TookTheLead, and so do the round's first points (PointsScoredInThisRound, reset per round). With TookTheLead, teams off, not a Photo challenge and the round's RunType SoloRun or SoloRunCycle, the closure plays `PlayAnnouncerSpeech(483)` (`483_GloryRun`, event 24724, word 0 only) after the NPC lead lines; any competitor. Ours: `took_the_lead` and the 483 send in the score loop. [inferred] eRunType values by the enum's string order (b877: SoloRun 1, SoloRunCycle 2; the disc uses 1 in 5 rounds); a scorer tied with the leader before the score counts as not leading; only scored lines feed it (the SoloRun AI rolls at setup do not).
+**Glory run (483).** setup_code's UpdateScore closure (@415-503 and @504-731, read 2026-12-17): the scorer moves up one place at a time past a competitor with a strictly lower round score; passing into first place sets TookTheLead, and so do the round's first points (PointsScoredInThisRound, reset per round). With TookTheLead, teams off, not a Photo challenge and the round's RunType SoloRun or SoloRunCycle, the closure plays `PlayAnnouncerSpeech(483)` (`483_GloryRun`, event 24724, word 0 only) after the NPC lead lines; any competitor. Ours: `took_the_lead` and the 483 send in the score loop. [inferred] eRunType values by the enum's string order (b877: SoloRun 1, SoloRunCycle 2; the disc uses 1 in 5 rounds); a scorer tied with the leader before the score counts as not leading; only scored lines feed it (the SoloRun AI rolls at setup do not).
 
 **New lead message.** In a contest's other rounds (not SoloRun / SoloRunCycle) the same closure shows `ShowModifiedCentralMessage(C.CentralMessageHALIDNewLeadYou)` for the player, else `C.CentralMessageHALIDNewLead` in White with the competitor's name (@611-631). Ours: `new_lead_message` (the name id is looked up as text, `CentralMessage::localize_args`); the export reads both ids through the framework chain (`lead_messages`). [data] Only two framework rows carry them (0x4F6CAF7A806B0522: ID_CONTEST_CENTRALMESSAGE_NEWLEADYOU / ID_CONTEST_MODCENTRALMESSAGE_NEWLEAD; 0x53D47C6811758DEF: ID_SKATE_NEWLEADERYOU / ID_SKATE_NEWLEADER), and no disc challenge's parameter chain reaches either (main walked all 312 local rows 2026-12-17; contests run street/vert -> contests -> default), so on the disc the contests export none and show nothing; a row that sets them (a mod) shows them. Not checked: what retail draws for a nil id.
 
-**Lead lines.** Each round row carries tSpeechInfo {u32 character, u16 script line, u16} for AudioNewLeader (411, `411_new_lead`), AudioLeadLate (413, `413_Leadlate`) and AudioLeadEarly (line 0 on every disc row), plus AudioNewLeaderPoints / AudioNewLeaderTime / AudioLeadLateTime / AudioLeadEarlyTime ([data] read by main 2026-12-17; research b1096). UpdateScore (@504-731, read by main): teams on, PlayNPCSpeechUsingAttribute(AudioNewLeader) when a team passes the other; solo runs, AudioNewLeader about the leader, then AudioLeadLate when the player leads with less than AudioLeadLateTime left, then 483; other rounds, AudioLeadEarly within AudioLeadEarlyTime seconds of the round start, else a NewLeaderTimerID of AudioNewLeaderTime seconds, then the same late line. run_round.timerexpired (@249-297, read by main): at the timer, AudioNewLeader about the rank 1 competitor when it leads rank 2 by at least AudioNewLeaderPoints. PlayNPCSpeechUsingAttributeAndSkaterIndex passes the skater's character as the line's pro (82843A08, b1096). Ours: the export's round `speech`; `lead_lines` / `new_leader_on_expiry` and the timer in contest_host.rs; the line names its announcer event by script id (`411` -> `411_new_lead`), the pro is the competitor's voice (player 0). [inferred] The line's own character is not sent: the challenge's announcer speaks it (equal on every disc contest: lines 35 / 36 vs announcer 35 / 36, checked by the export 2026-12-17); team ranks before the first score; ties ranked by competitor order.
+**Lead lines.** Each round row carries tSpeechInfo {u32 character, u16 script line, u16} for AudioNewLeader (411, `411_new_lead`), AudioLeadLate (413, `413_Leadlate`) and AudioLeadEarly (line 0 on every disc row), plus AudioNewLeaderPoints / AudioNewLeaderTime / AudioLeadLateTime / AudioLeadEarlyTime ([data] read 2026-12-17; research b1096). UpdateScore (@504-731, read): teams on, PlayNPCSpeechUsingAttribute(AudioNewLeader) when a team passes the other; solo runs, AudioNewLeader about the leader, then AudioLeadLate when the player leads with less than AudioLeadLateTime left, then 483; other rounds, AudioLeadEarly within AudioLeadEarlyTime seconds of the round start, else a NewLeaderTimerID of AudioNewLeaderTime seconds, then the same late line. run_round.timerexpired (@249-297, read): at the timer, AudioNewLeader about the rank 1 competitor when it leads rank 2 by at least AudioNewLeaderPoints. PlayNPCSpeechUsingAttributeAndSkaterIndex passes the skater's character as the line's pro (82843A08, b1096). Ours: the export's round `speech`; `lead_lines` / `new_leader_on_expiry` and the timer in contest_host.rs; the line names its announcer event by script id (`411` -> `411_new_lead`), the pro is the competitor's voice (player 0). [inferred] The line's own character is not sent: the challenge's announcer speaks it (equal on every disc contest: lines 35 / 36 vs announcer 35 / 36, checked by the export 2026-12-17); team ranks before the first score; ties ranked by competitor order.
 
-**Round lines.** Each round row also carries AudioRoundStart (403 `403_start`), AudioRoundStartHistory (481 / 482 / 436 on a few rows), AudioRoundEnd (424 `424_time_up`), AudioRoundEndWarning (408 `408_time`) with AudioRoundEndWarningTime, and AudioOutOfBoundsWarning (415 `415_oob`) with AudioOutOfBoundsWarningTime ([data] b1096). Retail (contest_shared, read by main 2026-12-18): countdown.stateenter @103-116 plays AudioRoundStart with the round number as the modifier (sub_824AA378 event 0x6000: word 7 = 1 << (n - 1) [code, Ghidra]); @117-180 records the earlier round's winner (RoundStandings[1].CIndex, or with teams the player when the player's team won every round so far) and from round 2 plays AudioRoundStartHistory when every recorded winner is the player. run_round.stateenter @110-129 starts AudioRoundEndTimerID at RoundTime - 3 s and AudioRoundEndWarningTimerID at RoundTime - AudioRoundEndWarningTime; timerexpired @188-228 plays AudioRoundEnd (before the AlmostOver music) and AudioRoundEndWarning. triggerexitcollision @13-44 starts OOBTimerID (AudioOutOfBoundsWarningTime) when the player leaves RoundBoundary and the round has the line; triggerentercollision @44-54 removes it; timerexpired @229-248 plays AudioOutOfBoundsWarning. setup_round keeps RoundStandings into the countdown and rebuilds it only for solo run rounds (sorted by the AI's random scores, @846-932), so before a solo round the recorded winner is that round's top AI. Ours: `round_start_lines`, `round_winner`, `next_leader` (the standings' first place changes only on a strictly higher score [inferred: equal to UpdateScore's one place at a time]), the end line on the core's audio end timer (MusicTrigger 6), the warning and out of bounds timers in the host. Fixed with it: the lead lines and the glory run read the next round's row (`rounds.get(round)` with the 1-based round), so the last round had none.
+**Round lines.** Each round row also carries AudioRoundStart (403 `403_start`), AudioRoundStartHistory (481 / 482 / 436 on a few rows), AudioRoundEnd (424 `424_time_up`), AudioRoundEndWarning (408 `408_time`) with AudioRoundEndWarningTime, and AudioOutOfBoundsWarning (415 `415_oob`) with AudioOutOfBoundsWarningTime ([data] b1096). Retail (contest_shared, read 2026-12-18): countdown.stateenter @103-116 plays AudioRoundStart with the round number as the modifier (sub_824AA378 event 0x6000: word 7 = 1 << (n - 1) [code, Ghidra]); @117-180 records the earlier round's winner (RoundStandings[1].CIndex, or with teams the player when the player's team won every round so far) and from round 2 plays AudioRoundStartHistory when every recorded winner is the player. run_round.stateenter @110-129 starts AudioRoundEndTimerID at RoundTime - 3 s and AudioRoundEndWarningTimerID at RoundTime - AudioRoundEndWarningTime; timerexpired @188-228 plays AudioRoundEnd (before the AlmostOver music) and AudioRoundEndWarning. triggerexitcollision @13-44 starts OOBTimerID (AudioOutOfBoundsWarningTime) when the player leaves RoundBoundary and the round has the line; triggerentercollision @44-54 removes it; timerexpired @229-248 plays AudioOutOfBoundsWarning. setup_round keeps RoundStandings into the countdown and rebuilds it only for solo run rounds (sorted by the AI's random scores, @846-932), so before a solo round the recorded winner is that round's top AI. Ours: `round_start_lines`, `round_winner`, `next_leader` (the standings' first place changes only on a strictly higher score [inferred: equal to UpdateScore's one place at a time]), the end line on the core's audio end timer (MusicTrigger 6), the warning and out of bounds timers in the host. Fixed with it: the lead lines and the glory run read the next round's row (`rounds.get(round)` with the 1-based round), so the last round had none.
 
 **Results lines.** Round rows also carry AudioResultsScreen (425 on 36 rows, 498 `498_TeamResults` on 28, 442 on 1), AudioResultsScreenWin / Lose (1238 / 1239 on one round, character 4), AudioRunComplete (417 on 10) and AudioEliminated (none) ([data], export 2026-12-18). Retail results_screen.stateenter @776-831 (SinglePlayer): with ContestElimination and the player eliminated, AudioEliminated; otherwise AudioResultsScreen with the round number as the modifier, then AudioResultsScreenWin when RoundStandings[1].CIndex is the player, else AudioResultsScreenLose. Ours: `results_lines` on the core's RoundResults, the win by the tracked standings leader. Path end: triggerentercollision @197-264 plays AudioRunComplete when the player (CIndex == LocalPlayerIndex) enters the round's PathEndVolume while ScoringEnabled, and @353-366 ends a TimedRunSingle round for the player. Ours: the export writes `path_end_volume` (shape from the round's hull, as the boundary); the host plays AudioRunComplete and sends the core's PathEnd when the player enters it during the run (ScoringEnabled read as the run_round state [inferred]). On the disc only two rounds have a PathEndVolume ([data], export 2026-12-18): vert_univ_04 (TimedRunSingle, spot volume 010: the round ends there) and street_indu_02 round 2 (normal run, its own boundary: nothing happens there). None of the 10 rounds with AudioRunComplete has one, so retail never says 417 with the disc data, and neither do we. Not ported because no disc round reaches them: the solo run path end (@265-311: stop the round timer, pin the AI, ID_CHALLENGE_SOLORUN_NEWBEST or ID_CHALLENGE_SOLORUN_COMPLETE, a 2 s pause timer) and the TimedRunMulti / SoloRunCycle start locator cycling (@205-238, @312-352). Desktop runs 2026-12-18 (street_dwtn_01, autopilot, 3 min; sessions desktop-contest-street_dwtn_01-20261218-135351 / -135920, the second with world_speech debug logging): 408 and 424 played at their times, the round 2 start played 403 with word 7 = 2 and, after the player won round 1 (3053 to 1856), 481; 415 played on leaving the boundary. Not heard, both from starting the contest at map load: the round 1 403 (requested 9 s before the announcer bank loaded; requests without a loaded bank are dropped) and the round 1 425 (refused NotFollow(24645): the gate counts a never-played 442 as played at clock 0, and the speech clock started under 90 s before the results; retail's clock runs from the game's start, doc 15). Not ported: AudioEliminated (no elimination contest on the disc), event 498's word 31.
 
-**NOT RETAIL YET.** Event 411's word 11 (b1096) is filled since 2026-12-19: 824AA378's 0x6004 (24580 `411_new_lead`) and 0x6032 (24626 `413_Leadlate`) branches take word 2 and word 11 from the same aud_characteristics row, word 11 = `SPCH3Type_ip_id_Ann` (`90B7031571716686`, i32; on the disc 0 for 100 models, 1 for one, 2 for 11), exported as `ped_models[..].announcer_ip` and written by `world_speech.rs` for those two events when the request names a pro (what the word selects among the takes: not read); the other families (films 30 / 40, tutorials 31, photos, races) do not name their character (none of them has an announcer id on the disc, so nothing audible changes); event 0x6000 also requests character 0x27 line 400 (`Speech_Play(sys, 0x27, 400, 0, 0)` in 824AA378, re-read by main 2026-12-19: a hard-coded character, the same argument the 0x6004 branch fills with the event's character for its 401 line); line 400 is the taunt family (`400_<character>_..._taunt`), and no speech bank on the disc has a clip for character 39 (announcer, maincast, livingworld and nis checked 2026-12-19: taunts exist for 1-29 and 89-96), so the request finds nothing to play and is not ported; the out of bounds effect is ported since 2026-12-20 (see "Out-of-bounds static" below); the competitor timer at AudioOutOfBoundsWarningTime + 3 s (triggerexitcollision @17-26; timerexpired @478-501 then AI.RepositionAI(id, StartLocation, id, false, 0) for that competitor, the player included [what RepositionAI does for the player is not read]) is not ported (the ReturnToChallengeArea message is: the host shows CentralMessageHALIDReturnToChallengeArea when the player leaves RoundBoundary, @31-34, the text from the contest row or the framework default); AudioEliminationContest (no disc row sets it) is not ported; the binding's hop from its arg 2 to word 17 (vt+0x3C target) is not read (b1095 part 2: the word is proven at 824AA148).
+**NOT RETAIL YET.** Event 411's word 11 (b1096) is filled since 2026-12-19: 824AA378's 0x6004 (24580 `411_new_lead`) and 0x6032 (24626 `413_Leadlate`) branches take word 2 and word 11 from the same aud_characteristics row, word 11 = `SPCH3Type_ip_id_Ann` (`90B7031571716686`, i32; on the disc 0 for 100 models, 1 for one, 2 for 11), exported as `ped_models[..].announcer_ip` and written by `world_speech.rs` for those two events when the request names a pro (what the word selects among the takes: not read); the other families (films 30 / 40, tutorials 31, photos, races) do not name their character (none of them has an announcer id on the disc, so nothing audible changes); event 0x6000 also requests character 0x27 line 400 (`Speech_Play(sys, 0x27, 400, 0, 0)` in 824AA378, re-read 2026-12-19: a hard-coded character, the same argument the 0x6004 branch fills with the event's character for its 401 line); line 400 is the taunt family (`400_<character>_..._taunt`), and no speech bank on the disc has a clip for character 39 (announcer, maincast, livingworld and nis checked 2026-12-19: taunts exist for 1-29 and 89-96), so the request finds nothing to play and is not ported; the out of bounds effect is ported since 2026-12-20 (see "Out-of-bounds static" below); the competitor timer at AudioOutOfBoundsWarningTime + 3 s (triggerexitcollision @17-26; timerexpired @478-501 then AI.RepositionAI(id, StartLocation, id, false, 0) for that competitor, the player included [what RepositionAI does for the player is not read]) is not ported (the ReturnToChallengeArea message is: the host shows CentralMessageHALIDReturnToChallengeArea when the player leaves RoundBoundary, @31-34, the text from the contest row or the framework default); AudioEliminationContest (no disc row sets it) is not ported; the binding's hop from its arg 2 to word 17 (vt+0x3C target) is not read (b1095 part 2: the word is proven at 824AA148).
 
 **Verification.** Test `the_wrong_type_line_carries_the_variants_modifier_bit_in_word_17`. Export: 174 rows carry `announcer` (contests 35 / 36, vert_univ_04 4, races 104 but race_dwtn_01 15), 18 s. Desktop run of street_dwtn_01 (autopilot, 2 min, 2026-12-17): `SKATE_CONTEST announcer Some(36)`, then `AUDIO_WORLD announcer speech on: 405 clips, 63 events`; no wrong type warning came up in the run, so line 307 is not heard yet. Lead lines: tests `lead_lines_follow_update_score_and_the_new_leader_timer`, `the_new_lead_message_names_the_rider_or_tells_the_player`, `passing_into_first_place_or_the_rounds_first_points_take_the_lead` (contest tests 15 passed); desktop run of street_dwtn_01 (autopilot, 2 min, 2026-12-17 23:49, log `.local/session-logs/desktop-contest-street_dwtn_01-20261217-234902`): the new leader timer fired 4 times and the announcer played `411_36_Newlead_Dill`, `_Dyrd` and `_Smith` for the matching riders; the first request (4 s after the announcer loaded) has no played line, not checked why. Not seen in a run: 413 (the player never led), the solo 411 / 483 and the team line.
 
 ### Out-of-bounds static (2026-12-20)
 
-**Retail.** Leaving the challenge area fills the screen with static that grows over 5 seconds; then the player is put back inside the area (the user's retail play). contest_shared run_round.timerexpired @233-239 starts it with Effects.StartEffect(eChallengeEffect.OOB, 5.0) when OOBTimerID runs out [code]; triggerentercollision @38-43 drops it with ResetEffect(OOB) for the local player [code]. The own-the-lot activities start it on leaving the boundary and move the player back to the Location when their 5 s out-of-bounds timer ends (`activity_run.rs`, b1088). Native side: Fade_Start mode 0 ramps cMsgOutOfBoundaryAmount 0 to 1 over the time and a full-screen post pass draws it (research b1099, agent; the pass's picture was not decoded).
+**Retail.** Leaving the challenge area fills the screen with static that grows over 5 seconds; then the player is put back inside the area (the user's retail play). contest_shared run_round.timerexpired @233-239 starts it with Effects.StartEffect(eChallengeEffect.OOB, 5.0) when OOBTimerID runs out [code]; triggerentercollision @38-43 drops it with ResetEffect(OOB) for the local player [code]. The own-the-lot activities start it on leaving the boundary and move the player back to the Location when their 5 s out-of-bounds timer ends (`activity_run.rs`, b1088). Native side: Fade_Start mode 0 ramps cMsgOutOfBoundaryAmount 0 to 1 over the time and a full-screen post pass draws it (research b1099; the picture: "The look" below).
 
-**Ours.** `crates/skate-game/src/oob_static.rs`: `OobStatic` ramps 0 to 1 over the given seconds and ends with the ramp, `reset` drops it at once; a full-screen layer of gray noise, redrawn every frame, at that opacity. Activities: `Command::OutOfBoundsEffect(on)` starts it with the activity's `out_of_bounds_time` or resets it (`activity_host.rs`). Contests: when OOBTimerID runs out the static starts for 5 s (`OOB_EFFECT_SECONDS`), re-entering the boundary or the round stopping resets it (`contest_host.rs`). Since 2026-12-27 the static's end moves nobody: the player goes back to the round's start slot 0 once, on the run's `Command::Reposition` (`contest_run.rs`, the competitor's out of bounds timer at AudioOutOfBoundsWarningTime + 3 s from the exit, armed on every RoundBoundary exit, triggerexitcollision @11-26; fired by timerexpired @481-500; removed on re-entry, triggerentercollision @13-29). With the disc rows' AudioOutOfBoundsWarningTime 1 that is 4 s after the exit, 3 s into the 5 s static (the static starts at 1 s and ends at 6 s). Test `a_competitor_out_of_bounds_too_long_goes_back_to_the_start` (one Reposition at 4 s, nothing more to past the static's end).
+**Ours.** `crates/skate-game/src/oob_static.rs`: `OobStatic` ramps 0 to 1 over the given seconds and ends with the ramp, `reset` drops it at once; a full-screen post pass on the gameplay camera (`oob_static.wgsl`) draws retail's noise at that amount, under the HUD ("Draw order" below). Activities: `Command::OutOfBoundsEffect(on)` starts it with the activity's `out_of_bounds_time` or resets it (`activity_host.rs`). Contests: when OOBTimerID runs out the static starts for 5 s (`OOB_EFFECT_SECONDS`), re-entering the boundary or the round stopping resets it (`contest_host.rs`). The player goes back to the round's start slot 0 once, on the run's `Command::Reposition` (`contest_run.rs`, the competitor's out of bounds timer at AudioOutOfBoundsWarningTime + 3 s from the exit, armed on every RoundBoundary exit, triggerexitcollision @11-26; fired by timerexpired @481-500; removed on re-entry, triggerentercollision @13-29). With the disc rows' AudioOutOfBoundsWarningTime 1 that is 4 s after the exit, 3 s into the 5 s static (the static starts at 1 s and ends at 6 s); the host holds it until the static ends ("Put-back timing" below). Test `a_competitor_out_of_bounds_too_long_goes_back_to_the_start` (one Reposition at 4 s, nothing more to past the static's end).
 
 **Put-back timing (settled 2026-12-27).** In the graph the competitor's Reposition (outOfBoundsTimerID, AudioOutOfBoundsWarningTime + 3 s, triggerexitcollision@25; timerexpired@500 AI.RepositionAI) comes 3 s into the static (OOBTimerID at the warning time, timerexpired@239 StartEffect(OOB, 5.0)); run_round has no effectfinished handler. In retail play the player is seen going back only once the static is full (the user's account), so `contest_host` keeps a Reposition that arrives during the static (`oob_put_back`) and teleports the player when the static ends; with no static running it teleports at once; coming back inside or the round's end drops it. Not checked: whether RepositionAI's teleport transition (run_round has a teleporttransitionfinished handler; 8284A950, transition length not read) is what delays the visible move in retail.
 
-**NOT RETAIL YET.** The look is plain gray noise at the ramp's opacity, not retail's shader (technique 0x404923F8, not decoded). Where retail puts the contest player back (checked 2026-12-23): leaving RoundBoundary (run_round.triggerexitcollision @13-44) starts two timers, the competitor's outOfBoundsTimerID at AudioOutOfBoundsWarningTime + 3 s for every competitor, and (local player, rounds with AudioOutOfBoundsWarning) OOBTimerID at AudioOutOfBoundsWarningTime. OOBTimerID (timerexpired @229-248) starts the effect (5 s) and the warning speech only; run_round has no effectfinished handler, and the native cMsgEffectFinished handler 825ED368 acts on mode 1 (FadeIn) for the sign-up screen only. The competitor timer (@478-501) calls AI.RepositionAI(id, CurRound.StartLocation, id, false, 0) for that competitor, the player included (id 0 = slot 0, as ours). So the code repositions 3 s into the 5 s static (until 2026-12-27 ours put the player back when the static ended, as the user describes retail; now ours follows the code, see "Open, for the user" above); RepositionAI (8284A950) calls Teleport_TeleportPlayer on the teleport manager (+0x184) with the id, the location, the slot, false and time 0, a teleport transition (the run scripts wait for TeleportTransitionFinished after it, b1003 / b1005); how long that transition takes for the player is not read. guess_Boundary_UpdateTrigger 8256A0F0 is the world boundary (a radius check, guess_Checkpoint_SelectManual, guess_Teleport_RequestA), not the contest volume. The contest timer before the static only runs on rounds that carry AudioOutOfBoundsWarning (as the script's triggerexitcollision does).
+**The look (2026-12-30, research b1227 part 3).** Retail's shader is `postfx_basictex_fisheye_noisePS` ([shader] disassembled from `shaders_final.big`; that technique 0x404923F8 runs this program is [inferred]: of the four post shaders extracted only this one has the noise constants).
+- Texture (827ED7E8) [code]: 64 x 64, four channels, each channel of each texel 255 when a random byte is above 128, else 0.
+- Phases (827EDE58) [code, image constants]: every call adds 0.045 to phase 1 and 0.06 to phase 2, wrapping at 4; a phase crossfades one channel into the next (channel floor(p) at 1 - fract(p), the next at fract(p)). The scroll is four new random numbers in [0, 1) per call.
+- Pixel [shader]: n1 = noise(uv x (10, 5.625) + scroll.xy) . weights 1, n2 = noise(uv x (11, 6.625) + scroll.zw) . weights 2, speck = saturate(2 (n1 + n2) - 2), color = scene x vignette x (1 - s) + speck x s, with s = min(1, amount). So mostly black with bright specks, black and white only once the ramp is full.
 
-**Verification.** Tests `the_static_grows_over_its_time_then_goes_away`, `a_reset_drops_the_static_at_once`, `the_noise_changes_every_frame`. On screen: not checked yet.
+Ours: the texture is built once at startup with the session marker's generator (`session_marker/noise.rs`, the same shader's noise); the shader does the rest from one small uniform (no texture upload per frame). `StaticLook` (a resource) holds every value with retail's as the default: texture size, threshold, steps per second, phase steps, tilings, gain, offset; changing it takes effect at once (the texture is rebuilt only when its size or threshold changes). The pattern steps on the game clock while the static shows, so its speed does not depend on the frame rate.
+- Step rate: retail steps once per rendered frame, by fixed amounts with no time in them [code: 827FF7D0 (frame render) -> 827F53B0 -> 827F50B0 -> 827EE180 -> 827EDE58]. At the shipped game's 30 fps that is 30 steps per second, our rule for retail's per-frame behavior. The session marker's effect steps the same noise at 60 per second; no source for that rate was found, and it is left as it is.
+- [inferred] Linear filtering of the noise (as the marker's effect; retail's sampler state is not read).
+- The mix is retail's, in display values: the pass reads the finished picture, encodes it to sRGB, mixes and decodes it again (the view's texture holds linear values). Since 2026-12-30; before that a UI layer blended linear values over everything, and a bright speck over a mid gray scene came out too dark.
+- While the world is paused the static is hidden, as in retail: 827EDE58 uses strength 0 when PauseMan's world bit (1) is paused [code: `skate3_recomp.38.cpp:11591-11617`, bit test 82562148]. Ours takes the pause menu (the paused game clock), `ThePauseMan` and a mod's pause.
+
+**Settled from the code (2026-12-30).** Line numbers are `skate3_recomp.38.cpp`.
+- Lens warp and vignette: neutral in ordinary play, so there is nothing to port. PostFx_SetTintConstants 827F2828 sets f_Fisheye_Warp to (0, 1, 0, 0) unless the post flags (+0xD5C) carry 0x20 [code :22529-22551; value b1077]. 827F4D28 gives the static flags 286 (0x11E) | 0x80, without 0x20; only the modes 4414 and 6462 carry it, and the static's amount is in neither's conditions [code :28304-28325, :28328-28395, :28438-28471, :28495-28511]. With that warp the frame is sampled at its own position, and the gradient at u = 1, v = 0 (offset x 0 as captured, b1077), whose texel is white and whose address mode is clamp [data: the dumped texture and its fetch constant], so the shade is 1. If one of those modes is on while the static runs (an ICE scene uses the lens), retail draws the static over the warped, shaded frame, and so does ours: the lens pass runs first.
+- Second strength source, +0xC44: always 0 as far as the code shows. The one float store at that offset in the whole image is 827EB510's initialization to 0.0 [code :6138-6142, constant 82165A10]; 827EDE58 and 827F4D28 only read it. Not ruled out: a write through a pointer to another base.
+- Blend space: display values. The noise program has no encode or decode around `scene x (1 - s) + speck x s` [shader], and its scene input `f_video_screen_texture` is bound from the same slot (+232, then +664) as the main pass's `f_screen_texture` [code :8825-8833, :8022-8032], where the scene is square root encoded (doc 55); the main pass ends in the color cube, whose output is display values. That +232 holds the main pass's output by then is [inferred]. Not read: the format of the target it writes (+228).
+- Still open: the noise sampler's filter.
+
+**Draw order (2026-12-30).** Retail's frame function 827FF7D0 runs the post effects (827F53B0 -> 827F50B0 -> 827EE180) before Screen_Render2D (825D9168) [code], so the static covers the 3D picture and the HUD stays clean on top. Ours, in the gameplay camera's `Core3d` graph: Tonemapping, the retail tone pass (`ExposureLabel`), the scene lens and the menu blur (no order between those two), `EndMainPassPostProcessing`, the static, `UiPass`, Upscaling. The camera draws into the scene image, and the output camera shows that image with the HUD and menus over it (`graphics_menu.rs`).
+- Only the gameplay camera carries `StaticView`: video screens, skater photos and mod captures have cameras of their own and never show the static. Replay photos and Save to PC read the scene image, so a frame saved while the static runs has it in the picture.
+- While the static is hidden the pass returns before it touches the picture, and nothing is uploaded.
+- The pass draws at the internal resolution (the overlay's scale setting), like the rest of the picture.
+
+**Mods.** `sdk.world.set_tuning("oob_static", patch)`; unset fields keep retail's value, the first mod to set a field wins, and a stopped mod's patch is dropped. Read back with `world_tuning:oob_static`.
+
+| Field | Default | Range |
+|---|---|---|
+| `enabled` | true | false hides the static; the timers and the put-back stay |
+| `texture_size` | 64 | 1..512 texels |
+| `threshold` | 128 | 0..255, a random byte above it is white |
+| `steps_per_second` | 30 | 0..240 |
+| `phase_steps` | {0.045, 0.06} | each 0..4 |
+| `tilings` | {{10, 5.625}, {11, 6.625}} | each 0..256 |
+| `gain`, `offset` | 2, -2 | each -16..16 |
+
+`StaticLook`'s defaults are constants, so no base copy is kept. At most 16 pattern steps run per frame, so a high `steps_per_second` runs slower at a low frame rate.
+
+**Where retail puts the contest player back (checked 2026-12-23).** Leaving RoundBoundary (run_round.triggerexitcollision @13-44) starts two timers, the competitor's outOfBoundsTimerID at AudioOutOfBoundsWarningTime + 3 s for every competitor, and (local player, rounds with AudioOutOfBoundsWarning) OOBTimerID at AudioOutOfBoundsWarningTime. OOBTimerID (timerexpired @229-248) starts the effect (5 s) and the warning speech only; run_round has no effectfinished handler, and the native cMsgEffectFinished handler 825ED368 acts on mode 1 (FadeIn) for the sign-up screen only. The competitor timer (@478-501) calls AI.RepositionAI(id, CurRound.StartLocation, id, false, 0) for that competitor, the player included (id 0 = slot 0, as ours). So the code repositions 3 s into the 5 s static (ours holds that reposition until the static ends, see "Put-back timing" above); RepositionAI (8284A950) calls Teleport_TeleportPlayer on the teleport manager (+0x184) with the id, the location, the slot, false and time 0, a teleport transition (the run scripts wait for TeleportTransitionFinished after it, b1003 / b1005); how long that transition takes for the player is not read. guess_Boundary_UpdateTrigger 8256A0F0 is the world boundary (a radius check, guess_Checkpoint_SelectManual, guess_Teleport_RequestA), not the contest volume. The contest timer before the static only runs on rounds that carry AudioOutOfBoundsWarning (as the script's triggerexitcollision does).
+
+**Verification.** Tests `the_static_grows_over_its_time_then_goes_away`, `a_reset_drops_the_static_at_once`, `the_noise_texture_has_retails_distribution_and_is_repeatable`, `the_phases_follow_the_clock_and_crossfade_neighboring_channels`, `the_scroll_changes_every_step_and_not_between_steps`, `the_static_shader_validates`, `the_static_hides_while_paused_or_switched_off`, `the_static_mixes_display_values`, `the_pass_draws_only_while_the_static_shows`, `only_the_gameplay_camera_gets_the_static`, `the_pass_runs_after_the_picture_and_before_the_ui`; the tuning domain: `oob_static_patches_retails_look_and_resets_on_disable` (skate-game), `patches_parse_validate_and_reject_unknown_fields` (skate-mods). Not seen in game yet.
+
+### The scene of the first sign-up (2026-12-30)
+
+[code] The SignupPresentationManager (vtable 822FF46C) plays the row's `tChallengePresentationEvent` list (field
+0x96A46E5F831631C6) at the sign-up when the challenge was not seen yet, and marks it seen (8255CCB0, 8255CAA8). The sign-up
+waits in state 4 until every listener reports done (82D531A0 polls 82675910); only then does the challenge start. 13 own
+the lot rows and two contests have such a list. `vert_univ_01` and `street_univ_01` share one mark, `contest_intro`: the
+scene plays before the first of them only.
+
+Ours: own the lot plays it from the activity's `show_nis` (`activity_host.rs`), the contests in `contest_host.rs`
+(`sign_up_scene`), before their intro. The setup writes `sign_up_events` and `sign_up_seen`: Refresh Game Files. Without
+them the challenge starts at once, as before. Not seen in game.
+
+### Replays of films and photos (2026-12-30)
+
+[data: `objectives_shared` and `photo_skate2` bytecode] A run starts from StoredCompletionType (make_objectives@22-44): the
+goals picked in the "own it or kill it" question (GetDesiredReplayType), else the saved result. With `Abandoned` it is a
+first attempt. Else it is a replay:
+
+| | First attempt | Replay |
+|---|---|---|
+| Listed on the HUD (prefilm_display.hudloaded) | own it goals | kill it goals, own it goals when the row has none |
+| Ends the run (allobjectivecomplete@77-98) | either group | kill it goals; own it goals only when the row has no kill it goals |
+| A failed goal loses (objectivefailed@38-66) | own it goals only | kill it goals only; own it goals when the row has no kill it goals |
+| Leaving the photo boundary (leftobjectivescoringboundary@54-73) | own it goals | kill it goals only |
+
+Of 65 rows, 40 have kill it goals (20 of 33 films, 20 of 32 photos). Ours: `Params.stored` / `killed_group` (`film_run.rs`), set
+in `ftl_host.rs` from `challenge_map::stored_result`; the graph run gets the same value. Before this a failed kill it goal
+also lost a first attempt. Tests: `a_replay_is_judged_on_its_killed_it_goals`,
+`retail_graph_judges_a_replay_on_its_killed_it_goals` (on the disc's own script). Not seen in game.
 
 ### Films in play (2026-11-13)
 
@@ -3074,7 +3321,14 @@ The band's sign (2026-12-10, recomp 8246F300) [code]: offset = player - leader, 
 - `SequenceHolds` wheels 3 / updates 3 / updates_after_trick 8 / manual_exits 7 are 82DAB2A8's own compares (wheel count < 3, +0x3A0 < 3 / < 8, +0x3A4 <= 6; b1070, b1105) kept as mod-overridable defaults. Ours: `Frame.wheels` (PhysOut Collision +0), the update count is `collector_ticks`; the sequence now banks on the first update without a hold (the 3 idle frames were a stand-in).
 - The +0x3B1 gate [trace, b1104, 2026-12-23, per-skater SCOREIN hook]: the player's bit 30 is set in free skate (standing, pushing, rolling and grinding alike) and clear from the contest's load through its round; contest AI riders switch it on and off in spans of several seconds. With it set, a completed trick does not drop the wheel hold. Ours: `Runtime::score_gate`, cleared by `contest_host` while a contest runs.
 - Races (recomp run b1105_race_gate, 2026-12-24, team race Deadly Ditch) [trace]: the player's word goes from 0x44800002 to 0x04800002 when the race loads (about 21 s after sign-up, before the intro) and stays clear through the race; the race AI collectors stay 0x44000002 (set). Ours: `contest_host.rs` `score_gate` clears it while a contest or race runs.
-- NOT RETAIL YET: solo races, activities, films and the other challenge kinds were not traced (ours: set, as in free skate). The +0x3A4 counter that ends the gated wheel hold at 7 is not ported (it counts while motion graph word +0x30 bits 26 / 27 are set, whose producer is not recovered), so ours holds while fewer than 3 wheels are down.
+- Manuals as connectors (2026-12-30) [code, data]: the gate is the actor slot byte +0x74, written by `ChallengeManager.SetManualsAreConnectors(on, skater)` (828443F8) and copied into bit 30 every update (8275F430, lbz +116 / rlwimi). While it is set a manual keeps a line going. Contests: setup_round sets it false for every competitor (@538), run_round's first spot volume sets it true (triggerentercollision @128-132, not in Best_Line) and leaving the last one false (triggerexitcollision @107-111). That is the riders' on and off spans in the b1104 trace. Ours: `score_gate` reads each competitor's `Gates::in_spot_volumes`, the player's and the riders' (`NpcSim::set_manuals_connect`). A round that starts inside a volume counts its entry on the first tick.
+- The other kinds take the challenge row's `SetManualAndWalkAsConnector` (8256C918; skipped for street and vert contests; no field = unchanged), and with it off a volume list 0A67561520C85C04 that switches it on inside.
+  - Data (db.big, read 2026-12-30): the Bool is on the bank row (`challenge_global_data`, inherited through its family), the volume list on the challenge's local data row (class 46A56ADDF284C381). The Bool is off in 15 own the spots, every photo, 7 films and the activity `otl_indu_02_tag_02`. Of those, `ots_indu_01` to `_05` list 1 volume each, `film_dwtn_03` 4 and `otl_indu_02_tag_02` 10; the others list none, so a manual never connects there. The framework families hold one empty entry, which names no volume.
+  - Export: `manuals_connect` (left out when the row has no value) and, when it is off, `connector_volumes` in the shape format of the contests' `spot_volume_shapes`. All 19 listed volumes resolve in their challenge's hull.
+  - Ours: `manual_connector.rs`. `sync` takes the running challenge's row from the hosts' run state, so the start sets it and every end (complete, fail, abort, map change, the opt-in switched off) puts it back on. `score_gate` tests the player's hips, as in the contests. Contests and races do not read the row. An export without the fields leaves the flag on.
+  - Mods: `manuals_connect` and `connector_volumes` (boxes) in the definition of `sdk.challenges.add`; missing = on.
+  - NOT RETAIL YET: retail writes the flag for all 7 skater slots and counts the volumes per skater; ours sets the player only. A TrickForTime race also switches it inside its gates (race_shared run_heat); no race on the disc has that type (RaceType 0 on every row), so ours keeps it off for the whole race.
+- The +0x3A4 counter that ends the gated wheel hold at 7 is `manual_exits` in `scoring_runtime.rs`.
 
 **Verification.** Test `takeoff_on_the_ground_starts_a_sequence_and_plain_rolling_does_not` covers:
 - plain rolling starts no sequence;
@@ -3128,7 +3382,9 @@ All 22 scoring tests and 33 challenge tests pass. Not checked in game yet.
 - Turn fades (2026-12-10) [code]: the graph's Effects.StartEffect(FadeOut / FadeIn, seconds) is LuaBind_StartEffect 82D5B7B8 -> Fade_Start 82D5BEB0 on the Lua controller's fade object (mode = the rounded first argument); ResetEffect 82D5B860 -> Fade_Cancel. The 1-Up host runs its own fade object (`presentation_fade::Fade`, 60 Hz) and answers FadeOutDone / FadeInDone on its finish messages, so the turn swap waits the fade's time (0.5 s out, the teleport, 0.5 s in) instead of jumping at once. [inferred: FadeIn / FadeOut = modes 1 / 2 from the names (the Lua constants are not read); whether the controller's fade object is the presentation's]. The picture does not change yet: who draws the fade alpha is open (b904).
 - Highlight reel (2026-12-10) [code + data]: each landed line of the player that beats HighlightBestSequenceScore (0 at setup_challenge and every setup_round) replaces the player's highlight: AddHighlightUsingDefinition(group, C.HighlightDefinition, false, end = the last frame written, start = 300 frames back). On a win, highlight_reel adds the last 180 frames when there is none, then plays the reel (`ftl_host::ReelState`, as Hall of Meat); restartchallenge removes every highlight. The export now carries the row's HighlightDefinition (own row, then the framework rows, then the bank row; every disc 1-Up: scene highlight_generic_left, from the framework). The dev install got the 14 rows' `highlight` merged (backup `challenges.json.one_ups-backup`); other installs get it at their next Refresh Game Files.
 - Pro speech (2026-12-10, research b1086) [code + data]: PlaySkaterSpeech(NPCSpeechID, event, param) (82843C58) maps the skater index to its character (82D54658: the characters_marquee record's eSk8Characters at +0xC, exported as the profile's `voice`) and posts cMsgPlayMissionSpeech {character, event, param} (8248B0D8; handler 8248B178 -> Speech_Play). The script event becomes its main-cast event through the 8224F1B8 table (`menu-tables.json` `cast_lines`, read into `SpeechLines::cast` and looked up by `Presenter::cast_line`; until 2026-12-25 a committed copy) and plays on the pro's main-cast voice through the presentation cast queue. param is a one-hot mask `1 << (param - 1)` in the word its event requests (268: w[11]; 271 / 274 / 275: w[12]; 280: w[13]; `main_cast::set_param`, checked in the recomp of 824AC050). Open: the object at the owner's +0xC is identified by its vtable slot and behavior, its store is not read; the gate 82487ED0 (states 3 / 7) is not ported.
-- NOT RETAIL YET (logged): the fades' picture (above); the score bias multiplies the pro's lines [inferred: SetScoreBiasMultiplier's consumer is not read, b1055 §6; a static scan of the recomp found no reader of the actor slot +0x60]; the preferred line skill (only 1up_sksc_01 has lines of several skills).
+- The turn fades post their amount like the presentation's (2026-12-30, `Presenter::set_graph_fade`), so the grade and the
+  audio follow them. Test `a_turn_fade_answers_after_its_time`.
+- NOT RETAIL YET (logged): the score bias multiplies the pro's lines (retail multiplies each part's points in 82DAC620, b1227, the same total up to rounding); the preferred line skill (only 1up_sksc_01 has lines of several skills).
 
 **Verification.** skate-core `one_up_run` tests (turn order and the first score, a 1-up and a letter, elimination and Owned, a loss with no reel and Abandoned, no letter before a score, the difficulty rule, the time limit and the bail); skate-game `a_row_becomes_its_params_and_rows_without_a_pro_are_not_run`, `the_career_one_ups_load_from_the_export` (data-gated). Desktop run `1up_dwtn_05` (oneup1, 2026-11-22): Chris Cole rides first from round 1's start (one line, 100 x 1.05, then a bail ends his run 3 s later), the score is set, his level drops to Easy, the player is placed at the start and he at the wait spot, the "is leading" banner, the player's turn with the 20 s timer. Full run (oneup3, no player input): three rounds, Chris Cole sets 76, 2,840 and 1,265; the player takes a letter each round and is eliminated; "wins", results [(pro, 1st, 0 letters), (player, 2nd, 3 letters)], the end dialog with won=false. A player line that began before the run is not counted (mode 5 arms at a sequence begin). Fixed on the way: `--verify` runs gave up at 45 s whatever SKATE_VERIFY_AT asked for; the limit now follows the capture time.
 
@@ -3147,7 +3403,7 @@ All 22 scoring tests and 33 challenge tests pass. Not checked in game yet.
 - ObjectiveInfo.NumUniqueTrickDone (2026-11-23, research b953, b1056): see "Unique tricks" below.
 - AnywherePhoto.HasUserPlacedPhotographer / GetDistanceToPhotographer (2026-11-23, research b1057): see "Anywhere photographer" below.
 - Hall of Meat calls (2026-11-23, research b1059): ObjectiveHOM.GetBoneState (82C68560: the bone's damage level, -1 none, 0..5; ours the last closed bail's `levels` [inferred: retail reads the record live]; an index outside the 25 bones reads -1), DidPushOffThisFrame / GetPushOffScore (82C68F60 / 82C68FF0: pose output +605 / +588; our port never clears +605, so a push-off is reported when it is set and the score changed since the last evaluation [inferred]). The exporter now resolves ObjectiveHOM.EBoneIndex (25), EDamageLevel (6), EWipeoutBodyTweakIndex (4) and Pedestrian.ePedestrianState (2) (`objective_lua.py` ENUMS); before, those rows' bone and body tweak checks errored. Install patched in place (backup `challenges.json.enums-backup`). 20 of the 23 Hall of Meat rows now call only ported functions (checked by unit tests only, per the Hall of Meat rule).
-- WorldScripting.CreateGuid / GetSharedVars and Pedestrian.GetState (hom_dwtn_09_sp, hom_indu_02; research b1205, main checked the two guid strings in the export and our code claims): CreateGuid (82C64F98) parses its signed decimal string into a uint64 (the instance guids 0x2C7017060022199B / 0x2C7017060025041C); GetSharedVars (82D03FF0 / 82D03240) gives nil for an unknown guid, else a fresh copy of the instance's shared vars table (retail serializes the world script's table into the caller's state, so the objective never writes back; an instance no command ran on gives an empty table); GetState (828A9B18) gives 1 (Pedestrian.ePedestrianState KnockDown) for a world script spawned ped that is down, else 0 (Idle). Ours: `api::WorldSnapshot` (per guid the vars copied from the runner's handler param 3 table, `world_scripts::shared_vars`; per spawn handle the ped state), taken once a frame by `world_script_runtime` (`WorldScriptSnapshot`) and fed to the Hall of Meat objectives (`hom_host`); the objective language gained a handle value and keyed tables (`predicate::Value::{Handle, Record}`). The three match by full name (`api::PORTED_FULL`; DMOs.CreateGuid is another native). Tests `hom_peds_count_knocked_down_world_script_peds_from_the_shared_vars_copy`, `shared_vars_copy_handles_lists_and_fields`. [inferred: GetState's two brain bits = our knock-down running (down or getting up); param 3 = the SharedVarsTable global, b1205 did not read the handler dispatch call site; the snapshot is one frame behind the scripts.] Hall of Meat is checked by unit tests and the user's own play only. Gesture.IsGesturing (hom_indu_03, 2026-11-24): retail reads skater record +0xBC != 37 (37 = no gesture; its writer is not found); ours answers whether a gesture plays (the gesture publication to MotionGraph +0xCE4, 8258FB30, `SkaterFacts::gesturing`) [inferred: the same gesture state], so the row starts. Its condition is a gesture while wiping out; whether ours lets a gesture play during a bail is for the user's play (Hall of Meat is never run by scripts). Test `is_gesturing_reads_the_skaters_gesture`.
+- WorldScripting.CreateGuid / GetSharedVars and Pedestrian.GetState (hom_dwtn_09_sp, hom_indu_02; research b1205, checked the two guid strings in the export and our code claims): CreateGuid (82C64F98) parses its signed decimal string into a uint64 (the instance guids 0x2C7017060022199B / 0x2C7017060025041C); GetSharedVars (82D03FF0 / 82D03240) gives nil for an unknown guid, else a fresh copy of the instance's shared vars table (retail serializes the world script's table into the caller's state, so the objective never writes back; an instance no command ran on gives an empty table); GetState (828A9B18) gives 1 (Pedestrian.ePedestrianState KnockDown) for a world script spawned ped that is down, else 0 (Idle). Ours: `api::WorldSnapshot` (per guid the vars copied from the runner's handler param 3 table, `world_scripts::shared_vars`; per spawn handle the ped state), taken once a frame by `world_script_runtime` (`WorldScriptSnapshot`) and fed to the Hall of Meat objectives (`hom_host`); the objective language gained a handle value and keyed tables (`predicate::Value::{Handle, Record}`). The three match by full name (`api::PORTED_FULL`; DMOs.CreateGuid is another native). Tests `hom_peds_count_knocked_down_world_script_peds_from_the_shared_vars_copy`, `shared_vars_copy_handles_lists_and_fields`. [inferred: GetState's two brain bits = our knock-down running (down or getting up); param 3 = the SharedVarsTable global, b1205 did not read the handler dispatch call site; the snapshot is one frame behind the scripts.] Hall of Meat is checked by unit tests and the user's own play only. Gesture.IsGesturing (hom_indu_03, 2026-11-24): retail reads skater record +0xBC != 37 (37 = no gesture; its writer is not found); ours answers whether a gesture plays (the gesture publication to MotionGraph +0xCE4, 8258FB30, `SkaterFacts::gesturing`) [inferred: the same gesture state], so the row starts. Its condition is a gesture while wiping out; whether ours lets a gesture play during a bail is for the user's play (Hall of Meat is never run by scripts). Test `is_gesturing_reads_the_skaters_gesture`.
 
 **Verification.** Test `the_spin_stance_input_and_line_score_calls_read_the_live_facts_and_records`; skate-core challenge tests 116 passed. 2026-11-23: `the_bone_push_off_and_photographer_calls_read_their_facts`, Python `test_hall_of_meat_enums_resolve`; skate-core challenge tests 126 passed.
 
@@ -3201,6 +3457,21 @@ All 22 scoring tests and 33 challenge tests pass. Not checked in game yet.
 - `ftl_host.rs` (films and follow the leader): ObjectiveComplete now reaches the machine (before, the host only logged it, so the per-objective speech never played either); the replay time each sequence began; the highlights in replay frames; the reel plays each clip on the instant replay (`Replay::play_reel_clip`: the window's start to its end, no input, no replay screen), the next when one ends, then HighlightReelComplete.
 
 **Camera and skip (2026-11-20).** Each clip shows its NIS scene's ICE camera take (`ftl_host` loads every scene's takes from `scene_000.bin` / `ice_000.bin` on the first reel; `replay::ReelShot`), fitted to the clip's window as retail fits a take to its clip, and placed around the replayed skater by the take's SPACE (828F36B0): 2 at the skater's position, 0 in the skater's frame, 3 in the highlight's located place (the definition's world position and direction), any other in scene space [code b1027 / doc 31 "Trick Guide track point"; the avatar index is not resolved: the replayed skater is taken for every avatar, inferred]. The disc's reel scenes [data]: `film_generic` one 3 s take in SPACE 2, `highlight_generic` three takes (SPACE 2, 0, 0) with no cut list, so the reel uses them clip by clip in turn [inferred], `Replay_Film_Generic_*` SPACE 3. A scene without a take keeps the recorded game camera. A skips (the NIS skip, 825EFF98: A on the first press), and a skipped scene ends the whole reel: 82BCDFC0 posts cMsgHighlightReelComplete at once when cMsgNISComplete says skipped, else starts the next highlight [code]. Tests `a_reel_shot_places_its_take_around_the_replayed_skater`, skate-data `the_replay_scenes_carry_their_camera_takes` (data-gated).
+
+#### Trailing highlight camera
+
+2026-12-30, read in the recomp code (828F36B0; constants 0.1 and 0.9 read from the image). A take with PLAYER_SPACE_BUNGEE in SPACE 0
+does not sit on the skater: the camera keeps one anchor (position and forward), starts it on the skater, and each call moves it
+by `0.1 + 0.9 x take progress` of the gap. The eye calls first and the look second, so each frame moves it twice. Early in the
+clip the camera trails, at the end it is locked on. On the disc this is `highlight_generic` takes 1 and 2. The flag is also set
+on SPACE 2 takes, where it does nothing. For every AVATAR but 0, SPACE 0 uses the skater's heading only, level (82672EF8).
+
+Ours (`replay::ReelShot::trail`) runs the calls again from the clip's start at 30 per second on the recorded skater and blends between
+two frames, so it looks the same at any frame rate and after a seek. Tests `a_bungee_take_trails_the_skater_and_catches_up_by_its_end`,
+`the_replay_scenes_carry_their_camera_takes` (data-gated).
+
+PLAYER_SPACE_LAG, on the same two takes, does nothing: the offset it filters comes from 82674F60, a fixed zero vector. NOT RETAIL
+YET: which of a scene's takes retail plays is not read; ours takes them in turn.
 
 **On screen (2026-11-20, research b1052 + this pass).** Retail opens no HUD movie, banner, letterbox, loading screen or skip prompt for the reel [code]; the KilledIt replay wait already hid the banners and paused the simulation. Each clip is entered through visual transition kind 6 (8285EC08; eTransitionType REPLAYNISLOADSCREEN), which 82795410 / 82795720 make a BloomToWhite effect: 82795A70 writes its progress X into field +0x18 of both screen fade blocks (E+0x7D90 override, E+0x7DB0 base, picked by 827E0E10) and into AudioSystem +0x4B8 [code]. Order [code, 8281EF88]: X rises 0 to 1 over 1.0 s (8231A844) on the view before the clip; the NIS load waits for the full white (state 5), streams the area (state 6), then starts playback and the reverse transition together (state 7: 82795498 with direction 2, X back to 0 over 1.0 s; 828208F0 posts cMsgNISTransitionOutComplete). Image [code + data, b100 / b679]: X above 0.001 turns the visualFX pass on (827F4D28) and raises `f_bloomColor.w` by 2X (827F5450 / 827F3D20 -> 827EF1F0, constant 2.0 at 82060C50); visualfxPS then does `col += w (luma (0.3, 0.5, 0.2) x bloomColor.rgb - col)` before the color matrices, with bloomColor.rgb = the `post_fx/bloom` record color (0, 0.5, 1) + 1. The saturate after the grade turns bright areas white and leaves the darks a cool tint. Sound [code + data]: SFXObj_Bloom (slot 0 object 9, key 0x40000090; update 824ED840) takes the larger of the presentation bloom and X: input 0 = level x 32767, and the moments class `fade_to_white` (bank `fade_to_white.abk`) is held while it is at least 1, posted with 824AF280's record (level x 100). The screen fade input of SFXObj_Bloom is B+0x30C0 / +0x30C4 = the presentation fade (cMsgFadeAmount, b904; the packet decode 827AB790 runs on B+0x10), counted only while the audio mode (AudioSystem +0x1D4, set by the ICE scene start 8282A8F8 / ICELITE 8282BE58 through vt+0x50 82482C50) is 0, so not during a scene. Ours: `replay::ReelPhase` (In / Out; `play_reel_clip` leaves the game on screen and audible while the white rises, as the replay presentation is pushed only at load state 7 (8281EF88 -> G+0x70 vt+0x14), and enters the replay at the peak), `Replay::reel_bloom`, `ColourGrade` row 9 + `retail_tone.wgsl`, `game_audio::native::Bloom`, setup exports `fade_to_white.abk`. Tests `a_reel_clip_blooms_to_white_starts_at_the_peak_plays_under_the_clear_and_a_skips_it`, `the_reel_transition_lifts_the_bloom_weight`, `the_bloom_object_holds_fade_to_white_while_the_transition_runs`, `stock_colour_matrix_records_load` (the bloom color).
 
@@ -3303,7 +3574,7 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
 
 - The export (`challenges.py`, `hall_of_meats` in challenges.json): the rows of the family hall_of_meats (not the online hall_of_meats_battles) through the same row reader as films (start, slots, sign-up spot, boundary, owned / killed groups, the volumes the objectives test, row values) plus TimeLimit, DisableTimeLimitForSinglePlayer and DisableHOM. The single player rows (hom_*_sp) have no hull of their own: they use the hull of their row without the suffix. A disc export (`.local/tools/challenge-section-export.py`, 2026-11-13) gives 23 of the 26 rows: DownTown 9, University 7, Industrial 7; TimeLimit 180 s on most, single player count-up on 15. Left out, logged: hom_ind_01 (the one-objective row of the hall_of_meat_sp flow manager, b876 B2), hom_indu_05 (its start locator is hom_indu_04's, no hull), hom_univ_08_sp (its start locator names hom_univ_09, which no hull has).
 
-- In play (`hom_host.rs`): the exported rows run on `HomRun` (sign-up at the row's spot, or `SKATE_HOM=<id>` for tests); the bail opening is `Wipeout`, its close (`Challenges::bails_closed`) is `WipeoutOver` with the score; the boundary, session markers, the shared objective feed, the objective HUD rows, the end options and the career result as the other hosts. The run lives in the `FollowTheLeader` resource, so the sign-up offers, the player pin and the idle check cover it. More ObjectiveHOM getters read the last closed bail (b880 §3): GetWipeoutDuration, GetNumVehiclesHit, GetNumPedestriansHit, GetNumBonesAtDamageLevel, GetNumBonesGTOEDamageLevel. With them 14 of the 23 exported rows load (the rest call GetNumDMOsHit, GetBoneState, DidPushOffThisFrame, push-off scores, pedestrian state or stick inputs). Props hit (2026-11-15, b598 / b599): every prop keeps the actors whose volumes touched it (sticky, retail's touched mask item+0x1098 set by the DMO collision callback 0x82C54618; no clear was found in retail, ours starts empty when the body is built), and each bail tick takes the skater's DMO slots (0x82760ED0 / 0x82761100: props within 8 m, 0x82099250, nearest 0x20, whose box sphere, half diagonal + 1 m pad at 0x8231A844, holds the skater, max 8; main checked the pad address in the recomp: lis -32206 + addi -22460; b598 had it 4 bytes early); the active ones (touched by this skater) go into `BailRecord::objects` (distinct, max 8) for row 35 and `GetNumDMOsHit` (`hall_of_meat::DmoQuery` on `Challenges`, a mod may change it). DMO points are loaded (EntityDMOCollisionAttribData by the prop type's category, `physics/settings.rs` `entity_points`, `prop_dynamics.rs` `dmo_type_hom`; b1079 row 1764), the slot query takes the nearest of up to 0x20 candidates (`dmo_slots`, 0x82760ED0 / 0x82761100, b598). GetNumDMOsHitOfType stays logged: the disc's challenges call only GetNumDMOsHit (4 rows, checked in the export 2026-12-29). Car hits: the tracker ran in no fixed order with traffic's `apply_vehicle_hits`, which drains `skater.vehicle_hits`, so a bail could miss its car hit (research b1021); `track` now runs before it. hom_indu_01's cars are the ordinary traffic: the row spawns none, and its LivingWorldManagement (0x3F inherited from hall_of_meats, applied at challenge start by 82561198 -> 825612C0, restored at the end by 82561250) keeps all six living world switches on (b1021; the bits' meanings and the export of other rows' masks are open). Laptop runs 2026-11-13 (pr68-hom1-rerun): hom_indu_07 and hom_indu_01 start with their groups, time limit and boundary, count down, show the objective, score each bail (for example 7726 = damage 2000 + rotation 832 + start speed 4894) and send the player back to the start 5 s after each bail; no objective completed (hom_indu_07 asks for a 50000 point bail, hom_indu_01 a vehicle hit, which the test autopilot never made). The objective text's argument (research b1020): the rows carry it (tObjectiveDefinition word 4: hom_indu_07 "50000" / "90000"; the HUD showed `{0:points}` because the host dropped it); retail formats the title once in the objective constructor (82C726E8 through the typed formatter 8290C9A0), `points` = the int with thousands separators (824FEA28). Ours: `ObjectiveRow::title_arg` and the `Objective_GetObjectiveTitle` native format it with `format_typed` + `fe_language::retail_typed` (laptop pr68-hom3 2026-11-13: build ok, 26 tests pass; not seen in game yet). NOT RETAIL YET: the homscoring HUD, the highlight reel, the DPO bar, entity hit points, the replay rule (the stored result is not read, so the shown group is always the owned one).
+- In play (`hom_host.rs`): the exported rows run on `HomRun` (sign-up at the row's spot, or `SKATE_HOM=<id>` for tests); the bail opening is `Wipeout`, its close (`Challenges::bails_closed`) is `WipeoutOver` with the score; the boundary, session markers, the shared objective feed, the objective HUD rows, the end options and the career result as the other hosts. The run lives in the `FollowTheLeader` resource, so the sign-up offers, the player pin and the idle check cover it. More ObjectiveHOM getters read the last closed bail (b880 §3): GetWipeoutDuration, GetNumVehiclesHit, GetNumPedestriansHit, GetNumBonesAtDamageLevel, GetNumBonesGTOEDamageLevel. With them 14 of the 23 exported rows load (the rest call GetNumDMOsHit, GetBoneState, DidPushOffThisFrame, push-off scores, pedestrian state or stick inputs). Props hit (2026-11-15, b598 / b599): every prop keeps the actors whose volumes touched it (sticky, retail's touched mask item+0x1098 set by the DMO collision callback 0x82C54618; no clear was found in retail, ours starts empty when the body is built), and each bail tick takes the skater's DMO slots (0x82760ED0 / 0x82761100: props within 8 m, 0x82099250, nearest 0x20, whose box sphere, half diagonal + 1 m pad at 0x8231A844, holds the skater, max 8; checked the pad address in the recomp: lis -32206 + addi -22460; b598 had it 4 bytes early); the active ones (touched by this skater) go into `BailRecord::objects` (distinct, max 8) for row 35 and `GetNumDMOsHit` (`hall_of_meat::DmoQuery` on `Challenges`, a mod may change it). DMO points are loaded (EntityDMOCollisionAttribData by the prop type's category, `physics/settings.rs` `entity_points`, `prop_dynamics.rs` `dmo_type_hom`; b1079 row 1764), the slot query takes the nearest of up to 0x20 candidates (`dmo_slots`, 0x82760ED0 / 0x82761100, b598). GetNumDMOsHitOfType stays logged: the disc's challenges call only GetNumDMOsHit (4 rows, checked in the export 2026-12-29). Car hits: the tracker ran in no fixed order with traffic's `apply_vehicle_hits`, which drains `skater.vehicle_hits`, so a bail could miss its car hit (research b1021); `track` now runs before it. hom_indu_01's cars are the ordinary traffic: the row spawns none, and its LivingWorldManagement (0x3F inherited from hall_of_meats, applied at challenge start by 82561198 -> 825612C0, restored at the end by 82561250) keeps all six living world switches on (b1021; the bits' meanings and the export of other rows' masks are open). Laptop runs 2026-11-13 (pr68-hom1-rerun): hom_indu_07 and hom_indu_01 start with their groups, time limit and boundary, count down, show the objective, score each bail (for example 7726 = damage 2000 + rotation 832 + start speed 4894) and send the player back to the start 5 s after each bail; no objective completed (hom_indu_07 asks for a 50000 point bail, hom_indu_01 a vehicle hit, which the test autopilot never made). The objective text's argument (research b1020): the rows carry it (tObjectiveDefinition word 4: hom_indu_07 "50000" / "90000"; the HUD showed `{0:points}` because the host dropped it); retail formats the title once in the objective constructor (82C726E8 through the typed formatter 8290C9A0), `points` = the int with thousands separators (824FEA28). Ours: `ObjectiveRow::title_arg` and the `Objective_GetObjectiveTitle` native format it with `format_typed` + `fe_language::retail_typed` (laptop pr68-hom3 2026-11-13: build ok, 26 tests pass; not seen in game yet). NOT RETAIL YET: the homscoring HUD, the highlight reel, the DPO bar, entity hit points, the replay rule (the stored result is not read, so the shown group is always the owned one).
 
 **Verification.** `hom_run_tests.rs`: 13 tests (setup to the run through the countdown, bail teleport and the marker cancel, the best bail, the mod switch, owned after the pending window, killed inside it, the replay rule, scored low on each group, time up with a bailing skater, single player without a limit, the boundary, retry, abandon, the DPO bar); `a_wipeout_objective_arms_on_the_bail_and_reads_wipeout_over`, `reset_all_objectives_resets_then_reactivates_by_the_flow`, `a_body_tweak_objective_reads_the_pose_the_bail_closed_in`, `a_graph_holds_its_ends_and_interpolates_between_knots`, `the_bail_score_is_damage_plus_the_graphed_bonus_parts`, `an_air_still_open_at_close_scores_and_each_air_is_graphed_on_its_own`, `stock_hall_of_meat_tuning_loads` (data-gated: the disc's graphs, one judo kick = 10000), `hall_of_meat_record_getters_read_the_last_closed_bail`, `a_hall_of_meat_row_becomes_its_run_values`.
 
@@ -3490,12 +3761,184 @@ riders scored, the frame time stayed 3.7 ms. Which pieces in the capture are the
 capture without it. The race and follow the leader holds (2026-12-26) compile and the race / FTL / course / contest
 modules pass (37); not run in game yet.
 
+## Hall of Meat score HUD
+
+**Problem.** A Hall of Meat bail was scored but nothing showed it: the `hud2/homscoring` movie had no host.
+
+**Retail [code, TU3; b880, b1220].**
+
+- Record: the bail tick 82DAF1D8 sets player record +0x3937 and calls 82DADC48, so the score and its parts are rewritten
+  every bail tick, and once more at close (82DAE4F0, +0x3936). The HUD counts up live.
+- Model writer 82774828 (runs with +0x3937 or +0x3936 set and +0xCC bit 9), what the movie's natives read:
+
+| Native | Values in order (record offset) |
+|---|---|
+| HOM_GetScore 8265FE70 | total points (+0x34DC) |
+| HOM_GetBonusScores 8265FF30 | points of start speed (+0x34EC), fall (+0x34BC), air time (+0x34B8), time in bail (+0x34E0), rotation (+0x34F0) |
+| HOM_GetBonusData 82660028 | start speed in m/s (+0x3524), most fall in m (+0x34B0), most air in s (+0x34A4 / 60), time in bail in s (+0x3514), most rotation in degrees (+0x3528), five switches |
+| HOM_GetBonusCollisionData 82660130 | new vehicles (+0x3424), new props (+0x3490), tweak counted (+0x3544), new peds (+0x33B8), skaters (always 0) |
+| HOM_GetBonusCollisionScore 826601E8 | points of each new vehicle, each new prop, the tweak (+0x3500), each new ped, each skater |
+
+- Air values cover finished airs: 82DAEBC0 adds an air's points to the sums and keeps the largest time and fall when it
+  ends. The open air counts in the total only.
+- Hits are this tick's: the scorers (82DAF948, 82DAFFA0) zero their new-hit count (+0x80), add each new entity's points to
+  a list of at most 8 (82DAF820), and the writer reads the last that many entries. A prop worth 0 points joins the list but
+  is not counted. The movie adds the counts and points up itself.
+- The tweak flag (M+0x8BA) is a pulse as well: 82DAD728 clears it each air tick, then sets it when the hold reaches the
+  pose's frames (with its points), or when a new pose starts while the counters are frozen (with 0 points).
+- The five switches show a line that has no points. 82774828 never sets them.
+- Order: the bail's first tick (+0x3926) sets the model's visible flag to +0xCC bit 9 (82774E88). The HUD manager 82C0F870
+  sends SetState 1 or 2 on a change of that flag, then the component's tick 82667500 sends 3 when the model changed and the
+  component shows (vtable 82305C9C: +0x34 show 82667450, +0x38 hide 82666FF0, +0x04 refresh 82667498).
+- Hide (+0x3933, 82774648): 82DA3DD8 sends it once after a score module reset, when the skater is on the ground with a wheel
+  down, grinding or off board.
+- When it may show, +0xCC bit 9 (8275F430): in a challenge with the visuals on (82569450; 82568EE0 turns them on for
+  challenge types 0x1F and 0x21, `HOM.EnableHOMVisuals(false)` turns them off), or outside challenges with Game Settings >
+  Hall of Meat mode on.
+- Texts: `{0:speed}` (824FE968) is the speed times 3.6 with ID_COMMON_KMPH, or times 2.25 with ID_COMMON_MPH, no decimals;
+  `{0:distance}` is 824FE848; the times go through 8290EB38.
+
+**Ours.** `hall_of_meat::BailHud` is one tick's values and `HudFeed` carries them from the fixed step to the frame:
+`BailRecord::hud` (career_stats.rs) fills them, `career_stats_host.rs` feeds `Challenges::hom_feed`, `hud_hom.rs` hosts the
+movie. Ticks without a hit replace each other in the feed; each tick with a hit reaches the movie once, at any frame rate.
+`hom_host.rs` says when the challenge's HUD group is up and when the row disables the visuals.
+
+**Hall of Meat mode.** `hud_hom.rs` `sync_mode` reads Game Settings > Hall of Meat mode (off by default, settings +184) and
+whether any challenge runs, for the HUD and for the capability mask of 8275F430 (`SkaterRuntime::conditioner`,
+`conditioner_capabilities.rs`). The mask's bit 4 lets a broken bone reach the camera (`broken_bone_slowmo`): on in a Hall of Meat
+run with the visuals on, and outside challenges with the mode on. Bail steering, poses and push-off are on without it.
+
+**A broken bone.** When a bone's injury level goes from under 4 to 4 or more, 82DAF1D8 sets the scoring output's +200 to 1
+for 30 ticks; a new break starts the 30 again. [code: `skate3_recomp.91.cpp:48440-48592`] `Injuries::breaking` ->
+`ScoringOutputFields::broken_bone_200` -> the camera: one shake impulse, shake allowed while wiping out, the alternate
+framing and the graph condition `IsBrokenBoneSlowMo`. Retail's name says slow motion, but the camera graph's slow motion
+controller never slowed the game in the traced run (doc 21 "Camera slow motion"), so ours does not either; whether retail
+slows a broken bone another way is not checked. Tests `hall_of_meat::tests::a_break_shows_for_thirty_ticks`. Not seen in game.
+
+**Minimap.** Away from the bail's first tick (82774E88) until the HUD clears (82774648). [code] Both functions do nothing when
+the screen group with id +0xD0 is not found (82C10220). [video] A bail in an ordinary challenge keeps the minimap up the
+whole time. [inferred] The group is there only with the Hall of Meat HUD, so ours hides it only while that HUD is on.
+
+**Mods.** The movie and its bitmaps can be replaced through the menu movie set; every point value comes from the scoring
+table (`HomScoring`). The mode is the settings row ID_GAMESETTINGS_HOM_MODE_OPTIONS, which a mod's value layer can set.
+
+**Not retail yet.**
+
+- States 999 / 1000 (the red score and its sound) are not sent: they follow a list in the Hall of Meat manager (+0x254)
+  whose writer is not read.
+
+**The movie's positions.** Its constructor adds the global `Screen_EdgeOffset` (the main movie's default, 0) to every
+clip's x. `HudMovie::load` sets it for all HUD movies; without it nothing draws.
+
+**Inferred or not checked.**
+
+- The hide rule arms at the bail's start; retail arms it at the score module reset, whose input bit (+0xAE4, 0x02000000)
+  was not traced to its writer.
+- Retail writes the last tick's hits again at close, which may count a hit of the very last tick twice; ours counts it once.
+- The `#` before GetLocalizedTime's text.
+
+**Verification.** Hall of Meat is checked by unit tests and the user's own play only. Tests: `hud_hom` (native order, show /
+refresh / hide order, when it may show, units, and the ignored `the_disc_movie_shows_a_bail_and_hides_again` with
+SKATE3_ASSET_ROOT), `hall_of_meat` (`the_feed_keeps_every_hit_and_the_newest_values`,
+`the_hud_clears_once_the_skater_is_up`), `career_stats` (`the_hud_reads_finished_airs_and_this_ticks_hits`).
+
+## Screen looks (2026-12-30)
+
+cMsgObjectiveComplete restarts the objective success look (827A9C70; doc 55 "Success and failure looks"). Retail posts it
+from the objectives manager, never from a graph [code]: the evaluation pass 82C6E4B0 when a row completes (the points
+objective, group +0x48, only with a requirement at +0x4C; rows completed by a completes-group row post nothing of their
+own), and 82C6F8C0 for Objectives.ForceObjectiveComplete / ForcePointsObjectiveComplete (82C61838 / 82C61888). The post
+and the subscription (827A96F8) use the same bus port, and the handler looks at no player or group, so a pro's
+completed row counts too.
+
+Ours calls `screen_looks::post` where a host already mirrors that message: free skate activities, films / follow the
+leader / photos, Hall of Meat and tutorials on `Event::Completed` of the objective group; own the spot when a banked
+line completes the spot row (enough points or not); 1-Ups on each counted line of the runner, player or pro (its
+`1up_sequence_anywhere` row, reset after each line); a demo contest (demo_indu_01) once per round when the player's score
+reaches DemoTargetScore, where UpdateScore calls ForceObjectiveComplete [data: setup_code fn1 @776-808]. Street and vert
+contests start none: only Best_Line rounds make line objectives and no disc round uses that variant.
+
+Four races have an objective row, mainly for its respawn hints ("Race objectives" below). Only race_indu_01's can
+complete in play, and not by finishing the race: the player has to ride through the finish volume earlier in the heat.
+race_indu_03 tests the same volume, which is not in its own hull, and the race_dwtn_02 and race_univ_04 conditions are
+always false. The finish's ForceObjectiveComplete is for Follow Me races only, and every disc race is RaceType 0.
+
+cMsgChallengeSuccess (2A855F1B) and cMsgChallengeFailed (CFCC4109) have no poster in the code besides their generic
+reflection posters and Lua constructors, and no exported challenge graph or world script names either, so nothing
+starts those looks. A scan of every unpacked entry of the disc's .big archives (2026-12-30; the world district, proxy, create-a-character, marquee and park asset archives left out, audio\music\overlays.big not readable) finds neither id nor name, while the same scan finds cMsgObjectiveComplete in 16 challenge graphs of db.big.
+
+## Race objectives (2026-12-30)
+
+Problem: four career races have an objective row, and the races export dropped them. The completion condition matters
+little; the rows' hints are what a player notices: they put the player back on the course after a bail or a landing in
+a gap or behind a barrier, and show two tips.
+
+Rows [data, main challenge bank, all 14 race rows]:
+
+| race | condition | hints |
+|---|---|---|
+| race_dwtn_02 | always false | 2 respawns (gaps 1 and 2) |
+| race_indu_01 | inside race_indu_01_spotvolume_08 | 6 respawns, 1 offline tip (jostling) |
+| race_indu_03 | inside race_indu_01_spotvolume_08 | 2 respawns, one of them with the off path tip |
+| race_univ_04 | always false | 1 respawn |
+
+race_indu_02 has an empty list, the other rows none. Every row is tested on the group tick only (trigger byte 12), is
+active from the start, is not shown in the HUD and has no failure rows. ObjectiveFlow is (0, 1). No race row lists the
+points objective (the master row) and races have no objective groups, so there is no master row with requirement 0 here.
+
+race_shared [data]: setup_code@474-497 makes the group when `C.Objectives.Count > 0` and turns evaluation off;
+run_heat's stateenter@199-207 turns it on; run_heat's triggerentercollision@285-300 turns it off at the local player's
+finish; outro_nis.hudretry@65-72 and global.restartchallenge@44-57 reset the rows; cleanup_challenge@22-29 deletes the
+group. When the time runs out evaluation stays on. No state handles objectivecomplete or allobjectivecomplete, so a
+completed row gives no reward, stat, speech or DPO: it starts the success look and its hints stop.
+
+race_indu_01_spotvolume_08 is race_indu_01's last split, the finish. The finish crossing does not complete the row
+[code]:
+- Simulation tick 8285A3C0 calls the challenge system's update 825523E0 at 8285A4F0. It runs ActivityManager_UpdateAll
+  82BD0E98, which calls slot +0x50 of every listener. For the objectives manager (vtable 82324518) that is 82C714A8:
+  the group tick 82C6F998 when the group's byte +0x44 is set.
+- The trigger groups update after it in the same tick (the loop at 8285A510, slot +0x2C = 82DD70E8). IsInVolume
+  (82C75148) reads the groups' inside sets, so this step's tick saw the player still outside.
+- The trigger message is only queued (82B938D8). GameSession_Update 826D78B0 drains before it steps (826D78E8,
+  8285C968), and the Lua bridge handler runs the graph's scripts at once (82D04D48, 82D05D38). SetEvaluationStatus
+  82C61500 -> 82C6CF90 clears byte +0x44 before the next group tick.
+
+So the row completes only when the player is in that volume earlier in the heat, while other splits are still open.
+race_indu_03's own hull has no such volume (it is in race_indu_01's hull only), and a race loads its own hull, so that
+row never completes.
+
+Change: `challenges.py` exports `objectives`, `objective_flow`, `objective_volumes` and `locators` per race, in the
+films' and tutorials' shape. A volume that is not in the race's own hull is left out. `race_host.rs`: `RaceObjectives`
+holds the group and is evaluated by the system `objectives`, which runs between the presentation tick and the point
+where an untaken teleport request is dropped. A completed row posts the success look once. A hint plays its
+presentation; its TeleportLocalPlayer moves the player to the exported locator, and the event ends when the move does.
+The finish turns evaluation off before the crossed volume is tested, as above. RaceReset (start and retry) resets the
+rows. An export from before the change has no rows and plays as before.
+
+Mods: rows, conditions, volumes and locators are data in challenges.json; nothing is fixed in code.
+
+Setup: `challenges.py` is in the maps fingerprint, so the rows arrive with the next Refresh Game Files.
+
+Tests: test_challenges `test_called_volumes_are_found_in_conditions_and_hints_and_left_out_without_a_shape`; race_host
+`a_race_objective_runs_only_in_the_heat_and_completes_once`, `the_finish_crossing_does_not_complete_the_row`,
+`a_volume_from_another_hull_never_completes_the_row`, `a_respawn_hint_fires_in_its_barrier_until_the_row_is_complete`,
+`an_older_export_has_no_race_objectives`.
+
+Disc check (disc only, no DLC, old and new `challenges.py` side by side): every other output is equal, the 10 races are
+equal without the new fields, the four rows come out with 2 / 7 / 2 / 1 hints and every respawn locator resolves.
+
+Not checked:
+- In game: none of the respawns has been seen in play yet.
+- Whether retail puts the player on the board after the respawn (82D54C90's argument): ours does, as the tutorials do.
+- A tip still showing when the race ends: ours clears the HUD with the race; what retail does was not read.
+- race_dwtn_02's hint volume with the id 2c70170600250a02 is not in its hull; ours never sees it entered.
+
 ## World scripts (2026-12-29)
 
 Problem: some challenges start a world script (`WorldScriptCommand(guid, "start")` in an intro event: hom_dwtn_05_sp,
 hom_dwtn_09_sp, hom_indu_02 / 04 / 06 / 07 / 08). The script spawns the scene (peds at named spawn points, a parked
 vehicle) and hands the challenge its handles through shared vars (`WorldScripting.GetSharedVars`). Without it those
-rows cannot complete. Research b1192 (main re-checked the volume guids in missions_volumes.txt:519 / 525, the stub at
+rows cannot complete. Research b1192 (re-checked the volume guids in missions_volumes.txt:519 / 525, the stub at
 `skate-core/src/presentation.rs:25` and the one-global rule at `graph_vm/chunk.rs:130`).
 
 What retail has [data]: a second state graph system in `data/db/skatercollections`: 11 `worldscripting_definition`
@@ -3524,7 +3967,7 @@ hom_dwtn_05's start failed on its first line (the data test caught it). And the 
 part in order, then the hash part in our key order; retail's node order is not reproduced). The game's
 `GraphLibrary::load_world` reads `world_scripts/` (format `skate3rust.world-scripts`).
 
-Places [data, b1193, main read both hulls]: a definition's hull in missions.big (same name) holds its instance
+Places [data, b1193, read both hulls]: a definition's hull in missions.big (same name) holds its instance
 (0xEB0029: volume guid, transform, box, its start / stop graphs, parameters such as hom_indu_02's `Model.Spline` =
 the 0xEB0004 spline record key `0B921A4580006B1E`), the named locators the scripts place peds at (0xEB0009:
 `hom_dwtn_09_spawnpoint_*`, `hom_indu_02_ws_pedgather_01..09`) and the splines (raw 0x90-byte segments, evaluator
@@ -3547,7 +3990,7 @@ Commands (step 4): the presentation events WorldScriptCommand / ...AndWait (`pre
 `WorldScriptHandler`: arg 1 the guid as signed decimal, arg 2 the command) queue the command;
 `world_script_runtime.rs` loads `world_scripts/` once and runs it. The exported intros send `start` to all three
 instances (hall_of_meats 4, 8, 10 to 15). AndWait finishes when the command's graph enters the state `complete`
-(`world_scripts::COMPLETE_STATE`; research b1203, main verified the compare in ChangeState 82D05980 against the
+(`world_scripts::COMPLETE_STATE`; research b1203, verified the compare in ChangeState 82D05980 against the
 hash at 830C6070 [code]): 82D03050 hands the waiter to the graph as a callback, and ChangeState calls it only on that
 state, so a command whose graph never gets there (an unknown command, or hom_dwtn_05's start, which only changes to
 `execute`) never finishes its AndWait. cMsgWorldScriptCommandComplete is a separate Lua message, not on this path.
@@ -3556,7 +3999,7 @@ YET: re-sending a command while its graph runs drops the earlier AndWait in reta
 together. No exported row sends `stop`; at challenge end the instance is dropped without one (below; who sends stop
 in retail is not read).
 
-Bindings (step 5, research b1194, main checked the spline math in 82D01D88 and the call strings in the chunks):
+Bindings (step 5, research b1194, checked the spline math in 82D01D88 and the call strings in the chunks):
 `skate-core/src/challenges/world_bindings.rs`. Location.GetTransform looks the name up in the exported locators;
 Spline.GetTransform(key, d percent clamped at 100, forward) evaluates the cubic segment (A t^3 + B t^2 + C t + D, forward
 from the derivative, rows up x forward, forward x right, forward, position); Pedestrian / Vehicle.Spawn(model, transform)
@@ -3564,11 +4007,11 @@ return a `uint64_tMetaTable` handle and queue a spawn request, Unspawn and Pedes
 param 0 is a table from the instance parameters (`p0.Model.Spline[1]` = the spline key handle). Transforms are opaque
 (retail: an 80-byte userdata with no metatable, never read by a disc chunk). The segment's t is the distance into it
 x 0.01 (820D71E8 = 0x3C23D70A, dumped 2026-12-29; 82D01D88: width 100 / n with n = (end - begin) / 144 from 828A7988,
-index floor(d / width), t = (d - index x width) x 0.01, main read 2026-12-29 [code]), so t runs 0 to 1/n per segment even
+index floor(d / width), t = (d - index x width) x 0.01, read 2026-12-29 [code]), so t runs 0 to 1/n per segment even
 though the disc's segments join at t = 1; ported as read (`SPLINE_T_SCALE`); at 100 % retail's index is n (one past the
 list), ours stays on the last segment. Every disc call but hom_dwtn_05's passes d = 0. A missing locator gives identity at the origin, as retail: GetTransform 828A9D80 falls back to
 locsys + 0xD0E0, which the locator system's setup 829108F0 fills from the identity rows 82139A10 / 20 / 30 and a zero
-fourth row (vspltisw 0), main read 2026-12-29 [code] (ours keeps w = 1 in that row; the spawns read x, y, z only;
+fourth row (vspltisw 0), read 2026-12-29 [code] (ours keeps w = 1 in that row; the spawns read x, y, z only;
 whether later code rewrites the fallback is not checked). NOT RETAIL YET: handles count up from 1 (retail: the params block pointer). Param 0's arrays (2026-12-29, research b1206): a parameter item is (u64 value, u16 type, s16 index, name), index 0xFFFF a
 scalar, else its slot in an array of the same-name items that follow; 82D00E28 builds each array as a table with every
 element at its own index and `Count`, 82D00D00 pushes the value by type (0 boolean, 1 number, 2 uint64, 3 string).
@@ -3576,7 +4019,7 @@ hom_dwtn_05's `Model.Spline` is four items (slots 1..4: 2EA1A12AF084516C, 7AD59C
 85FB40635F22593F). Ours: the export keeps array items as a list (`world_scripts.py`), `world_bindings::provider` builds
 the same table (test `provider_builds_arrays_at_their_slots_with_a_count_and_scalars_as_fields`). 82D00D00
 reads the value's high word (big-endian `lwz 0`) for types 0, 1 and 3: a boolean is word != 0, a number the word as a
-signed int (`extsw` / `fcfid`), a string a pointer (null gives nil) [code, main read 2026-12-29]; type 2 pushes the
+signed int (`extsw` / `fcfid`), a string a pointer (null gives nil) [code, read 2026-12-29]; type 2 pushes the
 whole u64. Ours ports 0, 1 and 2 (a mod's instance can carry numbers). NOT RETAIL YET: type 3 (the pointer is fixed
 up at load; no disc instance has a string, so where the file keeps it is not known).
 
@@ -3591,12 +4034,12 @@ of the census roster, its caps and its culling (`LivingWorld::spawn_placed` / `d
 cleared by a world reset), and the wire format carries it for a future client. Heading = the yaw of the transform's
 forward row.
 
-GetAvailableModel (research b1197, main checked the hashes, the list sizes and the constructor's zero loop in
+GetAvailableModel (research b1197, checked the hashes, the list sizes and the constructor's zero loop in
 828A5590): the `livingworld_entities` rows whose parent chain reaches "regular" (peds, 64 rows) or "vehicles" (cars,
 26 rows) at any depth, kept when the model is resident; a counter steps first (wrapping after 7) and indexes an
 8-entry table. The constructor zeroes the table, and every world step refills it: 828A80F8 (called by the step
 82859E70) resets the counter and stores 8 draws of the world RNG (slot 2 of Simulation +12 = 8285C540 -> 82970628)
-for the ped manager, then the same for the car manager (research b1199, main checked the refill loop, the reset to 0,
+for the ped manager, then the same for the car manager (research b1199, checked the refill loop, the reset to 0,
 the caller and slot 2) [code]. So calls 1 to 8 in one step take 8 separate random rows (calls 9 and 10 reuse the
 draws of 1 and 2); a crowd of placed peds mixes models. Ours: `PickTable` per manager in `ScriptState`
 (`world_bindings.rs`), refilled every frame by the runtime from a generator derived from the living world's session
@@ -3605,7 +4048,7 @@ matched; the outcome, uniform picks, is). Lists built from the exported tables (
 model with a recipe stands in for resident). NOT RETAIL YET: rows in key order (retail: the attrib collection order,
 not read).
 
-Placed ped behavior (research b1195, main checked 826AD750 / 826AD770 / 826A8B88 and Spawn's speed write): retail
+Placed ped behavior (research b1195, checked 826AD750 / 826AD770 / 826A8B88 and Spawn's speed write): retail
 keeps the census graph; Pedestrian.xml's Wander > WanderMode has a WorldScripting state (condition IsWorldScripting =
 the brain's +0xCD0 bit 0x04, which Spawn sets with DisableGreet bit 0x02) whose behavior turns navigation on and sets
 the goal to the spawn point at the ped's speed, and Spawn sets that speed to 0.0 (constant 82165A10). So a spawned ped
@@ -3627,22 +4070,31 @@ out (82D4F220, from 828A5D48 / 828A9218 / 828A98B0). The manager has no other ca
 icon stays where the target was when shown. Ours: the runtime records each spawn's transform and puts a placement
 (the `ribbon_indicator` key, the color as a `ribbon_spline_colour` row) in `visual_indicators::ScriptIndicators`,
 drawn by the indicator sync like teleporter and race icons, even when the row's Enabled is 0 (`arrow_medium` is):
-82D4F0B0 sets the entry's byte +88 to 1 and the draw list keeps entries whose +88 is 1 (82D4F8A8, main read
+82D4F0B0 sets the entry's byte +88 to 1 and the draw list keeps entries whose +88 is 1 (82D4F8A8, read
 2026-12-29 [code]), as race gates do; gone with the target's Unspawn or the challenge's end.
 hom_indu_01 (a looping car) and hom_indu_03 (six looping peds) show `arrow_medium` `green` right after the spawn,
-before the spline starts, so the spawn transform is the pose at the call. NOT RETAIL YET: what the value does (all
-graphs pass none, 0). Dmo.Spawn(name, transform)
-/ Dmo.Unspawn(handle) (828A65F0 / 828A6918, main read 2026-12-29: Spawn hashes the name and asks the DMO system for the
+before the spline starts, so the spawn transform is the pose at the call. The value lifts the icon by that many
+meters (828A5A90, 828A4E10; all graphs pass none, 0). Dmo.Spawn(name, transform)
+/ Dmo.Unspawn(handle) (828A65F0 / 828A6918, read 2026-12-29: Spawn hashes the name and asks the DMO system for the
 prop at the transform, Unspawn has it removed and frees the record [code]) place a library prop by name
 (`object_dropper::place_prop`, outside the dropper's limit and list) and remove it; the challenge's end removes them
 all (`world_script_runtime.rs` `apply_dmos`). The tutorials graph places pylon_dmo x2 and construction_barrier_dmo at
 its three `*_DMO_*` locators. The name is a `dmo_models` row (tables.json); its model field (0x73061AB91FDAE615) is the
 prop's arena id, and the dropper catalog item with that arena is the template placed (`pylon_dmo` ->
 ag_DMO_glbl_Pylon, `construction_barrier_dmo` -> ab_DMO_GLBL_ConstructionBarrier [data]); a catalog item name works
-too (mods). NOT RETAIL YET: a row whose model is no dropper item is logged and skipped (retail's DMO system loads any
-`dmo_models` row; its loader not read). 225 of the 285 rows have no dropper item (checked 2026-12-29, install
-fd6f078a); the disc's one spawning graph (tutorials) uses only rows that do, so this limits mods only. Spline.DetachVehicle / DetachPedestrian take the attach handle (hom_dwtn_05 keeps them in `splines[eventID]`) and
-drop that follower and its distance events (828A7898 -> 828A7750 [code], main read 2026-12-29); nothing moves the
+too (mods). A row whose model is no dropper item is logged and skipped. No script on the disc is affected (checked
+2026-12-30, 1027 exported chunks of 41 challenge graphs and 23 world script graphs, packs' challenge graphs included):
+only `tutorials/oncommand_spawndmos` calls Dmo.Spawn, with the two names above, and both have an item. 225 of the 285
+rows have none: 10 carry no model (`default`, `objects`, `terrain*`, `smackables`) and none of the other 215 is placed
+on an exported map, so this limits mods only (a mod names one of the other 60 rows or any of the 141 catalog items).
+Retail's create (826B8830 [code]) does not load a model: it returns nothing unless the factory is enabled (+0xA8 bit
+0x80), the `dynamicobjects` record resolves (8254ED30), the model id is set and already in the living world model
+registry (+0xF4F0, 82BFDA58; `LWDynamicObjectModel` entries made by 82BFDD08 when an asset registers), and the DMO
+pool holds fewer than 49. Dmo.Spawn then keeps an empty handle, as ours does. NOT RETAIL YET: the 49 limit. Retail's
+pool is one count of map props, hand props and script props; ours are separate (doc 27), so a sum over them would
+refuse props where retail had already evicted one. Which models are registered on which map: not checked.
+Spline.DetachVehicle / DetachPedestrian take the attach handle (hom_dwtn_05 keeps them in `splines[eventID]`) and
+drop that follower and its distance events (828A7898 -> 828A7750 [code], read 2026-12-29); nothing moves the
 object after that, so a car stays where it stopped and a ped keeps its last goal (`ScriptState::detach`); Spline.AttachVehicle / AttachPedestrian / Start /
 AddDistanceEvent run the follower below (it moves script cars; a placed ped walks to its follower point, `ScriptPedGoals`
 in `living_world/peds.rs`, and the point waits while the ped is over 2.5 m behind; its distance events
@@ -3656,7 +4108,7 @@ carried out; before, the follower step dropped them. Script cars
 (`ScriptCar` in `living_world/vehicles.rs`): Vehicle.Spawn places the catalog entity's car at the transform, drawn,
 heard and hit like traffic but never in the lane follower; its spline follower sets its pose each step. Its colors are
 drawn like every retail car's (the one vehicle factory 82C3CB30: a draw mod the secondary count, then a draw mod the
-chassis count; research b1200, main checked the two draws and stores) from the record's seed (`script_car`). NOT
+chassis count; research b1200, checked the two draws and stores) from the record's seed (`script_car`). NOT
 RETAIL YET: no smoothing between steps. A ped
 on a spline walks at its mover speed as retail sets it (b1196): AttachPedestrian makes the path start its goal at
 2.0 m/s, Start sets the walk speed to |speed| / 3.6 m/s and runs the point at twice the script speed, so it leads the
@@ -3679,3 +4131,118 @@ floor(x + 0.5) roundings act on whole numbers only (no change). UpdateFollowers 
 82859E70 on flags bit 0, b1204 [code]); the 60 Hz rate is doc 26b's world step trace. Ours keeps a zero-length guard
 retail lacks. Like retail's bit 0, our 1/60 s accumulator takes no time while the pause manager holds the world
 (`pause_man::world_steps`: PauseSim, NIS and the other world pause modes) or the menu pauses the clock. Hall of Meat rows stay unit-test only.
+
+## The pause menu in a challenge
+
+While a challenge runs, the pause menu is retail's mode 3 (`SinglePlayerChallenge`, vtable 82303D2C, chosen by 8261B1F0
+ahead of the career, free skate and park pages) [code]. Code: `crates/skate-game/src/challenge_menu.rs`.
+
+| Tab | Rows |
+|---|---|
+| Single Player | Restart Challenge, View Objectives, Quit Challenge |
+| Create | Replay Editor |
+| Learn | Trick Guide |
+| Options | Game Settings, Sign In |
+
+- **Restart Challenge** shows for every type but own the spot (8261F790). It asks first (popup 268, No is first). Yes
+  closes the menu and posts restartchallenge (8261D600). A contest starts over from round 1, with a 0.1 s fade out.
+- **View Objectives** shows for films, photos, follow the leader, Hall of Meat and the activities (field
+  4C807B9C7F6C6F47). It opens [View Objectives](#view-objectives-fe-70).
+- **Quit Challenge** always shows. It asks first (popup 214, No is first). Yes posts abandonchallenge (8261D530).
+
+The tables 822059D4 and 822059F8 name the tabs and the fixed rows [data]. The exported menu tables do not carry this
+page, because its first tab is built at run time; the engine adds it when they don't. NOT RETAIL YET: 8261F6B8 also
+grays the three rows while the challenge's script has no current state.
+
+Mods: the page is a menu mode like the others, so the menu calls (add, hide, move, handlers) work on it with the mode
+key `SinglePlayerChallenge`. The menu facts are `challenge_restart` and `challenge_objectives`.
+
+Tests: `challenge_menu::tests`, `the_pause_menus_restart_begins_the_contest_again`.
+
+### View Objectives (FE 70)
+
+Code: `crates/skate-game/src/challenge_objectives_screen.rs`. The row opens retail's own screen
+(`challenge/challenge_objectives`, vtable 82302530): the challenge's title, its goals with a check or a bullet, the
+board sales for owning and killing it, and Back. B plays the back sound and returns to the pause menu (8260AF60). When
+the movie has loaded the screen posts state 1 (825EC800), which puts `controls/challenge_info` in mode 7 [code + data].
+
+| Native | Answer | Retail |
+|---|---|---|
+| `Mission.GetTitle` | the running challenge's title | 825BBFA8 |
+| `Mission.GetCurrentChallengeObjectives` | [owned goals, killed it goals, owned board sales, killed board sales]; goals = [count, text, done, ...] | 825BF358 |
+| `Mission.IsCurrentChallengeKillable` | the row has a killed it group | 825BF220, 827CDA70 |
+| `Mission.IsCurrentChallengeOwned`, `IsCurrentChallengeKilled` | the saved result is owned, is killed | 825BF100, 825BF190 |
+| `Mission.IsCurrentChallengeOwnedReplay` | 1 when "kill it" was picked on the Challenge Map, else 0 | 825BF290 |
+
+- The goals are the live group's, with the text the objective HUD shows (82C726E8). A goal is done in state 8.
+- A row without a killed it group shows one panel. With one, both show; a killed challenge replayed from the map for
+  "kill it" shows the killed it panel alone [data].
+- Which goals are listed: the rule below, the same one the objective HUD uses.
+
+Mods: a handler on `ChallengeObjectives` replaces the screen, and a mod challenge's rows and texts show like retail's.
+
+Tests: `challenge_objectives_screen::tests` (`the_disc_movie_shows_the_goals` needs `SKATE3_ASSET_ROOT`).
+
+### Which goals are listed
+
+One rule (82C6D5E8) picks the goals for the objective HUD (82664CC8, at most 4 rows) and for the View Objectives page
+(825BF358, each side) [code]. Code: `objectives::Listing`, `DataObjectives::listed`, `ftl_host::group_rows`.
+
+- A goal needs DisplayInHUD and must not be the points goal (the group's master row).
+- It is listed when its state is in the row's state mask, or in the linger mask while its last change still lingers.
+- A real state change lingers for 60 group updates (82C73FC8 sets objective +0x4FC, 82C75D30 takes one off at the end of
+  each update 82C6F998). The challenge timers, which count 60 ticks per second, sit in the same slot of their
+  manager's table (+0x28), so 60 updates are taken as one second; the rate was not measured. The count stands still while the
+  group is not evaluated.
+- While any shown goal lingers, a row without "keep open" also hides its armed and active goals.
+
+| Params field | Export | No row has it | Disc `default` row |
+|---|---|---|---|
+| 2837E2DD59106C10, states | `objective_states` | all | not set |
+| 291D6D1B65AEFFD2, linger states | `objective_linger_states` | all | 0 |
+| E82A28BE11734CFA, keep open | `objective_keep_open` | false | true |
+
+The disc's values with their parents' [data] (bits: inactive 1, armed 2, active 4, complete 8, failed 0x10):
+
+| Rows | States | Linger | Keep open | What it does |
+|---|---|---|---|---|
+| films, photos, follow the leader | 0x1E | 0x1E | yes | all but inactive goals, always |
+| `film_indu_02`, Hall of Meat (the 26 single player rows) | 0x16 | 0x1E | yes | a finished goal stays one second, then leaves |
+| trick list activities | 0x06 | 0x08 | yes | the same; failed goals are not listed |
+| own the spot | 0x1E | 0 | yes | all but inactive goals |
+| lessons `tut_sksc_01`, 03, 04, 07, 10 and others | 0x0E | 0x0E | no | a change hides the open goals for a second |
+| `tut_skpk_01`, `tut_skpk_02` | 0x0E | 0x0F | no | the same, a goal turned inactive shows for that second |
+| `tut_sksc_02`, 05, 06, 08, 09, 11, 12 | 0x06 | 0x0E | no | a finished goal shows alone for a second, then leaves |
+| `otl_indu_01_gap_02` | all | 0x18 | yes | every goal |
+| the rest | all | 0 | yes | every goal |
+
+- A lesson's list is empty for the first second after its goals open, since an opened goal lingers and is open itself.
+- An export without the fields uses the disc's `default` row; Refresh Game Files adds them.
+- Mods: the three fields and `objective_linger_updates` (60) are plain values of a challenge row.
+- Own the spot's HUD row is still built by hand (`challenges.rs`) and does not use the rule.
+- Not seen in game yet. The packs' rows were not read.
+
+Tests: `a_list_shows_its_states_and_what_lingers`, `a_lingering_goal_hides_the_open_ones_unless_they_are_kept`,
+`a_state_change_lingers_for_60_group_updates`, `a_rows_list_values_reach_its_groups_and_an_older_export_lists_everything`,
+`test_objective_listing_reads_the_rows_masks_and_retails_defaults`.
+
+## Round fades
+
+2026-12-30. The challenge scripts start screen fades with `Effects.StartEffect(FadeOut / FadeIn, seconds)`; retail draws no
+overlay for them, the amount drives the grade and the audio. Every call in the exported graphs (read from the chunks):
+
+| Graph | State | Fade |
+|---|---|---|
+| 1up | setup_run entry / timer | out 0.5 s, in 0.5 s |
+| 1up | round_highlight entry | out 0.3 s |
+| contest_shared | setup_round, its presentation done | in 1.0 s |
+| contest_shared | cleanup_round entry (another round follows) | out 0.3 s |
+| contest_shared | restartchallenge | out 0.1 s |
+| tutorials | challenge_running entry (no reposition) | in 0.25 s |
+
+- One-Up steps its own fade and hands the amount over (`Presenter::set_graph_fade`). Contests and lessons start theirs on
+  the presenter's fade object (`Presenter::start_fade`).
+- Contests: the host starts the fade in with the round's placement (after the course is loaded) and the fade out when the
+  run enters cleanup_round, on the port and on the script. A SoloRun's next run does not fade.
+- NOT RETAIL YET: the 0.1 s fade out of a restart (ours restarts at once, then fades in).
+- Not seen in game yet.

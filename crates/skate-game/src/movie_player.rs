@@ -194,16 +194,23 @@ pub(crate) struct MovieSubtitles(pub skate_data::subtitles::Subtitles);
 pub(crate) struct MovieSubtitle {
     /// The current cue's string label (localized by the stage).
     pub label: Option<String>,
+    /// A spoken line's caption, already in the player's language (`presentation_run::captions`).
+    pub page: Option<String>,
     pub show: bool,
     pub generation: u32,
 }
 
 impl MovieSubtitle {
-    fn set(&mut self, label: Option<String>) {
+    pub(crate) fn set(&mut self, label: Option<String>) {
         if self.label != label {
             self.label = label;
             self.generation = self.generation.wrapping_add(1);
         }
+    }
+
+    pub(crate) fn set_page(&mut self, page: Option<String>) {
+        self.page = page;
+        self.generation = self.generation.wrapping_add(1);
     }
 }
 
@@ -214,6 +221,11 @@ fn subtitle_language(tag: [u8; 2]) -> (&'static str, bool) {
         b"GE" => ("German", true),
         _ => ("English", false),
     }
+}
+
+/// A cutscene's own cue list, by scene name (8282A8F8 -> 8263E368).
+pub(crate) fn scene_subtitler(files: &MovieSubtitles, scene: &str) -> Option<skate_data::subtitles::Subtitler> {
+    files.0.cues(subtitle_language(movie_language()).0, scene).map(skate_data::subtitles::Subtitler::new)
 }
 
 /// The movie rows from the disc (`skate_data::movie_rows`), loaded once.
@@ -316,7 +328,7 @@ pub(crate) fn play(path: &std::path::Path, rules: SkipRules, volume: f32, player
     std::thread::Builder::new().name("movie-decode".into()).spawn(move || decode(reader, tx, shared, language)).map_err(|e| e.to_string())?;
     info!("MOVIE_START {} {}x{} {:.3} fps {} frames gain {gain:.3}", path.display(), w, h, header.fps(), header.frames);
     player.playback = Some(Playback { rx: std::sync::Mutex::new(rx), fps: header.fps(), started: None, pending: None, done: false, root, planes, shown: 0, dropped: 0, audio, audio_entity,
-        rules, volume, elapsed_ms: 0.0, prompt: false, prev_buttons: 0, subtitles: None, subtitles_decided: false, forced_subtitles: false,
+        rules, volume, elapsed_ms: 0.0, prompt: false, prev_buttons: u16::MAX, subtitles: None, subtitles_decided: false, forced_subtitles: false,
         subtitler: None });
     Ok(())
 }
@@ -460,17 +472,23 @@ const PAD_START: u16 = 0x0010;
 #[derive(Component)]
 struct SkipPrompt;
 
+/// Game Settings > Subtitles (option byte +157, retail default off).
+pub(crate) fn subtitles_on(menus: &crate::retail_menus::RetailMenus) -> bool {
+    crate::retail_menus::setting(menus, "ID_GAMESETTINGS_SUBTITLE_TOGGLE").is_some_and(|v| skate_core::menu_values::number(&v) != 0.0)
+}
+
 fn advance(mut player: ResMut<MoviePlayer>, mut upload: ResMut<MovieUpload>, mut commands: Commands, keys: Res<ButtonInput<KeyCode>>,
            pads: Option<Res<crate::input::ControllerInput>>, time: Res<Time>, mut prompts: Query<&mut Visibility, With<SkipPrompt>>,
            mut sinks: Query<&mut bevy::audio::AudioSink>, mut chyron: ResMut<MovieChyron>,
            (menus, cue_files, mut line): (Option<Res<crate::retail_menus::RetailMenus>>, Res<MovieSubtitles>, ResMut<MovieSubtitle>)) {
-    // Game Settings > Subtitles (option byte +157, retail default off).
-    let option = menus.as_deref().and_then(|m| crate::retail_menus::setting(m, "ID_GAMESETTINGS_SUBTITLE_TOGGLE"))
-        .is_some_and(|v| skate_core::menu_values::number(&v) != 0.0);
+    let option = menus.as_deref().is_some_and(subtitles_on);
     let Some(p) = player.playback.as_mut() else {
         chyron.want = false;
         line.show = option;
-        line.set(None);
+        // A running scene owns the line (scene_subtitler).
+        if !crate::nis_player::playing() {
+            line.set(None);
+        }
         return;
     };
     if let Ok(mut sink) = sinks.get_mut(p.audio_entity) {
@@ -589,13 +607,17 @@ fn write_planes(upload: Res<MovieUpload>, images: Res<RenderAssets<GpuImage>>, q
     *last = upload.seq;
 }
 
-/// Boot (retail 826FDEF0): the `ea_intro` row plays while the loader runs, over the loading screen; part of the retail
+/// Boot (retail 826FDEF0): the `ea_intro` row plays after the language screen (826FDD70), over the loading screen; part of the retail
 /// startup, so behind the Career and Challenges opt-in for now (PR 68). Not in automated test runs
 /// (`SKATE_BACKGROUND_WINDOW=1`) or with `SKATE_BOOT_MOVIE=0`; `SKATE_MOVIE` replaces it.
 fn boot_movie(living: Option<Res<crate::living_world::LivingWorldSettings>>, mut player: ResMut<MoviePlayer>, rows: Res<MovieRows>,
               mut commands: Commands, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<MovieMaterial>>,
               mut sounds: ResMut<Assets<MovieAudio>>) {
     let off = |k: &str, v: &str| std::env::var(k).is_ok_and(|x| x == v);
+    // The language screen comes first; this runs again when it closes.
+    if crate::language_select::holds_start() {
+        return;
+    }
     if player.playing() || std::env::var("SKATE_MOVIE").is_ok() || off("SKATE_BACKGROUND_WINDOW", "1") || off("SKATE_BOOT_MOVIE", "0") {
         return;
     }
@@ -640,6 +662,7 @@ impl Plugin for MoviePlayerPlugin {
             .add_systems(First, (reset_chyron_live, publish_playing))
             .add_systems(Startup, (load_rows, dev_start).chain())
             .add_systems(PostStartup, boot_movie)
+            .add_systems(Update, boot_movie.run_if(crate::language_select::released).after(crate::retail_menu_stage::MenuStageSet).before(advance))
             // After the menu stage: it marks the chyron live in the same frame.
             .add_systems(Update, advance.after(crate::retail_menu_stage::MenuStageSet).after(crate::retail_menus::sync_stored_values));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
@@ -652,6 +675,20 @@ impl Plugin for MoviePlayerPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scene_finds_its_captions_by_name_and_follows_the_scene_time() {
+        use skate_data::subtitles::{Cue, Subtitles};
+        let mut files = Subtitles::default();
+        files.languages.entry("English".into()).or_default().insert("Tut_Sksc_01".into(), vec![Cue(0, Some("A".into())), Cue(44, Some("B".into())), Cue(157, None)]);
+        let files = MovieSubtitles(files);
+        assert!(scene_subtitler(&files, "other").is_none());
+        let mut s = scene_subtitler(&files, "tut_sksc_01").unwrap();
+        assert_eq!(s.due(0.0), Some(Some("A".into())));
+        assert_eq!(s.due(4390.0), None);
+        assert_eq!(s.due(4400.0), Some(Some("B".into())));
+        assert_eq!(s.due(15700.0), Some(None));
+    }
 
     #[test]
     fn the_movie_gain_is_the_row_volume_times_master_out4() {

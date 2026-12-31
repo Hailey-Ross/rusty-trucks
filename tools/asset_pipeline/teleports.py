@@ -99,6 +99,23 @@ def park_start(game_root, field_value, pack_bigs=()):
     return parse(sources.read(sources.layouts, layout))['start'] if layout else None
 
 
+# Places a menu row goes to that are no Challenge Map location: id, world row, locator, name. The pause menu's
+# skate.Park > Tutorial (8261E4A0) names its world and locator in code.
+MENU_PLACES = [('park_tutorial', 'dist_startpark_tutorialsignup', 'tut_park_01_challengelocator_01', 'Park Tutorial')]
+
+
+def menu_places(collections, locators):
+    places = []
+    for ident, world, locator, name in MENU_PLACES:
+        fields, _ = collections.resolve('world', key_hash(world))
+        stream = (fields.get(key_hash('WorldStream')) or {}).get('data')
+        found = locators.get((stream.casefold(), locator)) if stream else None
+        if found:
+            places.append(dict(id=ident, name=name, map=label_of(stream), world=world, locator=locator,
+                               matrix=found[0]['matrix'], source=found[0]['source']))
+    return places
+
+
 def convert(game_root, assets, converted, dlc_vaults=()):
     """`dlc_vaults` (asset_pipeline.dlc.vaults): the player's packs' rows join the disc's, each resolving its text
     against its own vault's .bin, with the packs' locators, language and park layouts."""
@@ -222,5 +239,6 @@ def convert(game_root, assets, converted, dlc_vaults=()):
     destinations.sort(key=lambda d: (d['map'].casefold(), d['name'].casefold()))
     output = assets / 'private/teleports.json'
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps({'version': 1, 'destinations': destinations}, indent=2), encoding='utf-8')
+    output.write_text(json.dumps({'version': 1, 'destinations': destinations,
+                                  'menu_places': menu_places(collections, locators)}, indent=2), encoding='utf-8')
     return destinations

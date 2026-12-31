@@ -193,6 +193,9 @@ pub(crate) struct ChallengeHudState {
     /// The running team challenge's two logo textures (the central HUD's team banner, LoadTeamLogoTexture).
     #[serde(default)]
     pub team_logos: [String; 2],
+    /// Its two team names (text ids or `#` literals), for the cutscene cards.
+    #[serde(default)]
+    pub team_names: [String; 2],
 }
 
 /// The ABD component's list (+0x10, 0x104-byte entries): HUD2.ABDHUDRefreshFilmTrickList (82852730) writes each
@@ -269,11 +272,11 @@ pub(crate) fn take_callout(hud: &mut ChallengeHudState, presenter: &crate::prese
     let states = std::mem::take(&mut c.states);
     let t = &c.instruction;
     let regular = !c.goofy;
-    let stance = skate_core::trick_guide::Stance { regular, ..Default::default() };
+    let stance = skate_core::trick_guide::Stance { regular, alternate: c.switch, ..Default::default() };
     let callout = &mut hud.callout;
     callout.text = t.text.clone();
     callout.regular = regular;
-    callout.gestures_flipped = skate_core::trick_guide::gestures_flipped(skate_core::trick_guide::Stance { alternate: c.switch, ..stance });
+    callout.gestures_flipped = skate_core::trick_guide::gestures_flipped(stance);
     callout.gestures = if t.text_only {
         Vec::new()
     } else {

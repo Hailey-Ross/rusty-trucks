@@ -130,6 +130,7 @@ impl Replacements {
                     channel_weights: stock.channel_weights.clone(),
                     frames: baked,
                     hand_keys: stock.hand_keys.clone(),
+                    face_keys: stock.face_keys.clone(),
                 },
             );
         }

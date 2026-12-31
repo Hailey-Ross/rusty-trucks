@@ -2,7 +2,7 @@
 //! Details: docs/hails-additions/31-retail-menus.md#coremenu-host
 use crate::apt_vm::{to_integer, Value, Vm};
 use skate_core::{
-    crossbar::{CrossbarState, CrossbarView, RegistryView, OPTION_LEVEL},
+    crossbar::{CrossbarState, CrossbarView, RegistryView, OPTION_LEVEL, SUB_OPTION_LEVEL},
     menus::{Icon, MenuContext, MenuRegistry},
 };
 
@@ -191,6 +191,10 @@ pub struct FrontEnd<'a> {
     pub context: &'a MenuContext,
     pub view: RegistryView,
     pub state: CrossbarState,
+    /// The pause menu is the screen on top.
+    pub crossbar_open: bool,
+    /// Sub-option rows its picker selected this frame, for the host to run.
+    pub sub_selected: Vec<i32>,
     /// The language table (label id -> text) and number separators for FELanguage.
     pub language: &'a std::collections::BTreeMap<String, String>,
     pub numbers: crate::fe_language::NumberFormat,
@@ -242,6 +246,8 @@ pub struct FrontEnd<'a> {
     pub signup_title: Option<String>,
     /// The movie subtitle line's string label and the show gate (option or forced; movie_player::MovieSubtitle).
     pub subtitle: Option<String>,
+    /// The caption of a spoken line, when no movie line is up.
+    pub caption: Option<String>,
     pub subtitles_shown: bool,
     /// FE 9 WelcomeFlow's natives (welcome_host).
     pub welcome: crate::welcome_host::WelcomeHost,
@@ -251,6 +257,11 @@ pub struct FrontEnd<'a> {
     pub cas: crate::cas_host::CasHost,
     /// FE 53 ObjectDropper's SkatePark object (object_dropper_host).
     pub dropper: crate::object_dropper_host::DropperHost,
+    /// FE 58 ParkSetup's natives.
+    pub park_setup: crate::park_setup::ParkSetup,
+    pub my_parks: crate::my_parks_host::MyParks,
+    /// FE 70 View Objectives (challenge_objectives_screen).
+    pub objectives: crate::challenge_objectives_screen::ObjectivesScreen,
 }
 
 impl<'a> FrontEnd<'a> {
@@ -266,6 +277,8 @@ impl<'a> FrontEnd<'a> {
             context,
             view,
             state,
+            crossbar_open: false,
+            sub_selected: Vec::new(),
             language,
             numbers: crate::fe_language::NumberFormat::current(),
             calls: Vec::new(),
@@ -293,18 +306,40 @@ impl<'a> FrontEnd<'a> {
             popup: Default::default(),
             signup_title: None,
             subtitle: None,
+            caption: None,
             subtitles_shown: false,
             welcome: Default::default(),
             team: Default::default(),
             cas: Default::default(),
             dropper: Default::default(),
+            park_setup: Default::default(),
+            my_parks: Default::default(),
+            objectives: Default::default(),
+        }
+    }
+}
+
+impl FrontEnd<'_> {
+    /// The pause menu's sub-option column: its picker asks if a row is enabled (screen vtable 82303F90 slot 18:
+    /// always) and reports the selected row (slot 16, 8261E4A0).
+    fn sub_option_call(&mut self, object: &str, method: &str, args: &[Value]) -> Option<Value> {
+        if object != "Game" || !self.crossbar_open || self.state.level != SUB_OPTION_LEVEL {
+            return None;
+        }
+        match method {
+            "OnMenuGetItemEnabled" => Some(Value::Bool(true)),
+            "OnMenuSelect" => {
+                self.sub_selected.push(args.get(1).map_or(0, to_integer));
+                Some(Value::Undefined)
+            }
+            _ => None,
         }
     }
 }
 
 impl crate::apt_stage::StageNatives for FrontEnd<'_> {
     fn objects(&self) -> Vec<String> {
-        ["Game", "CoreMenu", "Audio", "FELanguage", "FETrickTutorial", "FEChallengeMap", "FEReplayMenu", "HUDComponents", "Popup", "Progression", "Stats", "SignUpPoster", "tos", "FECredits", "SkaterSpawner", "FreeSkateOption", "TipsLoader", "FERewardSummary", "Mission", "MusicPlayer", "TeamManagement", "ImportSkaters", "SkatePark"]
+        ["Game", "CoreMenu", "Audio", "FELanguage", "FETrickTutorial", "FEChallengeMap", "CommonBrowser", "FEReplayMenu", "HUDComponents", "Popup", "Progression", "Stats", "SignUpPoster", "tos", "FECredits", "SkaterSpawner", "FreeSkateOption", "TipsLoader", "FERewardSummary", "Mission", "MusicPlayer", "TeamManagement", "ImportSkaters", "SkatePark"]
             .map(String::from)
             .to_vec()
     }
@@ -323,10 +358,16 @@ impl crate::apt_stage::StageNatives for FrontEnd<'_> {
         if let Some(value) = self.popup.call(object, method, &args) {
             return Ok(value);
         }
+        if let Some(value) = self.sub_option_call(object, method, &args) {
+            return Ok(value);
+        }
         if let Some(value) = self.team.call(vm, object, method, &args)? {
             return Ok(value);
         }
         if let Some(value) = self.cas.call(vm, object, method, &args)? {
+            return Ok(value);
+        }
+        if let Some(value) = self.park_setup.call(object, method, &args) {
             return Ok(value);
         }
         if let Some(value) = self.dropper.call(vm, self.language, object, method, &args)? {
@@ -334,6 +375,15 @@ impl crate::apt_stage::StageNatives for FrontEnd<'_> {
         }
         if let Some(value) = self.welcome.call(vm, object, method, &args)? {
             return Ok(value);
+        }
+        if let Some(value) = self.my_parks.call(vm, object, method, &args)? {
+            return Ok(value);
+        }
+        if let Some(value) = self.objectives.call(vm, self.language, &self.numbers, object, method)? {
+            return Ok(value);
+        }
+        if let Some([name, slot]) = self.my_parks.picture(object, method, &args) {
+            return self.call(vm, "Game", "ImageRenderer_Load", vec![name, slot]);
         }
         if let Some(value) = self.image_slots.call(object, method, &args) {
             return Ok(value);
@@ -380,7 +430,8 @@ impl crate::apt_stage::StageNatives for FrontEnd<'_> {
         // HasSubtitles (825A2D78: option or forced), which fmv_popup reads to lift the skip chyron.
         if (object, method) == ("Game", "GetMovieSubtitleString") {
             let text = self.subtitle.as_ref().filter(|_| self.subtitles_shown).and_then(|label| self.language.get(label));
-            let page = text.and_then(|t| skate_data::subtitles::first_page(t)).unwrap_or("#");
+            let caption = self.caption.as_deref().filter(|_| self.subtitles_shown);
+            let page = text.and_then(|t| skate_data::subtitles::first_page(t)).or(caption).unwrap_or("#");
             return Ok(Value::Text(page.to_owned()));
         }
         if (object, method) == ("Audio", "HasSubtitles") {
@@ -511,6 +562,22 @@ mod tests {
                 ],
             }],
         })
+    }
+
+    #[test]
+    fn the_sub_option_picker_answers_only_while_its_column_is_open() {
+        let (registry, context, language) = (registry(), MenuContext::new("FreePlay"), Default::default());
+        let mut fe = FrontEnd::new(&registry, &context, &language);
+        let row = [Value::Number(0.0), Value::Number(1.0), Value::Text("x".into())];
+        fe.crossbar_open = true;
+        assert_eq!(fe.sub_option_call("Game", "OnMenuSelect", &row), None, "option level");
+        fe.state.level = SUB_OPTION_LEVEL;
+        assert_eq!(fe.sub_option_call("Game", "OnMenuGetItemEnabled", &row), Some(Value::Bool(true)));
+        assert_eq!(fe.sub_option_call("Game", "OnMenuSelect", &row), Some(Value::Undefined));
+        assert_eq!(fe.sub_selected, [1]);
+        fe.crossbar_open = false;
+        assert_eq!(fe.sub_option_call("Game", "OnMenuSelect", &row), None, "another screen on top");
+        assert_eq!(fe.sub_selected, [1]);
     }
 
     #[test]

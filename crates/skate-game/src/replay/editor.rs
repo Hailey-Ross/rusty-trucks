@@ -222,6 +222,11 @@ impl Editor {
     }
 
     /// The menu row of the camera in effect (advanced rows for soft keys; the game camera without keys).
+    /// The lens at `time` in whole mm (825ADE90 truncates).
+    pub fn zoom_mm(&self, time: f64) -> u32 {
+        self.active(time).map_or(self.camera_rules.lens_default, |i| self.cameras[i].lens) as u32
+    }
+
     pub fn active_row(&self, time: f64) -> usize {
         self.active(time).map_or(GAME_CAMERA_ROW, |i| {
             let k = &self.cameras[i];

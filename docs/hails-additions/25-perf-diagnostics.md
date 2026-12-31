@@ -957,6 +957,25 @@ p90 5.69 -> 4.90 ms, p99 7.28 -> 6.12 ms, `FRAME_HITCH` lines 60 -> 43; `modding
 top 16 of `SYSTEM_TIMING`. Workspace tests: 4211 passed, the Skyline example test the only failure (needs a local
 asset).
 
+## No mods snapshot for a mod that only acts at load (2026-12-30)
+
+Problem: with only BetterCarsExample on (it has `on_load` and nothing else), DownTown's main thread took 10.5 to 11.3 ms a
+frame against 6.2 to 6.8 ms without it (45 s runs, two each, `SKATE_SYSTEM_TIMING=1`, which itself slows frames).
+`modding::update` was 2.1 ms a frame and `modding::fixed` 2.7 ms a step: any running mod counted as a snapshot reader.
+Running the game at below normal priority made no difference (5.8 to 6.3 ms).
+
+Change (`modding/mod.rs`, `skate-mods` `Package::reads_frame` / `reads_fixed`): the frame's snapshot is built for a script
+with `on_update`, `on_ui_update`, `on_event` or a waiting `sdk.time.after` timer, the fixed step's for one with
+`on_fixed_update` or `on_event`, and both for state a mod left (bodies, graphics and so on), as before. The menu and
+folder scan cases stay. Without a reader `sdk.time.elapsed` still runs. The body snapshot and the player's shapes are made
+only for scripts with `on_fixed_update`. Mod sounds read the pause and replay state from the game instead of the snapshot,
+so a mod that only starts a sound at load is not held paused.
+
+Verification: test `only_scripts_that_run_need_a_snapshot`. Same runs with the change (2026-12-31): with the mod 5.92
+and 5.90 ms a frame on the main thread, without it 7.48 and 5.81; fixed step 3.7 ms in all of them; 140 to 160 frames a
+second with the mod after the first seconds. `modding::update` and `modding::fixed` are no longer among the costliest
+systems. The first run without the mod was slower from start to end (105 to 135 frames a second); not explained.
+
 ## Map switch: the mods' ground built by the map loader (2026-10-17)
 
 Problem: every map switch froze the game for 1 to 2 s on the first frame on the new map (laptop session

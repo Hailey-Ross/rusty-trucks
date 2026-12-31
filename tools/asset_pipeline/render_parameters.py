@@ -13,6 +13,33 @@ def exposure_parameters(collections, location):
     return dict(values, location_chain=chain, rendering_chain=rendering_chain)
 
 
+def bloom_rows(collections, key):
+    """A post_fx bloom record as two rows: the first four fields (?, ?, threshold, saturation offset), then the gains."""
+    try:
+        fields, _ = collections.resolve('post_fx', key)
+    except KeyError:
+        return None
+    values = [fields.get(key_hash(h), {}).get('data', '') for h in (
+        'Hash_2F9398CE56F39D91', 'Hash_C3018871C4701984', 'Hash_1C226B5FDD1A430D', 'Hash_9EF7C9EADE67E97C',
+        'Hash_8E28805B5A916828', 'Hash_F3DCD6B381BCE484', 'Hash_88EBAC70289B826D')]
+    if any(len(v) < 8 for v in values):
+        return None
+    floats = [struct.unpack('>f', bytes.fromhex(v[:8]))[0] for v in values]
+    return [floats[:4], floats[4:] + [0.0]]
+
+
+def map_locations(collections):
+    """(map name in lower case, its render_locations key) of every world record with its own district stream."""
+    for (cls, key), row in collections.rows.items():
+        if cls != key_hash('world'):
+            continue
+        own_stream = next((v['data'] for k, v in row['fields'].items() if key_hash(k) == key_hash('WorldStream')), None)
+        if not own_stream or not own_stream.startswith('DIST_'):
+            continue
+        world, _ = collections.resolve(cls, key)
+        yield own_stream.removeprefix('DIST_').casefold(), int(world[key_hash('Hash_7E23D10785C43717')]['data'][:16], 16)
+
+
 def convert(assets, converted):
     collections = Collections(converted)
     result = {}
@@ -56,11 +83,14 @@ def convert(assets, converted):
     bias = csm.get(key_hash('Hash_025E617C7D1937D0'), {}).get('data', '')
     floor = csm.get(key_hash('Hash_02064C6BA5928870'), {}).get('data', '')
     window = csm.get(key_hash('Hash_7CF59B3581056A13'), {}).get('data', '')
+    # The height range (m) the self bias is a fraction of: doc 27 D9d. 0 without it (the engine's one bias stays).
+    depth_range = csm.get(key_hash('Hash_AED1DC9295489604'), {}).get('data', '')
+    depth_range = struct.unpack('>f', bytes.fromhex(depth_range[:8]))[0] if len(depth_range) >= 8 else 0.0
     if len(bias) >= 24 and len(floor) >= 8 and len(window) >= 8:
         xyz = list(struct.unpack('>3f', bytes.fromhex(bias[:24])))
         result['rendering.cascade_shadowmap'] = [
             xyz + [struct.unpack('>f', bytes.fromhex(floor[:8]))[0]],
-            [struct.unpack('>f', bytes.fromhex(window[:8]))[0], 0.0, 0.0, 0.0],
+            [struct.unpack('>f', bytes.fromhex(window[:8]))[0], depth_range, 0.0, 0.0],
         ]
     # The sun's cascade far splits (CSM field note, research menus-m6/trick-guide-csm-fields.md section 2): three
     # increasing distances in meters, one cascade each.
@@ -68,6 +98,32 @@ def convert(assets, converted):
               ('Hash_3DA30A653B340F2E', 'Hash_43068E047BC3FEDF', 'Hash_519DAFE05B687030')]
     if all(len(s) >= 8 for s in splits):
         result['rendering.cascade_splits'] = [[struct.unpack('>f', bytes.fromhex(s[:8]))[0] for s in splits] + [0.0]]
+    # The bloom rows retail binds (827EB510; research b1212): layout +0..+24 = (?, ?, threshold, saturation offset,
+    # gain x / y / z); y and z are the level 2 / 3 blur gains.
+    for name in ('bloom', 'bloom_failure', 'bloom_hall_of_meat', 'bloom_success', 'bloom_femain'):
+        if rows := bloom_rows(collections, name):
+            result['post_fx.' + name] = rows
+    # The row each map's environment names (82800FF8 rebinds it with the district; research b1217).
+    for map_name, location in map_locations(collections):
+        reference = collections.resolve('render_locations', location)[0].get(key_hash('Hash_FCA631C5B7DE4BE2'), {}).get('data', '')
+        if len(reference) >= 16 and (rows := bloom_rows(collections, int(reference[:16], 16))):
+            result['post_fx.bloom@' + map_name] = rows
+    # bloom_ghost's six ghosts (827EF1F0, post_fx `flare`; research b1214): one row each, (r, g, b, scale); the shader
+    # samples at (uv - 0.5) * -scale + 0.5.
+    try:
+        flare, _ = collections.resolve('post_fx', 'flare')
+    except KeyError:
+        flare = {}
+    ghosts = []
+    for scale, color in (('Hash_D595E1BCCCCAE498', 'Hash_8E41240EB411C3C9'), ('Hash_BB540AF88A2DDBCC', 'Hash_F4310B77CB1B0CFC'),
+                         ('Hash_36602B304C3393A9', 'Hash_A3F3CA8449FFC068'), ('Hash_24BCB3042B34060C', 'Hash_D8919CB47B54A839'),
+                         ('Hash_CEBF3C18E9C518B5', 'Hash_0DB3D3533AE66235'), ('Hash_8ADF46AF5D76969A', 'Hash_D2923D1320CE3600')):
+        s = flare.get(key_hash(scale), {}).get('data', '')
+        c = flare.get(key_hash(color), {}).get('data', '')
+        if len(s) >= 8 and len(c) >= 24:
+            ghosts.append(list(struct.unpack('>3f', bytes.fromhex(c[:24]))) + [struct.unpack('>f', bytes.fromhex(s[:8]))[0]])
+    if len(ghosts) == 6:
+        result['post_fx.flare'] = ghosts
     path = assets / 'private/render-parameters.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result), encoding='utf-8')
@@ -75,15 +131,6 @@ def convert(assets, converted):
     exposure = {n: struct.unpack('>f', bytes.fromhex(fields[key_hash('auto_exposure_'+n)]['data']))[0]
                 for n in ('target_luminance', 'min', 'max', 'damping')}
     (assets / 'private/exposure.json').write_text(json.dumps(exposure), encoding='utf-8')
-    profiles = {}
-    for (cls, key), row in collections.rows.items():
-        if cls != key_hash('world'):
-            continue
-        own_stream = next((v['data'] for k, v in row['fields'].items() if key_hash(k) == key_hash('WorldStream')), None)
-        if not own_stream or not own_stream.startswith('DIST_'):
-            continue
-        world, _ = collections.resolve(cls, key)
-        location = int(world[key_hash('Hash_7E23D10785C43717')]['data'][:16], 16)
-        profiles[own_stream.removeprefix('DIST_').casefold()] = exposure_parameters(collections, location)
+    profiles = {name: exposure_parameters(collections, location) for name, location in map_locations(collections)}
     (assets / 'private/exposure-profiles.json').write_text(json.dumps(profiles, indent=2), encoding='utf-8')
     return len(result)

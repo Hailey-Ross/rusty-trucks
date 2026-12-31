@@ -30,7 +30,7 @@ def convert(game_exe, xex, assets, log=None):
         output.unlink(missing_ok=True)
         raise RuntimeError('Menu table extraction failed: ' + (text.strip().splitlines() or ['no output'])[-1])
     tables = json.loads(output.read_text(encoding='utf-8'))
-    if tables.get('schema') != 1 or not tables.get('items') or not tables.get('modes') or not tables.get('templates') or not tables.get('screens') or not tables.get('settings_titles') or not tables.get('sub_options') or not tables.get('trick_guide', {}).get('categories') or not tables.get('career_stats'):
+    if tables.get('schema') != 1 or not tables.get('items') or not tables.get('modes') or not tables.get('templates') or not tables.get('screens') or not tables.get('settings_titles') or not tables.get('sub_options') or not tables.get('trick_guide', {}).get('categories') or not tables.get('career_stats') or not tables.get('personal_bests'):
         output.unlink(missing_ok=True)
         raise ValueError('Menu tables are incomplete')
     # The Speech presentation handler's speaker names (eSk8Characters, 104; doc 42 "Presentation speech").

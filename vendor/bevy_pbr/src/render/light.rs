@@ -97,6 +97,11 @@ pub struct ShadowMapOverride {
     pub clip_from_world: Mat4,
 }
 
+/// Opt-in for a [`DirectionalLight`] (skate3rust patch): one depth bias per cascade (world units toward the light)
+/// in place of its `shadow_depth_bias`. Lights without it use `shadow_depth_bias` for every cascade.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct CascadeDepthBias(pub [f32; MAX_CASCADES_PER_LIGHT]);
+
 /// On a shadow view rendered for a [`ShadowMapOverride`]: the shadow pass draws into this corner viewport.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ShadowMapOverrideViewport {
@@ -106,6 +111,7 @@ pub struct ShadowMapOverrideViewport {
 #[derive(Component, Debug)]
 pub struct ExtractedDirectionalLight {
     pub shadow_map_override: Option<ShadowMapOverride>,
+    pub cascade_depth_bias: Option<CascadeDepthBias>,
     pub color: LinearRgba,
     pub illuminance: f32,
     pub transform: GlobalTransform,
@@ -145,6 +151,7 @@ pub struct GpuDirectionalCascade {
     clip_from_world: Mat4,
     texel_size: f32,
     far_bound: f32,
+    depth_bias: f32,
 }
 
 #[derive(Copy, Clone, ShaderType, Default, Debug)]
@@ -354,6 +361,7 @@ pub fn extract_lights(
                 Has<OcclusionCulling>,
                 Option<&SunDisk>,
                 Option<&ShadowMapOverride>,
+                Option<&CascadeDepthBias>,
             ),
             Without<SpotLight>,
         >,
@@ -537,6 +545,7 @@ pub fn extract_lights(
         occlusion_culling,
         sun_disk,
         shadow_map_override,
+        cascade_depth_bias,
     ) in &directional_lights
     {
         if !view_visibility.get() {
@@ -584,6 +593,7 @@ pub fn extract_lights(
             .insert((
                 ExtractedDirectionalLight {
                     shadow_map_override: shadow_map_override.copied(),
+                    cascade_depth_bias: cascade_depth_bias.copied(),
                     color: directional_light.color.into(),
                     illuminance: directional_light.illuminance,
                     transform: *transform,
@@ -1586,6 +1596,10 @@ pub fn prepare_lights(
                         clip_from_world,
                         texel_size: cascade.texel_size,
                         far_bound: *bound,
+                        depth_bias: light
+                            .cascade_depth_bias
+                            .and_then(|b| b.0.get(cascade_index).copied())
+                            .unwrap_or(light.shadow_depth_bias),
                     };
 
                 let depth_texture_view =

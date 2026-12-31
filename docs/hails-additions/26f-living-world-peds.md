@@ -710,7 +710,7 @@ A seat whose prop moves (grabbed, pushed, knocked): retail keeps the ped's plugi
 
 ### DMO plugin check
 
-The DMO's plugin check (`82C56DB0`, b136 / b137): moved more than its type's max distance, or turned past its per-axis tolerance -> off (seated peds evicted); else each seat must stand on pavement navmesh. NOT RETAIL YET: when retail runs it (DMO vtable +264's caller) is open, likely on a move / settle message; ours every think, only for a prop away from its authored pose.
+The DMO's plugin check (`82C56DB0`, b136 / b137): moved more than its type's max distance, or turned past its per-axis tolerance -> off (seated peds evicted); else each seat must stand on pavement navmesh. When retail runs it (read 2026-12-30 [code]): it is slot +112 of the DMO's `+36` interface (`0x82322E58` in the table at `0x82322DE8`), called by the DMO manager's scheduled update `82C4D6A8` (slots +212, +112, +116, +120 in that order). The manager is set up with the rates 30, 10 and 3 (`82C48FC0`), each a group count of 60 / rate (`82C5A448`); which DMO gets which rate is not checked. Ours runs it every think, only for a prop away from its authored pose: the same test, only sooner. The pavement test of the seats stays off: our probe fails 10 to 23% of untouched authored seats (`living_world_authored_plugin_seats_pass_the_pavement_probe`).
 
 ### Seated owner jump off
 
@@ -753,8 +753,7 @@ The DMO's plugin check (`82C56DB0`, b136 / b137): moved more than its type's max
 - **Tests:** `peds::avoid::tests` (the two traced decisions as fixtures, the gates, the sides, the seated table),
   `peds::tests::a_seated_step_avoid_returns_to_the_held_sit_cycle`, and the data test
   `living_world_ped_data_loads_from_the_export` (all six clips resolve in all 12 sitting anim sets).
-- **NOT RETAIL YET / open:** standing peds' dodges (the same decision with the standing clips; a follow-up, scope
-  freeze); which movers never cause a Jump (actor type 6, flag `+0x3937`) and the kind 3 message a Jump sends to the
+- **NOT RETAIL YET / open:** which movers never cause a Jump (actor type 6, flag `+0x3937`) and the kind 3 message a Jump sends to the
   mover; whether the values differ per ped type (one run, ped types not named); the recomp's 1/3 s cadence and its
   phase (ours: the ped's serial); whether a ped that jumped off sits down again. Needs a play test.
 
@@ -867,7 +866,7 @@ Deterministic: obstacles are kept by stable id in a `BTreeMap`, the grid is a `B
 
 ### Moving obstacle solid
 
-A moving (uncut) object is solid for a ped's step ([`NavObstacles::step_ok`]). NOT RETAIL YET: retail hands a moving object to NavPower's moving avoider instead (`sub_82E99998`: an 88-byte record in the planner's obstacle database, position and velocity refreshed every tick by `sub_82E998C8`, radius = 0.35 x a planner-wide value, independent of the box); how NavPower's bots steer round it is middleware internals, not decoded. `false` = moving objects do not block a ped's step (the switch a decoded avoider port would replace).
+A moving (uncut) object is solid for a ped's step ([`NavObstacles::step_ok`]). Retail hands it to a moving avoider instead (`sub_82E99998`, refreshed every tick by `sub_82E998C8`; 0.455 m whatever the box) and the path controller `82E9FD78` answers with forces: the predictive side-step, the contact push, the slide and the braking below, all ported. The box staying solid is ours on top: our steering turns a ped but has no controller velocity to push it back. `false` = moving objects do not block a ped's step and exert no force.
 
 ### Contact slide
 
@@ -883,6 +882,17 @@ Open: run / flee path speeds (not traced, so 2.0 for every ped); the mode 3 hold
 
 Tests: `obstacle_tests::a_ped_running_head_on_into_a_skater_slides_round_it`, `the_contact_slide_tests_the_avoiders_speed_and_a_slow_peds_steer_target`.
 
+### Contact push
+
+Retail [code, TU3, `82E9D0C0`, read 2026-12-30; constants from the image]: for every moving avoider with `0 < d < R` (`d` between the centers in the ground plane) the controller adds an acceleration along `n = (p_ped - p_avoider) / d`. With `X` = 1.3 (the NavPower scale) the ped's settings (`82E93AA8`) are radius `0.25 X`, two bands `b = 0.05 X` and full pushes `g1 = 3 X`, `g2 = 10 X` (and a constant 0); the avoider's extents are `{0.25 X, 0.05 X, 0.05 X}`.
+- `R` = both sums = 0.91 m; the inner reach `R2 = R - (0.05 X + b)` = 0.78 m.
+- push = `g1 clamp((R - d) / b, 0, 1) + g2 clamp((R2 - d) / b, 0, 1) + 0.7 sqrt(k) (v_avoider - v_ped) . n`, with `k = g1 / b` outside `R2`, else `g2 / b`: at most 3.9, then 16.9 m/s^2, damped as the two separate.
+- The weight is 1 against skaters and props (`FLT_MAX`, `82E99998`). A per-type gain table (`0x83085790`) would replace the settings; it is null in the image and no direct store to it was found, a store through a pointer is not checked.
+
+Ours ([`NavObstacles::contact_push`], used by `PedNav::step_avoiding`): the part across the path direction joins the side velocity of the predictive side-step, so the ped turns away from a body it brushes past; the path turn term brings it back. NOT RETAIL YET: the part along the path (it slows or pushes back a ped; our peds have no controller velocity, so the solid step and the slide stand in), and a braking ped gets no push (ours stands still). `avoid_scale` scales it, `moving_solid = false` ends it; mod keys `ped_obstacles.contact_body` (0.25), `contact_band` (0.05, 0 = off), `contact_push` ({3, 10}, outer and inner; {0, 0} = off), `contact_damping` (0.7).
+
+Tests: `obstacle_tests::a_ped_beside_a_moving_body_is_pushed_off_its_path`, `ped_contact_push_fields_validate_and_merge` (skate-mods), `ped_contact_push_is_mod_reachable_and_reset_on_disable` (skate-game). Not seen in the game yet.
+
 ### Predictive side-step
 
 Retail [code, TU3, research b698 / b699; constants dumped from the image 2026-10-30]: before contact, the path controller (`82E9FD78`) adds a sideways acceleration for the moving avoider with the nearest predicted contact. Pick (`82E9CE90`): relative velocity `dv = v_av - v_ped`; a ray from the avoider along `dv` against `0.99` (`0x820ED5E8`) x the combined radius round the ped gives the contact time `t`; kept when `0 <= t < 3.0` s (`0x82063B08`), strictly lowest first (id order), never for bodies already overlapping. Force (`82E9CBD0`): `s x 3.0 x 1.3` along the left perpendicular of the ped's velocity, 1.3 being the NavPower global scale (`0x82099484`, written by `8292E230`); skater and prop avoiders weigh FLT_MAX (`82E99998`), so the weight factor is 1. Side `s`: head-on (velocity dot < -0.7, `0x822F8F80`) or a standing avoider -> away from the avoider's predicted position as seen from the ped's current one, dead center left; crossing (dot <= 0.7) -> by the side of the avoider's velocity (the ped never has right of way over a skater or prop); same direction -> by comparing both predicted positions. Skipped while the ped brakes for its path end (`82E9FC20`).
@@ -891,7 +901,7 @@ Ours ([`NavObstacles::side_step`], used by `PedNav::step_avoiding`): the ped's v
 
 Avoider radius (b699 round 2, `82C477B0` re-read 2026-10-30): retail gives every moving avoider the extents `{a, 0.2a, 0.2a}` with `a = 1.3 x 0.25` (`0x820C6D98`, `0x82099280`), so 0.455 m whatever the box; keys `avoider_extent` (0.25) and `avoider_extent_tail` (0.2), times `avoid_scale`. The third extent is the research agent's reading of the vector code.
 
-Pull-back (b699 round 2, constants dumped 2026-10-30): retail sums the steering terms of `82E9FD78` without an acceleration clamp; `82EA0808` integrates `v += a dt` and clamps the speed. The velocity returns to the path through the path-turn term `82E9DF70` (lateral `perp x min(angle / 5 deg, 1) x A_turn`, `0x822F9374` = 11.459 per radian; boosted above 10 deg, `0x822F9368` / `0x822F936C` = 4.5837; only below 120 deg, `0x822F9370`), not a separate fade. Runtime values (research b716, the skate3recomp hooks PEDSET / PEDTURN, research b705/fire_trace.tsv`, main re-checked the trace): every walking ped has `A_turn` (`settings+0x2C`) 40 m/s^2 and `settings+0x08` 0.35; `82E9DF70` returns an acceleration (speed term plus turn term) whose turn is capped by the sideways speed over the controller step `f1` (1 / 30 s) and by the centripetal limit `|v|^2 / (2 x 0.35)`: 308 of 6788 at-speed samples sit exactly on that limit (5.714 at 2 m/s), 8 above it. So the turn removes the side-step's lateral velocity within one controller step and it settles near `a x f1` (about 0.13 m/s at 3.9 m/s^2) while an avoider is predicted. Ours: [`NavObstacles::path_turn`] runs every tick after the side-step's push (`PedNav::step_avoiding`), replacing the fade; our 60 Hz tick halves the lateral velocity per tick when nothing pushes (gone in about 0.1 s, retail in one 1 / 30 s step). The corner and target-approach boosts of the same term are left out (our path follower turns corners itself). Mod keys `ped_obstacles.path_turn_accel` (40), `path_turn_full_deg` (5), `path_turn_boost_deg` (10), `path_turn_boost_rate` (4.5837), `path_turn_boost_max` (5), `path_turn_max_deg` (120), `path_turn_radius` (0.35), `controller_step` (1 / 30). The crossing give-way gives zero force (recomp `sub_82E9CBD0` zeroes the output first); it never applies to skaters or props.
+Pull-back (b699 round 2, constants dumped 2026-10-30): retail sums the steering terms of `82E9FD78` without an acceleration clamp; `82EA0808` integrates `v += a dt` and clamps the speed. The velocity returns to the path through the path-turn term `82E9DF70` (lateral `perp x min(angle / 5 deg, 1) x A_turn`, `0x822F9374` = 11.459 per radian; boosted above 10 deg, `0x822F9368` / `0x822F936C` = 4.5837; only below 120 deg, `0x822F9370`), not a separate fade. Runtime values (research b716, the skate3recomp hooks PEDSET / PEDTURN, research b705/fire_trace.tsv`, re-checked the trace): every walking ped has `A_turn` (`settings+0x2C`) 40 m/s^2 and `settings+0x08` 0.35; `82E9DF70` returns an acceleration (speed term plus turn term) whose turn is capped by the sideways speed over the controller step `f1` (1 / 30 s) and by the centripetal limit `|v|^2 / (2 x 0.35)`: 308 of 6788 at-speed samples sit exactly on that limit (5.714 at 2 m/s), 8 above it. So the turn removes the side-step's lateral velocity within one controller step and it settles near `a x f1` (about 0.13 m/s at 3.9 m/s^2) while an avoider is predicted. Ours: [`NavObstacles::path_turn`] runs every tick after the side-step's push (`PedNav::step_avoiding`), replacing the fade; our 60 Hz tick halves the lateral velocity per tick when nothing pushes (gone in about 0.1 s, retail in one 1 / 30 s step). The corner and target-approach boosts of the same term are left out (our path follower turns corners itself). Mod keys `ped_obstacles.path_turn_accel` (40), `path_turn_full_deg` (5), `path_turn_boost_deg` (10), `path_turn_boost_rate` (4.5837), `path_turn_boost_max` (5), `path_turn_max_deg` (120), `path_turn_radius` (0.35), `controller_step` (1 / 30). The crossing give-way gives zero force (recomp `sub_82E9CBD0` zeroes the output first); it never applies to skaters or props.
 
 Braking (`82E9FC20` / `82E9F9F0`, research b716): within the goal radius of its steer target (retail sets it per path leg: 2.0, 0.75 and 0.31 m seen) a ped brakes when a moving body ahead along its velocity is closer than the stopping distance `v^2 / (2 x 80)` (a ray against 1.225 m plus the body's avoider extents; bodies moving away at a quarter of the ped's speed or more are left out); braking skips the side-step and stops the ped within one step. Ours: [`NavObstacles::brakes`] in `PedNav::step_avoiding` (2.0 m goal radius for every leg, the stop through the yield); keys `ped_obstacles.brake_decel` (80, 0 = off), `brake_goal_radius` (2.0), `brake_body_radius` (1.225), `brake_away_fraction` (0.25). At walking speed it fires only within about 2.5 cm of contact.
 
@@ -1088,12 +1098,25 @@ Expected values are the shipped DownTown NavPower graphs as decoded for M3 (asse
 
 - Problem: the stock camera graphs' NPC_Security state (SkaterIsUnderThreat and PredictedAirTime below 0.15, shot
   bl_security) never ran: the condition was hard-wired false (parity audit b1116).
-- Retail (research b1125, main checked the recomp 2026-12-24) [code]: 82DF5878 returns slot 2 (826B4288) of the
+- Retail (research b1125, checked the recomp 2026-12-24) [code]: 82DF5878 returns slot 2 (826B4288) of the
   LivingWorld part at 0x830854B8: true while the local player's chase group has chasers (+0x18A0, added by
   826B49E8 from ChaseGroup_AddChaser 82D96C38, removed by 826B4C70), while peds warn the player (+0x18A4, added by
   826B51C8 from ChannelWarnWantTarget 8269F7B0) or during a jack (+0x18BC bit 7, JackSkaterIfAppropriate, in no
   stock state graph). The being-chased Lua bind reads slot 1 (chasers only).
 - Change: `living_world/peds.rs` publish_threat sets `CameraRuntime::under_threat` each ped tick from the player's
   chase group; the camera environment carries it to the condition (`camera/graph_conditions.rs`).
-- NOT RETAIL YET: the warning count (+0x18A4) is not ported (its per-tick prune test, ped+1920 vfn 0x10, is not
-  decoded); the jack flag stays clear.
+- The warning count (+0x18A4), decoded 2026-12-30 [code]. Not ported, no difference on the disc's maps:
+  - Added (`826B51C8`) once per ped, only by a ChannelWarnWantTarget whose target was found, and not for a ped that
+    already warns or chases; removed by `826B52F0`; all cleared by the jack (`826B48B8`).
+  - Every player update (`826B42D0`) asks each warning ped's `+1920` part (vfn +16) about the player's position and
+    removes the ped on a no. That is `82E21438` in the plain ped's vtable (`0x8232C2E8`) and in the guard's
+    (`0x8232CF98`): no while its child (`+1928`) is missing. Only the guard constructor `82E3FD88` sets the child, so
+    a plain ped's warning is gone at the player's next update.
+  - A guard (`82E0FE30`): yes while the painted zone at the player (world painter layer 6,
+    `livingworld_security_guard_areas`, `826C39F8`) is the guard's own prefix plus `Area` or `Buffer`. The prefix is
+    the zone name at the guard's place, cut before `Area`, stored once (`82E400B8`).
+  - [data] No district's stream paints anything in that layer (counted 2026-12-30: tiles are there, no leaf has a key), so
+    a guard's warning goes at the player's next update too. A mod map with painted zones would need the layer in
+    `CENSUS_LAYERS` (`living_world.py`) and the guards' prefix. Not checked: whether the camera can read the count in the
+    one update a warning lasts.
+- The jack flag stays clear.

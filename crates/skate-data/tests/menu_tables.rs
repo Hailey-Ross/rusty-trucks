@@ -209,6 +209,9 @@ fn tu3_image_matches_the_documented_tables() {
     assert_eq!(t.addresses["career_stats"], "0x83043AE8");
     assert_eq!(t.career_stats.len(), 65);
     assert_eq!((t.career_stats[7].label.as_str(), t.career_stats[13].label.as_str()), ("ID_RECORD_STATS_21", "ID_RECORD_STATS_03"));
+    // Personal Bests (b1254): 35 rows at 0x830438B8.
+    assert_eq!((t.addresses["personal_bests"].as_str(), t.personal_bests.len()), ("0x830438B8", 35));
+    assert_eq!((t.personal_bests[0].as_str(), t.personal_bests[34].as_str()), ("ID_RECORD_BESTS_10", "ID_RECORD_BESTS_48"));
     assert!(t.career_stats[..47].iter().all(|r| r.enabled) && t.career_stats[47..].iter().all(|r| !r.enabled));
     assert_eq!((t.settings_titles[0].as_str(), t.settings_titles[2].as_str(), t.settings_titles[12].as_str()),
         ("ID_GAMESETTINGS_TITLE", "ID_GAMESETTINGS_DIFFICULTY_SETTINGS", "ID_GAMESETTINGS_AUDIO_SETTINGS"));

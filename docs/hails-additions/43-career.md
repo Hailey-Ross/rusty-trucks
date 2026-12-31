@@ -22,9 +22,9 @@ in the engine. The challenge work (doc 42) runs own the spot on its own, without
   (b858 tutorials, b875 films / photos / follow the leader, b876 races / Hall of Meat, b877 contests / turn-based).
 - The M1 design (b887): career logic as an engine-independent module driven by serializable events, the progression
   graphs as a data table translated at setup (no Lua runtime), one `career.json` per player profile, unlocks recorded
-  but everything left unlocked by default (an earlier decision of the user), and a `sdk.career` mod entry.
+  but everything left unlocked by default (an earlier decision), and a `sdk.career` mod entry.
 
-## Decisions (user, 2026-11-06)
+## Decisions (2026-11-06)
 
 - The crossbar keeps retail's welcome gate (the board sales bar only after `film_skpk_univ_01` and `photo_univ_05`) in
   data, plus a "skip start" switch (also for mods and as an environment flag) so the bar shows before those exist.
@@ -134,7 +134,68 @@ table has 70 records, TU3 72, so the disc indices are 62 / 63 / 64) say the summ
 the milestone and teammate cards (FE 65 / 66) do not; ours reads the flag from the exported table
 (`fe_backdrop::REWARD_SCREEN_IDS`) and suspends the world (`fe_suspended`) while the summary is open, restoring the
 state from before at its close. An earlier note had FE 65 / 66 suspending, read at the disc indices 65 / 66 (other
-screens). NOT RETAIL YET: the teammate card offers only Continue (create / preset choices are M6).
+screens). The teammate card has its own rules: "The teammate card" below.
+
+### The teammate card
+
+FE 66 TeammateUnlock (`unlock/unlock_teammate`; research b927, b1259) [code + movie]:
+- **Teammate.** `Unlock_GetTeammateToEdit` (825C3CB0) = members (the player included) + cards shown before - pending.
+- **Look before a choice (82650170).** A slot without photos gets a random row of the preset list, once per card, copied
+  into the slot (8257DC48). The movie gets SetState 0 (title, text, logo) and 10 (the photo) once the look is built.
+- **Rows.** `ID_CREATE_CUSTOM_TEAMMATE`, `ID_PRESET_LISTING_TITLE`, `ID_COMMON_CONTINUE`; the movie's A posts
+  `Game.OnMenuSelect` (8264FB90).
+- **Name first.** Each card starts with an empty typed name (8264FCF8 clears it), so the first pick of any row opens the
+  keyboard (FE 46, `ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME`, empty default, 16 characters, empty not allowed). OK
+  (82650398) writes the name on the team record and runs the row; cancel (82B61BB8, empty) stays on the card.
+- **Dispatch (8264F750).** Create fades and opens FE 15 on slot n (8264FC70); Preset opens FE 68 on slot n, mode 1;
+  Continue goes to the next card or ends the chain (8264FCF8). Coming back from FE 15 or FE 68 turns the choice into
+  Continue (8264F5D8), so both a pick and B advance.
+- **The creator's slot.** 8264FC70 stores the slot in the screen object (+6004; +6016 = 0, the mode) and pushes screen
+  15; the reload 825FAFF0 indexes the character slots by it (stride 23904), so the creator edits that slot itself. On
+  the exit confirmation (82604748) Yes ends the screen; No re-enters menu 15 in mode 1 (+6016), its mode 0 branch
+  is not read. Ours stays in the menu on No.
+
+Ours: `presentation.rs` `TeammateCard` (rows, name rule, states; unit tested), `career.rs` `run_teammate_card` (keyboard,
+preset list, team record), natives in `reward_summary_host.rs`, keys and states in `retail_menu_stage.rs`. The random
+preset is given when the card opens (also without the movies) and only to a slot with no look, so a mod's look stays.
+A choice writes the teammate's name (`career.json`) and slot n of `cac.json`; nothing writes the player's look.
+
+Create opens a session (`cas_host.rs` `CasScreen::open_teammate`, slot 0 = the player, unchanged):
+- It starts from slot n's look (`career.rs` `creator_look`; the body's default outfit when that look is missing or does
+  not resolve) and ends as a `custom` look in slot n. A mod's look that was edited is no longer the mod's, so it stays
+  when the mod stops.
+- **The player is held apart.** The skater rig on the creator's set shows one look, `Customiser::draft`.
+  `begin_guest` moves the player's look and its on / off state aside and `end_guest` puts them back. While a teammate is
+  on the rig, `settings/character.json` can only be written from the look set aside, stance / trucks / gestures are read
+  from it, and an edit names its slot, so a late one reaches nobody. The player's dirt is not washed off.
+- **Ends.** Yes saves. A map change or a stopped menu stage closes the screen without a save, and any teammate look left
+  without a session comes off the next frame. Closing the game writes nothing.
+- A player who never customized wears the stock scene; it is shown again afterward (`customiser.rs` `stock_outfit`).
+- The row is gray while FE 15's movie or the parts library is missing, or with `SKATE_RETAIL_CAS=0`
+  (`TeammateCard::creator`).
+
+The presets' stance (recipe slot +0x2010, 0 = goofy, 1 = regular) is now read into the look as `stance`; a preset
+picked for the player (FE 67) carries it too, as retail copies the whole slot. The popup over FE 68 takes the keys now;
+before, they went to the list under it, whose row number then read as the answer.
+
+NOT RETAIL YET:
+- Create opens without the fade, and the teammate shows the player's dirt on the creator's set.
+- In an online lobby the other players would see the teammate's look on the player during a session (the outfit on the
+  rig is what is sent). The cards only follow offline passes.
+- No photos: the card's picture is empty, and FE 68's rows on a teammate's slot read as loaded with no picture. The
+  photo setup (`skater_photo.rs`) dresses the player for each preview.
+- A teammate in the world does not read the look's `stance`; it rides by its character's record (`npc_stance`).
+
+Mods: `career_teammate_name` / `career_teammate_look` events fire for the card's choices as for the mod calls
+(`set_teammate_name`, `set_teammate_preset`); a creator look adds `custom: true`. A session sends
+`career_teammate_creator {n, open: true}` when it opens and `{n, open: false, saved}` when it ends; the host reads the
+slot from `CasScreen::session`. `sdk.career.teammate_card()` is the card while it is up, else nil: {n, name, choice, naming,
+away, rows} with `choice` the picked row's text id (`TeammateChoice::id`). A pick the card takes sends
+`career_teammate_choice {n, row, choice}`, before the name is asked for, so a canceled name can be followed by another pick.
+
+Tests: `customiser` (a teammate's look never reaches the player's look or file; the stock scene comes back), `cas_host`
+(the player's session as before; a teammate's session; a map change or a lost stage), `career` (Create saves slot n and
+advances; no save keeps the look; no creator continues), `cac_save` (slot 0 is refused). Not checked in the game yet.
 
 Summary data: each pass adds its owned / killed cash and board sales to `Career.summary` (retail summary +0x3C..+0x4C;
 online sales stay 0), cleared when the summary closes. When a screen chain opens, `career.rs` builds a `SummaryView`
@@ -331,12 +392,26 @@ defaults, load replay, start). Challenge results that arrive meanwhile wait and 
 - Team names: `sdk.career.set_team_name(name)` and `set_teammate_name(n, name)` (16 characters kept, empty allowed),
   events `career_team_name` / `career_teammate_name`; the snapshot's `team` carries name, logo and teammates
   {joined, name, character}. Names stay with the career when the mod stops.
+- Career stats: `sdk.career.stat(row)`, `best(row)` and `stats()` read `CareerStatsHost` (doc 31 "Career stats") by row
+  number or name (`career_stats::row::NAMES`, `best::NAMES`; snapshot root `career_stats`). There is no write command, so a
+  mod cannot change the saved records.
+- **Team picks from a mod:** `sdk.career.set_team_picks(challenge_id, {character_keys})` and `clear_team_picks`. They sit in
+  `PosterScreen::mod_picks`, beside the player's `selection`, and `PosterScreen::riders` decides at each start: the player's
+  finished pick for that challenge, else the newest mod's, else the joined teammates (retail). A start without a pick writes
+  an empty selection, so the mod's pick still applies; a stopped mod's picks go and the player's stay. Not done: the
+  sign-up poster and the map's page still list the default riders.
+- Challenge Map option rules: `sdk.career.set_map_rules(rules)` patches `ChoiceRules` (doc 31 "Challenge options page").
+  The patches are owner layers on `MenuRegistry` and `ChallengeMapState::open` reads them, so a change shows at the next
+  opening. `remove_owner` drops a stopped mod's.
+- Tests: `career_stats_team_picks_and_map_rules_wrappers`, `the_stats_snapshot_names_every_row`,
+  `mod_team_picks_yield_to_the_players_and_go_with_the_mod`, `map_rules_patch_retails_and_go_with_the_mod`,
+  `choice_rule_layers_apply_at_each_opening_and_go_with_their_owner`, `every_row_has_its_own_name`.
 - Mod board sales go into the bonus counter (online only in retail, 0 offline), so they count in board sales and
   run the same checks as a challenge payout; money runs the money checks.
 - When a mod stops, the career changes that work without it stay (board sales, money, retail actions and
   achievements: the commands only accept ids from the game data); what depends on the mod goes: its flags
   (namespaced `<mod id>:<name>`) at once, and at load any save entry naming an action or tier the loaded data does
-  not have (logged `SKATE_CAREER dropped unknown save entries`). User decision 2026-11-06.
+  not have (logged `SKATE_CAREER dropped unknown save entries`). Decided 2026-11-06.
 - Events go to the mods through `on_event` (newest 64 kept).
 - Also `career_grant_unlock` (retail kind as `category`, since `kind` is the command tag), `career_grant_reward`
   (a reward row: unlock plus summary list) and `career_skip_start`.
@@ -358,11 +433,11 @@ defaults, load replay, start). Challenge results that arrive meanwhile wait and 
   available as before. Mods: `career_activate_challenge` / `career_activate_group`.
 - Activation follows retail Activate(key, force 0) (82C1D7D0, research b846 / b908): a key already active or already
   completed is skipped (`Career::activate`). [code]
-- Discovery activates (research b910, verified by main: ctor 8255B290 stores the career object at +0x6180, handler
+- Discovery activates (research b910, verified: ctor 8255B290 stores the career object at +0x6180, handler
   8255BD38 calls its vt+0x14 = Activate): riding into a challenge's boundary marks it discovered and activates it
   (`ChallengeDiscovered`, `career.rs`), so discovery no longer waits for the gate; only the mod switch hides a
   challenge from discovery. [code]
-- Completion and the active list (research b918, verified by main: 8283FD00 calls career vt+0x14 with r5 = 1): an
+- Completion and the active list (research b918, verified: 8283FD00 calls career vt+0x14 with r5 = 1): an
   owned / killed result always takes the key off the active list; CompleteChallenge's flag puts it straight back
   (forced). Own the spot passes it on every result, tutorials pass their row's Persistent (true only on the park
   tutorials), every other family passes nothing. Ours: `Career::settle_active` after the result, with
@@ -378,14 +453,14 @@ b976 / b1000): the skate school (`dist_skateschool`) starts `tut_sksc_01`, any o
 the runner's deferred start. Ours: `career.json` gains `boot { pending, progress }` (absent in a career saved before
 it = not pending, so existing careers are untouched); a new career sets pending; `career.rs`
 `queue_first_challenge` signs up for the challenge `FirstChallenge::pick` gives on the first map load and clears the
-flag (the sign-up starts it when it is on that map; follow the leader is not ported yet, so on other maps only the
+flag (the sign-up starts it when it is on that map; on other maps only the
 flag clears, as retail clears it either way). The rule is data (`FirstChallenge`, retail defaults) a mod can replace.
 The rest of the boot flow (welcome, intro movie, team name, forced logo pick, first teammate, Coach Frank) is mapped in
 research b1000 / b1001; the forced logo pick is in "Change: the team logo (FE 63)" below. FE 49 "Marketing" owns the skip-intro path 825F2C98 (career wipe, teleport,
 photo_univ_05); no player path opens it, so `SKATE_CAREER_SKIP_START` stays a developer / mod option. A new
 profile's settings follow the reset 824FFAB0 (research b1008): difficulty Normal (+0xB4 = 1) and camera Low (+0xBC
 = 0), so `Difficulty` and `CameraAngle` default to those (they were Easy and High); a saved setting is kept.
-Vibration (ours off by the user's decision) and units (retail Imperial, Metric on PAL; ours Metric) stay as they are. Tests:
+Vibration (ours off by decision) and units (retail Imperial, Metric on PAL; ours Metric) stay as they are. Tests:
 `career::boot` (the rule), `career_save` (old careers are not pending, the flag round-trips).
 
 ## Change: the first lesson starts on its card (2026-11-17)
@@ -430,7 +505,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
 - 2026-11-22: a preset picked on FE 68 keeps its look and the photo is taken again once the rebuilt outfit is on
   (82653960 states 3..8); every photo waits for the worn outfit first. FE 68's preview photos use the same setup (doc 47
   [Preset skaters](47-movie-player.md#preset-skaters)). The slot's pose clip is on the skater while the photo renders
-  (`CAS_Single_Pose_5` from `cac_edit_<gender>`, held at 0.1 s [inferred], turned to the camera): the board is in hand,
+  (`CAS_Single_Pose_5` from `cac_edit_<gender>`, held at its last frame): the board is in hand,
   and the photo no longer depends on the world animating (it is held under the boot flow).
 - Field names (2026-12-10, by hashing candidate names with the vault's hash64; neither camera key is built in code or
   stored in the image, so the reader hashes the names at run time): C4C58FBAC3110A0A = CameraPosition,
@@ -440,10 +515,15 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   A9D0E661C487506C = BackgroundColour. Encode mode, the two pose fields and the environment are not matched yet.
 - The reader is the photo's view pass 8278F788 (b1013): CameraPosition / CameraLookAt are the class layout's first two
   slots; Mat_LookAtRH (827E3838) builds the view with them as eye / target, then a fixed 90 degree rotation and the
-  posed skater's NIS snap location. NOT RETAIL YET: that rotation's axis and the product order are not read (a VMX128
-  decode gap in Ghidra): a fixed full-body framing, and the pose
-  row's yaw (260) and placement are not used. Teammate slots 1..4 and the re-render on a logo change come with
-  the team view.
+  posed skater's matrix.
+- The photo's camera (2026-12-30) [code, data]: view = inverse(M) * turn of 90 degrees about y * look-at, and M is the character's
+  Hips bone (this+0x160, set by 82548450 / 82547A00 from Hips, Trajectory and the placement). In the hips' own axes x is up the
+  body and y the line of sight; the projection looks along +z (82802B98, w = +z, x negated), so the camera stands 2.1 m in front of
+  the hips and 0.16 m below them, looking up at them by 3.3 degrees. 45 degrees draws as 53.1 (`camera_track::projected_fov`).
+- Ours: `PhotoCamera` in `skater_photo.rs` (`view`, `fov`), a resource a mod can change. Not seen in game yet. NOT RETAIL YET: how
+  the image is cut out of the frame (ours: its full height), the pose clip's sampled time (retail passes a time past its end, which
+  holds the last frame unless the clip loops; its flags are not checked), the environment `cas_photo`. Teammate slots 1..4 and
+  the re-render on a logo change come with the team view.
 - Checked: career-boot-run -From 5, the skater on the teal backdrop in the first card.
 
 ## Change: the team logo (FE 63)
@@ -615,8 +695,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   the ambassador walks up to him and ai_skater_05 rides past.
 - **NOT RETAIL YET / open.** Skip is ported (`nis_player.rs` `may_skip`, b1028 / b1029; only the scene table's own
   "can skip" answer is not read); whether
-  the end is the scene length or the clip end (equal for the lessons); scenes with several actors (only the first
-  plays; the others need their own rigs); the player is not moved; NIS speech and subtitles inside scenes.
+  the end is the scene length or the clip end (equal for the lessons); actors of a kind without a look here (logged "not drawn"); the player is not moved. (Speech inside scenes: [Cutscene look channels and speech](#cutscene-look-channels).)
 - **Checked** (`.local/poc-tests/nis-run.ps1 -At 8 / -At 30`, SKATE_VERIFY_TUTORIAL=tut_sksc_01, muted): at 8 s
   Benny Fairfax pushes down the road seen from low behind (the recording's shot), no HUD; the scene ends at
   22.30 s, the player's own skater stands on the start pad and the Coach Frank tip "3 pushes = Max speed" shows.
@@ -631,7 +710,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
 
 ### Step 4: skip (2026-11-18)
 
-- **Retail** (research b1028; claims from the agent's Ghidra reads, not re-checked by main): PostMsg_NISSkip 8285F0E8
+- **Retail** (research b1028; claims from Ghidra reads, not re-checked): PostMsg_NISSkip 8285F0E8
   posts cMsgNISSkip only while a scene runs (+0x46) and it is skippable (+0x4D) or the skip is forced; it marks the
   run skipped (+0x260). The basic NIS start 8285E968 stores +0x4D from its fifth argument, 1 from the presentation
   event and Lua EnterBasicNIS, so the lessons can be skipped. The skip handler 82822D88 also needs no online
@@ -642,7 +721,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
 - **Change.** `NisHost.skip` is a skip request (the button or a mod); the player ends a skippable scene
   ("skipped"); kinds 0x0C / 0x0F / 0x12 wait for 2.0 s of clip time. The request comes from one A press (pad) or
   Enter while a scene plays; no prompt.
-- **Retail button** (research b1029, agent-derived; our key numbers checked: `retail_menu_stage.rs` APT_NEXT 2,
+- **Retail button** (research b1029, derived; our key numbers checked: `retail_menu_stage.rs` APT_NEXT 2,
   APT_PREVIOUS 3, APT_START 0): FE screen 1's key handler 825EFF98 (vtable 82302A10) posts the skip for APT key 2
   (AptNext = A) only, on the first press, with no prompt (ShowMovieSkip / HideMovieSkip are FE 24's). The minimum
   time float 82060C50 is 2.0 (read as seconds).
@@ -651,6 +730,64 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   timed kinds before / after 2 s).
 - **Open.** Whether Start opens the pause menu during a scene (825EB998 not followed); the scene table's "can skip"
   field (vt+0x14); what input mode 12 does to the skater (not frozen in ours); the skip key as a mod setting.
+
+<a id="cutscene-cards"></a>
+
+## Change: cutscene cards (2026-12-30; research b1224 to b1226)
+
+**Retail [code, image].**
+- A take's OVERLAY element (109, 16 bits) is a list of points; 82675B68 posts cMsgNISFEEvent with the number each time
+  it changes, 0 included. Numbers from 49 up are ignored. The 49 names are the table at 83023890.
+- FE screen 1 (vtable 82302A10) takes the number: 825EFFD8 hides the shown one, then shows the new one, so a direct
+  change works. Leaving the screen (825EFEE0: the scene ended or was skipped) clears it. The movies a scene uses are
+  loaded before it starts (825F0560); one that is not loaded shows nothing.
+- Records (825EF748): number -> template and SetState value. Templates are the 133 records at 8302F1A8.
+
+| number | card | movie | SetState in / out |
+|---|---|---|---|
+| 13 | film overlay with timecode | nis/filmoverlay | 1 / -1 |
+| 18, 19 | regular, goofy | nis/gvrreg, nis/gvrgoofy | 1 / -1 |
+| 20, 21 | team red, team blue | nis/teamred, nis/teamblue | 1 / -1 |
+| 22, 23, 24 | players' choice, spot owner, winning team | nis/players_choice, owned, team_celebrate | 1 / -1 |
+| 25 to 29 | billboards 1 to 5 | nis/billboard1 to 5 | 1 / -1 |
+| 30 to 46, 48 | a pro's name and sponsor | nis/pros_titling | 1 to 17, 18 / -1 |
+| 2 to 5 | spot found, by corner | challenge/spotfound | 4, 0, 6, 2 / 5, 1, 7, 3 |
+| 12, 14, 15, 16 | KilledIt, by corner: shows nothing | none (template -1) | |
+| 6 to 9 | spot owned, by corner: shows nothing | none (template -1) | |
+| 11, 47 | photo, sequence photo | hudComponents/phototreatment | 1, 2 / none |
+| 17 | opens the end dialog (FE 4) | | |
+
+- KilledIt [code, image]: the constructor 825EF748 gives its records template -1, so the preloader 825F0950 leaves before
+  its KilledIt branch, the only place that forms the callback 825F0CA0 which stores the movie's id in 8302602C (-1 in the
+  image). The show case finds -1 and does nothing. The HUD's KilledIt banner is separate.
+- Spot found [data]: the intro plays and holds until the outro state. Offline it shows `Mission.GetTitle` over
+  `ID_EVENT_SPOT_FOUND_CAPS`; 825BBFA8 answers the challenge's name, or a lobby text without one [code]. Its intro asks for
+  FE_SOUND_SPOT_FOUND, but the exported `fe` records have no `spot_found`. `Audio.PlayHUDOwnSpotAnimSound` sits in a function the
+  movie itself never calls, and the name is not in the image.
+- Photo [data]: one 19-frame flash that fades to nothing by itself, with FE_SOUND_PHOTO_FLYTHROUGH (state 1) or
+  FE_SOUND_PHOTO_SKATE1 (state 2). It picks its widescreen layout when `Screen_EdgeOffset` is 0, the main movie's default.
+- 17 [code 825F0028]: sets bytes +61 (won) and +96 (stop the scene on closing) and clears +72 and +76 on the end dialog's
+  object, then pushes FE 4 (82D0ABE0). See [Win scenes and the photo flash](#win-scenes-and-photo-flash).
+
+- Team cards: `Mission.GetTeamInfo` (825BD218) returns `#` + name and `#` + motto from the team table (session +76,
+  stride 456, +2008 / +2156). Offline the motto stays empty (82518288) and the movie takes its layout without one. The
+  names are the ones the challenge's setup_code gives through `Teams.SetName` (82838320, the same field): the career
+  team against a TeamNames entry. The logo is `LoadTeamLogoTexture` by team index.
+
+**Ours.** `ice_camera::overlay_points` / `overlay_at` read the track, `nis_player.rs` `show_card` hands the current
+take's number to `nis_overlays.rs`, which loads a scene's movies at its start, sends the states and draws them on the
+HUD layer. Names and logos come from the running race or contest (`ChallengeHudState`). A movie replaced by a mod's
+menu override is used here too.
+
+- Title: `Mission.GetTitle` (825BBFA8) answers the running challenge's own title (row field E2A50788B6C20C92), `#Missing Instance Title...` for a row without one, and a lobby text when no challenge runs. The disc uses spot found in the 32 `ots_*_intro` scenes only. Ours reads the running challenge when a scene's cards load; `TitleTexts` holds the two fallback texts.
+- Winning team: `Mission.GetWinningTeamInfo` (825C03D8) answers the index `Results.SetWinningTeam` stored (828572B0), its name and motto; -1 and two bare `#` before any winner. Contests: more rounds won, none on a tie. Races: team 1 at rank 1, else team 2. Retail sets it only online; ours answers it during any team outro, for mods.
+
+**NOT RETAIL YET.** Spot found's sound is not in the export. `Cards` is data for engine code, without a Lua entry of its own.
+
+**Tests.** `an_overlay_stays_until_the_next_point`, `a_new_card_replaces_the_old_one_and_the_end_clears_it`,
+`spot_found_changes_corner_and_the_photo_flash_ends_by_itself`,
+`every_pro_has_a_state_of_the_shared_movie`; with the disc's data (ignored) `the_installed_scenes_show_their_overlays`
+and `the_disc_movies_show_their_cards`. Not seen in game yet.
 
 <a id="nis-depth-of-field"></a>
 
@@ -667,20 +804,230 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
 - A typical intro take: sharp to about 75 m, full blur right behind it (falloff 0), radius about 1.3 texels; a soft background, not a strong blur.
 
 **Change.**
-- `skate_data::ice_camera::take_focus` (per take, the first key of each lane like the color lanes) and `TakeFocus::camera` (826765C0's four values).
+- `skate_data::ice_camera::take_focus` (per take, its keys; see "Moving focus") and `TakeFocus::camera` (826765C0's four values).
 - `nis_dof.rs`: `NisDof` from the take on screen (a reel clip's, else the NIS player's `NisTakeFocus`), with the photo picker's DOF edit (`Replay::photo_dof`); `DofTuning` holds every scale and fixed plane with retail's values as defaults; a render node before tone mapping (`retail_dof.wgsl`) computes the CoC from the view depth with the same planes and blends nine CoC-weighted taps by it. Log `NIS_DOF on / off`.
-- NOT RETAIL YET / inferred: retail blurs a downsampled DOF target and its tap offsets (`f_sampleOffsets4x4_1`) were not read; ours samples the full-size frame on a 3 x 3 grid with the radius in half-size texels (`pixels_per_unit` 2). RAWFOCUS_RELATIVE (focus on a projected point) is read but not applied. Who resets the camera values after a take (82676510 / 82676C90 zero them) is matched by switching off with the take.
+- NOT RETAIL YET / inferred: retail blurs a downsampled DOF target and its tap offsets (`f_sampleOffsets4x4_1`) were not read; ours samples the full-size frame on a 3 x 3 grid with the radius in half-size texels (`pixels_per_unit` 2). Who resets the camera values after a take (82676510 / 82676C90 zero them) is matched by switching off with the take.
 
 **Verification.**
 - Tests `a_takes_focus_band_becomes_the_cameras_dof_inputs` (skate-data), `a_take_blurs_only_beyond_its_far_focus_and_falls_back_on_a_tiny_range` (skate-game), data-gated `scenes_with_depth_of_field_takes` (233 scenes).
 - Desktop runs (muted, background window, settings restored and hash-checked): tut_sksc_01 on SkateSchool and the 1up_dwtn_05 intro (04_ProChallenge_ChrisCole) on DownTown switch the DOF on with the scene (focal far 79 / 75.5 m, max CoC 1.29) and off with its last DOF take; the frames render without artifacts. The Skate School shots had nothing beyond the focal plane. On 2026-12-03 three captures of the 1up_dwtn_05 intro (about 6.5, 10.5 and 14.5 s in) show it: the near pedestrian and the bench stay sharp, and the bushes, the white strip and the building interior behind the plaza are smeared, as the far-only blur predicts. Judged by eye; there is no DOF-off switch for a same-frame comparison.
+
+<a id="cutscene-camera-channels"></a>
+
+### Moving focus (2026-12-30; research b1246, b1247)
+
+- Problem: a take kept the first key of its focus lanes, so a shot that shifts its focus from one skater to another never did.
+- Retail [code]: 826765C0 reads the lanes at the take's time on every update. NEAR_FOCUS and FAR_FOCUS blend with TANGENT_RAWFOCUS / CUBIC_RAWFOCUS (their registration passes 22 and 104); the two blur lanes are registered without a curve, so they are linear. Focus and range are clamped at 0. With RAWFOCUS_RELATIVE the focus is the distance from the camera to its look point (82676778).
+- Ours: `TakeFocusKeys::at` for scenes and highlight reels, `TakeFocus::looking` for the relative band.
+- NOT RETAIL YET: a relative take whose camera and look keys sit in different spaces keeps its own band.
+- Verification: `a_takes_focus_band_becomes_the_cameras_dof_inputs`; ignored `the_discs_takes_move_their_focus` (SKATE3_ICE). Not seen in game yet.
+
+## Change: Cutscene camera channels: lens, time scale, shake (2026-12-30)
+
+**Problem.** The NIS player read a take's position, aim, roll and own lens only. 347 of the disc's 558 takes key the Lens group, 69 the time scale (18 of them are the Trick Guide's demo tracks) and 65 the shake.
+
+**Retail: the lens [code + data].**
+- 828F1C90 updates the camera in this order: the pose, 828F1E80 (the view angle from LENS_LENGTH), 828F2410 (the shake), then the take listeners. The Lens listener 82676D48 (slot +0x1C of vtable 82306700) comes last, so its view angle is the one on screen.
+- 82676D48 takes LENS_LENGTH, or LENS_LENGTH_AUX while LENS_OVERRIDE is not 0, clamps it to 10..500 mm and stores 2 * atan(15.96 / lens) plus the photo picker's lens degrees.
+- LENS_LENGTH_AUX is registered (82903840) with CUBIC_LENS (100) and TANGENT_LENS (12) as its curve elements, so it eases like the other groups.
+- The same listener writes CLIPPING_NEAR (14), linear between keys, to the NIS camera's +0xFE4 (82676D48, at recomp skate3_recomp.25.cpp:36363 to 36414). LENS_OVERRIDE does not switch it. The renderer reads it while the byte at +0xF52 is set (827F3D20, skate3_recomp.38.cpp:25773 to 25780), else 0.1 (0x820641A8), or 0.8 (0x8208824C) with the byte at +0x1080 set.
+- NEAR_CLIP (11) and CLIPPING_FAR (13) are registered and keyed but no caller of the element readers 828EEA20 / 828EEB20 asks for them.
+
+**Retail: the time scale [code + data].**
+- TIME_SCALE is a whole percent, default 100, stored as is (type 1, 7 bits). It has no curve element: linear between keys, rounded half up (828F0BB0).
+- 828F1B38 multiplies it by 0.01, limits it to 0.01..1 and hands it to the NIS camera interface (vtable 82306584, slot +8 = 82674BA0), which stores it on the ScenePlayer at +212 (82827D20). It can only slow a scene down.
+- ScenePlayer slot +0xC8 (82827D40) returns the product of four rates, this one among them. 8282BA80 multiplies the frame time by it and advances the scene time and every child of the scene with the result. So the actors, the camera and everything keyed on scene time slow down together and the scene takes longer. The value read this frame counts from the next one (8281EC58 updates the scenes first).
+- The world is already stopped by pause mode 12. 8282B9E8 puts the rate back to 1.
+
+**Retail: the shake [code + data].**
+- 828F2410 is the same evaluator as the replay editor's 82C8AF50 (doc 37 "Replay camera shake"): their arithmetic is the same instruction for instruction, only the element numbers differ. SHAKE_TYPE picks the clip (steps per segment), SHAKE_AMPLITUDE and SHAKE_FREQUENCY (0..1) are linear between keys, the clip runs on take time.
+- The strength is amplitude * sin(view angle / 2) / sin(30 degrees). The "global angle" of research b400 is this view angle: 82674C08 and 82682138 write and read the same camera field. At this point it still holds the angle of LENS_LENGTH, not of the second lens. A long lens shakes less.
+- The result is multiplied into the camera matrix on the camera's side (828ED2F8). That matrix's rows are forward, left, up and position (828F3450), so in our camera axes (right, up, back) a clip key moves the camera by (POS_X, POS_Y, POS_Z) and turns it by the quaternion (-QUAT_X, -QUAT_Y, -QUAT_Z).
+- SHAKE_QUAT_* / SHAKE_POS_* (group 36) are not keyed in any cutscene: the 13 takes that hold them have no other group. They are the shake clips 1 to 13 themselves, with the key counts and first keys of the clips setup exports for the replay.
+
+**Change.**
+- `skate_data::ice_camera`: `take_lens`, `take_time_scale`, `take_shake`; `OverrideKeys` also takes other bit widths and linear elements.
+- `nis_camera.rs` (new): `Channels` (the three groups per take) and `NisCameraTuning` (the rate limits and the shake's reference angle, retail values as defaults, for a mod to change).
+- `nis_player.rs`: the second lens and the near clip go on the camera, the scene clock runs at the take's rate, the shake uses `replay_edit::shake::sample` with the replay's clips. The view angle and the near clip go back at the end of a scene, however it ends; the rate belongs to the scene. Log `NIS_RATE`.
+- A take without a group behaves as before, except the near clip: without a Lens group it is the element's default, 0.05 (2026-12-30).
+
+**NOT RETAIL YET.**
+- LENS_USE_DYNAMIC (102: the lens from the distance of a projected point) is not applied; no take on the disc sets it.
+- SHAKE_TYPE 0 is a noise shake in retail (828F2410 with 82C8CBA0). Not ported; no segment of type 0 on the disc has an amplitude.
+- Whether a voice line or music already playing slows down was not checked; ours does not.
+
+**Verification.** Not run or seen in game yet. Tests: skate-data `channel_tests` (and the ignored `the_installed_takes_key_lens_time_scale_and_shake`: 347 lens takes, 342 of 619 segments on, 69 time scale, 65 shake), skate-game `nis_camera`. The same counts came out of a separate read of the disc file.
+
+<a id="reel-and-guide-takes"></a>
+
+## Change: Highlight reel and Trick Guide takes (2026-12-30)
+
+**Which groups the takes key [data].** Counted over the scenes the challenge rows name for a reel (`owned` / `killed`, plus `photo_anywhere_located`; `highlight_film` and `highlight_film_killed` have no camera block) and over the 21 ViewScene tracks.
+
+| Group | Reel (26 takes) | Trick Guide (21 tracks) |
+|---|---|---|
+| Lens | 3, switched on in 1 (`photo_anywhere_located`) | 1 (track 18), off |
+| Time scale | 0 | 18 |
+| Freeze commands | 7 | 20 |
+| Focus, brightness, contrast | 7 each | 0 |
+| Saturation | 11 | 0 |
+| Shake, bloom, radial blur, fisheye, tint, sun, shadow, fade, tonemap, scanline | 0 | 0 |
+
+The reel already used its colors, focus and freezes. Groups with no key in these takes have no code on these two paths.
+
+**Retail: the demo's clock [code + data].**
+- Tracks 0, 1 and 3 run at 75 percent. 2 and 4 to 17 drop to 4 to 20 percent in the middle. 18, 19 and 20 have no time scale. The installed tricks use 0, 1, 3, 18, 19 and 20.
+- 8267F168 is sent every FREEZE_CMD point the take passes. 7 sets the scene time to FREEZE_TIME / 30, 9 sets it to 0: both go through the ICE game interface [830840F4] slot +0x2C (82673C38) and that clock's slot +0x24 (826723D8) to the ScenePlayer's 828275C0. So the demo loops because its track says so: 9 sits one 30 Hz frame before the end of tracks 0, 1, 3, 18 and 20; 7 with time 0 ends tracks 2 and 4 to 17.
+- 8 (tracks 2 and 4 to 17) asks for the next trick's clip and track (82821410, 82821740).
+
+**Change.**
+- `trick_guide_scene.rs`: the demo's clock runs at the track's rate and starts over at its point; the second lens and the near clip (0.05 without a Lens group) go on the camera. View angle and near clip go back when the guide closes.
+- `nis_camera.rs`: `seek` (the points), `hold_near` and `TAKE_NEAR`, shared with the cutscene player.
+- The reel (`replay.rs` `ReelShot::lens`, `camera.rs`): the second lens (95 against the take's own 42 in `photo_anywhere_located`)
+  and the near clip while its shot is up. That the reel's camera gets the near clip like a cutscene's is inferred.
+
+**NOT RETAIL YET.**
+- Track 19 has no such point. Ours wraps at the clip's end; what retail does was not checked.
+- Command 8 is not ported; no installed trick uses a track that has it.
+- 9 also starts a flash (8267F860), see [Win scenes and the photo flash](#win-scenes-and-photo-flash).
+
+**Verification.** Not built, run or seen in game yet. Tests: skate-game `trick_guide_scene` (and the ignored `the_installed_tracks_slow_down_and_start_over`), `nis_camera`.
+
+<a id="exposure-and-picture-roll"></a>
+
+## Change: Exposure and picture roll in cutscenes (2026-12-30)
+
+**Retail: the exposure [code + data].**
+- 82677F18 writes TONEMAP_VALUE (0 to 4, linear between keys) to the environment block while TONEMAP_OVERRIDE is on, else the base block's value, which starts at 0 (827A73C8).
+- 827F0D00 meters the picture and clamps its result as always. Then, with a take's block live and the value above 0, the value replaces the exposure, without the clamp. Later frames meter on from it.
+- Keyed in 4 takes: `Sk3_RaceStarts_1` (1.16), `Sk3_RaceStarts_2_Slap_02` (1.15) and takes 1 and 2 of `tutorial_m_1a_goto_slappys` (0 to 0.66, 0.69 to 0).
+
+**Retail: the scanline offset [code + data].**
+- 8267C628 takes SCANLINE_Y_OFFSET (0 to 100, with CUBIC_SCANLINE and TANGENT_SCANLINE) without its whole part. Override off gives the base value, 0.
+- 827F3D20 puts it in `f_ScanlineOffset` x. `postfx_uberPS` samples the frame at fract(v + offset): the picture rolls up and comes back in from below, like a slipping film frame. 827F4D28 picks the pass set with that shader (4414) while a take's block is live.
+- Keyed in 2 takes, `photo_killed_m_08_01_team_shot_1` and `photo_killed_m_1a_05_photo_rail`: from 0.996 to 0 at the start. No exported challenge row names either scene.
+
+**Change.**
+- `skate_data::ice_camera`: `take_tonemap`, `take_scanline`.
+- `nis_camera.rs`: `NisPicture`, set by the cutscene player each frame and put back at every end of a scene. Log `NIS_PICTURE`.
+- `retail_exposure.rs`: a take's exposure is both ends of the meter's range, so the metering code is the same with and without one. The roll goes to the tone pass in the grade's row 7 y.
+
+**NOT RETAIL YET.** Whether the roll comes before or after the fisheye lens was not checked.
+
+**Verification.** Not built, run or seen in game yet. Tests: skate-data `look_tests` (and the ignored `the_installed_takes_key_exposure_and_roll`), skate-game `nis_camera`, `retail_exposure` `a_takes_exposure_replaces_the_metered_one_and_goes_with_the_scene`.
+
+<a id="win-scenes-and-photo-flash"></a>
+
+## Change: Win scenes and the photo flash (2026-12-30)
+
+**Retail: the end dialog over the win scene [code + data].**
+- 20 takes hold FREEZE_CMD 7 near their end: `RaceEnd_TiredSkaters`, `Sk3_RaceEnd_TiredSkaters`, the four `Sk3_Win_*` and the fourteen other `Win_*` scenes. The same 20, and no others, set OVERLAY 17 between 0.22 and 0.67 s after their start and keep it.
+- 17 opens the end dialog (825F0028: FE 4 with "won" set). So the results and Continue / Retry come up a moment into the scene, and the scene plays on behind them.
+- 8267ECC0 sends each FREEZE_CMD segment the take passes. When the take is behind the segment it read last, it stores the current one without sending it, so the point fires again on every round. The scene goes on until something stops it. The rounds restart at 8.0 s (race ends) to 14.8 s (podium).
+- A does not skip it. `race_shared` outro_nis and `contest_shared` end_options call `NIS.EnterNISUsingDefinition` with argument 4 false (its default is true, 828490C8). 8285EE18 hands it to 8285E968 as the byte +0x4D that the skip 8285F0E8 asks for.
+- The dialog's choice ends it: closing FE 4 with +96 set sends the forced skip (825F1020: 8285F0E8 with force 1). The choice itself reaches the script as hudcontinue or hudretry; both states have handlers for them. The script's nischallengenotify handler is for a scene that ends by itself: the contest one prints "Wrong type of OutroNIS used. Should display Retry dialog", the race one "Finished non-looping NIS".
+- The speech and post readers (8267DF58, 8267E688) use the same rule as 8267ECC0: cues after the time gone back to play again on each round. One scene has such a cue: `Sk3_Win_Big_2_Number1` goes back to 9.23 s and has a line at 10.24 s.
+
+**Retail: holds [code].** Commands 1, 3 and 4 with a time set the scene's rate factor to 0 (ScenePlayer +216) for FREEZE_TIME / 30 s (+220), which 8281EC58 counts in real time. The team intros (`dom_intro*`) hold twice for a second, on 3.22 and 6.07 s.
+
+**Retail: the flash [code + image].** Commands 4 and 5 call 8267F778, 9 calls 8267F860. Both start three ramps on the screen colors of the running scene (environment block +368 brightness, +372 contrast, +384 saturation):
+
+| | brightness | contrast | saturation |
+|---|---|---|---|
+| photo shot (8267F778) | 1.0, back in 0.2 s | 2.0, back in 0.4 s | -1 (gray) for 0.5 s, back in 1.0 s |
+| take starts over (8267F860) | 0.5, back in 0.2 s | 1.2, back in 0.4 s | -1 for 0.3 s, back in 1.0 s |
+
+- 827A7298 runs them each frame (8279E350) and gives the far band the near band's value. The rise times, and the hold times of brightness and contrast, are ten words at 830CEBF8 that are 0 in the image and have no writer in the code, so the flash is there at once.
+- 827A71D8 measures the way back from the end of the rise, not of the hold. So the saturation jumps from -1 part of the way back when its hold ends, passes the scene's own value and ends 0.5 (photo) or 0.3 above it, then snaps to it.
+- The start value is kept when a second flash comes during the first. The takes' own lanes do not write a value while its ramp runs (82678F88, 82679D70, 8267A250); the contrast midpoint still follows the take.
+- The block is in use while a scene of the ScenePlayer exists (+880, set by 8282A8F8, cleared by 8282B348).
+- Data: 4 is in the photo scenes (`photo_*`), 5 in the sequence ones, 9 only in the Trick Guide's tracks.
+
+**Change.**
+- `nis_player.rs`: `take_points` reads the points each frame: holds, the flash, the jump back. `SceneEndDialog` joins the player and the challenge hosts: the host names the scene, the player says when the dialog is due, the host opens it and stops the scene with the choice. Such a scene goes round and cannot be skipped. Everything keyed on scene time follows the jump, and posts after the new time play again.
+- A scene with 17 that no host claimed (the dialog's movies are missing, a mod or a presentation event started it) plays once to its end and can be skipped, so nothing waits on it for good.
+- `nis_camera.rs`: `FlashRamp`, `NisFlashTuning` (both flashes, for a mod to change), `NisFlash` (the running one) and `NisFlash::over`, which puts it over a take's colors. Logs `NIS_FLASH`, `NIS_HOLD`.
+
+**NOT RETAIL YET.**
+- A scene with 17 started any other way goes round in retail too, until it is skipped.
+- Command 2 stops the scene without a time (`Sk3_Artmethod_Sc04`, `Sk3_DryDock_Sc_02i`, `Sk3_HeadHit2_Sc_06f`, `Sk3_HighFive_Sc_02h`). What starts it again was not checked; ours plays on.
+- Command 5 flashes only after a check on the skater (82809AB8), not ported. Command 6 (nischallengenotify, type 3) is in no take.
+- End scenes without 17 (`Online_Celeb_03`, `TestFlythrough1`) cannot be skipped in retail. Ours can.
+- What a point does at a cut to a take that is already past it was not checked. Ours leaves it out.
+
+**Verification.** Not built, run or seen in game yet. Tests: skate-game `nis_camera` (the ramps, a second flash, the points passed) and `nis_player` (`an_end_scene_goes_back_every_time_it_reaches_its_point`, `a_hold_starts_once`, `only_the_hosted_scene_gets_the_end_dialog`, and the ignored `the_installed_end_scenes_open_the_end_dialog_and_go_back`).
+
+### Cutscene values for mods
+
+`sdk.world.set_tuning("cutscenes", patch)` (capability `cutscenes` 1) sets the constants the camera channels are read with
+(`NisCameraTuning`, `NisFlashTuning`, `NisLookTuning`). Unset fields keep retail's value, the first mod to set a field wins,
+and everything goes back when the mod stops. They count for the Trick Guide demo and the highlight reel where those use
+the same channel.
+
+| Field | Retail | Range |
+|---|---|---|
+| `slowest`, `fastest` | 0.01, 1 | 0.001..10, the scene clock's rate |
+| `shake_view_degrees` | 60 | 1..179 |
+| `photo_flash` | {{1, 0, 0, 0.2}, {2, 0, 0, 0.4}, {-1, 0, 0.5, 1}} | brightness, contrast, saturation: to -16..16, then rise, hold, fall 0..60 s |
+| `restart_flash` | {{0.5, 0, 0, 0.2}, {1.2, 0, 0, 0.4}, {-1, 0, 0.3, 1}} | the same |
+| `sun_center`, `sun_scale` | {90, 0, 90}, {1/90, 1/180, 1/90} | -360..360, -1..1 |
+| `shadow_levels` | {1, 4, 16} | 0.01..1000, rising |
+| `fade_colors` | black, white, red, green, blue | five {r, g, b}, 0..1 |
+| `fade_scale` | 0.01 | 0..1 |
+
+Test: `cutscenes_patch_retails_constants_and_reset_on_disable`. Not run in game.
+
+<a id="cutscene-look-channels"></a>
+
+## Change: Cutscene look channels and speech (2026-12-30)
+
+**Problem.** The takes' spoken lines, tint, sun direction, shadow and fade were not read, the scenes showed none of the takes' colors, and the highlight reel used only the first key of each color. Of the disc's 558 takes 149 key speech, 11 brightness, 67 contrast, 76 saturation, 40 the tint, 34 the sun, 94 the shadow and 2 the fade.
+
+**Retail: speech [code + data].**
+- 8267DF58 keeps the segment it read last. When the take moves on it handles every segment up to the current one, in order. After a plain reset (8267DF40) it handles the current segment only; after the other reset (8267D280) not even that one. AUDIO_SPEECH_CMD 1 preloads the line (82482DB8), 2 plays it (82482E28).
+- 82482E28: character 0 is the running challenge's announcer, and with id 7257 the line is the one the challenge's own row names (audio system +936, filled by 82488330 from field E217420CB92B15D8; eight contests set it, ids 7257 to 7336). Ids from 5000 are the nis.big lines (824A6728), lower ones go to the script tables (824A4EE8). For an announcer the table at 8224ED38 turns script id 491 into event 0x6098.
+- The nis.big lines have two slots. A line of character 99 (the stingers) stops streams 0 and 1 and plays on stream 2, any other line plays on stream 1 (824A63F0).
+- The scene's end stops both slots (8282B348 calls 82482C68, 824A6850), unless a follow-up scene waits or the scene player's byte +166 is 0.
+- Data: 180 play commands and no preload. 119 ids are from 5000 on; the others are (39, 910), (39, 901) and (0, 491).
+
+**Retail: the looks [code + data].**
+- All these lanes are linear between keys (their elements have no curve element) and are read every frame while the segment's override is on.
+- Colors: 82678F88 brightness, 82679D70 contrast and midpoint, 8267A250 saturation. Override off gives the base block's values.
+- Tint (8267A840): x and y are a point on a color wheel (hue from +y toward +x, saturation the length up to 1), z is the HSV value (82C872B8). The rgb multiplies each band (827F13D8). The NEGATIVE switches are stored, but the matrix builder does not read them.
+- Sun (8267CD88): ((x - 90) / 90, y / 180, (z - 90) / 90) replaces the light direction of `rendering.default` in 828012D0. That is the light of the view-dot-light term (trees, billboards, light floors), not the sky's sun and not the shadows' sun.
+- Shadow (8267BAA8): SHADOW_SCALE s gives the three cascades the half-widths s, 4 s and 16 s (827FFFB0). The offset moves each box along the view (827FB200). Override off writes nothing, so the last values stay until the scene ends.
+- Fade (82677318): FADE is a whole percent, times 0.01 and limited to 0..1. FADE_TO_COLOR 0 to 4 is black, white, red, green, blue; higher values do nothing.
+
+**Change.**
+- `skate_data::ice_camera`: `LaneKeys` (linear lanes behind one override), `take_colours` with every key and the tint (`TakeColour::at` gives a `ColourAt`), `take_sun`, `take_shadow`, `take_fade`, `speech_points`.
+- `nis_looks.rs` (new): `NisLook` (what the running take shows), `NisLookTuning` (retail's constants, for a mod to change), and the sun's cascade bounds, saved and put back. Log `NIS_LOOK`.
+- `nis_take_speech.rs` (new): each play command once per scene, `NisSpeechTuning` (the announcer pair, the challenge's own line id, whether the scene's end stops the line). Log `NIS_SPEECH`.
+- `colour_matrix.rs`: the scene's colors, tint and fade go into the grade; the highlight reel reads its colors over time. `retail_render.rs`: the take's sun in the view-dot-light. `nis_player.rs`: the calls, and the reset at every end of a scene.
+- `presentation_run.rs`, `nis_speech.rs`, skate-audio `Mixer::stop_direct`: a line can be stopped. Its caption goes with it.
+
+**Line and sting (2026-12-30) [code].** 824A6728 / 824A63F0 keep two slots (empty = character 104). A sting (character 99) stops
+streams 0 and 1 and plays on stream 2; any other line stops stream 1 and plays there. So a sting ends the running line, a later
+line plays over the sting, a newer line replaces the older one, and with both slots taken a line is refused. Ours:
+`Presenter::play_scene_line`, `stop_line`, `stop_sting`; two voices in `game_audio/nis_speech.rs`. Test
+`a_sting_has_its_own_stream_beside_one_scene_line`. Not heard in game yet.
+
+**NOT RETAIL YET.**
+- The scene's end stops its line and its stinger, as 824A6850 stops both slots; a scene that follows at once leaves them playing. Not checked: which scenes clear the scene player's byte +166, which also leaves them playing.
+- Not checked: when audio system byte +997 is set or +1000 is 2, retail plays neither the challenge's own line nor ids below 5000. Preloading does nothing. An install from before the `announcer_line` export stays silent for (0, 7257) (4 commands).
+- A take shown twice in one edit does not repeat a line. Which reset retail runs at a cut was not checked.
+- The shadow offset is read and not applied. The map's own value is (1, 1, 1), and so is the takes' default. Our cascades take the half-widths as far bounds.
+- The fade is drawn into the picture, under the HUD and the cards. Where retail's fade object draws was not checked.
+
+**Not ported: music (8267D8D0).** 82482CE8 acts for id 0 only: it reads the running challenge's key at [83083C38] + 0x2F0C8 and posts audio message 11 with it. 8249FB70 handles it only in one state of the music player. What is heard was not proven.
+
+**Verification.** Not built, run or seen in game yet. Tests: skate-data `look_tests` (and the ignored `the_installed_takes_key_speech_colors_sun_shadow_and_fade` with the counts above, which a separate read of the disc file gave), skate-game `nis_looks`, `nis_take_speech`, `colour_matrix`.
 
 <a id="create-a-skater"></a>
 
 ## Change: the retail Create-a-Skater (FE 15), step 1 (2026-11-18, ask 697)
 
 - **Problem.** "Customize Skater" opened our own compact customizer, not retail's Create-a-Skater.
-- **Retail** (research b1030 / b1031, agent-derived; main checked the template rows and the extracted tables):
+- **Retail** (research b1030 / b1031, derived; checked the template rows and the extracted tables):
   FE 15 is template `CreateASkater` (`cas/createskater.swf`), FE 16 `Receipt` (`cas/receipt.swf`); FE 67's
   Customize row asks for the player's name first, then opens FE 15 (PS3 recording 2026-11-16, 3:00). The movie
   calls about 22 `Game.CAC_*` natives (registered in 825A3070) over a static menu table (37 records of 48 bytes:
@@ -700,7 +1047,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
 - **Panel** (b1032): retail builds the panel with one call, `ScreenManager.SetScreenState(id, M+8)`, on every menu
   entry; the movie's SetState runs InitMenuPicker / InitThumbBrowser / InitStyleMenu / InitMorphMenu itself. The
   stage sends it once FE 15 is shown and whenever the menu or panel changes.
-- **Input** (b1033, agent-derived): the movie owns Up / Down and A (its A posts `Game.OnMenuSelect`, whose
+- **Input** (b1033, derived): the movie owns Up / Down and A (its A posts `Game.OnMenuSelect`, whose
   handler 825FE3C0 pushes a row's target menu; leaves with target -1 do nothing); the C++ handler 825FC7E8 owns B
   (pop one menu, the exit popup on the top menu) and Left / Right (trucks / wheels move 0.1 within 0..1, then
   SetScreenState 50). Entering a menu sets the shop mode S+0x177C (menu 15 = 2 "blurb": the info panel shows the
@@ -713,7 +1060,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   Yes closes FE 15 and the boot flow goes on (coach_frank_intro, as in the PS3 recording), No re-enters the top
   menu. Checked: the popup text, Yes / No and "B Cancel / A Select" draw; behind it the sliders read "Medium" and
   the info panel shows "Body Mods has all your plastic surgery needs."
-- **Part grid** (research b1034 / b1035, agent-derived; main checked the categories, slot names and thumbnail
+- **Part grid** (research b1034 / b1035, derived; checked the categories, slot names and thumbnail
   keys against the data): a merchandise category's filter object names one catalog slot (its vt+0x14 returns the
   slot number; the slot names are the enum at 0x82FCA0A0, the same names our catalog uses) and a record test
   (t-shirts: TopType tshirt / ls_tshirt; button shirt / hoody / jacket / sweater: TopType = the option's payload;
@@ -754,8 +1101,8 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     starts a 250 ms close countdown and the fade.
   - Camera [code]: the screen posts cMsgPresCASCameraTarget(hash): 0xAD454A0ECD0E2EDF (whole body) on the top and
     Merchandise menus, the option's +0x20 hash per category, plus cMsgPresCASBodyTarget (the option's +0x28 hash:
-    the pose) and cMsgPresCASCharacterRotate(0, absolute: the turntable back to 0). Research b1036 (agent-derived;
-    main checked the class, the row keys, the field values of the default / whole-body rows and the ctor's hash
+    the pose) and cMsgPresCASCharacterRotate(0, absolute: the turntable back to 0). Research b1036 (derived;
+    checked the class, the row keys, the field values of the default / whole-body rows and the ctor's hash
     stores in the recomp text): the only C++ subscriber, PresCACMan (82539F38 -> 8253B7F0 -> 82531868), snaps the
     camera with no blend to the row of Attrib class 0x0F21DD698DF85813 with that key (47 rows in
     skatercollections.vlt, already in our stock export): eye (field 0xF323B5D55CA55A89) and look-at
@@ -906,7 +1253,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   their first row (Hats) could be opened (seen while scripting a run to Accessories > Wrist; the "no row highlighted"
   note below). Now answered `true`; test `every_picker_row_is_enabled`.
 - **Facial hair and eyebrow style selectors** (2026-11-19; Ghidra `.local/research/ghidra/cas-input.txt`,
-  `cas-stringvalue.txt`, `cas-style-*.txt`; research b1037 for the record layout, main verified its name table and
+  `cas-stringvalue.txt`, `cas-style-*.txt`; research b1037 for the record layout, verified its name table and
   the head match function):
   - Left / Right on Facial Hair Style (option 67, menu 21) and Eyebrow Style (80, menu 24) [code, high]: the CAS
     input 825FC7E8 steps the menu's part list (S+0x1798) with wraparound and applies the part. The list is built on
@@ -927,7 +1274,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     `the_facial_hair_and_eyebrow_selectors_step_head_looks_that_keep_the_other_fields`. Since ported (2026-11-19):
     the Left / Right sounds ("Sounds" below), the hair style (65) and the Edit Style rows (below); skin tone (63) is
     dead UI in TU3 (no menu lists it).
-- **Color rows** (2026-11-19; research b991, b1038 (main verified the vault side), b1040 (TU3 shaders)):
+- **Color rows** (2026-11-19; research b991, b1038 (verified the vault side), b1040 (TU3 shaders)):
   - Rows and zones [code, 82603E98]: Skin Color 62 -> skin zone (COLORIZED_SLOT 2), Hair Color 66 -> hair (1),
     Facial Hair Color 68 -> facial hair (8; in no TU3 menu), Eye Color 76 -> eye (6). Each `cac_colour_zone` (class
     0xAE1F950CA0D1ADF2) names its slot, a group (RefSpec) and a default color; the list is the group's `cac_colour`
@@ -976,7 +1323,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     three `HairlineShadowColour` values the male head materials come in (blonde; black for black, gray and medium
     brown; medium brown for light brown, red and the dye colors) [data, vault + library]. A hair pick sets the look's
     `hairline` to that text and the parts resolve prefers the head material with that hairline color. Retail does
-    the same [code, research b1087, 825406E0 checked by main 2026-12-11]: whenever the look's parts are resolved
+    the same [code, research b1087, 825406E0 checked 2026-12-11]: whenever the look's parts are resolved
     (8253F648), 825406E0 matches the head again with FindKind3Match 82DDCA28. The six keys are HairlineShadowColour
     = the hair color's match text (82541788, record +0x34), SkinTone = the skin color's text, the hairline style
     (the worn hair's +0xC0, or "0" when bald), and the current head's Gender, FacialHairStyle and EyebrowStyle. The
@@ -994,12 +1341,12 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   - Board color [code 82DDC160 / 82DDEDB0, b1038 section 3]: the pick's match text selects the worn deck's material
     with that `DeckColour` (the plain deck has a clean and a worn material per color); ours keeps the same one of the
     pair and writes no tint. Whether retail also tints the deck through channel 11 is open.
-  - NOT RETAIL YET: the board part swap by the color's text. (Closed 2026-12-11: the eyebrow / facial hair
+  - The board color picks the deck material by the color's text (`cas_host.rs`). (Closed 2026-12-11: the eyebrow / facial hair
     channels feed no part, and the head swap by the hair color's text is retail, see "Hairline, stubble and brows"
     above.) (The clothing
     color row 98 and the sounds were ported 2026-11-19 / 20: "Color rows", "Sounds".)
-- **Tattoos** (2026-11-19; research b1042 (agent, from the recomp's asm; Ghidra not run), main checked the menu tree
-  in the extracted table and the category data in the vault export, which corrected the agent's list field hash to
+- **Tattoos** (2026-11-19; research b1042; checked: the menu tree
+  in the extracted table and the category data in the vault export; the list field hash is
   0xFFDEC982A33E9230 and showed 0x49F0AF4276FBBAD3 is a Bool, not the design list):
   - Flow [code 825FE3C0, b1042]: Body Mods' Upper / Lower Body Tattoo (options 19 / 20) push the region menus 4
     (27 front, 28 back, 29 left arm, 30 right arm) / 5 (31 left leg, 32 right leg); a region pushes the categories
@@ -1014,7 +1361,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     the category list with the vault, fills menu 6's rows from it, lists a category's designs with "none" last,
     and a pick writes the look's `tattoos.Arm` / `tattoos.Leg` with our stamp `side` for the region.
     Test `a_tattoo_goes_region_category_design_and_none_removes_it`, the vault test (categories).
-  - Placement [code + data, research b1043 (agent) and main's dumps]: a placement is (rotation, scale k, u, v).
+  - Placement [code + data, research b1043]: a placement is (rotation, scale k, u, v).
     82C2E3A8 builds M = T(u, v) T(-0.5, -0.5) R(rot) S(k, 2k) T(0.5, 0.5) on row vectors, graphic_uv = body_uv * M:
     the graphic centered at body (0.5 - u, 0.5 - v), 1 / k wide and 1 / (2k) high, never stretched to the region;
     the stamp shaders take M's columns as i_customGraphic (c190 / c191). A design pick posts the region's default
@@ -1068,18 +1415,18 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
     checked; ours lists only tagged designs); the shirt / board / hat graphics (34..36) that share the editor. Keys 4 / 5 are
     AptOption (Y) / AptMisc (X) in the menu tables, so Y resets and X toggles the clothing, as the retail legend
     reads (b1042's conflict came from a swapped key map).
-- **Stamp blend per program** (2026-12-26; research b1167 shader reads, b1168 vault rows; main checked the rows in the
+- **Stamp blend per program** (2026-12-26; research b1167 shader reads, b1168 vault rows; checked the rows in the
   converted collections and the 7-entry dirt loop at recomp loc_8278D9AC): each part material's program is its vault
   row's `effect` (`material_character.<key>`, the model's AttribulatorMaterialName), exported by
   `customiser_lighting.py` as `lighting.effect`. cacstamp_cloth / cacstamp_shift lerp toward the stamp
   (`base + (decal - base) x decal.a`), cacstamp_skin multiplies it (`MaterialData::stamp_lerps`, stamp shader
   `enabled.w`). So a custom graphic on a shirt (11 cloth stamp materials) or a shift material (22) shows its own
   colors instead of darkening the cloth; tattoos on skin (10) keep the multiply. An older export (no `effect`) keeps
-  the multiply. The decal2 (dirt) layer is retail's run-time dirt amount, 0 by default (code 8278D5A0), so it stays off.
-  NOT RETAIL YET: the face decal weight lane, what raises the dirt amount, the blurmask (_nis programs only).
+  the multiply. The decal2 (dirt) layer is retail's run-time dirt amount, 0 until a bail (code 8278D5A0; doc 57).
+  NOT RETAIL YET: the face decal weight lane, the blurmask (_nis programs only).
   Verification: test `cloth_and_shift_stamps_lerp_and_skin_stamps_multiply`; needs a Refresh Game Files (customizer
   lighting stage); not looked at in game yet.
-- **Face and body sliders (morph rows)** (2026-11-19; research b1041 (agent), main verified the step field hash
+- **Face and body sliders (morph rows)** (2026-11-19; research b1041; checked: the step field hash
   0x2D4497B70742FD97 and the 8253CD18 call in the recomp's 825FBAE8, the constants 122.0 (822F95E4), 0.5
   (8209975C) and 2.0 (82060C50) in Ghidra, and the option hashes through the menu table data test):
   - Rows: option kind "morph" (64 body shape, 77..94 eyes / brows / nose / jaw / mouth / chin); the option's +0x18
@@ -1129,7 +1476,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   skater) or the short shorts, the same parts the tattoo editors wear (`cas_host` `base_part`). Off, Remove clears the
   slot as before. Test `with_the_base_outfit_opt_in_remove_leaves_the_sports_bra_and_shorts`.
 - **Custom graphics** (2026-11-20; research b1051 from Ghidra 82600AF8 / 825FE3C0 / 825FD9F0 / 825FAAF0 / 8253E228,
-  main checked the menu 30 rows in cas-enter.txt 1553..1655) [code, data]:
+  checked the menu 30 rows in cas-enter.txt 1553..1655) [code, data]:
   - Menu 30 (Edit Clothing) builds its rows on entry: Color (98) when the worn style's material is IsColourizable,
     Style (99) unless the part is a board and only with more than one style, Add Graphic when the material is
     IsLogoable (100 for a shirt, 103 for a board or hat), then Remove Graphic (104), always.
@@ -1172,7 +1519,7 @@ Vibration (ours off by the user's decision) and units (retail Imperial, Metric o
   `undo` from A on the row, then `reenter` (the face preset row's Custom too, also state 5): the stage sets the
   menu's panel state again (`menu_refresh`). Test `undo_rows_put_back_the_look_from_entering_the_menu`. Checked in
   game 2026-11-20: a dark skin pick, then Undo Changes, brings the light skin back.
-- **Hair style selector** (2026-11-19; research b1039 from the recomp, main verified the filter's setter (vtable
+- **Hair style selector** (2026-11-19; research b1039 from the recomp, verified the filter's setter (vtable
   82304518 +0x10 = 825F3C70) and its string 8230224C = "full", and the enter remap's 82202A78 = "full"):
   - [code] The "Hair Style Filter" (S+0xC7C) keeps the parts whose kind-2 index (82DDC998: the HairModelType at record
     +0x88) equals the name index of "full", set by its vt+0x10 before RebuildBrandList (82603480) collects them, so

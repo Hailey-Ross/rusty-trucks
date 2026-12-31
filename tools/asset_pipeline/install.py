@@ -522,6 +522,11 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
         # roads (the living world; Sanatorium, Danny Way, Maloof and Art Gallery have lines).
         for group in ('maps','environment','audio','livingworld'):
             target_versions[group]=target_versions[group]+'+dlc:'+dlc_maps_identity
+    # The voices' language joins the audio group's version, so a change of language redoes the speech; English stays as is.
+    from .world_audio import speech_language
+    voices=speech_language(str(previous[1].get('pipelines',{}).get('audio','')) if previous else '')
+    os.environ['SKATE_SETUP_SPEECH_LANGUAGE']=voices
+    if voices!='english':target_versions['audio']=target_versions['audio']+'+speech:'+voices
     groups=changed_groups(previous[1].get('pipelines',{}),target_versions) if previous else set(GROUPS)
     source=str((iso if iso is not None else game_root).resolve())
     if game_root is None and iso is not None:
@@ -899,14 +904,14 @@ def _install_stages(iso,base,game_exe,report,game_root=None,refresh=False,finali
                     # skate.Park layouts (park_layout.py, research b424 / b425 / b431): the pieces each park world places on
                     # its stream, from the disc and the packs (a pack's recipe, models and textures after the disc's).
                     try:
-                        from .park_layout import Sources,export as write_park_layouts,world_layouts,teleporter_roles
+                        from .park_layout import Sources,export as write_park_layouts,world_layouts,teleporter_roles,piece_styles
                         from .dlc import merged
                         from .environment import Collections
                         park_bigs=dlc_packages.extract_bigs(dlc_folder,work/'dlc',lambda paths:any(p.lower().startswith(('data/skatepark/','data/content/recipe/','data/content/static/')) for p in paths)) if dlc_jobs else []
                         sources=Sources([BigArchive(game_root/'data/big/miscload.big'),BigArchive(game_root/'data/big/miscboot.big'),BigArchive(game_root/'data/content/parkassets.big'),*map(BigArchive,park_bigs)])
                         shutil.rmtree(stage/'assets/private/park-layouts',ignore_errors=True)
                         park_rows=Collections(merged(converted,list(dlc_vaults)))
-                        write_park_layouts(sources,world_layouts(park_rows),stage/'assets/private/park-layouts',report,teleporter_roles(park_rows))
+                        write_park_layouts(sources,world_layouts(park_rows),stage/'assets/private/park-layouts',report,teleporter_roles(park_rows),piece_styles(park_rows))
                         (private/'map-status'/'park-layouts-availability.json').unlink(missing_ok=True)
                     except CONTENT_ERRORS as error:
                         shutil.rmtree(stage/'assets/private/park-layouts',ignore_errors=True)

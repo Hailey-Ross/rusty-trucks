@@ -2,9 +2,10 @@
 //! and what A / B do on it. The lot list (page 1) is the same screen; a chained start (picked from the lot list) never
 //! shows the single poster. Details: docs/hails-additions/42-challenges.md#change-the-sign-up-poster-challengesposterrs
 
-/// Movie states (`challenge_signup`): the single poster and the lot list (b935).
+/// Movie states (`challenge_signup`): the single poster, the lot list (b935) and the teammate pick (825ED410).
 pub const STATE_SIGN_UP: i32 = 20;
 pub const STATE_LOT_LIST: i32 = 10;
+pub const STATE_PICK_TEAMMATES: i32 = 30;
 
 /// The answer of GetCICMenuOptions when the team gate fails (82222090).
 pub const NO_OPTION: &str = "#NO OPTION";
@@ -24,6 +25,79 @@ impl PosterOption {
             Self::PickTeammates => "ID_COMMON_PICK_TEAMMATES",
             Self::SignUpCoop => "ID_COMMON_SIGNUP_COOP",
         }
+    }
+}
+
+/// A member of the player's team: a stable character key and the name shown (`#literal` or a text id).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mate {
+    pub character: String,
+    pub name: String,
+}
+
+/// A Teams row's sign-up data (doc 42 "Pick Teammates").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TeamPick {
+    pub team_name: String,
+    /// The joined career teammates in member order, the rows of the page (825C2F80).
+    pub mates: Vec<Mate>,
+    /// Who rides without a pick (8256D4F0); its length is the number of slots (825C3480).
+    pub defaults: Vec<Mate>,
+    /// Finished picks, as indices into `mates`; empty = the defaults.
+    chosen: Vec<usize>,
+    /// The running pick (S+0x60 / S+0x64) and the cursor (S+0x5C).
+    picking: Vec<usize>,
+    cursor: usize,
+}
+
+impl TeamPick {
+    pub fn new(team_name: String, mates: Vec<Mate>, defaults: Vec<Mate>) -> Self {
+        Self { team_name, mates, defaults, ..Self::default() }
+    }
+
+    pub fn slots(&self) -> usize {
+        self.defaults.len()
+    }
+
+    /// Who rides beside the player (825C3128).
+    pub fn selected(&self) -> Vec<Mate> {
+        if self.chosen.is_empty() {
+            return self.defaults.clone();
+        }
+        self.chosen.iter().filter_map(|&i| self.mates.get(i).cloned()).collect()
+    }
+
+    /// The finished picks' character keys; empty = the defaults ride.
+    pub fn picks(&self) -> Vec<String> {
+        self.chosen.iter().filter_map(|&i| self.mates.get(i)).map(|m| m.character.clone()).collect()
+    }
+
+    /// Slots filled on the open page (825BFF28).
+    pub fn picked(&self) -> usize {
+        self.picking.len()
+    }
+
+    /// List row `row` can be picked (825ED218): not the team name header (row 0) nor a member picked already.
+    pub fn row_enabled(&self, row: usize) -> bool {
+        row != 0 && !self.picking.iter().any(|p| p + 1 == row)
+    }
+
+    fn open(&mut self) {
+        self.picking.clear();
+        self.cursor = 0;
+    }
+
+    /// Takes the cursor's member; None when it cannot be picked, else whether the last slot is now filled.
+    fn take(&mut self) -> Option<bool> {
+        if self.cursor >= self.mates.len() || !self.row_enabled(self.cursor + 1) {
+            return None;
+        }
+        self.picking.push(self.cursor);
+        let full = self.picking.len() >= self.slots();
+        if full {
+            self.chosen = std::mem::take(&mut self.picking);
+        }
+        Some(full)
     }
 }
 
@@ -56,8 +130,10 @@ pub struct PosterView {
     pub objectives_killed: Vec<Title>,
     /// The team gate (825EE7A8); false lists no option and blocks the start.
     pub can_sign_up: bool,
-    /// T: career teammates usable for this challenge.
+    /// T: the Pick Teammates entry (825EE890): a career, a Teams row, not Goofy vs Regular.
     pub teammates: bool,
+    /// A Teams row's riders; None on any other row.
+    pub team: Option<TeamPick>,
     /// C: the challenge can be played co-op.
     pub coop: bool,
 }
@@ -69,20 +145,21 @@ pub enum Outcome {
     Start(String),
     /// Close the poster and cancel the pending sign-up (82D52C98).
     Cancel,
-    /// Nothing (a locked poster, a key it ignores, or an option we do not offer yet).
+    /// Nothing for the caller: the key goes on to the movie (825EC0E8), after a pick or an undo on the teammate page too.
     Ignored,
     /// The screen stays and switches page: post this movie state (825ED410: 20 for an activity's poster, 10 back to
     /// the lot list).
     State(i32),
 }
 
-/// The screen's page (S+0x50): the single poster, the lot list, a lot activity's poster.
+/// The screen's page (S+0x50): the single poster, the lot list, a lot activity's poster, the teammate pick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
     Single,
     LotList,
     LotActivity,
+    PickTeammates,
 }
 
 /// One lot list row (GetOTLActivitiesChunk 825C19A8): its text, its status (2 a type header, 1 the activity has a
@@ -172,8 +249,23 @@ impl Poster {
         self.index
     }
 
+    /// The picker's highlighted list row on the teammate page (row 0 is the team name).
+    pub fn set_teammate_row(&mut self, row: usize) {
+        if let (Page::PickTeammates, Some(i), Some(t)) = (self.page, row.checked_sub(1), self.view.team.as_mut()) {
+            t.cursor = i;
+        }
+    }
+
+    /// The poster under the teammate page: an activity's when the screen lists a lot (825ED410's type 42 check).
+    fn leave_teammates(&mut self) -> Outcome {
+        self.page = if self.lot.is_some() { Page::LotActivity } else { Page::Single };
+        Outcome::State(STATE_SIGN_UP)
+    }
+
     /// 825ED410: 2 = A, 3 = B. On the lot list A opens the row's own poster (page 2, state 20); B there goes back to
-    /// the list (page 1, state 10); B on the list closes the screen and ends the lot (82D52C98).
+    /// the list (page 1, state 10); B on the list closes the screen and ends the lot (82D52C98). A on Pick Teammates
+    /// opens page 3 (state 30): A there fills the next slot and the last one returns to the poster, B empties one slot
+    /// or, with none filled, returns and keeps the riders as they were.
     pub fn press(&mut self, key: u8) -> Outcome {
         if self.locked {
             return Outcome::Ignored;
@@ -195,6 +287,20 @@ impl Poster {
                 self.index = 0;
                 self.page = Page::LotList;
                 Outcome::State(STATE_LOT_LIST)
+            }
+            (2, Page::PickTeammates) => match self.view.team.as_mut().and_then(TeamPick::take) {
+                Some(true) => self.leave_teammates(),
+                _ => Outcome::Ignored,
+            },
+            (3, Page::PickTeammates) => match self.view.team.as_mut().and_then(|t| t.picking.pop()) {
+                Some(_) => Outcome::Ignored,
+                None => self.leave_teammates(),
+            },
+            (2, _) if self.index == 1 && self.view.teammates && self.view.can_sign_up => {
+                let Some(team) = self.view.team.as_mut().filter(|t| t.slots() > 0) else { return Outcome::Ignored };
+                team.open();
+                self.page = Page::PickTeammates;
+                Outcome::State(STATE_PICK_TEAMMATES)
             }
             (2, _) if self.index == 0 && self.view.can_sign_up => {
                 self.locked = true;
@@ -248,6 +354,64 @@ mod tests {
         let mut p = poster(false, false);
         assert_eq!(p.press(3), Outcome::Cancel);
         assert_eq!(p.press(2), Outcome::Ignored);
+    }
+
+    fn team(slots: usize) -> Poster {
+        let mate = |n: usize| Mate { character: format!("teammate_0{n}"), name: format!("#Mate{n}") };
+        let mut p = poster(true, false);
+        p.view.team = Some(TeamPick::new("Team".into(), (1..5).map(mate).collect(), (1..=slots).map(mate).collect()));
+        p.set_index(1);
+        p
+    }
+
+    fn picks(p: &Poster) -> Vec<String> {
+        p.view.team.as_ref().unwrap().picks()
+    }
+
+    #[test]
+    fn the_teammate_page_fills_each_slot_and_returns_to_the_poster() {
+        let mut p = team(2);
+        assert_eq!(p.press(2), Outcome::State(STATE_PICK_TEAMMATES));
+        p.set_teammate_row(4);
+        assert_eq!(p.press(2), Outcome::Ignored, "the movie gets the key and fills its slot");
+        assert_eq!(p.view.team.as_ref().unwrap().picked(), 1);
+        assert!(picks(&p).is_empty(), "nothing is written before the last slot");
+        assert_eq!((0..5).map(|r| p.view.team.as_ref().unwrap().row_enabled(r)).collect::<Vec<_>>(), [false, true, true, true, false]);
+        assert_eq!(p.press(2), Outcome::Ignored);
+        assert_eq!(p.view.team.as_ref().unwrap().picked(), 1, "the same member twice is refused");
+        p.set_teammate_row(3);
+        assert_eq!(p.press(2), Outcome::State(STATE_SIGN_UP));
+        assert_eq!(picks(&p), ["teammate_04", "teammate_03"], "in pick order");
+        p.set_index(0);
+        assert_eq!(p.press(2), Outcome::Start("photo_dwtn_01".into()));
+    }
+
+    #[test]
+    fn b_on_the_teammate_page_empties_a_slot_then_leaves_with_the_riders_kept() {
+        let mut p = team(2);
+        p.press(2);
+        assert_eq!(p.press(2), Outcome::Ignored, "the first member is under the cursor");
+        assert_eq!(p.press(3), Outcome::Ignored);
+        assert_eq!(p.view.team.as_ref().unwrap().picked(), 0);
+        assert_eq!(p.press(3), Outcome::State(STATE_SIGN_UP));
+        assert!(picks(&p).is_empty());
+        assert_eq!(p.view.team.as_ref().unwrap().selected().len(), 2, "the defaults ride");
+        assert_eq!(p.press(3), Outcome::Cancel, "B on the poster closes it");
+        let mut one = team(1);
+        one.press(2);
+        one.set_teammate_row(2);
+        assert_eq!(one.press(2), Outcome::State(STATE_SIGN_UP));
+        one.press(2);
+        assert_eq!(one.press(3), Outcome::State(STATE_SIGN_UP));
+        assert_eq!(picks(&one), ["teammate_02"], "leaving a second visit keeps the earlier pick");
+    }
+
+    #[test]
+    fn without_the_entry_the_teammate_page_stays_closed() {
+        let mut p = team(2);
+        p.view.teammates = false;
+        assert_eq!(p.press(2), Outcome::Ignored);
+        assert_eq!(p.page, Page::Single);
     }
 
     fn lot() -> Poster {

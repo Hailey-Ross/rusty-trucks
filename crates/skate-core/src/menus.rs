@@ -119,6 +119,9 @@ pub enum Owner {
 
 /// Facts the host publishes (missing = 0). Retail rules read these.
 pub mod facts {
+    /// The running challenge's pause menu rows (8261F790).
+    pub const CHALLENGE_RESTART: &str = "challenge_restart";
+    pub const CHALLENGE_OBJECTIVES: &str = "challenge_objectives";
     /// Number of SFX packs (retail hides and grays the SFX pack row at <= 1).
     pub const SFX_PACKS: &str = "sfx_packs";
     /// 1 when Project 10 is unlocked (retail skips the item otherwise).
@@ -131,7 +134,7 @@ pub mod facts {
     pub const COMPLETED_CHALLENGES: &str = "completed_challenges";
     /// 1 when the skate park being edited has unsaved changes.
     pub const PARK_DIRTY: &str = "park_dirty";
-    /// 1 when the park can be saved (retail: a park-state flag only, `[0x83084690]+0x23`, b673).
+    /// 1 when the park can be saved (retail: a profile is loaded, `[0x83084690]+0x23`, set by 8251A940 / 82710570).
     pub const PARK_SAVEABLE: &str = "park_saveable";
     /// 1 when the current world row has `IsSkatePark` set (retail `82511168`, b673).
     pub const WORLD_IS_SKATE_PARK: &str = "world_is_skate_park";
@@ -725,12 +728,14 @@ pub struct MenuRegistry {
     data: MenuData,
     edits: Vec<(Owner, Edit)>,
     hooks: BTreeMap<EntryRef, Hooks>,
+    /// The Challenge Map's option rules by owner, over retail's; the last one wins.
+    choice_rules: Vec<(Owner, crate::challenge_map::ChoiceRulesPatch)>,
 }
 
 impl MenuRegistry {
     /// A registry over `base` (the retail tables) with retail's default rules.
     pub fn new(base: MenuData) -> Self {
-        let mut registry = Self { data: base.clone(), base, edits: Vec::new(), hooks: BTreeMap::new() };
+        let mut registry = Self { data: base.clone(), base, edits: Vec::new(), hooks: BTreeMap::new(), choice_rules: Vec::new() };
         registry.install_retail_rules();
         registry
     }
@@ -887,6 +892,24 @@ impl MenuRegistry {
         }
     }
 
+    /// Set (None: drop) `owner`'s changes to the Challenge Map's option rules; the map reads them when it opens.
+    pub fn set_choice_rules(&mut self, owner: Owner, patch: Option<crate::challenge_map::ChoiceRulesPatch>) {
+        self.choice_rules.retain(|(o, _)| *o != owner);
+        self.choice_rules.extend(patch.map(|p| (owner, p)));
+    }
+
+    pub fn clear_mod_choice_rules(&mut self) {
+        self.choice_rules.retain(|(o, _)| !matches!(o, Owner::Mod(_)));
+    }
+
+    pub fn choice_rules(&self) -> crate::challenge_map::ChoiceRules {
+        let mut rules = crate::challenge_map::ChoiceRules::default();
+        for (_, patch) in &self.choice_rules {
+            rules.apply(patch);
+        }
+        rules
+    }
+
     /// Drop everything `owner` registered or edited (mod disabled / feature off).
     pub fn remove_owner(&mut self, owner: &Owner) {
         for hooks in self.hooks.values_mut() {
@@ -898,6 +921,7 @@ impl MenuRegistry {
             hooks.rules.retain(|(o, _)| o != owner);
         }
         self.edits.retain(|(o, _)| o != owner);
+        self.choice_rules.retain(|(o, _)| o != owner);
         self.data = self.base.clone();
         for (_, edit) in &self.edits {
             // Edits that applied before still apply over the same or a smaller base;
@@ -917,6 +941,10 @@ impl MenuRegistry {
             && self.hooks.get(entry).and_then(|h| Self::top(&h.visible)).is_none_or(|c| c.eval(ctx))
     }
 
+    /// Who a select on `entry` runs or goes to.
+    pub fn select_owner(&self, entry: &EntryRef) -> Option<&Owner> {
+        self.hooks.get(entry)?.handlers.iter().rev().find(|h| h.select).map(|h| &h.owner)
+    }
     pub fn has_handler(&self, entry: &EntryRef) -> bool {
         self.hooks.get(entry).is_some_and(|h| h.handlers.iter().any(|h| h.select) || !h.values.is_empty())
     }

@@ -101,6 +101,8 @@ pub struct GroundOutputFields {
     pub skitch_push_308: f32,
     pub flag_317: u8,
     pub flag_318: u8,
+    /// Processed2484 bit 13 (`InManualZone`), read by the manual meter.
+    pub flag_325: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

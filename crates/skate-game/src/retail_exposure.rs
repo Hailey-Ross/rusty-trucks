@@ -38,6 +38,22 @@ struct Settings {
     timing: Vec4,
     /// Meter weights (xyz) and the average scale (w), copied from [`ExposureMeter`].
     meter: Vec4,
+    /// The exposure a cutscene take sets (doc 43 "Exposure and picture roll").
+    taken: Option<f32>,
+    /// How far the picture is rolled, the color grade's row 7 y.
+    roll: f32,
+}
+
+impl Settings {
+    /// The uniform's rows. A take's exposure is both ends of the range, so the state holds it exactly and metering goes
+    /// on from it afterward.
+    fn rows(&self) -> [Vec4; 3] {
+        let mut tuning = self.tuning;
+        if let Some(e) = self.taken {
+            (tuning.y, tuning.z) = (e, e);
+        }
+        [tuning, self.timing, self.meter]
+    }
 }
 
 /// Retail meter channel weights (R, G, B): the `L255` literal (0.3, 0.4) that
@@ -84,6 +100,8 @@ impl Default for Settings {
             tuning: Vec4::new(0., 2.5, 2.5, 0.),
             timing: Vec4::ZERO,
             meter: ExposureMeter::default().packed(),
+            taken: None,
+            roll: 0.,
         }
     }
 }
@@ -102,27 +120,37 @@ impl Plugin for RetailExposurePlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "retail_exposure.wgsl");
         embedded_asset!(app, "retail_tone.wgsl");
+        embedded_asset!(app, "retail_bloom.wgsl");
         app.init_resource::<Settings>()
             .init_resource::<ExposureMeter>()
+            .init_resource::<crate::nis_camera::NisPicture>()
+            .init_resource::<crate::retail_bloom::BloomSettings>()
+            .init_resource::<crate::retail_bloom::BloomLook>()
+            .init_resource::<crate::retail_bloom::BloomRows>()
+            .init_resource::<crate::screen_looks::ScreenLooks>()
+            .add_systems(Startup, crate::screen_looks::load)
+            .init_resource::<crate::retail_bloom::BloomLive>()
             .init_resource::<crate::colour_matrix::ColourGrade>()
             .init_resource::<crate::colour_matrix::ColourRecords>()
             .add_plugins((
                 ExtractResourcePlugin::<Settings>::default(),
+                ExtractResourcePlugin::<crate::retail_bloom::BloomLive>::default(),
                 ExtractResourcePlugin::<crate::colour_matrix::ColourGrade>::default(),
                 ExtractComponentPlugin::<RetailTone>::default(),
                 ExtractComponentPlugin::<crate::retail_render::ToneOnly>::default(),
             ))
-            .add_systems(Startup, (load, crate::colour_matrix::load_records))
-            .add_systems(PostUpdate, crate::colour_matrix::update_grade)
+            .add_systems(Startup, (load, crate::colour_matrix::load_records, crate::retail_bloom::load))
+            .add_systems(PostUpdate, (crate::screen_looks::step, crate::colour_matrix::update_grade, crate::retail_bloom::update_live).chain())
             .add_systems(
                 PreUpdate,
-                load.after(crate::map_transition::MapTransitionSet)
+                (load, crate::retail_bloom::load)
+                    .after(crate::map_transition::MapTransitionSet)
                     .run_if(world_changed),
             )
             .add_systems(Update, advance);
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
-                .add_systems(RenderStartup, initialize)
+                .add_systems(RenderStartup, (initialize, crate::retail_bloom::initialize))
                 .add_systems(Render, upload.in_set(RenderSystems::PrepareResources))
                 .add_systems(Render, prune_bindings.in_set(RenderSystems::PrepareBindGroups))
                 .add_render_graph_node::<ViewNodeRunner<ExposureNode>>(Core3d, ExposureLabel)
@@ -192,7 +220,9 @@ fn advance(
     meter: Res<ExposureMeter>,
     mut settings: ResMut<Settings>,
     camera: Option<Res<crate::camera::CameraRuntime>>,
+    picture: Res<crate::nis_camera::NisPicture>,
 ) {
+    (settings.taken, settings.roll) = (picture.exposure, picture.roll);
     settings.timing.x = time.delta_secs().clamp(0., 0.05);
     settings.meter = meter.packed();
     if meter.is_changed() {
@@ -221,7 +251,7 @@ struct Pipeline {
     // The buffers, sampler and layouts are immutable for this Pipeline's life.
     // Source views can alternate, resize or belong to different cameras. Keep a
     // bounded cache so retired targets cannot accumulate across map/size changes.
-    bindings: Mutex<VecDeque<((TextureViewId, TextureViewId), BindGroup, BindGroup)>>,
+    bindings: Mutex<VecDeque<((TextureViewId, TextureViewId, TextureViewId), BindGroup, BindGroup)>>,
 }
 
 fn initialize(
@@ -253,6 +283,7 @@ fn initialize(
                 storage_buffer_read_only::<Vec4>(false),
                 texture_depth_2d(),
                 uniform_buffer::<[Vec4; 10]>(false),
+                texture_2d(TextureSampleType::Float { filterable: true }),
             ),
         ),
     );
@@ -339,10 +370,13 @@ fn bytes<const N: usize>(values: [Vec4; N]) -> Vec<u8> {
 }
 
 fn upload(settings: Res<Settings>, grade: Res<crate::colour_matrix::ColourGrade>, pipeline: Res<Pipeline>, queue: Res<RenderQueue>) {
-    queue.write_buffer(&pipeline.grade, 0, &bytes(grade.rows));
+    let mut rows = grade.rows;
+    rows[7].y = settings.roll;
+    queue.write_buffer(&pipeline.grade, 0, &bytes(rows));
     let mut data = [0u8; 48];
     for (chunk, value) in data.chunks_exact_mut(4).zip(
-        [settings.tuning, settings.timing, settings.meter]
+        settings
+            .rows()
             .into_iter()
             .flat_map(|v| v.to_array()),
     ) {
@@ -354,7 +388,7 @@ fn upload(settings: Res<Settings>, grade: Res<crate::colour_matrix::ColourGrade>
 fn prune_bindings(pipeline: Res<Pipeline>, views: Query<&ViewTarget, With<RetailTone>>) {
     // Bind groups retain their textures. Release retired camera/resize targets
     // before rendering, including when there are no exposure views left.
-    pipeline.bindings.lock().unwrap().retain(|((id, _), _, _)| {
+    pipeline.bindings.lock().unwrap().retain(|((id, _, _), _, _)| {
         views.iter().any(|view| {
             *id == view.main_texture_view().id() || *id == view.main_texture_other_view().id()
         })
@@ -390,7 +424,12 @@ impl ViewNode for ExposureNode {
             .filter(|d| d.texture.sample_count() == 1 && d.texture.usage().contains(TextureUsages::TEXTURE_BINDING))
             .map_or(&p.fallback_depth, |d| d.view());
         let post = view.post_process_write();
-        let key = (post.source.id(), depth.id());
+        let size = view.main_texture().size();
+        let bloom = if tone_only { crate::retail_bloom::black(world) } else {
+            crate::retail_bloom::render(context, world, post.source, UVec2::new(size.width, size.height), &p.state)
+        };
+        let Some(bloom) = bloom else { return Ok(()) };
+        let key = (post.source.id(), depth.id(), bloom.id());
         use bevy::render::diagnostic::RecordDiagnostics;
         let diagnostics = context.diagnostic_recorder();
         let mut bindings = p.bindings.lock().unwrap();
@@ -419,6 +458,7 @@ impl ViewNode for ExposureNode {
                     p.state.as_entire_binding(),
                     depth,
                     p.grade.as_entire_binding(),
+                    &bloom,
                 )),
             );
             if bindings.len() == 8 {
@@ -508,6 +548,25 @@ mod tests {
         let old = (sky * 2.0 / 2.5).dot(Vec3::new(0.2126, 0.7152, 0.0722)).min(16.);
         let new = meter_luminance(sky, 2.0, RETAIL_METER_WEIGHTS);
         assert!(new < 0.7 && old > 1.9, "old {old} new {new}");
+    }
+
+    #[test]
+    fn a_takes_exposure_replaces_the_metered_one_and_goes_with_the_scene() {
+        use crate::nis_camera::NisPicture;
+        let mut app = App::new();
+        let authored = Settings { tuning: Vec4::new(0.4, 0.8, 2.0, 0.1), ..Default::default() };
+        app.insert_resource(authored.clone()).init_resource::<ExposureMeter>().init_resource::<NisPicture>()
+            .init_resource::<Time>().add_systems(Update, advance);
+        app.update();
+        assert_eq!(app.world().resource::<Settings>().rows(), authored.rows(), "no take: the metering is untouched");
+        app.insert_resource(NisPicture { exposure: Some(0.5), roll: 0.25 });
+        app.update();
+        let s = app.world().resource::<Settings>();
+        assert_eq!((s.rows()[0], s.roll), (Vec4::new(0.4, 0.5, 0.5, 0.1), 0.25), "below the map's own range too");
+        NisPicture::default().show(app.world_mut());
+        app.update();
+        let s = app.world().resource::<Settings>();
+        assert_eq!((s.rows(), s.roll), (authored.rows(), 0.));
     }
 
     #[test]

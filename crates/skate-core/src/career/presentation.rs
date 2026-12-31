@@ -163,6 +163,151 @@ impl Presentation {
     }
 }
 
+/// The teammate card's movie states: the title, text and logo of the teammate (0), its photo (10).
+pub const TEAMMATE_STATE_SIGN: i32 = 0;
+pub const TEAMMATE_STATE_PHOTO: i32 = 10;
+
+/// The save slot of the teammate a card shows (825C3CB0): `members` counts the player, `shown` the cards before it.
+pub fn teammate_number(members: usize, shown: u32, pending: u32) -> usize {
+    (members + shown as usize).saturating_sub(pending as usize)
+}
+
+/// The preset a new teammate starts with (82650170: rand over the list, once per card).
+pub fn random_preset(presets: usize, seed: u64) -> Option<usize> {
+    let n = u32::try_from(presets).ok().filter(|n| *n > 0)?;
+    Some(crate::living_world::rng::Rng::new(seed).modulo(n) as usize)
+}
+
+/// The teammate card's rows (FE 66, dispatch 8264F750), in the movie's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TeammateChoice {
+    Create,
+    Preset,
+    Continue,
+}
+
+impl TeammateChoice {
+    pub const ALL: [Self; 3] = [Self::Create, Self::Preset, Self::Continue];
+
+    pub fn from_row(row: i64) -> Option<Self> {
+        usize::try_from(row).ok().and_then(|r| Self::ALL.get(r)).copied()
+    }
+
+    /// The row's stable id (its text id in the movie).
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Create => "ID_CREATE_CUSTOM_TEAMMATE",
+            Self::Preset => "ID_PRESET_LISTING_TITLE",
+            Self::Continue => "ID_COMMON_CONTINUE",
+        }
+    }
+}
+
+/// What the teammate card asks its host for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TeammateOut {
+    /// The name keyboard (FE 46).
+    AskName,
+    /// The typed name goes on teammate n and is saved.
+    Name(String),
+    /// The character creator (FE 15) on slot n.
+    OpenCreator,
+    /// The preset list (FE 68) on slot n, mode 1.
+    OpenPresets,
+    /// The next card, or the end of the chain.
+    Advance,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TeammateStage {
+    #[default]
+    Idle,
+    /// The keyboard is up.
+    Naming,
+    /// The creator or the preset list is up.
+    Away,
+    Done,
+}
+
+/// One teammate card (screen object +0x5C name, +0x80 choice, +0x84 pending, +0x8D away).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TeammateCard {
+    /// The teammate's save slot (1-based; 0 is the player and never on a card).
+    pub n: usize,
+    /// The name typed on this card. It starts empty on every card (8264FCF8), whatever the team record holds.
+    pub name: String,
+    pub choice: Option<TeammateChoice>,
+    /// A character creator that can edit a teammate's slot is there; without it the Create row is grayed.
+    pub creator: bool,
+    stage: TeammateStage,
+}
+
+impl TeammateCard {
+    pub fn new(n: usize, creator: bool) -> Self {
+        Self { n, creator, ..Default::default() }
+    }
+
+    pub fn enabled(&self, row: i64) -> bool {
+        TeammateChoice::from_row(row).is_some_and(|c| c != TeammateChoice::Create || self.creator)
+    }
+
+    /// The card's screen is covered by the one it opened (GetIsUnlockScreenInTransition 825C3D28, +0x8D).
+    pub fn hidden(&self) -> bool {
+        match self.stage {
+            TeammateStage::Away => true,
+            TeammateStage::Done => self.choice != Some(TeammateChoice::Continue),
+            TeammateStage::Idle | TeammateStage::Naming => false,
+        }
+    }
+
+    /// The name keyboard is up.
+    pub fn naming(&self) -> bool {
+        self.stage == TeammateStage::Naming
+    }
+
+    /// A row picked (8264FB90): without a typed name the keyboard comes first.
+    pub fn select(&mut self, row: i64) -> Vec<TeammateOut> {
+        let Some(choice) = TeammateChoice::from_row(row).filter(|_| self.stage == TeammateStage::Idle && self.enabled(row)) else {
+            return Vec::new();
+        };
+        self.choice = Some(choice);
+        if self.name.is_empty() {
+            self.stage = TeammateStage::Naming;
+            return vec![TeammateOut::AskName];
+        }
+        vec![self.run(choice)]
+    }
+
+    /// The keyboard's answer: OK (82650398) names the teammate and runs the picked row; cancel stays on the card.
+    pub fn named(&mut self, name: Option<&str>) -> Vec<TeammateOut> {
+        if self.stage != TeammateStage::Naming {
+            return Vec::new();
+        }
+        self.stage = TeammateStage::Idle;
+        let (Some(name), Some(choice)) = (name.filter(|n| !n.is_empty()), self.choice) else { return Vec::new() };
+        self.name = super::team::clip_name(name);
+        vec![TeammateOut::Name(self.name.clone()), self.run(choice)]
+    }
+
+    /// The creator or the preset list closed, with a pick or by B: both advance (8264F5D8 turns the choice into 2).
+    pub fn returned(&mut self) -> Vec<TeammateOut> {
+        if self.stage != TeammateStage::Away {
+            return Vec::new();
+        }
+        self.stage = TeammateStage::Done;
+        vec![TeammateOut::Advance]
+    }
+
+    fn run(&mut self, choice: TeammateChoice) -> TeammateOut {
+        self.stage = if choice == TeammateChoice::Continue { TeammateStage::Done } else { TeammateStage::Away };
+        match choice {
+            TeammateChoice::Create => TeammateOut::OpenCreator,
+            TeammateChoice::Preset => TeammateOut::OpenPresets,
+            TeammateChoice::Continue => TeammateOut::Advance,
+        }
+    }
+}
+
 /// One reward row or card: title text id, image, description text id.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Card {
@@ -274,6 +419,60 @@ mod tests {
         assert_eq!(names, [("gear", 2), ("locations", 1)]);
         assert_eq!(v.tabs[0].1[0].title, "T_shoe");
         assert_eq!(v.milestones[0].title, "T_milestone_01");
+    }
+
+    #[test]
+    fn every_teammate_card_row_asks_for_a_name_first() {
+        for (row, then) in [(0, TeammateOut::OpenCreator), (1, TeammateOut::OpenPresets), (2, TeammateOut::Advance)] {
+            let mut c = TeammateCard::new(2, true);
+            assert_eq!(c.select(row), [TeammateOut::AskName]);
+            assert!(c.naming() && c.select(2).is_empty(), "the keyboard is up");
+            assert_eq!(c.named(Some("A name longer than sixteen")), [TeammateOut::Name("A name longer th".into()), then]);
+            assert_eq!(c.hidden(), row != 2);
+        }
+    }
+
+    #[test]
+    fn a_canceled_name_stays_on_the_card_and_asks_again() {
+        let mut c = TeammateCard::new(1, false);
+        c.select(2);
+        assert!(c.named(None).is_empty());
+        assert!(!c.hidden() && !c.naming() && c.name.is_empty());
+        assert_eq!(c.select(1), [TeammateOut::AskName]);
+        assert!(c.named(Some("")).is_empty());
+    }
+
+    #[test]
+    fn coming_back_from_the_preset_list_advances_once() {
+        let mut c = TeammateCard::new(1, false);
+        c.select(1);
+        c.named(Some("Gerry"));
+        assert!(c.hidden() && c.select(2).is_empty(), "the list is up");
+        assert_eq!(c.returned(), [TeammateOut::Advance]);
+        assert!(c.hidden(), "the card does not flash up again");
+        assert!(c.returned().is_empty() && c.select(2).is_empty());
+    }
+
+    #[test]
+    fn the_create_row_is_gray_without_a_teammate_creator() {
+        let mut c = TeammateCard::new(1, false);
+        assert!(!c.enabled(0) && c.enabled(1) && c.enabled(2) && !c.enabled(3) && !c.enabled(-1));
+        assert!(c.select(0).is_empty() && !c.naming());
+    }
+
+    #[test]
+    fn cards_name_the_newest_teammates_in_order() {
+        assert_eq!(teammate_number(2, 0, 1), 1);
+        assert_eq!((teammate_number(4, 0, 2), teammate_number(4, 1, 2)), (2, 3));
+        assert_eq!(teammate_number(1, 0, 3), 0, "no teammate: never a slot of its own");
+    }
+
+    #[test]
+    fn the_random_preset_stays_in_the_list() {
+        assert_eq!(random_preset(0, 5), None);
+        let picks: std::collections::BTreeSet<_> = (0..500).filter_map(|s| random_preset(10, s)).collect();
+        assert_eq!(picks, (0..10).collect());
+        assert_eq!(random_preset(10, 7), random_preset(10, 7));
     }
 
     #[test]

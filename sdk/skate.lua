@@ -355,6 +355,10 @@ function sdk.player.read() end
 ---False releases only this mod's suspension; unload/world change also releases it.
 ---@param suspended boolean
 function sdk.player.suspend(suspended) end
+---Replace the expression the animations give the player (capability `faces` = 1); nil gives the face back. The newest call
+---that covers a skater wins; everything ends with the mod. sdk/ENGINE_API.md "Faces".
+---@param poses {[1]:integer, [2]:number}[]|nil at most 16 {pose index 0..127, weight 0..1}
+function sdk.player.set_face(poses) end
 ---@return table<string, PlayerSnapshot>
 function sdk.player.skaters() end
 ---@param id string|number
@@ -370,6 +374,10 @@ function sdk.player.attached() end
 ---@param offset? Vec3
 function sdk.camera.follow(body, offset) end
 function sdk.camera.clear_follow() end
+---Follow a traffic car as smoothly as it is drawn (capability `camera` >= 5); `nil` releases the camera.
+---@param id? string from `sdk.world.traffic_cars`
+---@param offset? Vec3 left, up, forward from the car, turning with it
+function sdk.camera.follow_car(id, offset) end
 ---@param position Vec3
 ---@param look_at? Vec3
 function sdk.camera.set(position, look_at) end
@@ -567,6 +575,33 @@ function sdk.triggers.track(key, options) end
 function sdk.triggers.untrack(key) end
 ---@param options? {radius?:number, length_scale?:number, length_pad?:number, foot_pad?:number} nil restores retail (0.34, 0.5, 0.05, 0.02)
 function sdk.triggers.configure(options) end
+
+-- The pros standing at the challenge spots in free skate (capability `challenge_hosts` = 1; the rest of sdk.challenges is
+-- in sdk/ENGINE_API.md). Every change ends with the mod.
+---@class ChallengeHost
+---@field entity string a livingworld_entities record
+---@field map? string default the loaded map
+---@field position Vec3
+---@field yaw? number radians; 0 faces +z
+---@field flag? 0|1|2 while its own challenge runs: 0 leaves, 1 stays (default), 2 moves to challenge_spot
+---@field challenge_spot? {position:Vec3, yaw?:number}
+sdk.challenges = {}
+---Add or change a host; at most 256 changed hosts per mod.
+---@param challenge string challenge id
+---@param element integer 0..255, which host of the challenge
+---@param host ChallengeHost
+function sdk.challenges.set_host(challenge, element, host) end
+---Take a host away while this mod runs.
+---@param challenge string
+---@param element? integer default 0
+function sdk.challenges.remove_host(challenge, element) end
+---Undo this mod's own set_host / remove_host.
+---@param challenge string
+---@param element? integer default 0
+function sdk.challenges.reset_host(challenge, element) end
+---Request the loaded map's hosts; read `sdk.commands.result(key).value`: ChallengeHost fields plus challenge, element, standing.
+---@param key string command result key
+function sdk.challenges.hosts(key) end
 
 ---@param key string mod-owned id; at most 2 per mod, 4 total
 ---@param options {position:Vec3,look_at:Vec3,fov?:number,width?:integer,height?:integer} fov radians [0.2,2.5]; sizes [64,512], multiples of 16
@@ -1152,14 +1187,64 @@ function sdk.audio.seed(n) end
 -- restored when the mod stops. Domains, fields, retail values and living_world events:
 -- docs/hails-additions/26a-living-world-overview.md#lua-world-tuning-reference
 sdk.world = {}
+---@class VehicleShape a traffic car model's own shape (`vehicles` domain, `shapes`); meters, front +Z, left +X, road at y 0
+---@field base string the existing model record it starts as
+---@field bounds? Vec3[] min and max corner, wheels included
+---@field wheel_radius? number
+---@field collision? string "mods://<folder>/body.glb", 4096 triangles at most
+---@field grab_edge? Vec3[] the rear edge a skater holds
+---@field grind_edges? Vec3[][]
+---@field colors? number[][] linear r, g, b 0..1, one picked per car
+---@field finishes? number[] paint finishes, 0 matte .. 1 glossy, one picked per car (repeat one to see it more); default glossy
+
 ---Set (a table) or restore (`nil`) this mod's patch of a world tuning domain.
----@param domain 'living_world'|'props'|'carry'|'shadows'|'backdrop'|'respawn'|'exposure'|'ghost'|'decals'
+---@param domain 'living_world'|'props'|'carry'|'shadows'|'backdrop'|'respawn'|'exposure'|'ghost'|'decals'|'video_screens'|'prop_sounds'|'vehicles'|'roads'|'challenges'|'rumble'|'rails'|'car_props'|'bloom'|'oob_static'|'cloth'|'hud_meters'|'dirt'|'cutscenes'
 ---@param patch table|nil
 function sdk.world.set_tuning(domain, patch) end
 ---Request a domain as the game uses it now; read it as `sdk.commands.result(key).value`.
 ---@param key string command result key
----@param domain 'living_world'|'props'|'carry'|'shadows'|'backdrop'|'respawn'|'exposure'|'ghost'|'decals'
+---@param domain 'living_world'|'props'|'carry'|'shadows'|'backdrop'|'respawn'|'exposure'|'ghost'|'decals'|'video_screens'|'prop_sounds'|'vehicles'|'roads'|'challenges'|'rumble'|'rails'|'car_props'|'bloom'|'oob_static'|'cloth'|'hud_meters'|'dirt'|'cutscenes'
 function sdk.world.tuning(key, domain) end
+---One NPC skater's face, as `sdk.player.set_face` (capability `faces` = 1; at most 64 NPC skaters per mod).
+---@param id integer the `id` of its living_world events
+---@param poses {[1]:integer, [2]:number}[]|nil
+function sdk.world.set_npc_face(id, poses) end
+---The player's and every NPC skater's face, as `sdk.player.set_face`.
+---@param poses {[1]:integer, [2]:number}[]|nil
+function sdk.world.set_all_faces(poses) end
+---Color and / or style of a placed skate.PARK piece while this mod runs (capability `park_pieces` = 1).
+---@param id integer from `sdk.world.park_pieces`
+---@param change {color:number[]?, style:string?} color {r, g, b}, 0..1 each
+function sdk.world.set_park_piece(id, change) end
+---Take this mod's changes to one piece back, or to all of them.
+---@param id integer?
+function sdk.world.reset_park_piece(id) end
+---Request the loaded park's pieces; read them as `sdk.commands.result(key).value`.
+---@param key string command result key
+function sdk.world.park_pieces(key) end
+---Request the player's saved parks (capability `saved_parks` = 1); read them as `sdk.commands.result(key).value`.
+---@param key string command result key
+function sdk.world.saved_parks(key) end
+---Request the traffic cars on the road (capability `traffic_cars` = 1); read them as `sdk.commands.result(key).value`:
+---`{id, type, model, position, forward, velocity, bounds, gloss, drawn}` each, meters and m/s; `drawn` is where the car is on screen this frame.
+---@param key string command result key
+function sdk.world.traffic_cars(key) end
+---@class ModArea a box in the world
+---@field center Vec3
+---@field size Vec3 full width, height and depth, 0.5..2000 m each
+---@field yaw? number radians about the up axis
+---Keep areas of the loaded map closed to peds while this mod runs (capability `ped_areas` = 1): no new ped appears inside and
+---the benches, bins and other props there are not used; peds already there walk on. Each call replaces this mod's areas.
+---A map change opens them: call it again on `world_changed`.
+---@param areas ModArea[]|nil at most 32; nil or {} opens them
+function sdk.world.close_to_peds(areas) end
+---Save the park the player stands in as a new one. A taken name is an error.
+---@param name string
+function sdk.world.save_park(name) end
+---Travel to a saved park.
+---@param id string from `sdk.world.saved_parks`
+---@param opts {discard:boolean?}? discard: give up unsaved changes
+function sdk.world.load_park(id, opts) end
 
 -- Audio tuning (capability `audio_tuning`): patch the game's typed tuning while this mod runs.
 -- Domains: 'player' (player_tuning: surfaces, grinds, seams, landing / collision materials, tricks,

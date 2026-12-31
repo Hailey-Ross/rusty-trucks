@@ -106,6 +106,7 @@ pub(crate) fn retire(commands: &mut Commands, entity: Entity) {
             let fade = world.get::<NpcFade>(entity).copied();
             let materials = world.entity_mut(entity).take::<NpcFadeMaterials>();
             let ped_materials = world.entity_mut(entity).take::<NpcFadeMaterials<crate::living_world::ped_material::PedMaterial>>();
+            let outfit_materials = world.entity_mut(entity).take::<NpcFadeMaterials<crate::customiser_material::SkaterMaterial>>();
             let mut ghost = world.spawn((Name::new("replay ghost"), ReplayGhost, GhostOf(entity), actor, joints, transform, Visibility::Hidden));
             if let Some(fade) = fade {
                 ghost.insert(fade);
@@ -114,6 +115,9 @@ pub(crate) fn retire(commands: &mut Commands, entity: Entity) {
                 ghost.insert(materials);
             }
             if let Some(materials) = ped_materials {
+                ghost.insert(materials);
+            }
+            if let Some(materials) = outfit_materials {
                 ghost.insert(materials);
             }
             let ghost = ghost.id();

@@ -18,6 +18,7 @@ pub mod pose_trajectory;
 pub mod pose_add;
 pub mod pose_mirror;
 pub mod hand_mix;
+pub mod face_mix;
 pub mod body_tilt;
 pub mod air_leg_extension;
 pub mod landing_quality;

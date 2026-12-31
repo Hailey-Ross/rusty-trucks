@@ -50,8 +50,87 @@ pub(crate) struct Customiser {
     settings: PathBuf,
     pub status: String,
     pub redraw: bool,
+    guest: Option<Guest>,
+    guest_save: Option<(usize, Value)>,
+    /// A teammate's look hid the stock scene of a player who never customized (`stock_outfit`).
+    undress: bool,
+}
+/// A teammate's look on the skater while the creator edits it (docs/hails-additions/43-career.md#the-teammate-card):
+/// the shown `draft` is the teammate's and the player's look waits here. Only the player's look is ever written to
+/// `settings/character.json`.
+struct Guest {
+    slot: usize,
+    own: Value,
+    own_enabled: bool,
 }
 impl Customiser {
+    /// The teammate slot being edited.
+    pub(crate) fn guest(&self) -> Option<usize> {
+        self.guest.as_ref().map(|g| g.slot)
+    }
+    pub(crate) fn player_look(&self) -> &Value {
+        self.guest.as_ref().map_or(&self.draft, |g| &g.own)
+    }
+    /// Puts teammate `slot`'s look on the skater; the same slot again keeps its edits.
+    pub(crate) fn begin_guest(&mut self, slot: usize, look: &Value) {
+        if slot == 0 || self.guest() == Some(slot) {
+            return;
+        }
+        self.end_guest();
+        let own = std::mem::replace(&mut self.draft, look.clone());
+        self.guest = Some(Guest { slot, own, own_enabled: std::mem::replace(&mut self.enabled, true) });
+        self.guest_save = None;
+    }
+    /// The player's look and state back, exactly as `begin_guest` found them.
+    pub(crate) fn end_guest(&mut self) {
+        if let Some(g) = self.guest.take() {
+            self.draft = g.own;
+            self.enabled = g.own_enabled;
+            self.undress |= !g.own_enabled;
+            self.redraw = true;
+        }
+    }
+    /// The look of a slot: 0 = the player, n = the teammate being edited (None when it is not).
+    pub(crate) fn look_of(&self, slot: usize) -> Option<&Value> {
+        match slot {
+            0 => Some(self.player_look()),
+            n => (self.guest() == Some(n)).then_some(&self.draft),
+        }
+    }
+    /// Changes a slot's look; nothing for a teammate that is not being edited (any more).
+    pub(crate) fn put_look(&mut self, slot: usize, look: Value) {
+        match &mut self.guest {
+            Some(g) if slot == 0 => g.own = look,
+            Some(g) if g.slot == slot => self.draft = look,
+            None if slot == 0 => self.draft = look,
+            _ => {}
+        }
+    }
+    pub(crate) fn enable_player(&mut self) {
+        match &mut self.guest {
+            Some(g) => g.own_enabled = true,
+            None => self.enabled = true,
+        }
+    }
+    /// The edited look of teammate `slot`, for `take_guest_save`; false when that slot is not being edited.
+    pub(crate) fn save_guest(&mut self, slot: usize, look: Value) -> bool {
+        let live = self.guest() == Some(slot);
+        if live {
+            self.guest_save = Some((slot, look));
+        }
+        live
+    }
+    pub(crate) fn take_guest_save(&mut self, slot: usize) -> Option<Value> {
+        self.guest_save.take().filter(|(n, _)| *n == slot).map(|(_, look)| look)
+    }
+    #[cfg(test)]
+    pub(crate) fn for_test(draft: Value, enabled: bool, settings: PathBuf) -> Self {
+        Self {
+            open: false, enabled, just_opened: false, preview_yaw: 0., index: Entry::default(), path: vec![],
+            selected: 0, page_size: 7, search: String::new(), draft, settings, status: String::new(), redraw: false,
+            guest: None, guest_save: None, undress: false,
+        }
+    }
     pub(crate) fn begin(&mut self) {
         self.open = true;
         self.enabled = true;
@@ -63,10 +142,13 @@ impl Customiser {
         self.status.clear();
         self.redraw = true;
     }
-    /// "Use stock skater": the skater stops wearing the outfit, now and at the next launch. The
-    /// outfit stays saved, and opening the customiser puts it back on.
+    /// "Use stock skater": the player stops wearing the outfit, now and at the next launch (after a teammate's session
+    /// when one runs). The outfit stays saved, and opening the customiser puts it back on.
     pub(crate) fn wear_stock(&mut self) -> Result<(), String> {
-        self.enabled = false;
+        match &mut self.guest {
+            Some(g) => g.own_enabled = false,
+            None => self.enabled = false,
+        }
         let Ok(bytes) = std::fs::read(&self.settings) else {
             return Ok(());
         };
@@ -77,10 +159,14 @@ impl Customiser {
         fields.insert("worn".into(), Value::Bool(false));
         write_outfit(&self.settings, &saved)
     }
+    /// Writes the player's look, also while a teammate's is on the skater.
+    fn write_draft(&self) -> Result<(), String> {
+        write_outfit(&self.settings, self.player_look())
+    }
     /// Wears the draft and saves it as the outfit (the retail Create-a-Skater's Yes on exit).
     pub(crate) fn save_look(&mut self) -> Result<(), String> {
-        self.enabled = true;
-        write_outfit(&self.settings, &self.draft)
+        self.enable_player();
+        self.write_draft()
     }
     fn page(&self) -> &Entry {
         let mut page = &self.index;
@@ -257,7 +343,7 @@ impl Plugin for CustomiserPlugin {
             .add_systems(PostStartup, setup)
             .add_systems(
                 Update,
-                (interact, rotate_preview, crate::customiser_parts::update, draw)
+                (interact, rotate_preview, stock_outfit, crate::customiser_parts::update, draw)
                     .chain()
                     .after(crate::graphics_menu::interact)
                     .before(crate::app::FrameSet::Animation),
@@ -730,6 +816,9 @@ fn setup(mut commands: Commands, config: Res<crate::config::Config>, parts: Res<
         settings,
         status,
         redraw: true,
+        guest: None,
+        guest_save: None,
+        undress: false,
     });
     commands.spawn((
         Root,
@@ -1008,6 +1097,33 @@ fn interact(
         state.redraw = true;
     }
 }
+/// A player who never customized wears the stock scene, which `customiser_parts::update` hides for a teammate's look:
+/// back to it once the session is over. A custom model owns the scenes while it is active.
+fn stock_outfit(
+    mut state: ResMut<Customiser>,
+    custom_models: Res<crate::custom_models::CustomModels>,
+    mut parts: ResMut<Parts>,
+    mut animation: ResMut<crate::animation::AnimationStatus>,
+    root: Query<Entity, With<crate::world::PlayerRoot>>,
+    mut scenes: Query<(&ChildOf, Has<crate::customiser_parts::PartRoot>, &mut Visibility),
+        (With<SceneRoot>, Without<crate::custom_models::CustomModelRoot>)>,
+) {
+    if !state.undress || state.guest.is_some() || custom_models.active.is_some() {
+        return;
+    }
+    let Ok(root) = root.single() else { return };
+    state.undress = false;
+    parts.applied = Value::Null;
+    if state.enabled {
+        return;
+    }
+    for (parent, part, mut visible) in &mut scenes {
+        if parent.parent() == root {
+            *visible = if part { Visibility::Hidden } else { Visibility::Inherited };
+        }
+    }
+    *animation = default();
+}
 fn preferences(
     state: Res<Customiser>,
     models: Res<crate::custom_models::CustomModels>,
@@ -1022,7 +1138,7 @@ fn preferences(
     {
         let physics = physics.bypass_change_detection();
         let animation = &mut skater.bypass_change_detection().animation;
-        apply_preferences(&state.draft, physics, animation);
+        apply_preferences(state.player_look(), physics, animation);
         if let Some(style) = models.native_style() {
             animation.motion.playback_context.pro_skater = skate_core::animation::skeleton_input::name::encode(style.as_bytes());
             animation.motion.animation.posture.set_profile(0);
@@ -1381,6 +1497,7 @@ mod tests {
             index: Entry::default(), path: vec![], selected: 0, page_size: 6,
             search: String::new(), draft: json!({"selections":{},"morphs":{}}),
             settings: PathBuf::new(), status: String::new(), redraw: false,
+            guest: None, guest_save: None, undress: false,
         });
         let player = world.spawn(crate::world::PlayerRoot).id();
         let stock = world.spawn((SceneRoot(default()), Visibility::Inherited, ChildOf(player))).id();
@@ -1399,12 +1516,7 @@ mod tests {
             .init_resource::<crate::animation::AnimationStatus>()
             .init_resource::<Assets<crate::customiser_material::SkaterMaterial>>();
         let world = app.world_mut();
-        world.insert_resource(Customiser {
-            open: false, enabled: false, just_opened: false, preview_yaw: 0.,
-            index: Entry::default(), path: vec![], selected: 0, page_size: 6,
-            search: String::new(), draft: json!({"selections":{},"morphs":{}}),
-            settings: PathBuf::new(), status: String::new(), redraw: false,
-        });
+        world.insert_resource(Customiser::for_test(json!({"selections":{},"morphs":{}}), false, PathBuf::new()));
         world.resource_mut::<Parts>().applied = json!({"selections":{"Hat":{"asset_id":"hat"}}});
         world.resource_mut::<crate::animation::AnimationStatus>().ready = true;
         let player = world.spawn(crate::world::PlayerRoot).id();
@@ -1428,12 +1540,7 @@ mod tests {
         let settings = dir.join("settings/character.json");
         let outfit = json!({"selections":{"Hat":{"asset_id":"hat","material_id":"felt"}},"morphs":{}});
         write_outfit(&settings, &outfit).unwrap();
-        let mut state = Customiser {
-            open: false, enabled: true, just_opened: false, preview_yaw: 0.,
-            index: Entry::default(), path: vec![], selected: 0, page_size: 6,
-            search: String::new(), draft: outfit.clone(),
-            settings: settings.clone(), status: String::new(), redraw: false,
-        };
+        let mut state = Customiser::for_test(outfit.clone(), true, settings.clone());
         state.wear_stock().unwrap();
         assert!(!state.enabled);
         let (saved, worn) = saved_outfit(&std::fs::read(&settings).unwrap()).unwrap();
@@ -1449,6 +1556,70 @@ mod tests {
         state.wear_stock().unwrap();
         assert!(!state.enabled && !settings.exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn customiser_stock_choice_during_a_teammates_session_is_the_players() {
+        let mut c = Customiser::for_test(json!({"selections": {}}), true, PathBuf::from("no-such-folder/character.json"));
+        c.begin_guest(1, &json!({"gender": "male"}));
+        c.wear_stock().unwrap();
+        assert!(c.enabled, "the teammate's look stays on");
+        c.end_guest();
+        assert!(!c.enabled);
+    }
+    #[test]
+    fn a_teammates_look_never_reaches_the_players_look_or_file() {
+        let dir = std::env::temp_dir().join(format!("skate3rust-guest-look-{}", std::process::id()));
+        let file = dir.join("character.json");
+        let own = json!({"gender": "female", "stance": 0, "selections": {"Feet": "own"}});
+        let mut c = Customiser::for_test(own.clone(), true, file.clone());
+        c.save_look().unwrap();
+        let before = std::fs::read(&file).unwrap();
+        c.begin_guest(2, &json!({"gender": "male", "stance": 1}));
+        c.put_look(2, json!({"gender": "male", "stance": 1, "edited": true}));
+        c.put_look(3, json!({"wrong": "slot"}));
+        assert_eq!((c.player_look(), c.guest()), (&own, Some(2)));
+        assert_eq!(c.draft["edited"], true, "the skater wears the teammate's look");
+        // Any save while the teammate's look is on the skater still writes the player's.
+        c.save_look().unwrap();
+        c.write_draft().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        c.begin_guest(2, &json!({}));
+        assert_eq!(c.draft["edited"], true, "the same slot again keeps its edits");
+        c.end_guest();
+        assert_eq!((&c.draft, c.enabled, c.guest()), (&own, true, None));
+        c.put_look(2, json!({"late": true}));
+        assert!(!c.save_guest(2, json!({"late": true})) && c.take_guest_save(2).is_none());
+        assert_eq!(c.draft, own);
+        c.begin_guest(0, &json!({"player": "slot"}));
+        assert_eq!((&c.draft, c.guest()), (&own, None));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn the_stock_scene_comes_back_for_a_player_who_never_customized() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_resource::<Parts>()
+            .init_resource::<crate::custom_models::CustomModels>()
+            .init_resource::<crate::animation::AnimationStatus>();
+        let world = app.world_mut();
+        let mut c = Customiser::for_test(json!({"selections": {}}), false, PathBuf::new());
+        c.begin_guest(1, &json!({"gender": "male"}));
+        assert!(c.enabled);
+        world.insert_resource(c);
+        let player = world.spawn(crate::world::PlayerRoot).id();
+        // As customiser_parts::update leaves them with the teammate's look on.
+        let stock = world.spawn((SceneRoot(default()), Visibility::Hidden, ChildOf(player))).id();
+        let part = world.spawn((SceneRoot(default()), Visibility::Inherited,
+            crate::customiser_parts::PartRoot("shirt".into()), ChildOf(player))).id();
+        world.resource_mut::<Parts>().applied = json!({"gender": "male"});
+        let shown = |w: &World| (*w.get::<Visibility>(stock).unwrap(), *w.get::<Visibility>(part).unwrap());
+        world.run_system_once(stock_outfit).unwrap();
+        assert_eq!(shown(world), (Visibility::Hidden, Visibility::Inherited), "the session runs");
+        world.resource_mut::<Customiser>().end_guest();
+        world.run_system_once(stock_outfit).unwrap();
+        assert_eq!(shown(world), (Visibility::Inherited, Visibility::Hidden));
+        assert!(!world.resource::<Customiser>().enabled && world.resource::<Parts>().applied.is_null());
     }
     #[test]
     fn customiser_colour_choice_is_distinct_from_the_original() {
@@ -1516,6 +1687,9 @@ mod tests {
                 settings: PathBuf::new(),
                 status: String::new(),
                 redraw: true,
+                guest: None,
+                guest_save: None,
+                undress: false,
             };
             assert_eq!(state.visible().len(), 4);
             let body = 0;

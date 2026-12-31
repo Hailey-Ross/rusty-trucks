@@ -599,6 +599,13 @@ impl RaceDriver {
         RaceDriver { port, graph: Some(Box::new(graph)), id: id.to_string(), diverged: false }
     }
 
+    /// The end dialog is up over the outro: the choice reaches the script as hudcontinue / hudretry.
+    pub(crate) fn outro_dialog(&mut self) {
+        if let Some(g) = self.graph.as_deref_mut() {
+            g.fold.outro = false;
+        }
+    }
+
     pub(crate) fn on_graph(&self) -> bool {
         self.graph.is_some()
     }

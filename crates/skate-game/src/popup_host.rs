@@ -23,6 +23,17 @@ pub(crate) struct PopupMods {
     pub signup_ready: bool,
 }
 
+/// A menu row's question before it runs (8261F9D8, 826203F8): No first, Yes is choice 1.
+pub(crate) fn confirm_popup(popup: &skate_core::menus::Popup, callback: &str) -> PopupRequest {
+    PopupRequest {
+        title: popup.title.clone(),
+        description: popup.description.clone(),
+        options: vec![popup.no.clone(), popup.yes.clone()],
+        callback: callback.to_owned(),
+        ..Default::default()
+    }
+}
+
 /// Callback ids of mod popups: `mod:<mod id>:<key>`.
 pub(crate) fn mod_callback(owner: &str, key: &str) -> String {
     format!("mod:{owner}:{key}")
@@ -113,6 +124,15 @@ mod tests {
         let mut list = skate_core::fe_popup::PopupList::default();
         list.push(request);
         assert_eq!(list.clear_owned("mod:m:").len(), 1);
+    }
+
+    #[test]
+    fn a_rows_question_lists_no_first() {
+        let popup = skate_core::menus::Popup { title: "T".into(), description: "D".into(), yes: "ID_COMMON_YES".into(), no: "ID_COMMON_NO".into() };
+        let request = confirm_popup(&popup, "menu.confirm");
+        assert_eq!(request.options, ["ID_COMMON_NO", "ID_COMMON_YES"]);
+        assert_eq!((request.title.as_str(), request.description.as_str(), request.callback.as_str()), ("T", "D", "menu.confirm"));
+        assert!(!request.cancelable);
     }
 
     #[test]

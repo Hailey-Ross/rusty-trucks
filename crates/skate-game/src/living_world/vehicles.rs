@@ -65,7 +65,6 @@ impl std::fmt::Debug for CarCollision {
 impl CarCollision {
     /// From the exported `collision.triangles` (model space); `None` when absent or not a valid mesh.
     pub(crate) fn parse(value: &serde_json::Value) -> Option<Self> {
-        use skate_dynamics::rapier3d::prelude::{SharedShape, Vector};
         let point = |p: &serde_json::Value| -> Option<[f32; 3]> {
             let a = p.as_array()?;
             Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32])
@@ -74,6 +73,11 @@ impl CarCollision {
             let t = t.as_array()?;
             Some([point(t.first()?)?, point(t.get(1)?)?, point(t.get(2)?)?])
         }).collect();
+        Self::from_triangles(triangles)
+    }
+
+    pub(crate) fn from_triangles(triangles: Vec<[[f32; 3]; 3]>) -> Option<Self> {
+        use skate_dynamics::rapier3d::prelude::{SharedShape, Vector};
         if triangles.is_empty() {
             return None;
         }
@@ -311,6 +315,8 @@ pub(crate) struct VehicleOverrides {
     pub environments: BTreeMap<String, String>,
     /// A mod's new entity -> the entity it was copied from (its spec and follower values).
     pub bases: BTreeMap<String, String>,
+    /// Model record (a new one or the export's) -> a mod's own size, collision, edges and colors.
+    pub shapes: BTreeMap<String, super::vehicle_shapes::CarShape>,
 }
 
 /// One traffic car.
@@ -327,9 +333,32 @@ pub(crate) struct TrafficCar {
     pub engine: String,
     /// Tint gain this car is drawn with ([`PAINT_GAIN`] unless overridden).
     pub paint_gain: f32,
+    /// Paint finish, 0 matte .. 1 glossy (retail).
+    pub gloss: f32,
     pub wheel_radius: f32,
     pub bounds: [[f32; 3]; 2],
     pub spawn_tick: u64,
+    /// The model of a mod's car shape; `None` = the export's record.
+    pub own: Option<std::sync::Arc<VehicleModel>>,
+}
+
+/// The cars on the road by id, for mods (`sdk.world.traffic_cars`).
+pub(crate) fn list(world: &World) -> serde_json::Value {
+    let Some(mut query) = world.try_query::<(&TrafficCar, &CarMotion)>() else { return serde_json::json!([]) };
+    let a = world.get_resource::<Time<Fixed>>().map_or(1.0, Time::overstep_fraction);
+    let mut cars: Vec<_> = query.iter(world).collect();
+    cars.sort_by_key(|(car, _)| car.id);
+    cars.into_iter().map(|(car, m)| serde_json::json!({
+        "id": car.id.to_u64().to_string(), "type": car.entity, "model": car.model, "position": m.curr.translation.to_array(),
+        "forward": (m.curr.rotation * Vec3::Z).to_array(), "velocity": m.velocity.to_array(), "bounds": car.bounds, "gloss": car.gloss,
+        "drawn": drawn_pose(m, a).0.to_array(),
+    })).collect()
+}
+
+impl TrafficCar {
+    pub(crate) fn record<'a>(&'a self, data: &'a VehicleData) -> Option<&'a VehicleModel> {
+        self.own.as_deref().or_else(|| data.models.get(&self.model))
+    }
 }
 
 /// Fixed-step pose of a car. The skater's solve of tick N meets `curr` of tick N-1 (traffic moves after Physics), so
@@ -392,13 +421,13 @@ pub(crate) struct TrafficState {
 pub(crate) struct ScriptCar;
 
 /// A placed car's looks from the catalog entity. Its colors are drawn like every retail car's (82C3CB30, the one vehicle
-/// factory: a draw mod the secondary count, then a draw mod the chassis count; research b1200, main checked), from the
+/// factory: a draw mod the secondary count, then a draw mod the chassis count; research b1200), from the
 /// record's own seed so the record recreates the car. None when the entity is unknown.
 pub(crate) fn script_car(data: &VehicleData, overrides: &VehicleOverrides, catalog: &skate_core::living_world::VehicleCatalog, record: &skate_core::living_world::SpawnRecord) -> Option<(TrafficCar, TrafficAudio)> {
     let SpawnChoice::Placed { entity, .. } = &record.choice else { return None };
     let e = catalog.entities.get(entity)?;
     let model_key = overrides.models.get(entity).unwrap_or(&e.model);
-    let m = data.models.get(model_key).cloned().unwrap_or_default();
+    let (m, own) = super::vehicle_shapes::model_of(data, overrides, model_key);
     let mut rng = skate_core::living_world::rng::Rng::new(record.seed);
     let mut pick = |ids: &[String], colours: &[[f32; 4]], base: [f32; 4]| -> (String, [f32; 4]) {
         let i = rng.modulo(ids.len().max(colours.len()).max(1) as u32) as usize;
@@ -422,9 +451,11 @@ pub(crate) fn script_car(data: &VehicleData, overrides: &VehicleOverrides, catal
             secondary,
             engine,
             paint_gain: overrides.paint_gain.filter(|g| g.is_finite() && *g > 0.0).unwrap_or(PAINT_GAIN),
+            gloss: super::vehicle_shapes::finish(overrides, model_key, record.seed),
             wheel_radius: m.wheel_radius.max(0.05),
             bounds: m.bounds,
             spawn_tick: record.tick,
+            own,
         },
         audio,
     ))
@@ -501,7 +532,8 @@ fn apply_horn_patch(h: &skate_mods::world_tuning::TrafficHornPatch, p: &mut skat
 /// record's (`car_from_record` and the living world preload).
 pub(crate) fn car_glb(data: &VehicleData, overrides: &VehicleOverrides, entity: &str, model: &str) -> String {
     let model_key = overrides.models.get(entity).map_or(model, String::as_str);
-    overrides.glbs.get(model_key).cloned().unwrap_or_else(|| data.models.get(model_key).map(|m| m.glb.clone()).unwrap_or_default())
+    let stock = overrides.shapes.get(model_key).map_or(model_key, |s| s.base.as_str());
+    overrides.glbs.get(model_key).cloned().unwrap_or_else(|| data.models.get(stock).map(|m| m.glb.clone()).unwrap_or_default())
 }
 
 /// Build a car from a spawn record (pure; the engine and the tests use it).
@@ -515,13 +547,15 @@ pub(crate) fn car_from_record(
 ) -> Option<(TrafficCar, Car, TrafficAudio)> {
     let SpawnChoice::Vehicle { entity, model, chassis, secondary, segment, lane, distance, .. } = &record.choice else { return None };
     let model_key = overrides.models.get(entity).unwrap_or(model);
-    let m = data.models.get(model_key).cloned().unwrap_or_default();
+    let (m, own) = super::vehicle_shapes::model_of(data, overrides, model_key);
     let pick = |ids: &[String], colours: &[[f32; 4]], i: u32, base: [f32; 4]| -> (String, [f32; 4]) {
         let id = ids.get(i as usize).cloned().unwrap_or_else(|| format!("{model_key}/{i}"));
         let c = overrides.colours.get(&id).copied().or_else(|| colours.get(i as usize).copied()).unwrap_or(base);
         (id, c)
     };
-    let (chassis_id, chassis_c) = pick(&m.chassis_ids, &m.chassis, *chassis, [0.0, 0.0, 1.0, 1.0]);
+    // The record's index counts the export's colors.
+    let chassis = if own.is_some() { *chassis % m.chassis.len().max(1) as u32 } else { *chassis };
+    let (chassis_id, chassis_c) = pick(&m.chassis_ids, &m.chassis, chassis, [0.0, 0.0, 1.0, 1.0]);
     let (secondary_id, secondary_c) = pick(&m.secondary_ids, &m.secondary, *secondary, [1.0, 0.0, 0.0, 1.0]);
     let base = overrides.bases.get(entity).unwrap_or(entity);
     let spec = data.specs.get(entity).or_else(|| data.specs.get(base)).cloned().unwrap_or(VehicleSpec { engine: "default".into(), params: FollowParams::default(), driver: "default".into() });
@@ -536,7 +570,7 @@ pub(crate) fn car_from_record(
     // The connector is chosen on the first step from the live occupancy (cursor next = None here
     // is replaced at once by the engine with the loads of that tick).
     let cursor = LaneCursor { place: Place::Lane { segment: si, lane: (*lane).min(net.segments[si].lanes - 1) }, distance: distance.clamp(0.0, net.segments[si].length), next: None, lane_shift: 0.0 };
-    let length = if length > 0.5 { length } else { (m.bounds[1][2] - m.bounds[0][2]).max(3.0) };
+    let length = if length > 0.5 && own.is_none() { length } else { (m.bounds[1][2] - m.bounds[0][2]).max(3.0) };
     let mut car = Car::new(record.id.serial, cursor, length, params);
     // The spawn draws (`82C3CDD0`): max acceleration, speed style and held bonus, from their own seeded stream.
     let mut speed_rng = Rng::new(skate_core::living_world::rng::derive(record.seed, &[0x5350_4443]));
@@ -559,9 +593,11 @@ pub(crate) fn car_from_record(
             secondary: secondary_c,
             engine: spec.engine,
             paint_gain: overrides.paint_gain.filter(|g| g.is_finite() && *g > 0.0).unwrap_or(PAINT_GAIN),
+            gloss: super::vehicle_shapes::finish(overrides, model_key, record.seed),
             wheel_radius: m.wheel_radius.max(0.05),
             bounds: m.bounds,
             spawn_tick: record.tick,
+            own,
         },
         car,
         audio,
@@ -893,7 +929,7 @@ pub(crate) fn proxy_with(car: &TrafficCar, pose: &Transform, velocity: Vec3, col
     }
 }
 
-/// The skater's body hit a car (82C3C150): latches the hit brake, logs `VEHICLE_HIT`, feeds the alarm rule: docs/hails-additions/26h-living-world-traffic.md#vehicle-hits
+/// The skater's body or board hit a car (82C3C150): latches the hit brake, logs `VEHICLE_HIT`, feeds the alarm rule: docs/hails-additions/26h-living-world-traffic.md#vehicle-hits
 pub(crate) fn apply_vehicle_hits(
     mut skater: Option<ResMut<crate::physics::SkaterRuntime>>,
     cars: Query<(Entity, &TrafficCar, &CarMotion)>,
@@ -902,7 +938,8 @@ pub(crate) fn apply_vehicle_hits(
 ) {
     use crate::world_audio::{ImpactSource, VehicleImpact};
     let Some(skater) = skater.as_deref_mut() else { return };
-    for (id, point, speed) in std::mem::take(&mut skater.vehicle_hits) {
+    let board = std::mem::take(&mut skater.vehicle_board_hits);
+    for (id, point, speed) in std::mem::take(&mut skater.vehicle_hits).into_iter().chain(board) {
         if id & PROXY_ID_TAG != PROXY_ID_TAG {
             continue;
         }
@@ -943,16 +980,14 @@ fn look_ahead(
     let mut list: Vec<Obstacle> = observers.observers.iter().map(|o| Obstacle { position: o.position, radius: 0.0, soft: true, id: None }).collect();
     list.extend(peds.iter().map(|(p, b)| Obstacle { position: b.position.to_array(), radius: super::vehicle_contacts::FALLBACK_PED_RADIUS, soft: true, id: Some(p.id.to_u64()) }));
     // The skater scan's list (82C414A8 walks the skater manager's actors, b63): our observers (index 0 = the local
-    // player, skipped while skitching). NOT RETAIL YET: the facing is the velocity heading (retail: the actor
-    // matrix row +32), and the NEAR flag byte `[[state+52]+55]` is not identified (false: no NEAR rule).
+    // player, skipped while skitching).
     let actors: Vec<ScanActor> = observers
         .observers
         .iter()
         .enumerate()
         .map(|(i, o)| {
-            let l = (o.velocity[0] * o.velocity[0] + o.velocity[2] * o.velocity[2]).sqrt();
-            let forward = if l > 1e-6 { [o.velocity[0] / l, o.velocity[2] / l] } else { [0.0, 0.0] };
-            ScanActor { position: o.position, velocity: o.velocity, forward, skitching: i == 0 && local_skitching, near_flag: false }
+            let forward = observers.facing.get(i).copied().unwrap_or([0.0, 0.0]);
+            ScanActor { position: o.position, velocity: o.velocity, forward, skitching: i == 0 && local_skitching, near_flag: observers.reaching.get(i).copied().unwrap_or(false) }
         })
         .collect();
     let cars: Vec<(u32, CarFrame, [f32; 3])> = cars_q
@@ -997,6 +1032,7 @@ pub(crate) fn push_vehicle_proxies(
     mut physics: ResMut<crate::physics::GamePhysics>,
     skater: Res<crate::physics::SkaterRuntime>,
     replay: Res<crate::replay::Replay>,
+    living: Res<super::PopulationState>,
 ) {
     if replay.active || cars.is_empty() {
         return;
@@ -1005,8 +1041,20 @@ pub(crate) fn push_vehicle_proxies(
     let mut list: Vec<_> = cars.iter().collect();
     list.sort_by_key(|(c, _)| c.id);
     for (car, motion) in list {
-        let collision = traffic.as_deref().and_then(|t| t.data.models.get(&car.model)).and_then(|m| m.collision.as_ref());
+        let collision = traffic.as_deref().and_then(|t| car.record(&t.data)).and_then(|m| m.collision.as_ref());
         proxies.append_solid(proxy_with(car, &motion.curr, motion.velocity, collision), &physics, &skater, false);
+        let entity = physics.entity_type(living.scoring.get(&car.entity));
+        let [lo, hi] = car.bounds;
+        physics.passing.push(skate_core::challenges::context_set::Passing {
+            group: skate_core::challenges::context_set::GROUP_VEHICLES,
+            id: car.id.serial,
+            entity,
+            shape: skate_core::challenges::context_set::PassingShape::Car {
+                position: motion.curr.translation.to_array(),
+                basis: Mat3::from_quat(motion.curr.rotation).to_cols_array_2d(),
+                half: [(hi[0] - lo[0]) * 0.5, (hi[2] - lo[2]) * 0.5],
+            },
+        });
     }
     physics.network_proxies = proxies;
 }
@@ -1053,7 +1101,7 @@ pub(crate) fn car_rails(cars: &[(&TrafficCar, &CarMotion)], data: &VehicleData) 
     crate::grind_world::props::PropRailPoses(
         cars.iter()
             .filter_map(|(car, motion)| {
-                let rails = data.models.get(&car.model)?.grind_rails.clone();
+                let rails = car.record(data)?.grind_rails.clone();
                 if rails.is_empty() {
                     return None;
                 }
@@ -1074,7 +1122,7 @@ pub(crate) fn car_rails(cars: &[(&TrafficCar, &CarMotion)], data: &VehicleData) 
 
 /// One car as a grab-scene object (pure; the engine and the tests use it).
 pub(crate) fn car_grab_object(car: &TrafficCar, motion: &CarMotion, data: &VehicleData) -> Option<skate_core::player::offboard::grab_scene::Object> {
-    let splines = &data.models.get(&car.model)?.grab_splines;
+    let splines = &car.record(data)?.grab_splines;
     Some(grab_object_at(car.id.serial, splines, &motion.curr, motion.velocity))
 }
 
@@ -1142,7 +1190,7 @@ impl CarLook {
 /// environment cubes by asset path.
 #[derive(Resource, Default)]
 pub(crate) struct CarMaterials {
-    materials: BTreeMap<(AssetId<StandardMaterial>, [u32; 8]), Handle<super::vehicle_material::VehicleMaterial>>,
+    materials: BTreeMap<(AssetId<StandardMaterial>, [u32; 9]), Handle<super::vehicle_material::VehicleMaterial>>,
     environments: BTreeMap<String, Handle<Image>>,
 }
 
@@ -1244,7 +1292,7 @@ pub(crate) fn present_car_looks(
             let bits = |c: [f32; 4]| c.map(f32::to_bits);
             let ch = bits(car.chassis);
             let se = bits(car.secondary);
-            let key = (handle.0.id(), [ch[0], ch[1], ch[2], ch[3], se[0], se[1], se[2], car.paint_gain.to_bits()]);
+            let key = (handle.0.id(), [ch[0], ch[1], ch[2], ch[3], se[0], se[1], se[2], car.paint_gain.to_bits(), car.gloss.to_bits()]);
             if let Some(m) = cache.materials.get(&key) {
                 commands.entity(ent).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(m.clone()));
                 continue;
@@ -1254,7 +1302,7 @@ pub(crate) fn present_car_looks(
                 continue;
             };
             let material = VehicleMaterial {
-                params: params(program, rows, car.chassis, car.secondary, car.paint_gain, lighting.light, source.normal_map_texture.is_some(), environment.is_some()),
+                params: params(program, rows, car.chassis, car.secondary, car.paint_gain, car.gloss, lighting.light, source.normal_map_texture.is_some(), environment.is_some()),
                 diffuse: source.base_color_texture.clone(),
                 normal: source.normal_map_texture.clone(),
                 environment,
@@ -1368,7 +1416,7 @@ mod tests {
         let material = VehicleMaterial { params: default(), diffuse: None, normal: None, environment: None, alpha: AlphaMode::Opaque };
         let handle = world.resource_mut::<Assets<VehicleMaterial>>().add(material);
         let mut cache = CarMaterials::default();
-        cache.materials.insert((AssetId::default(), [0; 8]), handle.clone());
+        cache.materials.insert((AssetId::default(), [0; 9]), handle.clone());
         world.insert_resource(cache);
         world.insert_resource(crate::retail_character::Lighting::with_light(Vec4::splat(0.5)));
         world.run_system_once(update_car_light).unwrap();

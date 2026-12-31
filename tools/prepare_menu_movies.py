@@ -32,7 +32,7 @@ from vendor.skate3_ui.scene_graph import AssetCache, SceneFlattener
 from vendor.skate3_ui.actions import Actions
 
 FORMAT = 'skate3-menu-movies'
-VERSION = 16  # 2: placement clip actions (Milestone 3d); 3: unit bitmap ids (Milestone 4); 4: screens/main root (Milestone 6); 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images (challenge map pictures); 8: the Skate Profile (FE 61); 9: Extras (FE 18); 10: the text viewer (FE 3); 11: the replay editor and help (FE 12 / 13); 12: every DLC pack's text tables (Challenge Map DLC location names); 13: the credits (FE 25) and their lines file; 14: SpawnSkater (FE 62); 15: every movie on the disc (research b1156); 16: the disc's other languages (languages/<name>.json, research b1165)
+VERSION = 17  # 2: placement clip actions (Milestone 3d); 3: unit bitmap ids (Milestone 4); 4: screens/main root (Milestone 6); 5: main.apt's layer movies; 6: the challenge map; 7: named runtime images (challenge map pictures); 8: the Skate Profile (FE 61); 9: Extras (FE 18); 10: the text viewer (FE 3); 11: the replay editor and help (FE 12 / 13); 12: every DLC pack's text tables (Challenge Map DLC location names); 13: the credits (FE 25) and their lines file; 14: SpawnSkater (FE 62); 15: every movie on the disc (research b1156); 16: the disc's other languages (languages/<name>.json, research b1165); 17: every picture folder of the disc (park lots, unlocks, locations, objects)
 # Menu screens the engine's retail menus start from (pause menu, Game Settings,
 # Freeskate options, the screen manager and its helpers). Library movies are
 # found through imports, not listed.
@@ -141,18 +141,14 @@ DLC_ROOTS = (
 )
 MAX_MOVIES = 256  # apt_imports.rs MAX_MOVIES
 # Runtime images the movies load by name (Game.ImageRenderer_Load, research b257 / b258): only in fedynamic.big.
-IMAGE_PREFIXES_DYNAMIC = ('data/fe/source/images/map/',
+# Every picture folder of the disc: the map pictures, unlock and location pictures of the reward screens, the park
+# lots, object pictures, the Create-a-Skater info panel's brand logos (CAC_GetSponsorLogoFileName), team photo
+# backdrops (b1013) and the photo effect layers (op 2, b1074).
+IMAGE_PREFIXES_DYNAMIC = ('data/fe/source/images/',
                           # Create-a-Skater: the part thumbnails (fe\cas\<male|female>\<slot>\<model>_<material>,
                           # boards, wheels, tattoos, research b1034), brand logos and the team logos (FE 63 / FE 67 /
                           # team pages, research b1011 section 3).
-                          'data/fe/cas/',
-                          # The Create-a-Skater info panel's brand logos (CAC_GetSponsorLogoFileName: the logo record's
-                          # fe\source\images\sponsor_logos\<brand>).
-                          'data/fe/source/images/sponsor_logos/',
-                          # Team member photo backdrops (research b1013).
-                          'data/fe/source/images/photo/',
-                          # The photo effect layers' textures (op 2: magazine pages, billboard grunge; research b1074).
-                          'data/fe/source/images/magazine/')
+                          'data/fe/cas/')
 # Texture packs whose textures the engine draws by texture name (retail looks them up as FNV-1 64 of "<name>.Texture"
 # in the texture manager, research b263): the Challenge Map marker icons. Key: texture/<name>.
 TEXTURE_PACKS_DYNAMIC = ('data/fe/source/images/icons/minimap',)
@@ -332,7 +328,9 @@ def named_images(cache_root, runtime, prefixes):
         if not any(name.startswith(p) for p in prefixes) or 'textures' not in record:
             continue
         listed = json.loads(_contained(cache_root, record['textures']['manifest']).read_text(encoding='utf-8'))['textures']
-        if len(listed) != 1 or 'rgba_file' not in listed[0]:
+        if len(listed) != 1:
+            continue  # a texture pack (icons, the object sheet): pack_textures
+        if 'rgba_file' not in listed[0]:
             raise ValueError(f'{name}: expected one decoded texture')
         texture = listed[0]
         relative = (Path(record['textures']['manifest']).parent / texture['rgba_file']).as_posix()

@@ -204,7 +204,7 @@ fn index(args: &[Value]) -> Result<usize, Error> {
 }
 
 pub fn ported(name: &str) -> bool {
-    PORTED_FULL.contains(&name) || PORTED.contains(&name.rsplit('.').next().unwrap_or(name))
+    PORTED_FULL.contains(&name) || super::park::NATIVES.contains(&name) || PORTED.contains(&name.rsplit('.').next().unwrap_or(name))
 }
 
 fn num(n: i32) -> Value {
@@ -463,7 +463,7 @@ mod tests {
     fn spot(entered: &[u64]) -> Objective {
         let records = Records { entered_in_sequence: entered.iter().copied().collect(), ..Default::default() };
         Objective { definition: Definition { activation: Activation::Sequence, mask: [false; MASK_BYTES], failure_first: false, completes_group: false },
-            state: State::Active, records, points: 0 }
+            state: State::Active, records, points: 0, linger: 0 }
     }
 
     #[test]
@@ -546,6 +546,7 @@ mod tests {
         world.shared_vars.clear();
         assert!(!run(&world), "unknown instance: nil vars, the loop errors and the condition takes its default");
         assert!(ported("WorldScripting.CreateGuid") && ported("Pedestrian.GetState") && !ported("DMOs.CreateGuid"));
+        assert!(ported("Terrain.Spawn") && ported("ObjectDropper.IsInDropper") && !ported("Terrain.SetTransparent"));
     }
 
     #[test]

@@ -385,6 +385,15 @@ pub struct ChallengeItem {
     pub challenge_type: u32,
     #[serde(default)]
     pub title_id: Option<String>,
+    /// The title's text, what the list sorts by.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Its map_category row, the list heading (82644228); an export from before 2026-12-30 has none.
+    #[serde(default)]
+    pub category: Option<String>,
+    /// The panel lists its objectives (`Hash_858D73CD6085C8EC`, 825C01C0).
+    #[serde(default)]
+    pub objectives_enabled: bool,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -511,6 +520,26 @@ pub struct ChallengeFolder {
     pub tab: EntryRef,
     pub tab_rule: TabRule,
     pub filter: String,
+    /// No heading when every row has the same category (`Hash_EAFE7F250C154184`, 82647EA0).
+    pub lone_headerless: bool,
+}
+
+/// A list heading: a map_category row's key, label id and sort order (82644430, 82647B80).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Category {
+    pub id: String,
+    pub label: String,
+    pub order: u32,
+}
+
+/// The map_category rows by key hash.
+pub fn categories(entries: &[Collection]) -> BTreeMap<u64, Category> {
+    let inherited = Inherited::new(entries);
+    entries.iter().filter(|e| class_is(e, CATEGORY_CLASS)).map(|e| (key_hash(&e.key), Category {
+        id: e.key.clone(),
+        label: inherited.get(e, CATEGORY_LABEL).unwrap_or(&e.key).to_owned(),
+        order: inherited.get(e, CATEGORY_ORDER).and_then(|d| u32::from_str_radix(d.get(0..8)?, 16).ok()).unwrap_or(0),
+    })).collect()
 }
 
 /// The listing rows under `root` whose filter is a challenge folder rule, under a tab whose filter is a tab rule.
@@ -520,6 +549,7 @@ pub fn challenge_folders(entries: &[Collection], root: &str, folders: &BTreeMap<
     let id_of = |key: &str| names.get(&key_hash(key)).map_or_else(|| key.to_owned(), |n| (*n).to_owned());
     let filters: BTreeMap<u64, &Collection> = entries.iter().filter(|e| class_is(e, "map_filter")).map(|e| (key_hash(&e.key), e)).collect();
     let listings: Vec<&Collection> = entries.iter().filter(|e| class_is(e, "map_listing")).collect();
+    let inherited = Inherited::new(entries);
     let filter_of = |row: &Collection| ref_spec(row, LISTING_FILTER).filter(|(c, _)| *c == hash("map_filter"))
         .and_then(|(_, k)| filters.get(&k)).map(|f| f.key.clone());
     let mut out = Vec::new();
@@ -529,7 +559,8 @@ pub fn challenge_folders(entries: &[Collection], root: &str, folders: &BTreeMap<
         for folder in listings.iter().filter(|r| key_hash(&r.parent) == key_hash(&tab.key)) {
             if let Some(filter) = filter_of(folder).filter(|f| folders.contains_key(f)) {
                 out.push(ChallengeFolder { folder: EntryRef::map(EntryKind::MapListing, &id_of(&folder.key)), tab: tab_entry.clone(),
-                    tab_rule: rule, filter });
+                    tab_rule: rule, filter,
+                    lone_headerless: inherited.get(folder, FOLDER_LONE_HEADERLESS).is_some_and(|d| d.trim_start_matches('0') != "") });
             }
         }
     }
@@ -538,31 +569,46 @@ pub fn challenge_folders(entries: &[Collection], root: &str, folders: &BTreeMap<
 
 /// The challenge leaves of every folder for the player's status (82D0C1C0 tab pool, then 82D0C890 the folder rule,
 /// b1054 §2): an item passes its tab's rule and the folder's. `pool` keeps the map's item pool order (the
-/// skatercollections `challenges` rows, DebugOnly ones left out); leaves sort by their label's text like the other
-/// folders (82647EA0). Returns the leaves and the folders left empty (retail drops those, b1054 §2).
-pub fn challenge_leaves(folders: &[ChallengeFolder], rules: &BTreeMap<String, FolderRule>, pool: &[&ChallengeItem],
-    active: &dyn Fn(&str) -> bool, passed: &dyn Fn(&str) -> bool, label_text: &dyn Fn(&str) -> Option<String>)
+/// skatercollections `challenges` rows, DebugOnly ones left out); leaves sort by category, then by their label's text,
+/// with a heading before each category run (82647EA0). Returns the leaves and the folders left empty (retail drops
+/// those, b1054 §2). In a category the new challenges come first (82647B80). NOT RETAIL YET: a category without a
+/// map_category row gets no heading.
+pub fn challenge_leaves(folders: &[ChallengeFolder], rules: &BTreeMap<String, FolderRule>,
+    categories: &BTreeMap<u64, Category>, pool: &[&ChallengeItem],
+    active: &dyn Fn(&str) -> bool, passed: &dyn Fn(&str) -> bool, new: &dyn Fn(&str) -> bool, label_text: &dyn Fn(&str) -> Option<String>)
     -> (Vec<MapNode>, Vec<EntryRef>) {
     let mut nodes = Vec::new();
     let mut empty = Vec::new();
     for f in folders {
         let Some(rule) = rules.get(&f.filter) else { continue };
-        let mut leaves: Vec<(String, &ChallengeItem)> = pool.iter().copied()
+        let mut leaves: Vec<(Option<&Category>, String, &ChallengeItem)> = pool.iter().copied()
             .filter(|i| match f.tab_rule { TabRule::Active => active(&i.id), TabRule::Passed => passed(&i.id), TabRule::All => true })
             .filter(|i| rule.accepts(i))
             .map(|i| {
                 let label = i.title_id.clone().unwrap_or_else(|| i.id.clone());
-                (label_text(&label).unwrap_or_else(|| label.clone()), i)
+                let category = i.category.as_deref().and_then(|c| categories.get(&key_hash(c)));
+                (category, label_text(&label).or_else(|| i.title.clone()).unwrap_or(label), i)
             })
             .collect();
         if leaves.is_empty() {
             empty.push(f.folder.clone());
             continue;
         }
-        leaves.sort_by(|a, b| collate(&a.0, &b.0, COLLATION));
-        for (order, (_, i)) in leaves.into_iter().enumerate() {
-            nodes.push(MapNode { entry: EntryRef::map(EntryKind::Challenge, &i.id), parent: Some(f.folder.clone()),
-                label: i.title_id.clone().unwrap_or_else(|| i.id.clone()), order: order as i32 });
+        let order_of = |c: Option<&Category>| c.map_or(0, |c| c.order);
+        leaves.sort_by(|a, b| order_of(a.0).cmp(&order_of(b.0)).then_with(|| new(&b.2.id).cmp(&new(&a.2.id))).then_with(|| collate(&a.1, &b.1, COLLATION)));
+        let lone = f.lone_headerless && leaves.iter().all(|l| l.0 == leaves[0].0);
+        let mut previous = None;
+        let mut order = 0;
+        let mut push = |entry: EntryRef, label: String| {
+            nodes.push(MapNode { entry, parent: Some(f.folder.clone()), label, order });
+            order += 1;
+        };
+        for (category, _, i) in leaves {
+            if let Some(c) = category.filter(|_| !lone && previous != category) {
+                push(EntryRef::map(EntryKind::MapCategory, &c.id), c.label.clone());
+            }
+            previous = category;
+            push(EntryRef::map(EntryKind::Challenge, &i.id), i.title_id.clone().unwrap_or_else(|| i.id.clone()));
         }
     }
     (nodes, empty)
@@ -764,7 +810,7 @@ mod tests {
         let pool: Vec<&ChallengeItem> = file.map_items.iter().filter(|i| i.pool && !i.debug_only).collect();
         eprintln!("folders {} pool {} items {}", folders.len(), pool.len(), file.map_items.len());
         assert!(folders.len() >= 30, "the challenge folders of the Active, Completed and All tabs");
-        let (leaves, _) = challenge_leaves(&folders, &retail_folder_rules(), &pool, &|id| id == "tut_sksc_01" || id == "ftl_univ_02", &|_| false, &|_| None);
+        let (leaves, _) = challenge_leaves(&folders, &retail_folder_rules(), &categories(collections.entries()), &pool, &|id| id == "tut_sksc_01" || id == "ftl_univ_02", &|_| false, &|_| false, &|_| None);
         let active: Vec<(&str, &str)> = leaves.iter().filter(|n| folders.iter().any(|f| Some(&f.folder) == n.parent.as_ref() && f.tab_rule == TabRule::Active))
             .map(|n| (n.parent.as_ref().unwrap().id.as_str(), n.entry.id.as_str())).collect();
         eprintln!("active leaves {active:?}");
@@ -842,10 +888,10 @@ mod tests {
             item("photo_done", 38, &[])];
         let pool: Vec<&ChallengeItem> = items.iter().collect();
         let tab = EntryRef::map(EntryKind::MapListing, "progression_active");
-        let folder = |f: &str| ChallengeFolder { folder: EntryRef::map(EntryKind::MapListing, f), tab: tab.clone(), tab_rule: TabRule::Active, filter: f.into() };
+        let folder = |f: &str| ChallengeFolder { folder: EntryRef::map(EntryKind::MapListing, f), tab: tab.clone(), tab_rule: TabRule::Active, filter: f.into(), lone_headerless: false };
         let folders: Vec<ChallengeFolder> = ["photo", "1up", "pro", "promotional", "sp_team", "gettingstarted", "film"].iter().map(|f| folder(f)).collect();
         let rules = retail_folder_rules();
-        let (leaves, empty) = challenge_leaves(&folders, &rules, &pool, &|id| id != "photo_done", &|id| id == "photo_done", &|_| None);
+        let (leaves, empty) = challenge_leaves(&folders, &rules, &BTreeMap::new(), &pool, &|id| id != "photo_done", &|id| id == "photo_done", &|_| false, &|_| None);
         let at = |f: &str| -> Vec<&str> { leaves.iter().filter(|n| n.parent.as_ref().is_some_and(|p| p.id == f)).map(|n| n.entry.id.as_str()).collect() };
         assert_eq!(at("photo"), ["photo_a"], "a passed challenge is not active");
         assert_eq!(at("pro"), ["1up_a"], "the 1-Ups are Pro challenges");
@@ -856,6 +902,31 @@ mod tests {
         let empty: Vec<&str> = empty.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(empty, ["1up", "film"], "empty folders are dropped (b1054 §2)");
         assert!(leaves.iter().all(|n| n.entry.kind == EntryKind::Challenge));
+    }
+
+    #[test]
+    fn a_challenge_folder_lists_its_categories_under_headings() {
+        let category = |key: &str, label: &str, order: &str| row("map_category", key, "", &[
+            (CATEGORY_LABEL, label.to_owned()), (CATEGORY_ORDER, order.to_owned())]);
+        let categories = categories(&[category("bonus", "ID_BONUS", "00003C8C"), category("hom", "ID_HOM", "00004268")]);
+        let item = |id: &str, title: &str, c: Option<&str>| ChallengeItem { id: id.into(), challenge_type: 31, title_id: Some(format!("ID_{id}")),
+            title: Some(title.into()), category: c.map(str::to_owned), ..Default::default() };
+        let hash = format!("Hash_{:016X}", hash("hom"));
+        let items = [item("z", "Alpha", Some("hom")), item("a", "Beta", Some(&hash)), item("b", "Zed", Some("bonus")), item("old", "Old", None)];
+        let listed = |pool: &[usize], lone_headerless: bool, new: &[&str]| -> Vec<String> {
+            let folder = ChallengeFolder { folder: EntryRef::map(EntryKind::MapListing, "f"), tab: EntryRef::map(EntryKind::MapListing, "t"),
+                tab_rule: TabRule::All, filter: "hallofmeat".into(), lone_headerless };
+            let pool: Vec<&ChallengeItem> = pool.iter().map(|&i| &items[i]).collect();
+            let (nodes, _) = challenge_leaves(&[folder], &retail_folder_rules(), &categories, &pool, &|_| true, &|_| false, &|id| new.contains(&id), &|_| None);
+            assert!(nodes.windows(2).all(|n| n[0].order < n[1].order));
+            nodes.into_iter().map(|n| n.label).collect()
+        };
+        let list = |pool: &[usize], lone_headerless: bool| listed(pool, lone_headerless, &[]);
+        assert_eq!(listed(&[0, 1, 2], true, &["a"]), ["ID_BONUS", "ID_b", "ID_HOM", "ID_a", "ID_z"], "a new one first in its category");
+        assert_eq!(list(&[0, 1, 2], true), ["ID_BONUS", "ID_b", "ID_HOM", "ID_z", "ID_a"], "category order, then the title's text");
+        assert_eq!(list(&[0, 1], true), ["ID_z", "ID_a"], "one category: no heading");
+        assert_eq!(list(&[0, 1], false), ["ID_HOM", "ID_z", "ID_a"], "unless the folder always shows it");
+        assert_eq!(list(&[3], false), ["ID_old"], "an export without categories");
     }
 
     #[test]

@@ -11,6 +11,8 @@ pub(crate) struct AnimationStatus {
     bindings: Vec<BoneBinding>,
     /// The skater's finger joints (doc 53), posed from the hand banks after the body.
     fingers: Vec<(Entity, String)>,
+    /// The skater's face joints (doc 56), posed with the fingers.
+    pub(crate) face: crate::faces::Face,
 }
 struct BoneBinding {
     entity: Entity,
@@ -36,7 +38,7 @@ impl AnimationStatus {
 
     #[cfg(test)]
     pub(crate) fn for_test(bindings: Vec<(Entity, usize, Option<usize>)>) -> Self {
-        Self { ready: true, bindings: bindings.into_iter().map(|(entity, bone, parent_bone)| BoneBinding { entity, bone, parent_bone }).collect(), fingers: Vec::new() }
+        Self { ready: true, bindings: bindings.into_iter().map(|(entity, bone, parent_bone)| BoneBinding { entity, bone, parent_bone }).collect(), fingers: Vec::new(), face: default() }
     }
 
     /// The bound joint entities in binding order (the replay records their local transforms).
@@ -62,9 +64,11 @@ impl AnimationStatus {
     ) -> Result<Self, String> {
         let mut bindings = Vec::new();
         let mut fingers = Vec::new();
+        let mut face = crate::faces::Face::default();
         let mut seen = std::collections::HashSet::new();
         for (entity, skin) in skins.iter() {
             if !parents.iter_ancestors(entity).any(|p| p == root) { continue; }
+            face.take(skin, nodes, parents, &mut seen);
             for &joint in &skin.joints {
                 if !seen.insert(joint) { continue; }
                 if !parents.iter_ancestors(joint).any(|p| p == root) {
@@ -95,7 +99,7 @@ impl AnimationStatus {
             }
         }
         if bindings.is_empty() { return Err("Imported scene has no skinned character".into()); }
-        Ok(Self { ready: true, bindings, fingers })
+        Ok(Self { ready: true, bindings, fingers, face })
     }
 }
 #[cfg(test)]
@@ -151,7 +155,9 @@ impl Plugin for AnimationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AnimationStatus>()
             .init_resource::<HandBanks>()
-            .add_systems(Update, (disable_skater_culling, bind, present, pose_fingers).chain().in_set(FrameSet::Animation));
+            .init_resource::<crate::faces::FaceBanks>()
+            .init_resource::<crate::faces::Faces>()
+            .add_systems(Update, (disable_skater_culling, bind, crate::faces::attach_faces, present, pose_fingers).chain().in_set(FrameSet::Animation));
     }
 }
 fn disable_skater_culling(
@@ -193,6 +199,7 @@ fn bind(
     }
     let names = &skater.animation.evaluator.frames.bone_names;
     let mut fingers = Vec::new();
+    let mut face = crate::faces::Face::default();
     let result = (|| -> Result<Option<Vec<BoneBinding>>, String> {
         let mut bindings = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -201,6 +208,7 @@ fn bind(
                 continue;
             }
             if parents.iter_ancestors(entity).any(|e| visibility.get(e).is_ok_and(|v| *v == Visibility::Hidden)) { continue; }
+            face.take(skin, &nodes, &parents, &mut seen);
             let mut binding = Vec::with_capacity(skin.joints.len());
             for &joint in &skin.joints {
                 if !seen.insert(joint) { continue; }
@@ -251,6 +259,7 @@ fn bind(
         Ok(Some(binding)) => {
             animation.bindings = binding;
             animation.fingers = fingers;
+            animation.face = face;
             animation.ready = true;
             info!("GAME_CHARACTER_FINGERS joints={}", animation.fingers.len());
             info!(
@@ -322,8 +331,20 @@ impl HandBanks {
 
 impl AnimationStatus {
     /// Finger joints take the blend of hand bank poses the body's pose commands select (b1179): absolute finger
-    /// locals in the rig frame, brought into the skin basis like the body bones. Appended to `out`.
+    /// locals in the rig frame, brought into the skin basis like the body bones. The face joints follow (doc 56).
+    /// Appended to `out`.
     pub(crate) fn finger_transforms_into(
+        &self,
+        banks: &[skate_data::hand_banks::HandBank; 2],
+        commands: &[skate_core::animation::playback_tree::PoseCommand],
+        source: &crate::animation_pose::PoseEvaluator,
+        out: &mut Vec<(Entity, Transform)>,
+    ) {
+        self.finger_joints_into(banks, commands, source, out);
+        self.face.transforms_into(commands, source, out);
+    }
+
+    fn finger_joints_into(
         &self,
         banks: &[skate_data::hand_banks::HandBank; 2],
         commands: &[skate_core::animation::playback_tree::PoseCommand],
@@ -357,16 +378,19 @@ fn pose_fingers(
         return;
     }
     banks.load(&config.asset_root);
-    let Some(banks) = banks.get() else { return };
     out.clear();
-    animation.finger_transforms_into(banks, &skater.animation.hand_commands, &skater.animation.evaluator, &mut out);
+    let (commands, evaluator) = (&skater.animation.hand_commands, &*skater.animation.evaluator);
+    match banks.get() {
+        Some(banks) => animation.finger_transforms_into(banks, commands, evaluator, &mut out),
+        None => animation.face.transforms_into(commands, evaluator, &mut out),
+    }
     for &(entity, local) in out.iter() {
         if let Ok(mut node) = nodes.get_mut(entity) {
             *node = local;
         }
     }
 }
-fn render_basis() -> Mat4 {
+pub(crate) fn render_basis() -> Mat4 {
     Mat4::from_cols(Vec4::X, -Vec4::Z, Vec4::Y, Vec4::W)
 }
 pub(crate) fn native_matrix(matrix: NativeMatrix) -> Mat4 {

@@ -299,7 +299,7 @@ pub(crate) struct PropWorldShadow {
 }
 
 impl PropWorldShadow {
-    /// From the `rendering.cascade_shadowmap` rows: [self bias xyz, floor (w)], [window, 0, 0, 0].
+    /// From the `rendering.cascade_shadowmap` rows: [self bias xyz, floor (w)], [window, light depth range, 0, 0].
     fn from_rows(rows: &[[f32; 4]]) -> Option<Self> {
         let [bias, extent] = rows else { return None };
         let (floor, window) = (bias[3], extent[0]);
@@ -316,6 +316,65 @@ impl PropWorldShadow {
         static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let debug = *DEBUG.get_or_init(|| std::env::var("SKATE_DEBUG_PROP_SHADOW").is_ok_and(|v| v == "1"));
         Vec4::new(self.floor, WORLD_SHADOW_MAP_SIZE as f32, if debug { 1.0 } else { 0.0 }, 1.0)
+    }
+}
+
+/// Retail's self-shadow bias of the sun map (`g_CSMSelfBias.xyz`), one world height in meters per cascade, near to far:
+/// docs/hails-additions/27-dynamic-props.md "D9d". `retail` = the disc's, `None` without them (the engine's one bias
+/// stays); `heights` = those values or a mod's.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct SunSelfBias {
+    pub retail: Option<[f32; 3]>,
+    pub heights: Option<[f32; 3]>,
+}
+
+impl SunSelfBias {
+    /// From the `rendering.cascade_shadowmap` rows: [self bias xyz, floor], [window, light depth range (m), 0, 0].
+    fn from_rows(rows: &[[f32; 4]]) -> Option<Self> {
+        let [bias, extent] = rows else { return None };
+        let range = extent[1];
+        let heights = [bias[0] * range, bias[1] * range, bias[2] * range];
+        (range > 0.0 && heights.iter().all(|h| h.is_finite() && *h >= 0.0))
+            .then_some(Self { retail: Some(heights), heights: Some(heights) })
+    }
+
+    /// The offsets toward the light that raise a receiver by `heights`; `up` = the y of the direction to the light.
+    /// Cascades past the third keep the last value.
+    fn along_light(&self, up: f32) -> Option<bevy::pbr::CascadeDepthBias> {
+        let heights = self.heights.filter(|_| up > 1e-3)?;
+        Some(bevy::pbr::CascadeDepthBias(std::array::from_fn(|i| heights[i.min(2)] / up)))
+    }
+}
+
+/// Keeps the sun's per-cascade bias on [`SunSelfBias`]. Retail has no normal bias, so the sun's is off with it.
+#[allow(clippy::type_complexity)]
+fn advance_sun_self_bias(
+    mut commands: Commands,
+    bias: Option<Res<SunSelfBias>>,
+    mut suns: Query<
+        (Entity, &mut DirectionalLight, &GlobalTransform, Option<&bevy::pbr::CascadeDepthBias>),
+        (With<crate::retail_character::ShadowSource>, Without<WorldShadowLight>),
+    >,
+) {
+    for (entity, mut light, transform, current) in &mut suns {
+        if light.illuminance <= 0.0 {
+            continue;
+        }
+        let wanted = bias.as_ref().and_then(|b| b.along_light(transform.back().y));
+        if current.copied() == wanted {
+            continue;
+        }
+        info!("SUN_SELF_BIAS heights={:?} along_light={wanted:?}", bias.as_ref().and_then(|b| b.heights));
+        match wanted {
+            Some(wanted) => {
+                commands.entity(entity).insert(wanted);
+                light.shadow_normal_bias = 0.0;
+            }
+            None => {
+                commands.entity(entity).remove::<bevy::pbr::CascadeDepthBias>();
+                light.shadow_normal_bias = DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS;
+            }
+        }
     }
 }
 
@@ -402,6 +461,7 @@ fn load_prop_world_shadow(mut commands: Commands, config: Res<crate::config::Con
     let params = rows.as_deref().and_then(PropWorldShadow::from_rows).unwrap_or_default();
     info!("PROP_WORLD_SHADOW floor={:.3} window={:.1} from_data={}", params.floor, params.window, params.retail.is_some());
     commands.insert_resource(params);
+    commands.insert_resource(rows.as_deref().and_then(SunSelfBias::from_rows).unwrap_or_default());
 }
 
 fn advance_prop_world_shadow(params: Option<Res<PropWorldShadow>>, mut state: ResMut<FrameStateData>) {
@@ -2641,10 +2701,15 @@ fn load_view_dot_light(mut commands: Commands, config: Res<crate::config::Config
 /// `g_ViewDotLight` for this frame from the retail camera's forward axis.
 fn advance_view_dot_light(
     params: Option<Res<ViewDotLightParams>>,
+    scene: Option<Res<crate::nis_looks::NisLook>>,
     mut state: ResMut<FrameStateData>,
     cameras: Query<&GlobalTransform, With<RetailTone>>,
 ) {
-    let params = params.map(|p| *p).unwrap_or_default();
+    let mut params = params.map(|p| *p).unwrap_or_default();
+    // A cutscene take's sun direction (828012D0).
+    if let Some(sun) = scene.and_then(|s| s.sun) {
+        params.light = sun;
+    }
     if let Some(camera) = cameras.iter().next() {
         state.view_dot_light = params.value(camera.forward().as_vec3());
     }
@@ -2742,6 +2807,7 @@ impl Plugin for RetailRenderPlugin {
                 crate::retail_exposure::RetailExposurePlugin,
                 // After the exposure plugin: its render graph edge needs the tone pass node.
                 crate::nis_fisheye::NisFisheyePlugin,
+                crate::piece_look::PieceLookPlugin,
                 crate::skater_ghost::GhostPlugin,
                 crate::video_screens::VideoScreensPlugin,
                 crate::movie_player::MoviePlayerPlugin,
@@ -2750,7 +2816,10 @@ impl Plugin for RetailRenderPlugin {
             .add_systems(Startup, (initialize_frame_state, load_pca, crate::water_look::load, load_view_dot_light, load_prop_world_shadow))
             .init_resource::<TrafficLightCycle>()
             .add_systems(Update, (advance_frame_state, advance_traffic_lights, advance_view_dot_light, advance_prop_world_shadow))
-            .add_systems(PostUpdate, advance_world_shadow_light.after(bevy::transform::TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                (advance_world_shadow_light, advance_sun_self_bias).after(bevy::transform::TransformSystems::Propagate),
+            );
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(
                 Render,
@@ -2777,6 +2846,64 @@ mod tests {
         assert_eq!(cascade_bounds_from_rows(&[[7.2, 1.8, 0.0, 0.0]]), None, "not increasing");
         assert_eq!(cascade_bounds_from_rows(&[[0.0; 4]]), None);
         assert_eq!(cascade_bounds_from_rows(&[]), None);
+    }
+
+    #[test]
+    fn sun_self_bias_is_the_disc_fraction_of_the_light_depth_range() {
+        let disc = [0.0025, 0.005, 0.012, 0.06];
+        let bias = SunSelfBias::from_rows(&[disc, [28.8, 12.0, 0.0, 0.0]]).unwrap();
+        for (height, expected) in bias.heights.unwrap().into_iter().zip([0.03, 0.06, 0.144]) {
+            assert!((height - expected).abs() < 1e-6, "{height} != {expected}");
+        }
+        assert_eq!(bias.retail, bias.heights);
+        assert_eq!(SunSelfBias::from_rows(&[disc, [28.8, 0.0, 0.0, 0.0]]), None, "an export without the range");
+        assert_eq!(SunSelfBias::from_rows(&[disc]), None);
+        assert_eq!(SunSelfBias::from_rows(&[[-0.1, 0.0, 0.0, 0.0], [28.8, 12.0, 0.0, 0.0]]), None);
+        // Moving along the light by the offset raises the receiver by the height, whatever the sun's elevation.
+        let to_light = Vec3::new(0.3, 0.6, -0.5).normalize();
+        let offsets = bias.along_light(to_light.y).unwrap().0;
+        for (i, offset) in offsets.into_iter().enumerate() {
+            assert!(((to_light * offset).y - bias.heights.unwrap()[i.min(2)]).abs() < 1e-6, "cascade {i}");
+        }
+        assert_eq!(bias.along_light(0.0), None, "a sun on the horizon");
+        assert_eq!(SunSelfBias::default().along_light(1.0), None);
+    }
+
+    #[test]
+    fn only_the_sun_takes_the_self_bias_and_gets_the_engine_bias_back() {
+        use bevy::{ecs::system::RunSystemOnce, pbr::CascadeDepthBias};
+        let mut world = World::new();
+        let down = GlobalTransform::from(Transform::default().looking_to(Vec3::NEG_Y, Vec3::X));
+        let sun = world.spawn((crate::retail_character::ShadowSource, DirectionalLight::default(), down)).id();
+        let receiver = DirectionalLight { illuminance: 0.0, shadow_normal_bias: 0.5, ..default() };
+        let receiver = world.spawn((crate::retail_character::ShadowSource, receiver, down)).id();
+        let normal_bias = |world: &World, e| world.get::<DirectionalLight>(e).unwrap().shadow_normal_bias;
+
+        world.run_system_once(advance_sun_self_bias).unwrap();
+        assert!(world.get::<CascadeDepthBias>(sun).is_none(), "no data: the engine's one bias");
+        assert_eq!(normal_bias(&world, sun), DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS);
+
+        world.insert_resource(SunSelfBias { retail: None, heights: Some([0.03, 0.06, 0.144]) });
+        world.run_system_once(advance_sun_self_bias).unwrap();
+        let applied = world.get::<CascadeDepthBias>(sun).unwrap().0;
+        assert!((applied[0] - 0.03).abs() < 1e-5 && (applied[2] - 0.144).abs() < 1e-5, "{applied:?}");
+        assert_eq!(normal_bias(&world, sun), 0.0);
+        assert!(world.get::<CascadeDepthBias>(receiver).is_none());
+        assert_eq!(normal_bias(&world, receiver), 0.5);
+
+        world.insert_resource(SunSelfBias::default());
+        world.run_system_once(advance_sun_self_bias).unwrap();
+        assert!(world.get::<CascadeDepthBias>(sun).is_none());
+        assert_eq!(normal_bias(&world, sun), DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS);
+    }
+
+    #[test]
+    fn the_shadow_lookup_reads_the_bias_of_its_cascade() {
+        let src = include_str!("../../../vendor/bevy_pbr/src/render/shadows.wgsl");
+        assert!(src.contains("(*cascade).depth_bias * (*light).direction_to_light.xyz"));
+        let types = include_str!("../../../vendor/bevy_pbr/src/render/mesh_view_types.wgsl");
+        let cascade = types.split("struct DirectionalCascade {").nth(1).unwrap().split('}').next().unwrap();
+        assert!(cascade.contains("depth_bias: f32"));
     }
 
     struct Recorded<A: Asset>(Vec<A>);

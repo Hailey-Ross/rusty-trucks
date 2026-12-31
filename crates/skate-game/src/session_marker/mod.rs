@@ -1,7 +1,7 @@
 //! Manual session markers. Automatic bail recovery owns a different checkpoint.
 mod effect;
 mod hud;
-mod noise;
+pub(crate) mod noise;
 mod state;
 mod validation;
 use crate::{

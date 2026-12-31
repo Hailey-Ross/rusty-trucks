@@ -71,7 +71,7 @@ jobs:
           mkdir -p "$d/bin" "$d/licenses"
           git archive HEAD -- tools ':!tools/claude-skills' ':!tools/dev-bench' ':!tools/recomp-trace' ':!tools/skate-launcher' \
             SETUP.sh PLAY.sh README.md recomplauncher.json recomplauncher-setup.sh \
-            docs/images/skating-crab.png mods/Skyline_Drive_Mod | tar -x -C "$d"
+            docs/images/skating-crab.png mods/Skyline_Drive_Mod mods/BetterCarsExample | tar -x -C "$d"
           cp target/release/skate3rust "$d/bin/"
           # fast_refpack.py loads librefpack.so on every Unix (ctypes opens a .dylib by any name).
           cp target/native/${{ inputs.refpack }} "$d/tools/asset_pipeline/librefpack.so"

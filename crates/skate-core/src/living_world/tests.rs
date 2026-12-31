@@ -1176,3 +1176,56 @@ fn world_script_spawns_stay_out_of_the_roster_and_leave_with_their_owner() {
     assert_eq!(world.reset_world().len(), 1);
     assert_eq!(world.placed_count(), 0);
 }
+
+#[test]
+fn a_clear_takes_census_peds_and_cars_only() {
+    let map = map();
+    let obs = [still(0.0, 0.0)];
+    let inputs = offline(&obs, &map);
+    let mut world = LivingWorld::new(config(), 42);
+    for _ in 0..8 {
+        world.step(&inputs);
+    }
+    world.spawn_placed(Kind::Pedestrian, "skate_coach", 5, [1.0, 0.0, 0.0], 0.0);
+    world.spawn_scripted([7; 16], "andrew_reynolds", None, 1, [1.0, 0.0, 0.0], 0.0);
+    let (peds, cars) = (world.count(Kind::Pedestrian), world.count(Kind::Vehicle));
+    let east = |l: &population::Live| l.position[0] > 0.0;
+    let expected: Vec<_> = [Kind::Pedestrian, Kind::Vehicle].into_iter().flat_map(|k| world.live(k)).filter(|l| east(l)).map(|l| l.id).collect();
+    assert!(!expected.is_empty() && expected.len() < peds + cars);
+    let gone = world.clear_ambient(&east);
+    let ids: Vec<_> = gone.iter().map(|d| match d { Decision::Despawn(r) => r.id, _ => panic!("{d:?}") }).collect();
+    assert_eq!(ids, expected, "in id order, peds first");
+    assert_eq!(world.count(Kind::Pedestrian) + world.count(Kind::Vehicle), peds + cars - expected.len());
+    world.clear_ambient(&|_| true);
+    assert_eq!(world.count(Kind::Pedestrian) + world.count(Kind::Vehicle), 0);
+    assert_eq!((world.placed_count(), world.scripted_count()), (1, 1), "placed peds and challenge riders stay");
+}
+
+#[test]
+fn no_ped_spawns_inside_a_closed_volume_but_cars_do() {
+    let map = map();
+    let obs = [still(0.0, 0.0)];
+    let closed = [crate::triggers::OrientedBox::axis_aligned([0.0, -5.0, -200.0], [200.0, 5.0, 200.0])];
+    let mut inputs = offline(&obs, &map);
+    inputs.closed_to_peds = &closed;
+    let mut world = LivingWorld::new(config(), 42);
+    let (mut peds, mut cars_inside) = (0, 0);
+    for _ in 0..2000 {
+        let d = world.step(&inputs);
+        for s in spawns(&d, Kind::Pedestrian) {
+            assert!(s.position[0] < 0.0, "{:?}", s.position);
+            peds += 1;
+        }
+        cars_inside += spawns(&d, Kind::Vehicle).iter().filter(|s| s.position[0] > 0.0).count();
+        // Everybody leaves again, so the spawner keeps trying.
+        world.clear_ambient(&|_| true);
+    }
+    assert!(peds > 0 && cars_inside > 0, "{peds} {cars_inside}");
+    inputs.closed_to_peds = &[];
+    let reopened = (0..2000).any(|_| {
+        let d = world.step(&inputs);
+        world.clear_ambient(&|_| true);
+        spawns(&d, Kind::Pedestrian).iter().any(|s| s.position[0] > 0.0)
+    });
+    assert!(reopened, "an emptied list opens the volume again");
+}

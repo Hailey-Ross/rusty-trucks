@@ -154,6 +154,7 @@ pub(super) fn publish(physics: &mut GamePhysics, skater: &mut SkaterRuntime) -> 
         physical.state.counter_36 = output.word_36;
         physical.state.skitch_value_40 = output.word_40;
     }
+    physical.ground.flag_325 = u8::from(output.as_ref().is_some_and(|o| o.ground_32.processed_flag_2484_bit_13));
     if let Some(output) = &output {
         physical.state.skitch_value_40 = output.state_28.grab_spline_object_id;
         physical.state.signed_ground_step_84 = u8::from(output.state_28.flag_84);

@@ -12,6 +12,28 @@ use bevy::prelude::*;
 pub(crate) struct NpcOutfit {
     profile: serde_json::Value,
     pieces: Vec<(Entity, String, String)>,
+    /// This NPC's own materials with a dirt picture, and the amount they show.
+    dirty: Vec<Handle<SkaterMaterial>>,
+    dirt: f32,
+}
+
+impl NpcOutfit {
+    pub(crate) fn dirt_shown(&self) -> f32 {
+        self.dirt
+    }
+
+    /// Nothing before the look is bound.
+    pub(crate) fn set_dirt(&mut self, amount: f32, materials: &mut Assets<SkaterMaterial>) {
+        if self.dirty.is_empty() || self.dirt == amount {
+            return;
+        }
+        self.dirt = amount;
+        for handle in &self.dirty {
+            if let Some(m) = materials.get_mut(handle) {
+                m.extension.dirt.x = amount;
+            }
+        }
+    }
 }
 
 fn slot_look<'a>(state: &PopulationState, looks: &'a SaveSlotLooks, character: &str) -> Option<&'a serde_json::Value> {
@@ -28,7 +50,7 @@ pub(crate) fn present_outfits(
     parts: Option<ResMut<crate::customiser_parts::Parts>>,
     materials: Option<ResMut<Assets<SkaterMaterial>>>,
     skater: Res<crate::physics::SkaterRuntime>,
-    mut npcs: Query<(Entity, &NpcSkater, Option<&NpcOutfit>, Option<&mut NpcPuppet>)>,
+    mut npcs: Query<(Entity, &NpcSkater, Option<&mut NpcOutfit>, Option<&mut NpcPuppet>)>,
     skins: Query<(Entity, &bevy::mesh::skinning::SkinnedMesh)>,
     nodes: Query<(&Name, &Transform)>,
     parents: Query<&ChildOf>,
@@ -38,7 +60,7 @@ pub(crate) fn present_outfits(
 ) {
     let (Some(looks), Some(mut parts), Some(mut materials)) = (looks, parts, materials) else { return };
     for (e, npc, outfit, puppet) in &mut npcs {
-        let Some(outfit) = outfit else {
+        let Some(mut outfit) = outfit else {
             if puppet.is_some() {
                 continue;
             }
@@ -59,7 +81,7 @@ pub(crate) fn present_outfits(
                 let piece = commands.spawn((SceneRoot(scene), crate::customiser_parts::PartRoot(id.to_owned()), ChildOf(container))).id();
                 pieces.push((piece, id.to_owned(), mid.to_owned()));
             }
-            commands.entity(e).insert((NpcOutfit { profile, pieces }, NpcPuppet { scene: Some(container), bindings: None, style: crate::custom_models::native_animation_style(&npc.character) }));
+            commands.entity(e).insert((NpcOutfit { profile, pieces, dirty: Vec::new(), dirt: 0.0 }, crate::dirt::NpcDirt::default(), NpcPuppet { scene: Some(container), bindings: None, style: crate::custom_models::native_animation_style(&npc.character) }));
             continue;
         };
         let Some(mut puppet) = puppet else { continue };
@@ -85,15 +107,21 @@ pub(crate) fn present_outfits(
                 continue;
             }
         };
+        let mut dirty = Vec::new();
         for (piece, id, mid) in &outfit.pieces {
             let Some(material) = parts.profile_material(id, mid, &outfit.profile, &materials) else { continue };
+            let has_dirt = material.extension.dirt_texture.is_some();
             let handle = materials.add(material);
+            if has_dirt {
+                dirty.push(handle.clone());
+            }
             for (mesh, _) in &skins {
                 if parents.iter_ancestors(mesh).any(|p| p == *piece) {
                     commands.entity(mesh).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(handle.clone()));
                 }
             }
         }
+        outfit.dirty = dirty;
         let weights: Vec<f32> = parts.library.morphs.iter().enumerate()
             .map(|(i, n)| outfit.profile["morphs"][n].as_f64().unwrap_or(if (2..19).contains(&i) { 0.25 } else { 0.0 }).clamp(0.0, 0.5) as f32)
             .collect();
@@ -110,5 +138,26 @@ pub(crate) fn present_outfits(
         commands.entity(container).insert(Visibility::Inherited);
         info!("LIVING_WORLD teammate look bound #{} {} ({} parts)", npc.id.serial, npc.character, outfit.pieces.len());
         puppet.bindings = Some(bindings);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dirt_reaches_the_npcs_own_materials_only_when_it_changes() {
+        let mut materials = Assets::<SkaterMaterial>::default();
+        let (own, other) = (materials.add(SkaterMaterial::default()), materials.add(SkaterMaterial::default()));
+        let mut outfit = NpcOutfit { profile: serde_json::Value::Null, pieces: Vec::new(), dirty: Vec::new(), dirt: 0.0 };
+        outfit.set_dirt(0.5, &mut materials);
+        assert_eq!(outfit.dirt_shown(), 0.0, "not bound yet: tried again later");
+        outfit.dirty.push(own.clone());
+        outfit.set_dirt(0.5, &mut materials);
+        assert_eq!(materials.get(&own).unwrap().extension.dirt.x, 0.5);
+        assert_eq!(materials.get(&other).unwrap().extension.dirt.x, 0.0);
+        materials.get_mut(&own).unwrap().extension.dirt.x = 9.0;
+        outfit.set_dirt(0.5, &mut materials);
+        assert_eq!(materials.get(&own).unwrap().extension.dirt.x, 9.0, "the same amount writes nothing");
     }
 }

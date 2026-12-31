@@ -16,6 +16,8 @@ struct VehicleParams {
     literals: vec4<f32>,
     // m_params (c14..c19 = rows 0..5) of the material's vault row.
     rows: array<vec4<f32>, 9>,
+    // x: paint finish, 0 matte .. 1 glossy (retail).
+    finish: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: VehicleParams;
@@ -33,11 +35,13 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
     // Retail lights in squared space: lin = diffuse^2.
     let lin = character_albedo(tex.rgb);
     var albedo = lin;
+    var gloss = 1.0;
     if glass {
         // vehicle_glass_defaultPS has no diffuse map: the albedo is m_params[4].rgb.
         albedo = p.rows[4].rgb;
     } else if lin.g < p.literals.w {
         albedo = lin.r * p.red.rgb + lin.b * p.blue.rgb;
+        gloss = p.finish.x;
     }
     let mapped = character_normal(i.world_position, i.world_normal, i.uv, textureSample(normal_map, normal_sampler, i.uv).xy);
     let vn = select(normalize(i.world_normal), mapped, p.options.y > 0.0);
@@ -64,7 +68,7 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
         env = character_albedo(textureSample(environment, environment_sampler, vec3<f32>(-rv.x, -rv.y, rv.z)).rgb);
     }
     let fres = pow(max(1.0 - saturate(dot(vn, vd)), 1e-6), p.rows[1].w);
-    var refl = (spec * p.rows[2].rgb + env) * fres;
+    var refl = (spec * p.rows[2].rgb * mix(0.25, 1.0, gloss) + env * gloss) * fres;
     var alpha = p.options.z;
     if glass {
         alpha *= p.rows[4].w;

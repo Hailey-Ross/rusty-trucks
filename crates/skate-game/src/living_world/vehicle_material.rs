@@ -21,6 +21,8 @@ pub(crate) struct VehicleParams {
     /// Ambient literal (rgb), mask literal (w).
     pub literals: Vec4,
     pub rows: [Vec4; 9],
+    /// x: paint finish, 0 matte .. 1 glossy (retail).
+    pub finish: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -78,7 +80,7 @@ impl Program {
 
 /// The uniform of one car material: `rows` from the material's vault row, the palette pair
 /// scaled by `gain`, `light` from the character lighting.
-pub(crate) fn params(program: Program, rows: &[[f32; 4]], chassis: [f32; 4], secondary: [f32; 4], gain: f32, light: Vec4, normal_map: bool, environment: bool) -> VehicleParams {
+pub(crate) fn params(program: Program, rows: &[[f32; 4]], chassis: [f32; 4], secondary: [f32; 4], gain: f32, gloss: f32, light: Vec4, normal_map: bool, environment: bool) -> VehicleParams {
     let scale = |c: [f32; 4]| Vec4::new(c[0] * gain, c[1] * gain, c[2] * gain, c[3]);
     VehicleParams {
         light,
@@ -87,6 +89,7 @@ pub(crate) fn params(program: Program, rows: &[[f32; 4]], chassis: [f32; 4], sec
         options: Vec4::new(f32::from(program == Program::Glass), f32::from(normal_map), 1.0, f32::from(environment)),
         literals: Vec3::from_array(AMBIENT).extend(skate_core::living_world::peds::colorize::MASK_GREEN_SQ_MAX),
         rows: std::array::from_fn(|i| rows.get(i).map_or(Vec4::ZERO, |r| Vec4::from_array(*r))),
+        finish: Vec4::new(gloss, 0.0, 0.0, 0.0),
     }
 }
 

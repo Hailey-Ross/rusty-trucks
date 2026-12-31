@@ -255,7 +255,7 @@ fn scoring_event(variant: i32, competitor: usize, points: f32) -> Event {
     use skate_core::challenges::contest_run::{air_contest, variant as kind, CompletedAir};
     if air_contest(variant) {
         let air = CompletedAir { ticks: (points * 60.0) as u32, horizontal_distance: points, height: points, grab_time: points,
-            spin_half_turns: (points / 180.0) as i32, flips: 0 };
+            spin_half_turns: (points / 180.0) as i32, flips: 0, ..Default::default() };
         Event::Air { competitor, points: skate_core::challenges::contest_run::air_points(variant, &air).unwrap_or(0.0), air }
     } else if variant == kind::GRIND_LENGTH {
         Event::Grind { competitor, points, length: points }

@@ -145,8 +145,8 @@ audio tuning domain). A mod API still needs these:
 ### NOT RETAIL YET (step 3 choices)
 
 - Blend mode: matches retail (research b1173, 2026-12-26). The ParticleManager setup (recomp `sub_82D9BC38`) stores
-  a lionREC effect instance at +0xA6C (`bl 0x82ca6150`, `stw r3,2668(r30)`, main checked); its technique "default"
-  (`sub_82CDE0F8`) picks blend entry 19 (table 0x8307DE80 +76, main checked), depth entry 17 and rasterizer 0, and
+  a lionREC effect instance at +0xA6C (`bl 0x82ca6150`, `stw r3,2668(r30)`, checked); its technique "default"
+  (`sub_82CDE0F8`) picks blend entry 19 (table 0x8307DE80 +76, checked), depth entry 17 and rasterizer 0, and
   every particle type draws with it. Values from the table builder 82CF5A10 [code]: color SRC_ALPHA / INV_SRC_ALPHA /
   ADD, alpha ONE / ONE / ADD, alpha test GREATEREQUAL 1/255, depth test LESSEQUAL with no depth write, cull none. Our
   `AlphaMode::Blend`, unlit, double sided, no depth write is the same look. Left: Bevy blends the target's alpha with
@@ -205,7 +205,7 @@ Verification: `particles` test `a_splash_follows_the_skater_under_water_and_is_r
 ## Props: retail shows no prop dust (2026-12-26)
 
 The particle singleton's prop (DMO) list (+8460 count, +8464 array, +8468 byte) is only ever written by its init
-82798DA0, with zero (`li r26,0`; recomp `skate3_recomp.35.cpp` 12143 / 12147, checked by main), and only read by
+82798DA0, with zero (`li r26,0`; recomp `skate3_recomp.35.cpp` 12143 / 12147, checked), and only read by
 827991A0, which hands it to 8279AB10; that loop is skipped at count 0 [code]. So the `props` rows of effects.json
 (`dmodustland`, `dmodustslide`, `small_dmo`, `water`) are data no retail code spawns, and the engine spawns none
 either. Not checked: indexed stores with computed offsets and code the recomp did not translate (no sign of either).
@@ -214,13 +214,13 @@ while the entry is not airborne, slot B following the entry while bit 30 is set)
 
 ## Particles: retail constants (2026-12-26)
 
-Research b1171 (Ghidra dumps and the generated recomp; main checked the seed code and the color scale address).
+Research b1171 (Ghidra dumps and the generated recomp; checked the seed code and the color scale address).
 
 - Color base C (8232F900) = (1, 1, 1, 0) [data]. Alpha 0: the fade sets alpha on every update
   (`skate-core/src/particles.rs`, the fade step), so it only matters for a particle drawn before its first update.
   `Constants::color_base` now defaults to it.
 - LCG seed [code + data]: the ParticleManager constructor loads 82FCA3AC, adds 42 and stores it to 830C7240 and back
-  (recomp `sub_82D9BFE8`: `lwz r11,-23636(r10)`, `addi r11,r11,42`, `stw r11,29248(r9)`, main checked). 82FCA3AC
+  (recomp `sub_82D9BFE8`: `lwz r11,-23636(r10)`, `addi r11,r11,42`, `stw r11,29248(r9)`, checked). 82FCA3AC
   starts as 0x12345678 [data, b1171 dump], so the first manager's seed is 0x123456A2. `Constants::rng_seed` holds it
   and the game's manager starts from it. Not checked: how many managers retail builds (each adds 42), and whether
   827B2A3C (PresCamera spline shot) and 827B2100 (VisualIndicator) draw from the same stream during play.
@@ -261,7 +261,7 @@ Still open from the moddability list above: an effects.json overlay merged by em
 ## Particle density setting (2026-12-26)
 
 Not retail. Retail has no particle cap setting and never reads an emitter row's `MaxParticleCount` (research b1108,
-`.local/research/b1108-particle-effects.md`; the recomp particle functions have no read of row +184, main checked).
+`.local/research/b1108-particle-effects.md`; the recomp particle functions have no read of row +184, checked).
 This is our own performance option for slower machines, the Steam Deck first.
 
 What it does: Particle Density has the steps 100% (default), 75%, 50%, 25% and Off.

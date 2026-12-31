@@ -22,11 +22,21 @@ pub fn retail_levels() -> [Option<ShakeLevel>; 4] {
     [None, level(3, 0.35), level(3, 1.0), level(4, 1.0)]
 }
 
-/// `2 x sin(R)` of retail's gain `g = 2 x amp x sin(R)`. NOT RETAIL YET: R is a global angle (setter `82674C08`) whose
-/// writers are not found (b400), so ours holds 2 sin(R) at 1 (R = 30 degrees).
-pub const GAIN_FACTOR: f32 = 1.0;
+/// The view angle (radians) at which a shake has its plain strength.
+pub const REFERENCE_VIEW: f32 = std::f32::consts::FRAC_PI_3;
 
-/// The shake at `t` s into the take (82C8AF50, b399): docs/hails-additions/37-instant-replay.md#shake-sample
+/// The shake's strength at a view angle (both radians): a longer lens shakes less (82C8AF50, 828F2410).
+pub fn view_gain(view: f32, reference: f32) -> f32 {
+    (view * 0.5).sin() / (reference * 0.5).sin()
+}
+
+/// A [`sample`] in a camera's right, up, back axes (docs/hails-additions/37-instant-replay.md#shake-axes): the rotation
+/// (not normalized) and the offset, multiplied in on the camera's side.
+pub fn to_view((q, p): ([f32; 4], [f32; 3])) -> ([f32; 4], [f32; 3]) {
+    ([-q[0], q[2], -q[1], q[3]], [-p[1], p[2], -p[0]])
+}
+
+/// The shake at `t` s into the take as the evaluator builds it (82C8AF50, b399); [`to_view`] turns it to camera axes.
 pub fn sample(clips: &ShakeClips, level: Option<ShakeLevel>, t: f64) -> Option<([f32; 4], [f32; 3])> {
     let level = level?;
     let keys = clips.clips.get(level.clip).filter(|k| !k.is_empty())?;
@@ -35,7 +45,7 @@ pub fn sample(clips: &ShakeClips, level: Option<ShakeLevel>, t: f64) -> Option<(
     let i = (f.floor() as usize) % n;
     let j = (i + 1) % n;
     let a = (f - f.floor()) as f32;
-    let g = level.amplitude * GAIN_FACTOR;
+    let g = level.amplitude;
     let rotation = |k: &[f32; 6]| {
         let (x, y, z) = (k[0] * g, k[2] * g, -k[1] * g);
         let w = (1.0 - (x * x + y * y + z * z).sqrt()).max(0.0).sqrt();
@@ -50,6 +60,16 @@ pub fn sample(clips: &ShakeClips, level: Option<ShakeLevel>, t: f64) -> Option<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_moves_and_turns_the_camera_in_its_own_axes() {
+        let clips = ShakeClips { key_rate: 30.0, clips: vec![vec![[0.01, 0.02, 0.03, 0.1, 0.2, 0.3]; 2]] };
+        let (q, p) = to_view(sample(&clips, Some(ShakeLevel { clip: 0, amplitude: 1.0, frequency: 1.0 }), 0.0).unwrap());
+        assert_eq!(p, [0.1, 0.2, 0.3]);
+        assert_eq!([q[0], q[1], q[2]], [-0.01, -0.02, -0.03]);
+        assert!((view_gain(REFERENCE_VIEW, REFERENCE_VIEW) - 1.0).abs() < 1e-6);
+        assert!((view_gain(std::f32::consts::PI, REFERENCE_VIEW) - 2.0).abs() < 1e-6);
+    }
 
     #[test]
     fn off_and_empty_clips_do_nothing_and_keys_step_at_the_clip_rate() {

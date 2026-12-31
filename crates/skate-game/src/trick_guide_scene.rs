@@ -1,10 +1,11 @@
 //! The Trick Guide's 3D demo behind FE 14 (0x82618A40, 82619A20): the player rig plays the clip in the set.
 //! Camera track, render location and gaps: docs/hails-additions/31-retail-menus.md#trick-guide-demo-code
-use crate::{animation::AnimationStatus, map_render::{MapEntity, SceneCommands, StagedAssets}, world::PlayerRoot};
+use crate::{animation::AnimationStatus, faces::ClipFace, map_render::{MapEntity, SceneCommands, StagedAssets}, world::PlayerRoot};
 use bevy::{camera::visibility::RenderLayers, ecs::system::SystemState, mesh::skinning::SkinnedMesh, prelude::*};
 use skate_core::animation::{output, pose_sample::{sample_key, select_frames}};
 use skate_core::camera_track::{CameraSpace, CameraTrack};
-use skate_data::{scene_clip::SceneClip, skate_map::SkateMap};
+use crate::nis_camera::{Channels, NisCameraTuning, NisFlash, NisFlashTuning, TAKE_NEAR, hold_near, passed, seek};
+use skate_data::{ice_camera::{FreezePoint, VIEW_SCENE, freeze_points, scene_tracks}, scene_clip::SceneClip, skate_map::SkateMap};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 /// The demo's render layer: the set, the player's meshes while the demo runs, and the gameplay camera then.
@@ -28,26 +29,34 @@ pub(crate) struct TrickGuideDemo {
 #[derive(Component)]
 struct SetEntity;
 
+type FacedClip = (Arc<SceneClip>, Option<Arc<ClipFace>>);
+
 #[derive(Default)]
 struct Scene {
     /// Scene folder: `SKATE3_TRICK_GUIDE_SCENE` (dev export) or `<assets>/private/hud/scene`.
     root: Option<PathBuf>,
     set: Option<Option<Arc<SkateMap>>>,
-    clips: HashMap<String, Option<Arc<SceneClip>>>,
+    clips: HashMap<String, Option<FacedClip>>,
     /// The ViewScene camera tracks (`ice_000.bin` next to the clips).
     tracks: Option<Arc<Vec<CameraTrack>>>,
+    /// Per track, its lens and time scale, and its points that set the scene time.
+    channels: Channels,
+    points: Vec<Vec<FreezePoint>>,
     active: bool,
     /// Requested clip and the settle countdown; the playing clip, its time and the rig bound to its bones.
     requested: String,
     requested_track: i16,
     settle: f32,
-    playing: Option<(String, Arc<SceneClip>)>,
+    playing: Option<(String, FacedClip)>,
     track: i16,
     time: f32,
+    /// The scene clock's rate; the value read in a frame counts from the next one (828F1B38).
+    rate: f32,
     bindings: Option<AnimationStatus>,
     layers: Vec<(Entity, Option<RenderLayers>)>,
     camera: Option<(Entity, Option<RenderLayers>)>,
     fov: Option<f32>,
+    near: Option<f32>,
 }
 
 pub(crate) struct TrickGuideScenePlugin;
@@ -92,46 +101,61 @@ fn drive(world: &mut World, mut scene: Local<Scene>) {
     }
     let wanted = (scene.settle <= 0.0 && !scene.requested.is_empty()).then(|| scene.requested.clone());
     if let Some(name) = wanted.filter(|n| scene.playing.as_ref().is_none_or(|(p, _)| p != n)) {
-        if let Some(clip) = clip(&mut scene, &name) {
+        if let Some((clip, face)) = clip(&mut scene, &name) {
             scene.bindings = bind(world, player, &clip);
             let hips = clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
             let at = pose(&clip, 0.0).map(|g| crate::animation::native_matrix(g[hips]).w_axis.truncate());
             info!("TRICK_GUIDE_DEMO play {name}: {} frames at {} fps, {} joints bound, hips at {at:?}, root {:?}",
                 clip.frames.len(), clip.fps, scene.bindings.as_ref().map_or(0, |b| b.online_bindings().len()),
                 world.get::<GlobalTransform>(player).map(|t| t.translation()));
-            scene.playing = Some((name, clip));
+            scene.playing = Some((name, (clip, face)));
             scene.track = scene.requested_track;
             scene.time = 0.0;
+            scene.rate = 1.0;
         }
     }
-    let Some((_, clip)) = scene.playing.clone() else { return };
-    // NOT RETAIL YET: looping assumed (ViewScene's loop mode; TrickGuideLoop is enum value 9, its use unread).
-    scene.time = (scene.time + delta_ms / 1000.0) % clip.duration().max(1e-3);
+    let Some((_, (clip, face))) = scene.playing.clone() else { return };
+    let index = usize::try_from(scene.track).ok();
+    let points = index.and_then(|i| scene.points.get(i)).map_or(&[][..], Vec::as_slice);
+    let (step, duration) = (delta_ms / 1000.0 * scene.rate, clip.duration().max(1e-3));
+    let look = world.get_resource::<NisFlashTuning>()
+        .and_then(|t| passed(points, duration, scene.time, scene.time + step).find_map(|p| t.of(p.command)));
+    if let (Some(look), Some(mut flash)) = (look, world.get_resource_mut::<NisFlash>()) {
+        flash.fire(&look, &Default::default());
+    }
+    scene.time = advance(scene.time, step, duration, points);
     let Some(globals) = pose(&clip, scene.time) else { return };
-    if let Some(bindings) = &scene.bindings {
+    if let Some(bindings) = &mut scene.bindings {
         let matrices: Vec<Mat4> = globals.iter().copied().map(crate::animation::native_matrix).collect();
         for (entity, transform) in bindings.pose_transforms(&matrices) {
             if let Some(mut node) = world.get_mut::<Transform>(entity) {
                 *node = transform;
             }
         }
+        crate::faces::pose_scene(world, &mut bindings.face, face.as_deref(), &globals);
     }
     let root = world.get::<GlobalTransform>(player).copied().unwrap_or_default();
-    let track = usize::try_from(scene.track).ok().and_then(|i| scene.tracks.as_ref()?.get(i).cloned());
-    let (eye, look, roll, fov) = match track {
-        Some(track) => {
+    let track = index.and_then(|i| Some((i, scene.tracks.as_ref()?.get(i).cloned()?)));
+    let tuning = world.get_resource::<NisCameraTuning>().copied().unwrap_or_default();
+    let (eye, look, roll, fov, near) = match track {
+        Some((i, track)) => {
             // Retail fits the track to the clip ("Fixing Camera Group length"; sub_82820E98 writes the clip length).
             let time = scene.time * track.length / clip.duration().max(1e-3);
-            let Some(sample) = track.sample(time) else { return };
+            scene.rate = scene.channels.rate(i, time, &tuning);
+            let Some(mut sample) = track.sample(time) else { return };
+            if let Some(mm) = scene.channels.lens_mm(i, time) {
+                sample.lens_mm = mm;
+            }
             let skater = crate::animation::native_matrix(globals[0]).w_axis.truncate();
             (place(sample.eye, sample.eye_space, skater), place(sample.look, sample.look_space, skater), sample.dutch,
-                Some(sample.fov_radians()))
+                Some(sample.fov_radians()), Some(scene.channels.near(i, time).unwrap_or(TAKE_NEAR)))
         }
         // No track (-1, or no ice_000.bin): a side view of the hips, the skater in the left third.
         None => {
+            scene.rate = 1.0;
             let hips = clip.bone_names.iter().position(|n| n == "HIPS").unwrap_or(0);
             let target = crate::animation::native_matrix(globals[hips]).w_axis.truncate();
-            (target + Vec3::new(1.2, 0.6, 5.5), target + Vec3::new(1.6, 0.0, 0.0), 0.0, None)
+            (target + Vec3::new(1.2, 0.6, 5.5), target + Vec3::new(1.6, 0.0, 0.0), 0.0, None, None)
         }
     };
     let (eye, look) = (root.transform_point(eye), root.transform_point(look));
@@ -142,13 +166,23 @@ fn drive(world: &mut World, mut scene: Local<Scene>) {
             // -2*pi*dutch about the forward axis in track space, i.e. -dutch turns about Bevy's local Z.
             transform.rotate_local_z(-roll * std::f32::consts::TAU);
         }
-        if let (Some(fov), Some(mut projection)) = (fov, world.get_mut::<Projection>(camera)) {
+        if let Some(mut projection) = world.get_mut::<Projection>(camera) {
             if let Projection::Perspective(p) = &mut *projection {
-                scene.fov.get_or_insert(p.fov);
-                p.fov = fov;
+                if let Some(fov) = fov {
+                    scene.fov.get_or_insert(p.fov);
+                    p.fov = skate_core::camera_track::projected_fov(fov);
+                }
+                hold_near(p, near, &mut scene.near);
             }
         }
     }
+}
+
+/// The scene time after `step` seconds. The track is fitted to the clip, so its points sit at fractions of `duration`.
+/// NOT RETAIL YET: a track without such a point (19) wraps at the clip's end; what retail does there was not checked.
+fn advance(time: f32, step: f32, duration: f32, points: &[FreezePoint]) -> f32 {
+    let next = time + step;
+    seek(points, time / duration, next / duration).unwrap_or(next) % duration
 }
 
 /// A track point in scene space (828F36B0): SPACE / AVATAR placement: docs/hails-additions/31-retail-menus.md#trick-guide-track-point
@@ -174,14 +208,14 @@ fn scene_root(world: &World) -> PathBuf {
     })
 }
 
-fn clip(scene: &mut Scene, name: &str) -> Option<Arc<SceneClip>> {
+fn clip(scene: &mut Scene, name: &str) -> Option<FacedClip> {
     let root = scene.root.clone()?;
     scene.clips.entry(name.to_owned()).or_insert_with(|| {
         // sub_82826488: "scene/trickguide/" + name + "1.abin".
         let path = root.join("trickguide").join(format!("{name}1.abin"));
-        std::fs::read(&path).map_err(|e| e.to_string()).and_then(SceneClip::parse)
+        crate::faces::load_scene_clip(&path)
             .inspect_err(|e| warn!("TRICK_GUIDE_DEMO clip {}: {e}", path.display()))
-            .ok().map(Arc::new)
+            .ok().map(|(clip, face)| (Arc::new(clip), face.map(Arc::new)))
     }).clone()
 }
 
@@ -228,8 +262,11 @@ fn start(world: &mut World, scene: &mut Scene, player: Entity) -> bool {
     if scene.tracks.is_none() {
         let path = root.join("ice_000.bin");
         match std::fs::read(&path).map_err(|e| e.to_string())
-            .and_then(|b| skate_data::ice_camera::scene_tracks(&b, skate_data::ice_camera::VIEW_SCENE)) {
-            Ok(tracks) => scene.tracks = Some(Arc::new(tracks)),
+            .and_then(|b| Ok((scene_tracks(&b, VIEW_SCENE)?, Channels::read(&b, VIEW_SCENE), freeze_points(&b, VIEW_SCENE)?))) {
+            Ok((tracks, channels, points)) => {
+                scene.tracks = Some(Arc::new(tracks));
+                (scene.channels, scene.points) = (channels, points);
+            }
             Err(e) => warn!("TRICK_GUIDE_DEMO camera tracks {} unavailable (run setup's refresh): {e}", path.display()),
         }
     }
@@ -329,6 +366,9 @@ fn start_layers(world: &mut World, scene: &mut Scene, player: Entity) {
 /// Screen close (vt+24 0x82618CA8 unloads the set): despawn it, give the meshes and camera their layers back.
 /// The gameplay presentation rewrites the rig and camera on its next frame.
 fn stop(world: &mut World, scene: &mut Scene) {
+    if let Some(mut flash) = world.get_resource_mut::<NisFlash>() {
+        *flash = NisFlash::default();
+    }
     let set: Vec<Entity> = world.query_filtered::<Entity, With<SetEntity>>().iter(world).collect();
     for entity in set {
         world.despawn(entity);
@@ -342,9 +382,10 @@ fn stop(world: &mut World, scene: &mut Scene) {
         }
     }
     if let Some((entity, layers)) = scene.camera.take() {
-        if let (Some(fov), Some(mut projection)) = (scene.fov.take(), world.get_mut::<Projection>(entity)) {
+        if let Some(mut projection) = world.get_mut::<Projection>(entity) {
             if let Projection::Perspective(p) = &mut *projection {
-                p.fov = fov;
+                p.fov = scene.fov.take().unwrap_or(p.fov);
+                hold_near(p, None, &mut scene.near);
             }
         }
         if let Ok(mut e) = world.get_entity_mut(entity) {
@@ -354,9 +395,39 @@ fn stop(world: &mut World, scene: &mut Scene) {
             }
         }
     }
+    if let Some(mut gameplay) = world.get_resource_mut::<AnimationStatus>() {
+        gameplay.face.rebind();
+    }
     scene.active = false;
     scene.playing = None;
     scene.requested.clear();
     scene.bindings = None;
     info!("TRICK_GUIDE_DEMO closed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_starts_over_at_its_tracks_last_point() {
+        let points = [FreezePoint { at: 0.9, command: 9, frames: 0 }];
+        assert!((advance(1.0, 0.5, 4.0, &points) - 1.5).abs() < 1e-6);
+        assert_eq!(advance(3.5, 0.2, 4.0, &points), 0.0, "3.6 s of 4 s");
+        assert!((advance(3.5, 0.2, 4.0, &[]) - 3.7).abs() < 1e-6);
+        assert!((advance(3.9, 0.2, 4.0, &[]) - 0.1).abs() < 1e-5, "without a point it wraps at the end");
+    }
+
+    /// SKATE3_ICE=<ice_000.bin>: the tracks the installed tricks use run at 75 percent (0, 1, 3) or full speed, and all
+    /// but 19 start over near their end.
+    #[test]
+    #[ignore]
+    fn the_installed_tracks_slow_down_and_start_over() {
+        let b = std::fs::read(std::env::var("SKATE3_ICE").expect("SKATE3_ICE")).unwrap();
+        let (channels, points) = (Channels::read(&b, VIEW_SCENE), freeze_points(&b, VIEW_SCENE).unwrap());
+        for (track, rate) in [(0, 0.75), (1, 0.75), (3, 0.75), (18, 1.0), (19, 1.0), (20, 1.0)] {
+            assert!((channels.rate(track, 1.0, &NisCameraTuning::default()) - rate).abs() < 1e-6, "{track}");
+            assert_eq!(seek(&points[track], 0.98, 1.0), (track != 19).then_some(0.0), "{track}");
+        }
+    }
 }

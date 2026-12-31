@@ -357,9 +357,46 @@ defaults stay, with a warning. A content override of the row sets any series (a 
 **Verification.** `test_environment` (the export), `retail_render::tests::cascade_bounds_come_from_the_split_row`,
 `retail_character::tests::the_sun_uses_the_retail_cascade_bounds`.
 
-**NOT RETAIL YET.** Per-cascade self bias (`g_CSMSelfBias` xyz, one per cascade): Bevy has one depth bias per light.
-The park editor and Trick Guide records are not switched in. The overlap between cascades is Bevy's default (retail's
-not read). Not seen in game yet.
+**NOT RETAIL YET.** The park editor and Trick Guide records are not switched in. Retail's cascades are camera-centered
+boxes with these values as half-widths (827FBDC8 passes them to 827FB200), and the character shader takes the smallest
+box that holds the pixel (|x| and |y| below 0.99) without a blend; ours are Bevy's view-depth slices with its default
+overlap. Not seen in game yet. The per-cascade self bias is D9d.
+
+## D9d: the sun's self-shadow bias per cascade (2026-12-30)
+
+**Problem.** Bevy has one depth bias per light (0.02 m toward the light, plus a normal bias of 1.8 texels) for every
+cascade of the sun map. Retail has one bias per cascade.
+
+**Retail evidence** (TU3 recomp for the code; credit: skate3recomp, rexglue / Xenia based static recompilation):
+- [shader] `defaultcharacter_defaultPS`: c31 is `g_CSMSelfBias` (constant table). Three predicated branches, one per
+  cascade, compute `reference = depth - bias` with bias .x for the first tile of the atlas (near), .y for the second,
+  .z for the third (far) (slots 49 / 46 / 43, negate bit set), saturate it (slot 63), and light a texel when
+  `stored >= reference` (slot 71). No normal bias. The depth comes from one row for all cascades (`CSM_Mat_Row2`).
+  `vehicle_defaultPS` and `vehicle_glass_defaultPS` list the same cascade rows and bias (their code was not decoded).
+- [code] 827FFFB0 fills it from Vector3 field 0x025E617C7D1937D0 of `rendering/cascade_shadowmap`.
+- [code] The unit: 827FC4D0 builds each cascade's draw matrix with 827FB608, whose depth is the world height,
+  `(f - y) / (f - n)`, the same as the props' world shadow map (D9b). 827F82F8 copies that matrix to `CSM_Mat_Row*`.
+  `f` / `n` = the middle height of one flagged entity's box (list at [0x83083C38]; which entity is not checked) +- 0.5 x
+  field 0xAED1DC9295489604, so the range is that field. With the record's Bool 0xFAABDFDD8BC4A547 set, `n` / `f` are
+  0x6B114AB816CAE7E0 / 0xF4754B764F978624 directly; without a flagged entity (827FC368), the casters' heights padded by
+  5% (0x82165A00), then by the same half field.
+- [data] Bias (0.0025, 0.005, 0.012), range 12.0 m, Bool 0: heights of 0.03 / 0.06 / 0.144 m. `csm_park_edit` has
+  the same range and no bias field of its own.
+
+**Change.** A receiver is lit when it lies at most `bias x range` in height below the caster on its sun ray. Moving it
+toward the light by `height / to_light.y` is the same test on our map, so `retail_render::SunSelfBias` holds the
+heights and `advance_sun_self_bias` puts them on the sun as `CascadeDepthBias` (a vendored bevy_pbr patch, see
+`vendor/README.md`) with the normal bias at 0. Characters, peds and cars read the sun map, and so do mod graphics with
+Bevy's own materials. The bias is in the export already; the range needs row 2 lane y of `rendering.cascade_shadowmap`.
+Without it (older exports) the bias stays as before.
+
+**Verification.** `retail_render::tests`: `sun_self_bias_is_the_disc_fraction_of_the_light_depth_range`,
+`only_the_sun_takes_the_self_bias_and_gets_the_engine_bias_back`, `the_shadow_lookup_reads_the_bias_of_its_cascade`.
+In game: the `SUN_SELF_BIAS` log line.
+
+**NOT RETAIL YET.** Props and the baked world read the single-cascade receiver map and keep its 0.002 m bias. The range
+without a flagged entity (it then follows the casters' heights) and retail's clamp to the height range are not
+ported. Whether retail's caster pass sets a raster depth bias is not checked. Not seen in game yet.
 
 ## Contact material blocks, held and free (2026-10-08)
 
@@ -785,9 +822,7 @@ retail's option to reset moved objects once they have been moved, which we want 
   (`world_reset_moved_props`). A reset is a one-shot world action that leaves nothing behind, so there is nothing to
   clean up on mod disable.
 
-**NOT RETAIL YET.** The Object Dropper editor (catalog, freecam, placement, snap, group select, delete, quick menu)
-is not ported: the row stays at 0.3 and LB + B is not wired, because pressing it in retail closes the phone and
-enters that editor. Decoded vs ours for the reset: the instant
+**NOT RETAIL YET.** The Object Dropper editor has since been ported (below, and doc 31 "Object Dropper quick menu"). Decoded vs ours for the reset: the instant
 re-place on the spawn transform is decoded; ours are the authored map pose as the spawn record, refusing the held
 object (retail unknown), no blocker test (retail refuses / acts when the spawn spot is blocked), no reset set
 gathering (retail may reset further DMOs with the object), no removal of record-less objects (we have none: no
@@ -825,6 +860,8 @@ lookup8 name guesser).
 arena, fps_cost, unlock) and `object-dropper.props.skate` / `.props.json`, the DMO package writer's output with one
 instance per prop (sidecar `library: true`): the templates the engine copies dropped objects from. `park_layout.recipe`
 now keeps each row's comp. Setup runs it after the park layouts; a failure leaves a map-status note.
+
+Terrain pieces: [doc 31](31-retail-menus.md#terrain-in-skatepark-worlds).
 
 **Verification.** `tools/asset_pipeline/test_object_dropper.py` (comps per row, cost and unlock, tabs by parent). A
 run on the disc: 23 categories, 119 props, 0 without a model, 5.7 s, package 17 MB plus a 23 MB sidecar. Engine:
@@ -865,13 +902,13 @@ speeds 0.15 / 0.1 / 0.1 (default / free_cam / object_spawner), the clamp switch 
 
 **Open and close.** The phone's LB + B (the row's Object Dropper face, no photographer armed) or
 `sdk.world.object_dropper(open)` sets `object_dropper::Session.requested`; the next update opens it (research b1173,
-825C79E0): cursor at the skater + (0, 1, 0), no clamp anchor, the tuning from the catalog, the skater's pad input
+825C79E0): the camera at a free place around the skater looking at the skater + (0, 1, 0) (doc 31 "Start camera, walls and refused spots"), the cursor with it, no clamp anchor, the tuning from the catalog, the skater's pad input
 blocked (`input::publish_actions`, as the replay does), gameplay not suspended (FE screen record `suspends_gameplay`
 false), and NPC skaters, peds and cars despawn and stop spawning until close (`LivingWorldSettings.editor_off`, applied
-each population tick; it leaves the player's own NPC setting and mod overrides alone). An orbit camera follows the cursor (retail editor camera 828863A0 / 82886CC8), the right stick turns it. A in
-the catalog drops the item in hand at the cursor and holds it there (`GamePhysics::place_prop` each update, retail
-moves the real object with the cursor); B places it, Y deletes it. Start or B in free cam close (825CB440 / 825C8278):
-the skater is placed at the cursor facing the camera (`travel_fit`), a still-held object is removed. In game
+each population tick; it leaves the player's own NPC setting and mod overrides alone). The camera stands at the cursor, or orbits the object in hand (828863A0 / 82886CC8), and the right stick turns it (doc 31 "Object Dropper quick menu", Camera). A in
+the catalog puts the item in hand in front of the camera and holds it there (`GamePhysics::place_prop` each update, retail
+moves the real object with the cursor); A places it, B cancels it (corrected 2026-12-30, doc 31 "Object Dropper quick menu"), Y deletes it. A over a placed object takes it in hand again, LB + A copies it, Y deletes it (doc 31 "Copying and moving placed objects"); holding A collects a group (doc 31 "Group select"). Start or B in free cam close (825CB440 / 825C8278):
+the skater is placed at the cursor facing the camera (`travel_fit`), a new object still in hand is removed, a taken one goes back. In game
 (DownTown, a dev mod opening it 5 s in): `SKATE_DROPPER open` at the skater, the skater is hidden while it is open (their
 roots' visibility, restored on close; physics keeps running because dropped props step in the player's solve). A
 second run closing it at 12 s: `SKATE_DROPPER close` at the cursor, the 10 s capture shows the dropper camera with no
@@ -893,14 +930,14 @@ A on an item first runs retail's gate (825CAC18, b1174): an item with an unlock 
 is on), then the budget must take one more object (8288EE08; ours: the smackable cap). Refused, the editor stays in
 the item list. [code]
 
-A locked item raises an FE popup (825CAC18, main read the checks in the recomp code 2026-12-29). Retail picks one of three by the item name's FNV-1 hash: when 82881F40 holds (the item's unlock name against the Name field of class 0xB61E4BF443B270A5 row `skatepark_unlock_drpepper_3` = key 0xDC7C9081FBACB65D, research b1201) popup 0xC2 (ID_ERROR_SKATE_PARK / ID_SKATEPARK_DRPEPPERLOCKEDASSET, OK); else when 82881D90 holds (825041F8(7, hash): {7, hash} in a `dlc_mapping` row's array 0xC90D657030918FDB, rows whose parent chain reaches `default`; the field's name is not decoded) no popup, only the fe sound 0x47F720222F2CAED4 = `core_error`; else when 82881E68 finds a DLC offer row (UnlockMgr_FindDlcRow 82503E10: class `dlc_mapping`, array 0x2BDFE21A12094B1D holding {7, hash}) popup 0xC1 (ID_SKATEPARK_ASSET_DLC_LOCKED, Yes / No); else 0xC0 (ID_SKATEPARK_ASSET_PROGRESSION_LOCKED, Yes / No). Kind 0, not cancelable (popup table 0x83028050, stride 0x38). [code] The disc's `dlc_mapping` has only its empty default row [data], so 0xC1 cannot show on a disc-only install. With the DLC packs' rows the dev install gives: the Dr Pepper vending machine 0xC2, the creator pack's 17 items and the play pack's item 0xC1, the other three unlock names 0xC0, none the sound [data, main checked the hashes 2026-12-29]. Ours ports all four (`object_dropper::LockRules` built from the collections when the dropper opens, so DLC and mod rows add to them; `locked_item_popup(reason)`; the sound path plays `core_error`); the editor takes no buttons until a popup is answered. Yes on 0xC0 / 0xC1 (825CAB20 / 825CAA30, main read 2026-12-29 [code + dump]): each allocates a 68-byte message that 825C5980 fills (type 95 at +8, a text argument, a 16-byte tag at +48) and posts it to the object at (global+15308)+156 (824FCAD8); 0xC0 passes the product id `CCF0003` (0x82301A48) with tag `ed_prg`, 0xC1 the item's DLC product (82882228 from the item fields) with tag `ed_dlc`. Product ids are the DLC offers (doc 38, doc 31 "Open questions"), so Yes asks for that pack [inferred: message 95's receiver is not read]. Ours: Yes closes the popup (no store on PC). NOT RETAIL YET: message 95's receiver.
+A locked item raises an FE popup (825CAC18, read the checks in the recomp code 2026-12-29). Retail picks one of three by the item name's FNV-1 hash: when 82881F40 holds (the item's unlock name against the Name field of class 0xB61E4BF443B270A5 row `skatepark_unlock_drpepper_3` = key 0xDC7C9081FBACB65D, research b1201) popup 0xC2 (ID_ERROR_SKATE_PARK / ID_SKATEPARK_DRPEPPERLOCKEDASSET, OK); else when 82881D90 holds (825041F8(7, hash): {7, hash} in a `dlc_mapping` row's array 0xC90D657030918FDB, rows whose parent chain reaches `default`; the field's name is not decoded) no popup, only the fe sound 0x47F720222F2CAED4 = `core_error`; else when 82881E68 finds a DLC offer row (UnlockMgr_FindDlcRow 82503E10: class `dlc_mapping`, array 0x2BDFE21A12094B1D holding {7, hash}) popup 0xC1 (ID_SKATEPARK_ASSET_DLC_LOCKED, Yes / No); else 0xC0 (ID_SKATEPARK_ASSET_PROGRESSION_LOCKED, Yes / No). Kind 0, not cancelable (popup table 0x83028050, stride 0x38). [code] The disc's `dlc_mapping` has only its empty default row [data], so 0xC1 cannot show on a disc-only install. With the DLC packs' rows the dev install gives: the Dr Pepper vending machine 0xC2, the creator pack's 17 items and the play pack's item 0xC1, the other three unlock names 0xC0, none the sound [data, checked the hashes 2026-12-29]. Ours ports all four (`object_dropper::LockRules` built from the collections when the dropper opens, so DLC and mod rows add to them; `locked_item_popup(reason)`; the sound path plays `core_error`); the editor takes no buttons until a popup is answered. Yes on 0xC0 / 0xC1 (825CAB20 / 825CAA30, read 2026-12-29 [code + dump]): each allocates a 68-byte message that 825C5980 fills (type 95 at +8, a text argument, a 16-byte tag at +48) and posts it to the object at (global+15308)+156 (824FCAD8); 0xC0 passes the product id `CCF0003` (0x82301A48) with tag `ed_prg`, 0xC1 the item's DLC product (82882228 from the item fields) with tag `ed_dlc`. Product ids are the DLC offers (doc 38, doc 31 "Open questions"), so Yes asks for that pack [inferred: message 95's receiver is not read]. Ours: Yes closes the popup (no store on PC). NOT RETAIL YET: message 95's receiver.
 
 With the player's DLC packages installed the catalog grows: 141 items on the dev install (2026-12-28), 4 of them
 without a model (Danny Way ConcreteElbowPipe / ConcreteFullPipe, DMO_DLC_TEST BrokenBench / ConstructionSignBase):
 the packs' recipes list them, but their RX2 is in no archive the export reads (disc plus installed packs). A on one of those is refused (reason no model); retail builds missing items with another
 creator (IsItemMissing 82882378 sets the preview's creator index, b1175), what it shows is not checked.
 
-X in the item list is a size filter, not a per-item variant (research b1175, cycle 825D1948 checked by main in the
+X in the item list is a size filter, not a per-item variant (research b1175, cycle 825D1948 checked in the
 recomp code): it works only when the selected item's name has a size token (8287EBA8: third '_' field, sm / sml 1,
 md / med 2, lg / lrg 3), then steps the list's size 1, 2, 3, 1 (start 1, 8287FB38) and rebuilds the list, keeping
 items whose size matches or that have none (828803D8). None of the 141 exported DMO items has a size token (main
@@ -911,7 +948,7 @@ Closing also sets the session marker at the respawn matrix, on board: 825CB440 p
 (0x9A96B5F7, b422) with the spawn matrix built after the spawn ray check and the on-board byte = 1 (outside a
 challenge; inside one it uses the challenge locator, which the dropper never reaches since it refuses to open). [code]
 
-Menu movie (research b1176; template and SetScreenState checked by main). While the dropper is open the retail menu
+Menu movie (research b1176; template and SetScreenState checked). While the dropper is open the retail menu
 stage shows FE 53, template `ObjectDropper` (`objectdropper/objectdropper.swf`), registers the 30
 `FEObjectDropperScreenMode_*` names as their table index, and posts every mode the editor raises through
 `ScreenManager.SetScreenState`, which reaches the movie's `SetState`. The movie draws from the `SkatePark` natives
@@ -924,12 +961,12 @@ name), `IsItemSelected`. Keys do not go to the movie: the dropper reads the pad 
 
 **NOT RETAIL YET.** The skater is hidden, not unspawned (retail posts cMsgUnspawnPlayer 0x9A249E13 at open); NPCs leave through
 the normal despawn (reason Disabled), retail's exact removal order is not checked; the
-marker set on close keeps our default foot stance (retail's marker payload has no stance); the camera's start pitch and distance and its yaw speed are ours (editor_camera fields not traced); the
+marker set on close keeps our default foot stance (retail's marker payload has no stance); the camera's start pitch and distance are ours (doc 31); the
 the movie's other natives answer fixed values (IsUIEnabled / IsCursorVisible / IsSpawnerPresent true; world spawner, duplicate, fine tune, feng shui and terrain false; GetStyle "invalid"; GetColour / GetCurrentItemSizeInfo not answered); a pick over the
 budget only logs SKATE_DROPPER pick refused, without retail's too-many-objects popup (a locked item gets its popup or sound, above); the visual
 type filter (list +0xF8) is not ported (it never changes during X); Back in the item list
 does not open the quick menu (825C9F88). The ramp, caps and warning are still code defaults (retail constants in the image); the cylinder clamp
-only matters for the skate.Park editor path; per update, not per fixed tick, is not checked. A in the catalog entering manipulate with the picked item: the catalog's event pairing (events
+only matters for the skate.Park editor path; the editor updates once per 1/60 s world step (doc 31). A in the catalog entering manipulate with the picked item: the catalog's event pairing (events
 6..12, 825CAC18) is not decoded yet. Not built: the SkatePark host natives for the two movies, LB + B, the placement
 cursor, the object cap and the FPS budget (b1170 sections 2 and 3, b1171 sections 3 and 4). Terrain tabs (skate.Park pieces) are listed but their items are not exported.
 Open: the total object cap, the screen-mode constant values, cursor range (b1170 section 5).
@@ -2011,3 +2048,71 @@ read them yet.
 - Car vs prop contact: none in retail either (b1153), so none is added. Open: the 21 x 21 group table of `8277A508` on part groups
   (12 / 13 / 14 for props) is not in our code, so the group gate between body A (group 9) and the prop is not applied
   (every pair passes) (the car look-ahead's prop gates: doc 26h, 2026-12-26).
+
+## Piece snapping
+
+**Retail.** A building piece carries snap points, the type 8 hotpoints of its model (`82865230`; 112-byte records in `parkassets.big`: x, y, z axes and position, type at +96, group key at +100, z facing out of the piece). All 542 static pieces have them, 9,393 points. Points with the same key form one face, and a face counts only its first four; key 0 stands alone. A face's corners are rounded to a 0.75 m grid in the frame of its first point and it reaches 0.005 m past them (`8286E720`, `82871330`).
+
+While the held piece moves and the dropper's snap option is on (`8288DCAC`, `8288C148`), `8288A5E0` gathers the pieces around it (its box plus 0.75 m) and `8286F2E0` tries every point and face of the held piece against every one of theirs. Two match when they face each other within 45 degrees (`8286F258`) and end up less than 1.5 m apart. The lowest squared distance wins and the first of equal ones stays; a pair whose pieces have the same recipe flag `AdvanceSnap` (180 of 542, mostly rails) counts 0.025 of its distance (`8286E880`), so rails find rails. Unlike pieces let go at about 1.22 m. A level rail end takes no face of a plain piece (`8286E7F8`). Faces meet at their corners (`8286EA48`, `8286F018`); two cases use the whole 0.75 m grid instead: LT is held, or one of the two pieces has `AdvanceSnap`. A held piece with `AdvanceSnap` does not snap at all while LT is held (`8288A5E0`). LT is input action 210, `GodHand_AdvancedModifier`.
+
+Only points inside the search box and faces whose world box touches it count (`82864EC0`, `82871B90`), so a piece that is more than 0.75 m past the held piece's box is not found, even inside the 1.5 m reach.
+
+When a search runs (`8288C148`):
+- Only in the editor modes other than 0 and 2 (turning with RT), and only while side, forward and up / down input add up to more than 0.0001. Without input the last match stays.
+- Every such update searches again from the free pose, so moving on lets the piece go.
+- Pressing LT makes the shown pose the free one and drops the match first (`8288AB50`). RT and RB do the same when they are pressed (`8288B4E0`).
+- A group snaps as one: the points of all its members count against the pieces around it, with one box for the group (`8287AF80`, `8287B320`), and all members move together (`8287B588`). For LT it counts as `AdvanceSnap` only when every member has the flag (`8287B898`). Loose props have no points (`8274CA90`).
+- Placing puts the object at the shown pose, and the next catalog item starts with that turn (`828897E8`). The left stick press only resets the free pose (`82888DA8`).
+
+The held piece then turns so the two points look at each other, with its y axis on the target's nearest x or y, and moves onto the point (`82870208`, `828710B8`). The cursor itself keeps moving freely; only the shown pose snaps. A match on a refused spot is dropped, and the free pose shows (`82889F58`, `82889940`): [Refused spots](#refused-spots-for-park-pieces).
+
+**Change.** `object_dropper.py` writes `object-dropper.snaps.json` (`points` per piece: group, position, three axes; `advance`: pieces with the flag). `skate-core/src/park_snap.rs`: `SnapShape`, `find`, `snapped`, and `SnapTuning` with the retail values. `crates/skate-game/src/park_snapping.rs` reads the export when the dropper opens in a park (without the file nothing snaps) and builds each piece's `SnapShape` once. The boxes and poses of the pieces around the hand are kept until the hand or a placed piece changes (`park_edit::stamp`). `object_dropper.rs` keeps the free pose in the cursor and `Session::hand_basis`, the shown one in `Session::snapped`. The switch is the quick menu's snap option (doc 31).
+
+**Mods.** The catalog's `tuning` table takes `snap_reach`, `snap_grid`, `snap_edge`, `snap_gather` (meters), `snap_facing` (degrees), `snap_alike` and `snap_level`. They are read each time the dropper opens.
+
+**Verification.** Unit tests with made-up pieces in `park_snap.rs` and `park_snapping.rs`: snap and let go, option off, no export, LT, `AdvanceSnap`, a group, place, undo and redo. Not tried in the game, and not with exported points.
+
+**NOT RETAIL YET.**
+- Without a match on a piece, retail casts rays from the held points against the world and snaps to what they hit (`82870388`, `828709E8`). Ours snaps to pieces only.
+- A face's reach test uses its world box; retail's box follows the piece's own axes.
+- Not checked: whether retail's box of the held item is the same as the box of its render mesh, which ours uses; and whether retail's camera follows the free or the shown pose. Ours follows the free one.
+
+## Refused spots for park pieces
+
+**Problem.** Ours placed a building piece anywhere: outside the park, inside another piece, under one.
+
+**Retail.** The test for terrain is `8287CF00` (vtable `82315808` +0x38): build `8287C400`, run the queries, judge `8287CAC8`, and with the Collision option off the contact graph `8287DB88` / `828784A0`. A group (`82879838`) passes when every member passes. All of it is read in the generated code.
+
+| Step | Rule |
+|---|---|
+| Park limits (`82885C90`) | The middle of the piece's box must be in one of the park's volumes, 0.03 m of slack (`0x8208EA80`). No volumes: everywhere. Loose props use the same volumes without the slack (`82882E68`). |
+| The volumes (`825C79E0`, `8288B708`, `82885B30`) | World row field `95C47ACE54C98A6D`: trigger volume ids. Field `A9AD0071A6ADCC33` names the `missions.big` hull that has them. |
+| Loose props | A piece at full size may not touch one, with the option on or off. |
+| Other pieces, option on | The piece is tested at 0.97 of its size (`0x8208F68C`), so neighbors may touch. Touching counts as a hit (margin 0). |
+| `AllowCollision` (`828662B8`) | A piece with this recipe flag goes through pieces without it and the other way round, but not through others with it. The special pieces (teleporters, spawner) go through nothing and are also tested against the ground. |
+| Rays, option on | 20 m up from the middle, radius 0.05 m, against the pieces: refused when the inner side of a surface comes first (slack 1e-6). That finds a piece fully inside another one, where no surfaces meet. |
+| Option off | Pieces may cut into each other (not into special ones). Refused: more than 50 contacts (`827721D0`), or more than 3 pieces that all touch each other (`82878698`). |
+
+- The pieces in hand are not among the targets, so a group's members never block each other.
+- Ordinary pieces are not tested against the map itself.
+- `82887568` runs the test on every update and gives the piece look 5 (refused) instead of 2: [Highlighted pieces](31-retail-menus.md#highlighted-pieces).
+- A first ends a turn or step on its way (`82888CE0`, `82888890`), then tests. Refused: `sp_invalid_placement`, no popup, the piece stays in hand ([doc 31](31-retail-menus.md#start-camera-walls-and-refused-spots)).
+
+**Change.**
+- `skate-core/src/park_placement.rs`: `verdict`, `in_bounds`, `Cover`, `crowded`, `touches`, and `PlacementTuning` with the retail values.
+- `crates/skate-game/src/park_placement.rs`: `check` tests the hand at a pose without moving anything. The last four answers are kept until the hand, a placed piece or the option changes; A always tests afresh, because loose props move on their own.
+- The piece in hand gets a red outline: [Highlighted pieces](31-retail-menus.md#highlighted-pieces).
+- `object_dropper.py` writes `object-dropper.bounds.json`: per layout the volume ids and their boxes from the hull. A volume without a box is taken from the map's own trigger volumes by id (`82DD85D8` reads the same shape).
+
+**Mods.** Tuning keys: `placement_test` (0 allows every spot), `placement_margin` (loose props), `placement_ray`, `placement_ray_radius`, `placement_bounds_margin`, `placement_shrink`, `placement_touch`, `placement_stack`, `placement_contacts`, `placement_refused_red`, `_green`, `_blue`.
+
+**Verification.** Unit tests in both `park_placement.rs` files and `test_object_dropper.py`. The export was run on the disc's files: all listed volumes of the 12 disc layouts have a box, and seen from above 238 of 238 pieces of the downtown layout and 448 of 450 of the megapark stand inside. The Rust code is not compiled and not tried in the game.
+
+**Setup.** Park limits need a refresh of the game files. Without the file there are none, and a piece whose top is under the ground is refused instead (not retail).
+
+**NOT RETAIL YET.**
+- Loose props count as boxes against a piece; retail uses their shapes.
+- The spawner has six more rays down to the ground (radius 0.4 m, surface classes 6 and 9 refuse). Not ported.
+- With the option off the 50 contacts are counted as pieces, one each. How retail counts them for one pair is not checked.
+- Inferred: ray modes 1 and 2 are front and back faces.
+- Not checked: whether the middle is the one of the collision or of the render mesh (ours: render mesh), and how the DLC parks' volumes are found when no hull has them.

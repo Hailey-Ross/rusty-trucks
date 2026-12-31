@@ -210,11 +210,13 @@ pub struct Entry {
     pub path: Option<PathPoint>,
 }
 
-/// Persistent avoider state (skitch cooldown, `+5980/+6009`).
+/// Persistent avoider state (skitch cooldown, `+5980/+6009`; the upcoming trick, `+6007`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AvoidState {
     pub skitch_cooldown: u32,
     pub had_skitch: bool,
+    /// Set by the caller before [`evaluate`] ([`super::ai_signals::trick_ahead`]).
+    pub trick_ahead: bool,
 }
 
 /// The avoider's answer for this tick.
@@ -228,6 +230,8 @@ pub struct AvoidOutput {
     /// `+5992` / `+6005` (`f32::MAX` = no cap).
     pub cap: f32,
     pub cap_valid: bool,
+    /// `+6007`: an ollie or flip is coming up, so no step-off and no speed cap.
+    pub trick_ahead: bool,
     /// The steer target and skitch target (entry ids).
     pub steer_target: Option<u64>,
     pub skitch_target: Option<u64>,
@@ -491,7 +495,7 @@ fn speed_limits(s: &AvoidSettings, e: &mut Entry, me: &AvoidSelf, o: &Obstacle, 
 /// caller or here), fill, aggregate and pick the mode.
 pub fn evaluate(s: &AvoidSettings, state: &mut AvoidState, me: &AvoidSelf, obstacles: &[Obstacle], path: &dyn Fn(Vec3) -> Option<PathPoint>) -> AvoidOutput {
     let own = len(me.velocity);
-    let mut out = AvoidOutput { own_speed: own, floor: 0.0, cap: f32::MAX, ..Default::default() };
+    let mut out = AvoidOutput { own_speed: own, floor: 0.0, cap: f32::MAX, trick_ahead: state.trick_ahead, ..Default::default() };
     if s.enabled {
         // Gather order as retail: skaters, peds, vehicles, props; the caller passes them sorted
         // by id inside a kind (deterministic).
@@ -655,7 +659,7 @@ fn pick_mode(s: &AvoidSettings, me: &AvoidSelf, out: &mut AvoidOutput) {
     if prop && target.height < s.low_prop_height {
         out.mode = if target.time_to_contact < s.low_prop_time { AvoidMode::LowProp } else { AvoidMode::None };
     }
-    if out.mode == AvoidMode::SlowDown && out.cap < s.step_off_cap && prop {
+    if out.mode == AvoidMode::SlowDown && out.cap < s.step_off_cap && prop && !out.trick_ahead {
         out.mode = if target.time_to_contact < s.step_off_time { AvoidMode::StepOff } else { AvoidMode::None };
     }
 }
@@ -663,3 +667,27 @@ fn pick_mode(s: &AvoidSettings, me: &AvoidSelf, out: &mut AvoidOutput) {
 #[cfg(test)]
 #[path = "avoid_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod trick_ahead_tests {
+    use super::*;
+
+    /// A tall prop across the whole path, `z` meters ahead of a skater at 4 m/s.
+    fn blocked(z: f32, trick_ahead: bool) -> AvoidOutput {
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let prop = Obstacle { id: 1, kind: ObstacleKind::Prop, position: [0.0, 0.0, z], velocity: [0.0; 3], axes, length: 1.0, width: 6.0, height: 3.0 };
+        let me = AvoidSelf { position: [0.0; 3], velocity: [0.0, 0.0, 4.0], forward: [0.0, 0.0, 1.0], lateral: 0.0 };
+        let straight = |p: Vec3| Some(PathPoint { point: [0.0, 0.0, p[2]], direction: [0.0, 0.0, 1.0], width_left: 1.0, width_right: 1.0, node: p[2].max(0.0) as u32, t: p[2].max(0.0).fract() });
+        evaluate(&AvoidSettings::default(), &mut AvoidState { trick_ahead, ..Default::default() }, &me, &[prop], &straight)
+    }
+
+    #[test]
+    fn a_trick_ahead_keeps_slow_down_and_lifts_the_cap() {
+        let off = blocked(4.0, false);
+        assert_eq!((off.mode, off.cap), (AvoidMode::StepOff, 0.0));
+        let on = blocked(4.0, true);
+        assert_eq!((on.mode, on.cap), (AvoidMode::SlowDown, 0.0));
+        assert_eq!(on.shape_speed(4.0, on.trick_ahead), 4.0);
+        assert_eq!(on.shape_speed(4.0, false), 0.0);
+    }
+}

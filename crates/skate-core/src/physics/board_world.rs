@@ -688,6 +688,18 @@ impl BoardWorld {
         }
     }
 
+    /// The mark where `tail` starts, when this world ends with that world's triangles and meshes (placed skate.PARK
+    /// pieces, which bring no static edges); None when it ends otherwise.
+    pub fn mark_before(&self, tail: &BoardWorld) -> Option<WorldMark> {
+        let (mine, theirs) = (self.query_metadata.as_ref()?, tail.query_metadata.as_ref()?);
+        let triangles = self.triangles.len().checked_sub(tail.triangles.len())?;
+        let meshes = mine.meshes.len().checked_sub(theirs.meshes.len())?;
+        let same = self.triangles[triangles..].iter().zip(&tail.triangles)
+            .all(|(a, b)| a.triangle.vertices == b.triangle.vertices && a.tag == b.tag);
+        let starts = mine.meshes.get(meshes).is_none_or(|m| m.triangle_range.start == triangles);
+        (same && starts).then(|| WorldMark { triangles, meshes, water: self.water.partition_point(|&i| i < triangles), ..self.mark() })
+    }
+
     /// Appends another world (a challenge course) after this one: its triangles, surfaces, query meshes, static
     /// edges and water, one index rebuild. Returns the mark to truncate back to.
     pub fn append_world(&mut self, other: &BoardWorld) -> Result<WorldMark, &'static str> {

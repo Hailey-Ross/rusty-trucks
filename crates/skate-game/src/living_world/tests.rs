@@ -535,3 +535,43 @@ fn the_preload_holds_the_paths_the_spawners_load_with_mod_overrides() {
     assert!(!modded.contains("private/living_world/vehicles/sedan.glb"));
     assert_eq!(vehicles::car_glb(&traffic.data, &overrides, "car_a", "sedan_model"), "mods/x/sedan.glb");
 }
+
+#[test]
+fn a_clear_goes_out_with_the_next_records() {
+    let mut app = app(7, 0.0);
+    run(&mut app, 1.0, 60.0);
+    let ids = |app: &App| -> BTreeSet<LivingWorldId> {
+        let w = &app.world().resource::<PopulationState>().world;
+        w.live(Kind::Pedestrian).chain(w.live(Kind::Vehicle)).map(|l| l.id).collect()
+    };
+    let before = ids(&app);
+    assert!(before.iter().any(|i| i.kind == Kind::Pedestrian) && before.iter().any(|i| i.kind == Kind::Vehicle));
+    let from = app.world().resource::<Collected>().0.len();
+    let count = app.world_mut().resource_mut::<PopulationState>().clear_ambient(None, &ped_body::PedProxy::default());
+    assert_eq!(count, before.len());
+    app.update();
+    let gone = app.world().resource::<Collected>().0[from..].iter().filter(|r| matches!(r, WireRecord::Despawn { kind, .. } if kind != Kind::Skater.name())).count();
+    assert_eq!(gone, before.len());
+    assert!(ids(&app).is_disjoint(&before));
+}
+
+#[test]
+fn a_clear_volume_takes_what_touches_it() {
+    use skate_core::living_world::population::{LaneState, Live};
+    use skate_core::triggers::{overlaps, OrientedBox};
+    let (net, _) = roads_and_vehicles();
+    let ped = ped_body::PedProxy::default();
+    let id = |kind| LivingWorldId { kind, serial: 1 };
+    let choice = SpawnChoice::Census { record: String::new(), category: String::new() };
+    let mut live = Live { id: id(Kind::Pedestrian), position: [0.0; 3], spawned_tick: 0, choice, lane: None };
+    let from_x = |x: f32| OrientedBox::axis_aligned([x, -1.0, -2000.0], [x + 10.0, 3.0, 2000.0]);
+    let hit = |l: &Live, v: &OrientedBox| overlaps(&ambient_shape(l, Some(&net), &ped), v);
+    assert!(hit(&live, &from_x(0.3)) && !hit(&live, &from_x(0.33)), "the body, not only its middle");
+    let above = OrientedBox::axis_aligned([-1.0, 1.75, -1.0], [1.0, 3.0, 1.0]);
+    assert!(!hit(&live, &above));
+    let segment = net.segments[0].id;
+    let frame = net.lane_frame(0, 0.0, 100.0);
+    live = Live { id: id(Kind::Vehicle), position: frame.position, lane: Some(LaneState { segment, lane: 0, distance: 100.0, speed: 0.0, length: 4.5, width: 1.9 }), ..live };
+    let nose = frame.position[0] + 2.25;
+    assert!(hit(&live, &from_x(nose - 0.05)) && !hit(&live, &from_x(nose + 0.05)), "the car's length lies along its road");
+}

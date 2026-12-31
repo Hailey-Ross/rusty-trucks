@@ -207,7 +207,7 @@ fn central_slot_image(central: &mut Central, images: &mut Assets<Image>, key: &s
 /// Above the trick display's draws (`index * 0.01` from 0), below the retail menus (`MENU_Z` 50).
 const CENTRAL_Z: f32 = 30.0;
 /// The `fe` record names (`private/audio/audio_manifest.json`), registered in the movie as `FE_SOUND_<NAME>`.
-fn frontend_sounds(asset_root: &std::path::Path) -> Vec<String> {
+pub(crate) fn frontend_sounds(asset_root: &std::path::Path) -> Vec<String> {
     let manifest: serde_json::Value = std::fs::read(asset_root.join("private/audio/audio_manifest.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
@@ -264,6 +264,10 @@ impl Plugin for ScoringHudPlugin {
                 .chain()
                 .after(crate::app::FrameSet::Physics),
         );
+        crate::hud_analyser::install(app);
+        crate::hud_manual::install(app);
+        crate::hud_hom::install(app);
+        crate::nis_overlays::install(app);
     }
 }
 fn setup(
@@ -846,9 +850,28 @@ fn render(
     // A movie (FE 24) hides the gameplay HUD; only fmv_popup's chyron draws over the video.
     // A movie or a new career's boot flow screens hide the gameplay HUD.
     // An NIS scene hides it too (the PS3 recording's lesson demo shows no HUD).
-    let movie_playing = movie.is_some_and(|m| m.playing()) || crate::career::boot_flow_covers() || crate::nis_player::playing();
+    let movie_playing = movie_hides_hud(movie.as_deref());
     render_hud(commands, hud, meshes, materials, fe_hud, overlay, menus, &mut was_showing, &heading, &icons, movie_playing, prompts);
     crate::frame_timing::hitch::add_phase(crate::frame_timing::hitch::PHASE_HUD_RENDER, started);
+}
+/// A movie, a new career's boot flow screens or an NIS scene hides the gameplay HUD.
+pub(crate) fn movie_hides_hud(movie: Option<&crate::movie_player::MoviePlayer>) -> bool {
+    movie.is_some_and(|m| m.playing()) || crate::career::boot_flow_covers() || crate::nis_player::playing()
+}
+/// Game Settings: HUD Off (+164).
+fn hud_off(menus: Option<&crate::retail_menus::RetailMenus>) -> bool {
+    menus
+        .and_then(|m| crate::retail_menus::setting(m, "ID_GAMESETTINGS_HUD_TOGGLE"))
+        .is_some_and(|v| skate_core::menu_values::number(&v) == 0.0)
+}
+/// The gameplay HUD is hidden: an FE screen that hides it, the PC overlay, HUD Off, or a movie.
+pub(crate) fn gameplay_hud_hidden(
+    fe_hud: Option<&crate::fe_backdrop::FeHud>,
+    overlay: Option<&crate::graphics_menu::Menu>,
+    menus: Option<&crate::retail_menus::RetailMenus>,
+    movie_playing: bool,
+) -> bool {
+    fe_hud.is_some_and(|f| !f.hud) || overlay.is_some_and(|m| m.overlay_visible()) || hud_off(menus) || movie_playing
 }
 fn render_hud(
     mut commands: Commands,
@@ -868,11 +891,8 @@ fn render_hud(
         return;
     };
     // HUD hidden under an FE screen that hides it, the PC overlay, or HUD Off (+164); appliers NOT RETAIL YET.
-    let hud_off = menus
-        .as_deref()
-        .and_then(|m| crate::retail_menus::setting(m, "ID_GAMESETTINGS_HUD_TOGGLE"))
-        .is_some_and(|v| skate_core::menu_values::number(&v) == 0.0);
-    let hidden = fe_hud.as_ref().is_some_and(|f| !f.hud) || overlay.as_ref().is_some_and(|m| m.overlay_visible()) || hud_off || movie_playing;
+    let hud_off = hud_off(menus.as_deref());
+    let hidden = gameplay_hud_hidden(fe_hud.as_deref(), overlay.as_deref(), menus.as_deref(), movie_playing);
     let draws = if hud.failed || hidden {
         Vec::new()
     } else {
@@ -1454,6 +1474,8 @@ mod draw_tests {
             wheels: 4,
             revert_exited: false,
             metrics_124: true,
+            hips: [0.; 3],
+            ground: None, over: Default::default(),
         }
     }
     fn pct(sorted: &[f64], p: f64) -> f64 {

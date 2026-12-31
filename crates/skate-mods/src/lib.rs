@@ -26,7 +26,7 @@ pub use model::model_shape_file;
 pub use query::{with_host, DynamicsHost, RaycastFilter, RaycastOptions};
 pub use schema::{Manifest, Setting, SettingValue};
 pub use vm::{
-    CaptureOptions, ChallengeBox, ChallengeDefinition, ChallengeOptions, ChallengePlace, Command, MusicCaptionOptions, TeleportOptions, TeleporterExit, TeleporterOptions, TriggerBoxOptions, TriggerShapeOptions,
+    CaptureOptions, ChallengeBox, ChallengeDefinition, ChallengeLivingWorld, ChallengeMapRules, ChallengeOptions, ChallengePlace, Command, MusicCaptionOptions, TeleportOptions, TeleporterExit, TeleporterOptions, TriggerBoxOptions, TriggerShapeOptions,
     TriggerTrackOptions, VolumeOptions, MinimapIconOptions, RumbleCurve, RumbleSourceOptions,
 };
 
@@ -92,6 +92,18 @@ impl Package {
     }
     pub fn running(&self) -> bool {
         self.vm.is_some()
+    }
+    /// Whether the running script has this callback.
+    pub fn has_callback(&self, name: &str) -> bool {
+        self.vm.as_ref().is_some_and(|vm| vm.has_callback(name))
+    }
+    /// Whether the script can read `sdk.snapshot` in a fixed step.
+    pub fn reads_fixed(&self) -> bool {
+        self.has_callback("on_fixed_update") || self.has_callback("on_event")
+    }
+    /// Whether the script can read `sdk.snapshot` in a rendered frame.
+    pub fn reads_frame(&self) -> bool {
+        ["on_update", "on_ui_update", "on_event"].iter().any(|c| self.has_callback(c)) || self.vm.as_ref().is_some_and(|vm| vm.has_timers())
     }
 }
 

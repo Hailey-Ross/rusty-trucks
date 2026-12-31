@@ -302,7 +302,7 @@ impl MoodTables {
         self.prerequisites_pass(reactions, &record, ctx)
     }
 
-    /// Prerequisites of a record's category (82BFED98 / 82BFEA60; kinds 1, 5, 7 NOT RETAIL YET): docs/hails-additions/26g-living-world-ped-interactions.md#mood-prerequisites
+    /// Prerequisites of a record's category (82BFED98 / 82BFEA60; kind 5, the patrol zone, is false on every disc map): docs/hails-additions/26g-living-world-ped-interactions.md#mood-prerequisites
     pub fn prerequisites_pass(&self, reactions: &MoodReactions, record: &MoodRecord, ctx: &MoodContext) -> bool {
         reactions.prerequisites.iter().filter(|p| p.category == record.category).all(|p| {
             let (value, item, distance) = match p.kind {

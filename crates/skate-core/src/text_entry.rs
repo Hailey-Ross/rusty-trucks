@@ -33,7 +33,16 @@ pub const TEAM_NAME_CALLBACK: &str = "engine:team_name";
 pub const TEAM_NAME_TITLE: &str = "ID_WELCOME_NEW_TEAM_HEADER";
 pub const TEAM_NAME_DEFAULT: &str = "ID_WELCOME_NEW_TEAM_NAME";
 
+/// The teammate card's name (8264FB90, research b1259): "Enter Skater's Name", empty default (0x820627D6), 16
+/// characters, mode 0, empty not allowed; OK 82650398, cancel does nothing (82B61BB8).
+pub const TEAMMATE_NAME_CALLBACK: &str = "engine:teammate_name";
+pub const TEAMMATE_NAME_TITLE: &str = "ID_TEAM_MANAGEMENT_ENTER_NEW_TEAMMATE_NAME";
+
 impl TextEntryRequest {
+    pub fn teammate_name() -> Self {
+        Self { title: TEAMMATE_NAME_TITLE.into(), default: String::new(), max_len: 0x10, allow_empty: false, mode: 0, callback: TEAMMATE_NAME_CALLBACK.into() }
+    }
+
     /// `default` = the localized `TEAM_NAME_DEFAULT`.
     pub fn team_name(default: &str) -> Self {
         Self { title: TEAM_NAME_TITLE.into(), default: default.into(), max_len: 0x10, allow_empty: true, mode: 1, callback: TEAM_NAME_CALLBACK.into() }
@@ -221,6 +230,13 @@ mod tests {
     }
 
     const ALLOWED: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',.?!@#$*()\"/_ -,.' ";
+
+    #[test]
+    fn a_teammate_needs_a_name_of_up_to_16_characters() {
+        let r = TextEntryRequest::teammate_name();
+        assert_eq!(finish(&r, "", "abc"), EntryResult::Reopen);
+        assert_eq!(finish(&r, &"a".repeat(20), "abc"), EntryResult::Accepted("a".repeat(16)));
+    }
 
     #[test]
     fn the_ok_path_keeps_case_checks_characters_and_the_empty_rule() {

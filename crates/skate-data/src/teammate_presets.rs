@@ -90,7 +90,7 @@ impl Reader<'_> {
 }
 
 /// A `SavedRecipe<id>.bin` (the serialized slot record, b988) as a customizer profile: gender, the first asset and
-/// material per slot, truck / wheel, gestures, morphs by name, and the tint and tattoo records kept as
+/// material per slot, truck / wheel, stance, gestures, morphs by name, and the tint and tattoo records kept as
 /// `retail_tints` / `retail_tattoos` (their mapping onto the customizer is open, b990).
 pub fn recipe_profile(file: &[u8], morph_names: &[String]) -> Result<Map<String, Value>, String> {
     let outer = Reader { data: file, at: 0 };
@@ -168,6 +168,8 @@ pub fn recipe_profile(file: &[u8], morph_names: &[String]) -> Result<Map<String,
     let tail = 0x10 + state_len;
     profile.insert("truck".into(), json!(outer.f32(tail)?));
     profile.insert("wheel".into(), json!(outer.f32(tail + 4)?));
+    // Slot +0x2010, the creator's Stance row (82600100): 0 = goofy, 1 = regular.
+    profile.insert("stance".into(), json!(outer.u32(tail + 12)?.min(1)));
     let gestures_at = tail + 8 + if inner_version > 10 { 16 } else { 12 };
     let gestures: Map<String, Value> =
         (0..4).map(|i| Ok((i.to_string(), json!(outer.u32(gestures_at + i * 4)?)))).collect::<Result<_, String>>()?;
@@ -230,7 +232,9 @@ mod tests {
         for v in [0.7f32, 0.3] {
             f.extend(v.to_be_bytes());
         }
-        f.extend([0u8; 16]);
+        for v in [7u32, 0, 3, 2] {
+            f.extend(v.to_be_bytes());
+        }
         for g in [4u32, 9, 2, 34] {
             f.extend(g.to_be_bytes());
         }
@@ -249,6 +253,7 @@ mod tests {
         assert_eq!(p["retail_tattoos"][0]["bytes"], "0003");
         assert!((p["morphs"]["m3"].as_f64().unwrap() - 0.03).abs() < 1e-6);
         assert!((p["truck"].as_f64().unwrap() - 0.7).abs() < 1e-6);
+        assert_eq!(p["stance"], 0);
         assert_eq!(p["gestures"], json!({"0": 4, "1": 9, "2": 2, "3": 34}));
         assert!(recipe_profile(&recipe()[..40], &names).is_err());
     }
@@ -264,6 +269,8 @@ mod tests {
         assert_eq!(rows[0].name_text, "ID_TEAMMATE_PRESET_01");
         let names = morph_order(&c);
         assert_eq!((names[0].as_str(), names[1].as_str(), names[2].as_str()), ("fat", "thin", "local_brows_rotation"));
+        let stance = |i: usize| load_profile(&root, &rows[i], &names).unwrap()["stance"].as_u64().unwrap();
+        assert_eq!((0..10).filter(|i| stance(*i) == 1).collect::<Vec<_>>(), [1, 5, 7, 9]);
         for row in &rows {
             let p = load_profile(&root, row, &names).unwrap_or_else(|e| panic!("{}: {e}", row.key));
             assert_eq!(p["retail_tints"].as_array().unwrap().len(), 13, "{}", row.key);

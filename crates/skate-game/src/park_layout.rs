@@ -77,9 +77,14 @@ pub(crate) fn layout_of(map: &SkateMap) -> Option<&str> {
 
 /// One layout's pieces: the render package and its MOBJ placements (template id first in each name, as for props).
 pub(crate) fn load_package(assets: &Path, map: &SkateMap) -> Option<(SkateMap, Vec<skate_data::skate_map::StaticObject>)> {
-    let layout = layout_of(map)?;
-    let path = directory(assets).join(format!("{layout}.skate"));
-    let loaded = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|data| SkateMap::parse_render_only(&data));
+    let path = directory(assets).join(format!("{}.skate", layout_of(map)?));
+    // An empty park has no package.
+    path.is_file().then(|| read_package(&path)).flatten()
+}
+
+/// A park package by path: a layout's pieces, or its style variants (`<layout>.variants.skate`).
+pub(crate) fn read_package(path: &Path) -> Option<(SkateMap, Vec<skate_data::skate_map::StaticObject>)> {
+    let loaded = std::fs::read(path).map_err(|e| e.to_string()).and_then(|data| SkateMap::parse_render_only(&data));
     let package = match loaded {
         Ok(package) => package,
         Err(error) => {
@@ -106,9 +111,11 @@ pub(crate) fn load_package(assets: &Path, map: &SkateMap) -> Option<(SkateMap, V
 pub(crate) fn load_draws(assets: &Path, map: &SkateMap) -> std::collections::HashMap<u32, crate::retail_render::ParkDraw> {
     let Some(layout) = layout_of(map) else { return Default::default() };
     let path = directory(assets).join(format!("{layout}.json"));
-    let Some(sidecar) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else {
-        return Default::default();
-    };
+    std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).map(|sidecar| draws_of(&sidecar)).unwrap_or_default()
+}
+
+/// [`load_draws`] of a parsed sidecar.
+pub(crate) fn draws_of(sidecar: &serde_json::Value) -> std::collections::HashMap<u32, crate::retail_render::ParkDraw> {
     let rgb = |value: &serde_json::Value| -> Option<Vec4> {
         let v: Vec<f32> = value.as_array()?.iter().filter_map(|v| v.as_f64().map(|v| v as f32)).collect();
         (v.len() == 3 && v.iter().all(|x| x.is_finite())).then(|| Vec4::new(v[0], v[1], v[2], 1.0))
@@ -125,12 +132,19 @@ pub(crate) fn load_draws(assets: &Path, map: &SkateMap) -> std::collections::Has
     }
     let mut draws = std::collections::HashMap::new();
     for instance in sidecar["instances"].as_array().into_iter().flatten() {
-        let Some(id) = instance["instance_id"].as_str().and_then(|s| u64::from_str_radix(s, 16).ok()) else { continue };
+        let Some(id) = instance_id(instance) else { continue };
         let tint = rgb(&instance["tint"]).unwrap_or(Vec4::ONE);
-        draws.insert((id & 0xFFFF_FFFF) as u32, crate::retail_render::ParkDraw { tint, ..base });
+        draws.insert(id, crate::retail_render::ParkDraw { tint, ..base });
     }
     draws
 }
+
+/// A sidecar instance's piece id: `instance_id`'s low 32 bits.
+pub(crate) fn instance_id(instance: &serde_json::Value) -> Option<u32> {
+    let id = u64::from_str_radix(instance["instance_id"].as_str()?, 16).ok()?;
+    Some((id & 0xFFFF_FFFF) as u32)
+}
+
 /// The posed static pieces of a loaded map's layout for physics: world-space collision triangles with one range per
 /// piece (b431: one registration per piece), the package's materials, and the posed grind segments.
 pub(crate) struct Pieces {
@@ -148,7 +162,7 @@ pub(crate) struct Pieces {
 
 /// A recipe cap counts as set as retail reads its byte (neither 0 nor 0xFF): `True` (or a number other than 0 / 255);
 /// `False` and an empty value do not.
-fn cap_set(value: &serde_json::Value) -> bool {
+pub(crate) fn cap_set(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::String(s) => s.eq_ignore_ascii_case("true") || s.parse::<u8>().is_ok_and(|b| b != 0 && b != 0xFF),
         serde_json::Value::Bool(b) => *b,
@@ -164,8 +178,7 @@ fn ignore_fuser_ids(sidecar: &Path) -> std::collections::HashSet<u32> {
     };
     value["instances"].as_array().into_iter().flatten()
         .filter(|instance| cap_set(&instance["caps"]["IgnoreFuser"]))
-        .filter_map(|instance| instance["instance_id"].as_str().and_then(|s| u64::from_str_radix(s, 16).ok()))
-        .map(|id| (id & 0xFFFF_FFFF) as u32)
+        .filter_map(instance_id)
         .collect()
 }
 
@@ -227,7 +240,7 @@ impl Default for FuseRules {
 }
 
 /// The sidecar's `fuse_weld` and `fuse_rules` object, else the defaults.
-fn fuse_rules(sidecar: &Path) -> FuseRules {
+pub(crate) fn fuse_rules(sidecar: &Path) -> FuseRules {
     let mut rules = FuseRules::default();
     let Some(value) = std::fs::read(sidecar).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else {
         return rules;

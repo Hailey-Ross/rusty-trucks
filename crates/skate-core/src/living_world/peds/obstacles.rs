@@ -34,13 +34,13 @@ pub struct ObstacleParams {
     /// does not set the obstacle-off word, see the module docs). `false` = the earlier port's rule
     /// (held objects are ignored), kept as a mod option.
     pub held_is_obstacle: bool,
-    /// A moving object is solid for a ped's step (NOT RETAIL YET: NavPower moving avoider 82E99998): docs/hails-additions/26f-living-world-peds.md#moving-obstacle-solid
+    /// A moving object is solid for a ped's step (ours, on top of the avoider's forces): docs/hails-additions/26f-living-world-peds.md#moving-obstacle-solid
     pub moving_solid: bool,
     /// Player skaters are obstacles for peds (research b135: the skater's obstacle interface `0x82300910` slot
     /// +104 returns 1, so `sub_82C477B0` always takes the moving-avoider branch, at any speed, standing included).
     pub skaters: bool,
-    /// A skater obstacle's half extents (x, y, z), m. NOT RETAIL YET: retail's avoider is `{a, 0.2a, 0.2a}`,
-    /// `a = 0.25 R` with `R` a planner-wide value not read yet; this is a body-sized stand-in.
+    /// A skater obstacle's half extents (x, y, z), m, for the solid step (ours, body-sized); the avoider's forces use
+    /// `avoider_extent`.
     pub skater_half_extents: Vec3,
     /// Contact slide round a moving body (`82E9D0C0`, b698): tangential step as this fraction of the push
     /// [code `0x821161AC` = 0.7]; 0 = the face clamp only.
@@ -64,6 +64,15 @@ pub struct ObstacleParams {
     /// the box (`82C477B0`: [code `0x820C6D98` = 0.25, `0x82099280` = 0.2], sum 0.455 at scale 1.3).
     pub avoider_extent: f32,
     pub avoider_extent_tail: f32,
+    /// Contact push of a moving avoider (`82E9D0C0`): docs/hails-additions/26f-living-world-peds.md#contact-push
+    /// The ped's own radius parts, times `avoid_scale` [code `82E93AA8`: `0x820C6D98` = 0.25, `0x82165A00` = 0.05 twice].
+    pub contact_body: f32,
+    pub contact_band: f32,
+    /// Full push of the outer and the inner band, m/s^2, times `avoid_scale` [code `0x82063B08` = 3.0, `0x821963E4` =
+    /// 10.0]; 0 / 0 = off.
+    pub contact_push: [f32; 2],
+    /// Damping of the closing speed, times the root of the band's stiffness [code `0x821161AC` = 0.7].
+    pub contact_damping: f32,
     /// The path turn term that pulls a ped's sideways velocity back every controller step (`82E9DF70`, research
     /// b716): m/s^2 (`settings+0x2C`, retail 40).
     pub path_turn_accel: f32,
@@ -116,7 +125,7 @@ impl Ignore {
 
 impl Default for ObstacleParams {
     fn default() -> Self {
-        Self { enabled: true, min_half_extent: 0.2, moving_speed: 0.4, recut_fraction: 0.25, detour_margin: 0.1, max_detours: 8, target_snap: 0.5, step_height: 0.0, held_is_obstacle: true, moving_solid: true, skaters: true, skater_half_extents: [0.3, 0.9, 0.3], contact_slide: 0.7, contact_slide_dot: -0.3, avoid_horizon: 3.0, avoid_ray_scale: 0.99, avoid_accel: 3.0, avoid_scale: 1.3, avoid_head_on_dot: -0.7, avoid_crossing_dot: 0.7, avoider_extent: 0.25, avoider_extent_tail: 0.2, path_turn_accel: 40.0, path_turn_full_deg: 5.0, path_turn_boost_deg: 10.0, path_turn_boost_rate: 4.5837, path_turn_boost_max: 5.0, path_turn_max_deg: 120.0, path_turn_radius: 0.35, controller_step: 1.0 / 30.0, contact_slow_fraction: 0.5, contact_max_speed: 2.0, brake_decel: 80.0, brake_goal_radius: 2.0, brake_body_radius: 1.225, brake_away_fraction: 0.25 }
+        Self { enabled: true, min_half_extent: 0.2, moving_speed: 0.4, recut_fraction: 0.25, detour_margin: 0.1, max_detours: 8, target_snap: 0.5, step_height: 0.0, held_is_obstacle: true, moving_solid: true, skaters: true, skater_half_extents: [0.3, 0.9, 0.3], contact_slide: 0.7, contact_slide_dot: -0.3, avoid_horizon: 3.0, avoid_ray_scale: 0.99, avoid_accel: 3.0, avoid_scale: 1.3, avoid_head_on_dot: -0.7, avoid_crossing_dot: 0.7, avoider_extent: 0.25, avoider_extent_tail: 0.2, contact_body: 0.25, contact_band: 0.05, contact_push: [3.0, 10.0], contact_damping: 0.7, path_turn_accel: 40.0, path_turn_full_deg: 5.0, path_turn_boost_deg: 10.0, path_turn_boost_rate: 4.5837, path_turn_boost_max: 5.0, path_turn_max_deg: 120.0, path_turn_radius: 0.35, controller_step: 1.0 / 30.0, contact_slow_fraction: 0.5, contact_max_speed: 2.0, brake_decel: 80.0, brake_goal_radius: 2.0, brake_body_radius: 1.225, brake_away_fraction: 0.25 }
     }
 }
 
@@ -598,6 +607,41 @@ impl NavObstacles {
         };
         let k = pr.avoid_accel * pr.avoid_scale * if left { 1.0 } else { -1.0 };
         [u[1] * k, -u[0] * k]
+    }
+
+    /// Retail's contact push (`82E9D0C0`), the part across the path direction `base` (unit): the acceleration (x, z)
+    /// for a ped at `p` steering with `v`: docs/hails-additions/26f-living-world-peds.md#contact-push
+    pub fn contact_push(&self, p: Vec3, base: [f32; 2], v: [f32; 2], ignore: Ignore) -> [f32; 2] {
+        let pr = &self.params;
+        let x = pr.avoid_scale;
+        let band = x * pr.contact_band;
+        let [outer, inner] = pr.contact_push.map(|g| g * x);
+        if band <= 0.0 || (outer <= 0.0 && inner <= 0.0) {
+            return [0.0; 2];
+        }
+        let extent = x * pr.avoider_extent;
+        let tail = extent * pr.avoider_extent_tail;
+        let reach = x * pr.contact_body + 2.0 * band + extent + 2.0 * tail;
+        let inner_reach = reach - (tail + band);
+        let mut sum = [0.0_f32; 2];
+        for (_, s) in self.moving_avoiders(ignore) {
+            if !s.now.applies(p[1], pr.step_height) {
+                continue;
+            }
+            let d = [p[0] - s.now.center[0], p[2] - s.now.center[1]];
+            let dist = d[0].hypot(d[1]);
+            if dist <= 0.0 || dist >= reach {
+                continue;
+            }
+            let n = [d[0] / dist, d[1] / dist];
+            let spring = |depth: f32, full: f32| (depth / band).clamp(0.0, 1.0) * full;
+            let stiffness = if dist > inner_reach { outer } else { inner } / band;
+            let closing = (s.velocity[0] - v[0]) * n[0] + (s.velocity[1] - v[1]) * n[1];
+            let push = pr.contact_damping * stiffness.sqrt() * closing + spring(reach - dist, outer) + spring(inner_reach - dist, inner);
+            sum = [sum[0] + n[0] * push, sum[1] + n[1] * push];
+        }
+        let along = sum[0] * base[0] + sum[1] * base[1];
+        [sum[0] - base[0] * along, sum[1] - base[1] * along]
     }
 
     /// Whether a ped at `p` moving with `v` brakes this step (`82E9FC20`, research b716): within the goal radius of

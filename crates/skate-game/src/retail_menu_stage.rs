@@ -132,6 +132,8 @@ const CREDITS_MOVIE: &str = "source/screens/extras/credits";
 const CREDITS_FILE: &str = "credits.txt";
 /// The cheat dialog's popup callback (its choice changes nothing).
 const CHEAT_POPUP: &str = "cheat_code.dialog";
+/// A pause menu row's question before it runs (a menu interceptor, 8261F9D8).
+const MENU_CONFIRM_POPUP: &str = "menu.confirm";
 /// Popup 0x12E's callback (827055E8: the team name request again).
 const EMPTY_TEAM_NAME_POPUP: &str = "boot.team_name_empty";
 /// The Video Calibration template (record 91) and its path; FE screen 51's init opens it (0x8260E868).
@@ -172,6 +174,8 @@ const LESSON: (&str, &str, &str) = ("source/screens/tutorials/skate101", "tutori
 /// The map tutorial video (FE 71 opens template FMV_tutorial_map; research b1076).
 /// FE 53 ObjectDropper (template 103 in the image, research b1176): draws the dropper's catalog.
 const OBJECT_DROPPER: (&str, &str, &str) = ("source/screens/objectdropper/objectdropper", "objectdropper/objectdropper.swf", "ObjectDropper");
+/// FE 54 ObjectQuickMenu (doc 31, "Object Dropper quick menu").
+const QUICK_MENU: (&str, &str, &str) = ("source/screens/objectdropper/objectquickmenu", "objectdropper/objectquickmenu.swf", "ObjectQuickMenu");
 const LANGUAGE_SELECT: (&str, &str, &str) = ("source/screens/languages/languageselect", "languages/languageselect.swf", crate::language_select::TEMPLATE);
 const MAP_TUTORIAL: (&str, &str, &str) = ("source/screens/tutorial_videos/map_tutorial", "tutorial_videos/map_tutorial.swf", crate::map_tutorial::TEMPLATE);
 /// FE 9 WelcomeFlow, the new career's difficulty / camera screen (template 9, fedynamic only; research b1007).
@@ -189,6 +193,10 @@ const FIRST_TEAM_MEMBER: (&str, &str, &str) = ("source/screens/TeamSkater_Select
 /// FE 68 ImportSkater (template 114), the preset list of FE 67's Presets row; its confirm popup's callback.
 const IMPORT_SKATER: (&str, &str, &str) = ("source/screens/TeamSkater_Selection/import_skater", "TeamSkater_Selection/import_skater.swf", "ImportSkater");
 const IMPORT_SKATER_POPUP: &str = "boot.use_preset";
+/// FE 68's screen record (hash64 of the lowercase template name).
+const IMPORT_SKATER_SCREEN: &str = "7191dcc4eec31b2f";
+/// The teammate card's index in `REWARD_SCREENS`.
+const TEAMMATE_CARD: usize = skate_core::career::presentation::Screen::Teammate as usize;
 /// The preset group's title (group 5 of the resource manager, 82558438).
 const PRESET_LISTING_TITLE: &str = "ID_PRESET_LISTING_TITLE";
 /// The end dialog and reward screens open on the stage, on by default (seen drawing 2026-11-14: the end dialog and the
@@ -318,6 +326,10 @@ pub(crate) struct MenuStage {
     /// FE 53 ObjectDropper (object_dropper::Session).
     object_dropper_id: Option<i32>,
     object_dropper_open: bool,
+    quick_menu_id: Option<i32>,
+    quick_menu_open: bool,
+    quick_menu_shown: bool,
+    quick_menu_frames: u32,
     /// The map tutorial video (FE 71, `map_tutorial::MapTutorial`).
     map_tutorial_id: Option<i32>,
     map_tutorial_open: bool,
@@ -372,6 +384,8 @@ pub(crate) struct MenuStage {
     extras: crate::extras_host::ExtrasHost,
     cheats: skate_core::cheats::CheatRules,
     pending_entry: Option<skate_core::text_entry::TextEntryRequest>,
+    /// What `MENU_CONFIRM_POPUP` asks about: the pause item, its sub-option row, and whether it is the park question.
+    asked_item: Option<(String, Option<i32>, bool)>,
     /// The text viewer FE 3's AS id and its `tos` host.
     viewer_id: i32,
     tos: crate::extras_host::TosHost,
@@ -380,6 +394,13 @@ pub(crate) struct MenuStage {
     credits: crate::extras_host::CreditsHost,
     /// FE 62's AS id, its `SkaterSpawner` host and the mode the next push opens it in (the pause item picks it).
     spawn_skater_id: i32,
+    /// FE 58 ParkSetup (park_setup.rs).
+    park_setup_id: i32,
+    /// FE 59 CommonBrowser (my_parks_host.rs).
+    my_parks_id: i32,
+    /// FE 70 ChallengeObjectives (challenge_objectives_screen.rs).
+    objectives_id: i32,
+    park_setup: crate::park_setup::ParkSetup,
     spawn_skater: crate::spawn_skater_host::SpawnSkaterHost,
     spawn_skater_mode: skate_core::spawn_skater::Mode,
     /// FE 26's AS id and its `MusicPlayer` host.
@@ -477,6 +498,7 @@ impl Plugin for RetailMenuStagePlugin {
             .init_resource::<crate::extras_host::CreditsMods>()
             .init_resource::<crate::tips_loader_host::LoadingMods>()
             .init_resource::<crate::popup_host::PopupMods>()
+            .init_resource::<crate::challenge_objectives_screen::ObjectivesScreen>()
             .add_message::<crate::extras_host::CheatChanged>()
             .add_message::<crate::extras_host::UnlockGranted>()
         .add_message::<crate::spawn_skater_host::SpawnSkaterRequest>()
@@ -484,6 +506,7 @@ impl Plugin for RetailMenuStagePlugin {
         if !enabled() {
             return;
         }
+        app.add_systems(Update, crate::challenge_objectives_screen::refresh.run_if(crate::challenge_objectives_screen::paused).before(MenuStageSet));
         app.add_systems(PostStartup, setup).add_systems(Update, (update, cas_look, restart_failed_stage, render).chain().in_set(MenuStageSet));
     }
 }
@@ -651,6 +674,18 @@ fn poll_keys(ms: &mut MenuStage, keys: &ButtonInput<KeyCode>, seconds: f32) -> V
         out.extend(fired(&ms.apt_keys, &edges).into_iter().map(|k| (k, controller)));
     }
     out
+}
+
+/// The Skate Profile pages: the career's progress, the saved career totals, the mods' changes on top.
+fn profile_data(career: Option<&crate::career::CareerProfile>, stats: Option<&crate::career_stats_host::CareerStatsHost>,
+    mods: &crate::offline_profile_host::ProfileMods, language: &BTreeMap<String, String>, imperial: bool) -> skate_core::offline_profile::ProfileData {
+    let mut base = career.map(|p| p.data.clone()).unwrap_or_default();
+    if let Some(s) = stats {
+        let numbers = crate::fe_language::NumberFormat::current();
+        base.stats = s.profile_rows(language, &numbers, imperial);
+        base.personal_bests = s.best_rows(language, &numbers, imperial);
+    }
+    mods.apply(&base)
 }
 
 fn front_end<'a>(
@@ -832,6 +867,24 @@ fn setup(
             } else {
                 warn!("RETAIL_MENUS: SpawnSkater screen unavailable (no spawnskater movie); run Refresh Game Files");
             }
+            // skate.Park: New Park is the one row that does something (park_setup.rs); grayed without its movie.
+            let mut park_setup = crate::park_setup::ParkSetup::default();
+            if movies.movies.contains_key(crate::park_setup::MOVIE) && menus.registry.data().item(crate::park_setup::ITEM).is_some() {
+                if let Ok(data) = skate_data::collections::Collections::load(&config.asset_root) {
+                    park_setup.lots = crate::park_setup::lots(&data);
+                }
+                if !park_setup.lots.is_empty() {
+                    let owner = Owner::Engine(crate::retail_menus::PARK.into());
+                    let handler = skate_core::menus::Handler { owner, select: true, highlight: false, callback: None };
+                    menus.registry.register_handler(EntryRef::item(crate::park_setup::ITEM), handler);
+                }
+            }
+            if movies.movies.contains_key(crate::my_parks_host::MOVIE) {
+                crate::my_parks_host::register(&mut menus.registry);
+            }
+            if movies.movies.contains_key(crate::challenge_objectives_screen::MOVIE) {
+                crate::challenge_objectives_screen::register(&mut menus.registry);
+            }
             info!("RETAIL_MENUS stage ready (F8 opens the retail pause menu)");
             // The replay screen: the first whose movie was exported and whose template is registered (usize::MAX: none).
             let replay_screen = REPLAY_SCREENS
@@ -915,6 +968,10 @@ fn setup(
                 lesson_frames: 0,
                 object_dropper_id: templates.iter().position(|n| n == OBJECT_DROPPER.2).filter(|_| movies.movies.contains_key(OBJECT_DROPPER.0)).map(|i| 600 + i as i32),
                 object_dropper_open: false,
+                quick_menu_id: templates.iter().position(|n| n == QUICK_MENU.2).filter(|_| movies.movies.contains_key(QUICK_MENU.0)).map(|i| 600 + i as i32),
+                quick_menu_open: false,
+                quick_menu_shown: false,
+                quick_menu_frames: 0,
                 map_tutorial_id: templates.iter().position(|n| n == MAP_TUTORIAL.2).filter(|_| movies.movies.contains_key(MAP_TUTORIAL.0)).map(|i| 600 + i as i32),
                 map_tutorial_open: false,
                 map_tutorial_shown: false,
@@ -977,11 +1034,16 @@ fn setup(
                 extras: Default::default(),
                 cheats: Default::default(),
                 pending_entry: None,
+                asked_item: None,
                 viewer_id: as_id(TEXT_VIEWER),
                 tos: Default::default(),
                 credits_id: as_id(CREDITS),
                 credits: Default::default(),
                 spawn_skater_id: as_id(SPAWN_SKATER),
+                park_setup_id: as_id(crate::park_setup::TEMPLATE),
+                my_parks_id: as_id(crate::my_parks_host::TEMPLATE),
+                objectives_id: as_id(crate::challenge_objectives_screen::TEMPLATE),
+                park_setup,
                 music_player_id: as_id(MUSIC_PLAYER),
                 music_player: Default::default(),
                 spawn_skater: Default::default(),
@@ -1074,7 +1136,7 @@ fn update(
     mut warned: Local<bool>,
     skater: Option<Res<crate::physics::SkaterRuntime>>,
     // Mods' Trick Guide and Skate Profile layers (one parameter: the system is at Bevy's 16).
-    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen, mut lessons, mut map_tutorial, mut language_select)): (
+    (guide_mods, profile_mods, credits_mods, config, mut loading_mods, career, career_profile, mut reward_screens, mut end_screen, mut poster_screen, (mut photo_screen, mut magazine_screen, mut lessons, mut map_tutorial, mut language_select, career_state)): (
         Res<crate::trick_guide_host::TrickGuideMods>,
         Res<crate::offline_profile_host::ProfileMods>,
         Res<crate::extras_host::CreditsMods>,
@@ -1086,12 +1148,12 @@ fn update(
         Option<ResMut<crate::end_dialog_host::EndDialogScreen>>,
         Option<ResMut<crate::poster_host::PosterScreen>>,
         (Option<ResMut<crate::photo_picker::PhotoScreen>>, Option<ResMut<crate::photo_picker::MagazineScreen>>, Option<ResMut<crate::lesson_card::LessonCards>>,
-            Option<ResMut<crate::map_tutorial::MapTutorial>>, Option<ResMut<crate::language_select::LanguageSelect>>),
+            Option<ResMut<crate::map_tutorial::MapTutorial>>, Option<ResMut<crate::language_select::LanguageSelect>>, Option<Res<crate::career::CareerState>>),
     ),
     // The Trick Guide's demo and the text entry's keyboard (one parameter: the system is at Bevy's 16).
     (mut demo, mut text_entry, mut marquee, mut dropper): (ResMut<crate::trick_guide_scene::TrickGuideDemo>, ResMut<crate::extras_host::TextEntryView>, ResMut<crate::marquee_preview::MarqueeView>, Option<ResMut<crate::object_dropper::Session>>),
     // Popups; the instant replay feed and whether the retail replay screen shows (one parameter: Bevy's 16).
-    (mut popup_mods, replay_feed, mut replay_ui, mut look_screen, mut music_link, mut movie_chyron, movie_subtitle, mut welcome_screen, mut boot_entry, mut coach_screen, mut ftm_screen, mut logo_screen, photo, mut cas_screen, mut ims_screen): (
+    (mut popup_mods, replay_feed, mut replay_ui, mut look_screen, mut music_link, mut movie_chyron, movie_subtitle, mut welcome_screen, mut boot_entry, mut coach_screen, mut ftm_screen, mut logo_screen, photo, mut cas_screen, mut ims_screen, (mut my_parks, mut objectives_page)): (
         ResMut<crate::popup_host::PopupMods>,
         Option<Res<crate::replay::ReplayFeed>>,
         Option<ResMut<crate::replay::RetailReplayUi>>,
@@ -1107,6 +1169,7 @@ fn update(
         Option<Res<crate::skater_photo::SkaterPhoto>>,
         Option<ResMut<crate::cas_host::CasScreen>>,
         Option<ResMut<crate::welcome_host::ImportSkaterScreen>>,
+        (Option<ResMut<crate::my_parks_host::MyParks>>, ResMut<crate::challenge_objectives_screen::ObjectivesScreen>),
     ),
     // Challenge Map travel; cheats out, typed text in and the zombie flag the cheat toggles; FE 62's characters and
     // its requests out.
@@ -1140,6 +1203,9 @@ fn update(
     let viewer = backdrop.index(crate::fe_backdrop::TEXT_VIEWER_SCREEN);
     let credits = backdrop.index(crate::fe_backdrop::CREDITS_SCREEN);
     let spawn = backdrop.index(crate::fe_backdrop::SPAWN_SKATER_SCREEN);
+    let park = backdrop.index(crate::fe_backdrop::PARK_SETUP_SCREEN);
+    let browser = backdrop.index(crate::my_parks_host::SCREEN);
+    let objectives = backdrop.index(crate::challenge_objectives_screen::SCREEN);
     let free = backdrop.index(crate::fe_backdrop::FREE_SKATE_SCREEN);
     let music = backdrop.index(crate::fe_backdrop::MUSIC_PLAYER_SCREEN);
     available.set_if_neq(RetailPause(ready && pause.is_some()));
@@ -1183,6 +1249,7 @@ fn update(
     // HUD command 7 (825E0F60 / 825DF0A8 -> `ScreenManager.RefreshSubtitle`).
     if let Some(line) = movie_subtitle.as_deref() {
         fe.subtitle = line.label.clone();
+        fe.caption = line.page.clone();
         fe.subtitles_shown = line.show;
         if line.generation != ms.subtitle_generation {
             ms.subtitle_generation = line.generation;
@@ -1232,6 +1299,7 @@ fn update(
     }
     fe.trick_guide.open = trick.is_some() && ms.stack.top(Layer::Main) == trick;
     fe.challenge_map = std::mem::take(&mut ms.challenge_map);
+    fe.challenge_map.state.cards = travel.cards.clone();
     fe.image_slots = std::mem::take(&mut ms.image_slots);
     fe.team = std::mem::take(&mut ms.team_host);
     fe.cas = std::mem::take(&mut ms.cas_host);
@@ -1274,8 +1342,7 @@ fn update(
     let profile_generation = (profile_mods.generation, career_profile.as_ref().map_or(0, |p| p.generation));
     if profile_generation != ms.profile_generation {
         ms.profile_generation = profile_generation;
-        let base = career_profile.as_ref().map(|p| p.data.clone()).unwrap_or_default();
-        fe.offline_profile.data = profile_mods.apply(&base);
+        fe.offline_profile.data = profile_data(career_profile.as_deref(), career.as_deref(), &profile_mods, &ms.language, imperial);
         if profile.is_some_and(|p| ms.stack.top(Layer::Main) == Some(p)) {
             let p = &mut fe.offline_profile;
             p.states.extend(p.screen.refresh(&p.rules));
@@ -1286,6 +1353,18 @@ fn update(
     fe.tos = std::mem::take(&mut ms.tos);
     fe.credits = std::mem::take(&mut ms.credits);
     fe.extras.open = extras.is_some() && ms.stack.top(Layer::Main) == extras;
+    fe.crossbar_open = pause.is_some() && ms.stack.top(Layer::Main) == pause;
+    fe.park_setup = std::mem::take(&mut ms.park_setup);
+    fe.park_setup.open = park.is_some() && ms.stack.top(Layer::Main) == park;
+    if let Some(m) = my_parks.as_mut() {
+        fe.my_parks = std::mem::take(&mut **m);
+    }
+    if let (true, Some(i)) = (std::mem::take(&mut fe.my_parks.wanted), browser) {
+        ms.stack.request(Layer::Main, Request::push(i));
+    }
+    fe.my_parks.open = browser.is_some() && ms.stack.top(Layer::Main) == browser;
+    fe.objectives = std::mem::take(&mut *objectives_page);
+    fe.objectives.open = objectives.is_some() && ms.stack.top(Layer::Main) == objectives;
     fe.spawn_skater = std::mem::take(&mut ms.spawn_skater);
     fe.spawn_skater.open = spawn.is_some() && ms.stack.top(Layer::Main) == spawn;
     let preview_open = fe.spawn_skater.open && fe.spawn_skater.screen.mode != skate_core::spawn_skater::Mode::SkateWith;
@@ -1315,6 +1394,7 @@ fn update(
     }
     // Work for the registry once the movie work is done: the crossbar item, settings steps.
     let mut selected: Option<String> = None;
+    let mut confirmed: Option<(String, Option<i32>, bool)> = None;
     let mut steps: Vec<(String, Direction)> = Vec::new();
     // Mod popup choices, sent to the mods once the movie work is done.
     let mut mod_events: Vec<(String, serde_json::Value)> = Vec::new();
@@ -1353,7 +1433,18 @@ fn update(
         // The reward presentation (docs/hails-additions/43-career.md#change-the-reward-presentation-careerpresentationrs):
         // the career names the open screen; each change closes the last movie and opens the next (a new card opens
         // its movie again), shown once its intro completed.
-        let wanted = reward_screens.as_ref().and_then(|r| r.open).map(|(s, i)| (s as usize, i));
+        // The teammate card leaves the stage while the preset list it opened is up; coming back advances it.
+        let teammate = reward_screens.as_ref().and_then(|r| r.teammate.as_ref().map(|card| crate::reward_summary_host::TeammateView {
+            card: card.clone(),
+            members: r.team.0,
+            team_name: r.team.1.clone(),
+            logo: crate::team_management_host::team_logo_asset(&fe.team.logos, r.team.2.as_deref()),
+            on_top: ms.stack.top(Layer::Main).is_none(),
+        }));
+        let teammate_away = teammate.as_ref().is_some_and(|t| t.card.hidden());
+        fe.reward_summary.teammate = teammate.filter(|_| !teammate_away);
+        fe.reward_summary.picks.clear();
+        let wanted = reward_screens.as_ref().and_then(|r| r.open).filter(|_| !teammate_away).map(|(s, i)| (s as usize, i));
         if wanted != ms.reward_open {
             if let Some(id) = ms.reward_open.and_then(|(s, _)| ms.reward_ids[s]) {
                 close(&mut ms.stage, id, &mut fe)?;
@@ -1469,6 +1560,42 @@ fn update(
             if let Some(id) = ms.object_dropper_id.filter(|_| ms.object_dropper_open) {
                 for mode in posted {
                     ms.stage.call_path("_global.ScreenManager.SetScreenState", vec![Value::Text(id.to_string()), Value::Text(mode.to_string())], &mut fe)?;
+                }
+            }
+        }
+        // FE 54 ObjectQuickMenu: over the dropper while its quick menu is open (park_quick_menu.rs runs the buttons).
+        let wanted_quick = dropper.as_ref().is_some_and(|d| d.open && d.quick.open);
+        if let Some(id) = ms.quick_menu_id.filter(|_| wanted_quick != ms.quick_menu_open) {
+            if wanted_quick {
+                info!("RETAIL_MENUS open {} (FE 54)", QUICK_MENU.2);
+                for (i, name) in crate::object_dropper::QUICK_MENU_MODES.iter().enumerate() {
+                    ms.stage.call_path(
+                        "_level0._root.RegisterChallengeEnum",
+                        vec![Value::Text(format!("FEObjectQuickMenuScreenMode_{name}")), Value::Text(i.to_string())],
+                        &mut fe,
+                    )?;
+                }
+                open_screen(&mut ms.stage, QUICK_MENU.1, QUICK_MENU.2, &mut fe)?;
+            } else {
+                close(&mut ms.stage, id, &mut fe)?;
+            }
+            ms.quick_menu_open = wanted_quick;
+            ms.quick_menu_shown = false;
+            ms.quick_menu_frames = 0;
+        }
+        fe.dropper.quick = dropper.as_ref().filter(|d| d.open && ms.quick_menu_open).map(|d| d.quick.view.clone());
+        if let Some(d) = dropper.as_mut() {
+            d.quick.movie = ms.quick_menu_id.is_some();
+            if let Some(id) = ms.quick_menu_id.filter(|_| ms.quick_menu_open && ms.quick_menu_shown) {
+                for mode in std::mem::take(&mut d.quick.posted) {
+                    set_state(&mut ms.stage, id, i32::from(mode), &mut fe)?;
+                }
+                for key in std::mem::take(&mut d.quick.keys) {
+                    ms.stage.call_path(
+                        "_global.ScreenManager.UpdateInput",
+                        vec![Value::Text(id.to_string()), Value::Text(key.to_string()), Value::Text("0".into())],
+                        &mut fe,
+                    )?;
                 }
             }
         }
@@ -1617,7 +1744,7 @@ fn update(
         fe.welcome.first_team_member = ftm_screen.as_ref().filter(|_| ms.ftm_open).map(|f| {
             (f.team_name.clone(), f.profile_name.clone(), crate::team_management_host::team_logo_asset(&fe.team.logos, f.logo.as_deref()))
         });
-        // FE 68 ImportSkater: opened by FE 67's Presets row, closed by B or once a preset is applied.
+        // FE 68 ImportSkater: opened by FE 67's Presets row or the teammate card's (FE 66), closed by B or once a preset is applied.
         let mut wanted_ims = ims_screen.as_ref().is_some_and(|s| s.open);
         if wanted_ims && ms.ims_id.is_none() {
             warn!("RETAIL_MENUS ImportSkater screen not in this install (Refresh Game Files adds it): skipped");
@@ -1638,6 +1765,21 @@ fn update(
             } else {
                 close(&mut ms.stage, id, &mut fe)?;
             }
+            // Over the game (a teammate's slot) its screen record suspends gameplay; the boot flow has its own cover.
+            if let Some(overlay) = overlay.as_mut() {
+                let suspends = ims_screen.as_ref().is_some_and(|s| s.logic.slot > 0)
+                    && backdrop.index(IMPORT_SKATER_SCREEN).is_none_or(|i| backdrop.info(i).suspends_gameplay);
+                if wanted_ims && suspends && ms.reward_suspend_before.is_none() {
+                    ms.reward_suspend_before = Some(overlay.fe_suspended);
+                    overlay.fe_suspended = true;
+                    info!("RETAIL_MENUS gameplay suspended (ImportSkater)");
+                } else if !wanted_ims {
+                    if let Some(before) = ms.reward_suspend_before.take() {
+                        overlay.fe_suspended = before;
+                        info!("RETAIL_MENUS gameplay {} (ImportSkater closed)", if before { "stays suspended" } else { "resumed" });
+                    }
+                }
+            }
             ms.ims_open = wanted_ims;
             ms.ims_shown = false;
             ms.ims_frames = 0;
@@ -1650,7 +1792,9 @@ fn update(
         // The preview photos by list row (a header row has none), resident under their asset names.
         fe.welcome.import_photos.clear();
         if let (Some(groups), Some(s), Some(p)) = (ims_groups.as_deref(), ims_screen.as_ref(), photo.as_ref()) {
-            let rows = fe.welcome.import_rows.as_ref().map_or(0, Vec::len);
+            // NOT RETAIL YET: on a teammate's slot the rows have no photo (they read as loaded with no picture): a preview
+            // photo wears the preset on the player, whom a teammate choice must not touch.
+            let rows = fe.welcome.import_rows.as_ref().filter(|_| s.logic.slot == 0).map_or(0, Vec::len);
             for row in 0..rows {
                 let key = skate_core::career::import_skater::locate(groups, row).and_then(|(_, i)| s.presets.get(i)).map(|(k, _)| k);
                 fe.welcome.import_photos.push(match key {
@@ -1697,12 +1841,16 @@ fn update(
             ms.team_shown = false;
             ms.team_frames = 0;
         }
-        // FE 15 Create-a-Skater: opened by the boot flow's Customize row (826513E8), on the top menu.
+        // FE 15 Create-a-Skater: opened by the boot flow's Customize row (826513E8) or a teammate card's Create row
+        // (8264FC70), on the top menu.
+        if let Some(s) = cas_screen.as_mut().filter(|_| ms.cas_id.is_some()) {
+            s.stage_ready();
+        }
         let wanted_cas = cas_screen.as_ref().is_some_and(|s| s.open) && ms.cas_id.is_some();
         if let Some(id) = ms.cas_id.filter(|_| wanted_cas != ms.cas_open) {
             if wanted_cas {
                 info!("RETAIL_MENUS open {} (FE 15)", CREATE_A_SKATER.2);
-                fe.cas.begin();
+                fe.cas.open_for(cas_screen.as_deref());
                 open_screen(&mut ms.stage, CREATE_A_SKATER.1, CREATE_A_SKATER.2, &mut fe)?;
             } else {
                 close(&mut ms.stage, id, &mut fe)?;
@@ -1766,7 +1914,8 @@ fn update(
                 continue;
             }
             // FE 53: the dropper reads the pad itself (825CAC18 and the other state handlers run in C++, b1174).
-            if ms.object_dropper_open {
+            // A popup over it takes the keys below.
+            if ms.object_dropper_open && ms.popups.shown().is_none() {
                 continue;
             }
             // FE 47 (82639440): Up / Down move the row (the screen state), A sets the row's language.
@@ -1870,7 +2019,8 @@ fn update(
                 continue;
             }
             // ImportSkater (82654270): B pops it while idle (core_b_button); every other key goes to the movie's list.
-            if let (true, Some(id), None) = (ms.ims_open, ms.ims_id, ms.stack.input_target()) {
+            // Its confirm popup takes the keys below.
+            if let (true, Some(id), None, None) = (ms.ims_open, ms.ims_id, ms.stack.input_target(), ms.popups.shown()) {
                 if ms.ims_shown {
                     let back = key == APT_PREVIOUS && ims_screen.as_mut().is_some_and(|s| s.logic.back());
                     if back {
@@ -1927,7 +2077,17 @@ fn update(
                             p.poster = Some(host.poster.clone());
                         }
                     }
-                    match poster_screen.as_mut().and_then(|p| p.press(key as u8)) {
+                    let on_teammates = |p: Option<&crate::poster_host::PosterScreen>| p.and_then(|p| p.poster.as_ref())
+                        .is_some_and(|p| p.page == skate_core::challenges::poster::Page::PickTeammates);
+                    let was_picking = on_teammates(poster_screen.as_deref());
+                    let outcome = poster_screen.as_mut().and_then(|p| p.press(key as u8));
+                    // 825ED410 plays A / B around the teammate page; a pick that stays on it gets the picker's own sound.
+                    if was_picking && key as u8 == 3 {
+                        sounds.write(FrontendSound::named("core_b_button"));
+                    } else if key as u8 == 2 && was_picking != on_teammates(poster_screen.as_deref()) {
+                        sounds.write(FrontendSound::named("core_a_button"));
+                    }
+                    match outcome {
                         Some(skate_core::challenges::poster::Outcome::State(state)) => {
                             info!("RETAIL_MENUS poster key {key}: page state {state}");
                             if let (Some(host), Some(p)) = (fe.poster.as_mut(), poster_screen.as_ref().and_then(|p| p.poster.clone())) {
@@ -1940,6 +2100,10 @@ fn update(
                             fe.poster = None;
                         }
                         None => {
+                            // A pick or an undo on the teammate page: the movie reads it back while it handles the key.
+                            if let (Some(host), Some(p)) = (fe.poster.as_mut(), poster_screen.as_ref().and_then(|p| p.poster.clone())) {
+                                host.poster = p;
+                            }
                             ms.stage.call_path(
                                 "_global.ScreenManager.UpdateInput",
                                 vec![Value::Text(id.to_string()), Value::Text(key.to_string()), Value::Text(controller.to_string())],
@@ -1951,7 +2115,17 @@ fn update(
                 continue;
             }
             // A on an open reward screen goes to the presentation (C++ 82650738 / 826504E0, b899), once it shows.
-            if key == APT_NEXT && ms.reward_open.is_some() {
+            // The teammate card's movie takes Up / Down / A for its menu (its A posts Game.OnMenuSelect, 8264FB90).
+            if let (Some((TEAMMATE_CARD, _)), None, None, false) = (ms.reward_open, ms.stack.input_target(), ms.popups.shown(), entry_open) {
+                if key == APT_NEXT || KEYS_UP.contains(&key) || KEYS_DOWN.contains(&key) {
+                    if let Some(id) = ms.reward_ids[TEAMMATE_CARD].filter(|_| ms.reward_shown) {
+                        ms.stage.call_path("_global.ScreenManager.UpdateInput",
+                            vec![Value::Text(id.to_string()), Value::Text(key.to_string()), Value::Text(controller.to_string())], &mut fe)?;
+                    }
+                    continue;
+                }
+            }
+            if key == APT_NEXT && ms.reward_open.is_some_and(|(s, _)| s != TEAMMATE_CARD) {
                 if ms.reward_shown {
                     if let Some(r) = reward_screens.as_mut() {
                         r.accepted = true;
@@ -2042,6 +2216,12 @@ fn update(
                 ms.credits_id
             } else if Some(screen) == spawn {
                 ms.spawn_skater_id
+            } else if Some(screen) == park {
+                ms.park_setup_id
+            } else if Some(screen) == browser {
+                ms.my_parks_id
+            } else if Some(screen) == objectives {
+                ms.objectives_id
             } else if Some(screen) == free {
                 ms.free_skate_id
             } else if Some(screen) == music {
@@ -2086,6 +2266,44 @@ fn update(
                         }
                         ms.stack.request(Layer::Main, Request::Close { screen });
                     }
+                }
+            } else if Some(screen) == park {
+                // Screen 58 input (b1240); every key returns 0, so the movie gets it too.
+                use crate::park_setup::Action;
+                let (sound, action) = fe.park_setup.key(key);
+                if let Some(sound) = sound {
+                    sounds.write(FrontendSound::named(sound));
+                    set_state(&mut ms.stage, ms.park_setup_id, 0, &mut fe)?;
+                }
+                match action {
+                    Some(Action::Close) => ms.stack.request(Layer::Main, Request::Close { screen }),
+                    Some(Action::Locked { dlc }) => {
+                        ms.popups.push(crate::park_setup::locked_popup(dlc));
+                        ms.popup_dirty = true;
+                    }
+                    Some(Action::Load(world)) => {
+                        let dirty = fe.context.facts.get(skate_core::menus::facts::PARK_DIRTY).is_some_and(|d| *d != 0.0);
+                        if let Some(popup) = fe.park_setup.pick(world, dirty) {
+                            ms.popups.push(popup);
+                            ms.popup_dirty = true;
+                        }
+                    }
+                    None => {}
+                }
+            } else if Some(screen) == browser {
+                let out = fe.my_parks.key(key);
+                if let Some(sound) = out.sound {
+                    sounds.write(FrontendSound::named(sound));
+                }
+                consumed = out.consumed;
+                if out.close {
+                    ms.stack.request(Layer::Main, Request::Close { screen });
+                }
+            } else if Some(screen) == objectives {
+                // 8260AF60: B plays its sound and pops the screen; it returns 0, so the movie gets every key.
+                if key == APT_PREVIOUS {
+                    sounds.write(FrontendSound::named("core_b_button"));
+                    ms.stack.request(Layer::Main, Request::Close { screen });
                 }
             } else if Some(screen) == spawn {
                 // Screen 62 input 0x8264DF18 (b543): B closes (not in the demo mode), X dismisses a called skater or opens
@@ -2150,13 +2368,16 @@ fn update(
                     }
                 }
             } else if Some(screen) == map {
-                // Screen 17 input 82646B28 (b256): B hides the legend, pops a folder or closes at the root; the tab
+                // Screen 17 input 82646B28 (b256): B hides the legend, pops a page or folder or closes at the root; the tab
                 // keys switch tabs (clamped). Up / down / A stay with the movie's picker (OnMenuHilight / OnMenuSelect).
                 // NOT RETAIL YET: Y (legend) and X (online difficulty) are not mapped to their Apt keys.
                 let cm = &mut fe.challenge_map;
                 if key == APT_PREVIOUS {
                     consumed = true;
-                    sounds.write(FrontendSound::named("core_b_button"));
+                    // The teammate page steps back without a sound (82647308).
+                    if !cm.state.picking() {
+                        sounds.write(FrontendSound::named("core_b_button"));
+                    }
                     let action = cm.state.back(fe.registry, fe.context);
                     cm.apply(action);
                 } else if MAP_NEXT_TAB.contains(&key) || MAP_PREVIOUS_TAB.contains(&key) {
@@ -2231,7 +2452,6 @@ fn update(
             } else {
                 // Settings sub_8260C258: Back (3) leaves a sub-screen for the main list (sub_8260D078) or closes the
                 // screen; Left / Right (14 / 15) step the highlighted row's value, then SetState(50) refreshes.
-                // NOT RETAIL YET: the per-row UI sounds are fe records not named yet; nav left / right stand in.
                 match key {
                     APT_PREVIOUS => {
                         consumed = true;
@@ -2250,7 +2470,10 @@ fn update(
                         if let Some(id) = fe.settings.row_id(fe.settings.row) {
                             let left = key == APT_LEFT;
                             steps.push((id.to_owned(), if left { Direction::Left } else { Direction::Right }));
-                            sounds.write(FrontendSound::named(if left { "core_nav_left" } else { "core_nav_right" }));
+                            let widget = menus.registry.data().setting(id).map_or(skate_core::menus::Widget::Selector, |s| s.widget);
+                            if let Some(name) = crate::settings_host::step_sound(id, widget, left) {
+                                sounds.write(FrontendSound::named(name));
+                            }
                         }
                     }
                     _ => {}
@@ -2309,6 +2532,7 @@ fn update(
                     // NOT RETAIL YET: OnlineChallengeMap (`online`) is not reached; it has no handler.
                     info!("RETAIL_MENUS open Challenge Map (FE {i})");
                     fe.challenge_map.open(fe.registry, fe.context, "progression");
+                    travel.cards_wanted = true;
                     open_screen(&mut ms.stage, CHALLENGE_MAP_PATH, CHALLENGE_MAP, &mut fe)?;
                 }
                 Effect::Close(i) if Some(i) == map => {
@@ -2332,6 +2556,38 @@ fn update(
                     info!("RETAIL_MENUS close Extras (FE {i})");
                     fe.extras.open = false;
                     close(&mut ms.stage, ms.extras_id, &mut fe)?;
+                }
+                Effect::Open(i) if Some(i) == park => {
+                    fe.park_setup.start(career_state.as_ref().map(|c| &c.career.unlocks));
+                    info!("RETAIL_MENUS open ParkSetup (FE {i}) lots {} open {:?}", fe.park_setup.lots.len(), fe.park_setup.open_lots);
+                    fe.park_setup.open = true;
+                    open_screen(&mut ms.stage, crate::park_setup::PATH, crate::park_setup::TEMPLATE, &mut fe)?;
+                }
+                Effect::Close(i) if Some(i) == park => {
+                    info!("RETAIL_MENUS close ParkSetup (FE {i})");
+                    fe.park_setup.open = false;
+                    close(&mut ms.stage, ms.park_setup_id, &mut fe)?;
+                }
+                Effect::Open(i) if Some(i) == browser => {
+                    let lots = fe.park_setup.lots.clone();
+                    fe.my_parks.start(&lots);
+                    info!("RETAIL_MENUS open My Parks (FE {i})");
+                    open_screen(&mut ms.stage, crate::my_parks_host::PATH, crate::my_parks_host::TEMPLATE, &mut fe)?;
+                }
+                Effect::Close(i) if Some(i) == browser => {
+                    info!("RETAIL_MENUS close My Parks (FE {i})");
+                    fe.my_parks.open = false;
+                    close(&mut ms.stage, ms.my_parks_id, &mut fe)?;
+                }
+                Effect::Open(i) if Some(i) == objectives => {
+                    info!("RETAIL_MENUS open ChallengeObjectives (FE {i}) {:?}", fe.objectives.page);
+                    fe.objectives.open = true;
+                    open_screen(&mut ms.stage, crate::challenge_objectives_screen::PATH, crate::challenge_objectives_screen::TEMPLATE, &mut fe)?;
+                }
+                Effect::Close(i) if Some(i) == objectives => {
+                    info!("RETAIL_MENUS close ChallengeObjectives (FE {i})");
+                    fe.objectives.open = false;
+                    close(&mut ms.stage, ms.objectives_id, &mut fe)?;
                 }
                 Effect::Open(i) if Some(i) == spawn => {
                     // The living world owns the called skaters and the pool Call Skater lists from.
@@ -2472,6 +2728,7 @@ fn update(
                 }
                 Effect::Open(i) if Some(i) == profile => {
                     info!("RETAIL_MENUS open Skate Profile (FE {i})");
+                    fe.offline_profile.data = profile_data(career_profile.as_deref(), career.as_deref(), &profile_mods, &ms.language, imperial);
                     fe.offline_profile.open();
                     open_screen(&mut ms.stage, OFFLINE_PROFILE_PATH, OFFLINE_PROFILE, &mut fe)?;
                 }
@@ -2688,6 +2945,13 @@ fn update(
             ms.popup_dirty = true;
             if let Some((owner, key)) = event.callback.strip_prefix("mod:").and_then(|c| c.split_once(':')) {
                 mod_events.push((owner.to_owned(), serde_json::json!({"name": "menu_popup", "key": key, "choice": event.choice})));
+            } else if event.callback == crate::park_setup::LOCKED_POPUP {
+                // Yes opens the store (825C5980's screen change, target not read): NOT RETAIL YET.
+            } else if event.callback == crate::park_setup::DIRTY_POPUP {
+                fe.park_setup.answer(event.choice);
+            } else if event.callback == MENU_CONFIRM_POPUP {
+                // 82620530: only choice 1 goes on.
+                confirmed = ms.asked_item.take().filter(|_| event.choice == 1);
             } else if event.callback.starts_with("engine:") {
                 popup_mods.engine_choices.push((event.callback.clone(), event.choice));
             } else if event.callback == IMPORT_SKATER_POPUP {
@@ -2716,6 +2980,25 @@ fn update(
                     let action = ms.video_cal.popup_result(event.choice as u32, &ms.video_cal_rules);
                     run_calibration(&mut ms.stage, &mut ms.stack, &mut ms.popups, &mut ms.popup_dirty, &mut ms.video_cal, &ms.video_cal_rules, cal_id, action, c, &mut fe)?;
                 }
+            }
+        }
+        if let Some(world) = fe.park_setup.load.take() {
+            let all = crate::teleport_menu::load(&config.asset_root).unwrap_or_default();
+            match crate::park_setup::destination(&world, &all) {
+                Some(id) => {
+                    info!("RETAIL_MENUS new park {world} at {id}");
+                    travel.requested.push(id.to_owned());
+                    travel.fresh = true;
+                    for screen in [park, pause].into_iter().flatten() {
+                        ms.stack.request(Layer::Main, Request::Close { screen });
+                    }
+                }
+                None => warn!("RETAIL_MENUS new park {world}: no destination in this install (Refresh Game Files)"),
+            }
+        }
+        if std::mem::take(&mut fe.my_parks.leave) {
+            for screen in [browser, pause].into_iter().flatten() {
+                ms.stack.request(Layer::Main, Request::Close { screen });
             }
         }
         if std::mem::take(&mut ms.popup_dirty) {
@@ -2765,6 +3048,15 @@ fn update(
                 ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
             }
         }
+        if let Some(id) = ms.quick_menu_id.filter(|_| ms.quick_menu_open) {
+            ms.quick_menu_frames += 1;
+            let loaded = take_call(&mut fe, &format!("Game.OnScreenLoaded({id})"));
+            let intro = take_call(&mut fe, &format!("Game.OnScreenIntroComplete({id})"));
+            if !ms.quick_menu_shown && (loaded || intro || ms.quick_menu_frames > SHOW_FALLBACK_FRAMES) {
+                ms.quick_menu_shown = true;
+                ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
+            }
+        }
         if let Some(id) = ms.language_id.filter(|_| ms.language_open) {
             ms.language_frames += 1;
             let loaded = take_call(&mut fe, &format!("Game.OnScreenLoaded({id})"));
@@ -2773,6 +3065,9 @@ fn update(
                 let row = language_select.as_ref().map_or(0, |s| s.row);
                 info!("RETAIL_MENUS show LanguageSelect {id} row {row} (loaded {loaded}, intro {intro}, frames {})", ms.language_frames);
                 ms.language_shown = true;
+                if let Some(s) = language_select.as_mut() {
+                    s.shown = true;
+                }
                 ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
                 set_state(&mut ms.stage, id, row as i32, &mut fe)?;
             }
@@ -2894,7 +3189,7 @@ fn update(
                     set_state(&mut ms.stage, id, ims::STATE_HIDE_GAMERCARD, &mut fe)?;
                 }
                 // The row's photo is taken next when it has none (82653750).
-                if let (Some((_, i)), Some(s)) = (located, ims_screen.as_mut()) {
+                if let (Some((_, i)), Some(s)) = (located, ims_screen.as_mut().filter(|s| s.logic.slot == 0)) {
                     s.highlight = s.presets.get(i).map(|(k, _)| k.clone());
                 }
                 set_state(&mut ms.stage, id, ims::STATE_UPDATE_PREVIEW_PHOTO, &mut fe)?;
@@ -2934,6 +3229,20 @@ fn update(
                         m.choice = Some(skate_core::challenges::photo_select::MagazineChoice::Retry);
                     }
                 }
+            }
+        }
+        // The Challenge Map's replay question (82648C28 / 826498B0).
+        if std::mem::take(&mut fe.challenge_map.ask) {
+            popup_mods.engine_requests.push(crate::challenge_map::replay_popup());
+        }
+        {
+            let (ours, others) = std::mem::take(&mut popup_mods.engine_choices).into_iter()
+                .partition::<Vec<_>, _>(|(callback, _)| callback == crate::challenge_map::REPLAY_POPUP);
+            popup_mods.engine_choices = others;
+            for (_, choice) in ours {
+                info!("RETAIL_MENUS challenge map replay answer {choice}");
+                let action = fe.challenge_map.state.answer(choice);
+                fe.challenge_map.apply(action);
             }
         }
         // The exit confirmation's answer (82604748): Yes saves the look (cas_host::sync_look) and closes FE 15 (NOT
@@ -3030,6 +3339,16 @@ fn update(
                 info!("RETAIL_MENUS show reward screen {id} (loaded {loaded}, intro {intro}, frames {})", ms.reward_frames);
                 ms.reward_shown = true;
                 ms.stage.call_path("_global.ScreenManager.ShowScreen", vec![Value::Text(id.to_string()), Value::Text("true".into())], &mut fe)?;
+                // 82650170: the teammate's title, text and logo, then its photo (retail: once the look is built).
+                if fe.reward_summary.teammate.is_some() {
+                    use skate_core::career::presentation::{TEAMMATE_STATE_PHOTO, TEAMMATE_STATE_SIGN};
+                    set_state(&mut ms.stage, id, TEAMMATE_STATE_SIGN, &mut fe)?;
+                    set_state(&mut ms.stage, id, TEAMMATE_STATE_PHOTO, &mut fe)?;
+                }
+            }
+            if let (Some(row), Some(r)) = (std::mem::take(&mut fe.reward_summary.picks).into_iter().next(), reward_screens.as_mut()) {
+                info!("RETAIL_MENUS teammate card row {row}");
+                r.row = Some(row);
             }
         }
         // The instant replay screen after this frame's movie update: shown once its intro completed, then told what
@@ -3158,6 +3477,37 @@ fn update(
         }
         for state in std::mem::take(&mut fe.extras.states) {
             set_state(&mut ms.stage, ms.extras_id, state, &mut fe)?;
+        }
+        // ParkSetup: SetState(0) draws both rows, the picture and the button help (b1240).
+        if let Some(p) = park.filter(|p| ms.stack.top(Layer::Main) == Some(*p)) {
+            if take_call(&mut fe, &format!("Game.OnScreenLoaded({})", ms.park_setup_id)) {
+                set_state(&mut ms.stage, ms.park_setup_id, 0, &mut fe)?;
+            }
+            if take_call(&mut fe, &format!("Game.OnScreenIntroComplete({})", ms.park_setup_id)) {
+                ms.stack.ready(p);
+            }
+        }
+        if let Some(b) = browser.filter(|b| ms.stack.top(Layer::Main) == Some(*b)) {
+            if take_call(&mut fe, &format!("Game.OnScreenLoaded({})", ms.my_parks_id)) {
+                fe.my_parks.loaded();
+            }
+            if take_call(&mut fe, &format!("Game.OnScreenIntroComplete({})", ms.my_parks_id)) {
+                ms.stack.ready(b);
+            }
+            for state in std::mem::take(&mut fe.my_parks.states) {
+                set_state(&mut ms.stage, ms.my_parks_id, state, &mut fe)?;
+            }
+        }
+        if let Some(o) = objectives.filter(|o| ms.stack.top(Layer::Main) == Some(*o)) {
+            if take_call(&mut fe, &format!("Game.OnScreenLoaded({})", ms.objectives_id)) {
+                set_state(&mut ms.stage, ms.objectives_id, crate::challenge_objectives_screen::STATE_UPDATE, &mut fe)?;
+            }
+            if take_call(&mut fe, &format!("Game.OnScreenIntroComplete({})", ms.objectives_id)) {
+                ms.stack.ready(o);
+            }
+        }
+        for sound in std::mem::take(&mut fe.my_parks.sounds) {
+            sounds.write(FrontendSound::named(sound));
         }
         // SpawnSkater: loaded -> SetState(State_UpdateList) builds the list (NOT RETAIL YET: who posts retail's first one
         // is not read); intro complete = ready; then the picks and keys (b543 / b545).
@@ -3393,7 +3743,7 @@ fn update(
                             if living.as_ref().is_some_and(|l| l.zombie) {
                                 state.on.insert("zombie".into());
                             }
-                            let (outcome, dialog) = skate_core::cheats::enter(&text, &ms.cheats, &fe.context.mode, &mut state);
+                            let (outcome, dialog) = skate_core::cheats::enter(&text, &ms.cheats, crate::object_dropper::park_save::base_mode(&fe.context.mode), &mut state);
                             info!("RETAIL_MENUS cheat code entered: {outcome:?}");
                             if let skate_core::cheats::CheatOutcome::Toggled { id, on } = &outcome {
                                 cheats_out.write(crate::extras_host::CheatChanged { id: id.clone(), on: *on });
@@ -3462,6 +3812,11 @@ fn update(
             sounds.write(FrontendSound::named(name));
         }
     }
+    // The pause menu's selected sub-option row, with its item.
+    let sub_selected = fe.sub_selected.pop().and_then(|sub| {
+        let item = fe.view.item(fe.state.menu.max(0) as usize, fe.state.option.max(0) as usize)?;
+        Some((item.to_owned(), sub))
+    });
     ms.crossbar = fe.state;
     ms.settings = fe.settings;
     ms.trick_guide = std::mem::take(&mut fe.trick_guide);
@@ -3487,6 +3842,11 @@ fn update(
     ms.extras = std::mem::take(&mut fe.extras);
     ms.tos = std::mem::take(&mut fe.tos);
     ms.credits = std::mem::take(&mut fe.credits);
+    ms.park_setup = std::mem::take(&mut fe.park_setup);
+    if let Some(m) = my_parks.as_mut() {
+        **m = std::mem::take(&mut fe.my_parks);
+    }
+    *objectives_page = std::mem::take(&mut fe.objectives);
     ms.spawn_skater = std::mem::take(&mut fe.spawn_skater);
     ms.free_skate = std::mem::take(&mut fe.free_skate);
     ms.music_player = std::mem::take(&mut fe.music_player);
@@ -3494,13 +3854,17 @@ fn update(
     ms.image_slots = std::mem::take(&mut fe.image_slots);
     ms.team_host = std::mem::take(&mut fe.team);
     ms.cas_host = std::mem::take(&mut fe.cas);
+    if let Some(d) = dropper.as_mut() {
+        d.quick.picked.append(&mut fe.dropper.picked);
+    }
     ms.popup = std::mem::take(&mut fe.popup);
-    // A Challenge Map leaf the player picked goes through the registry: the engine's teleport handler queues the
+    // A Challenge Map option the player confirmed goes through the registry: the engine's teleport handler queues the
     // teleport and closes the map and the pause menu (retail fades out and closes the front end, sub_826494C8);
     // a mod's handler gets its menu_select event; a grayed one never reaches here.
-    if let Some(entry) = ms.challenge_map.selected.take() {
+    if let Some(pick) = ms.challenge_map.selected.take() {
+        let entry = pick.entry.clone();
         let outcome = menus.act(MenuAction::Select { entry: entry.clone() });
-        info!("RETAIL_MENUS challenge map select {}: {outcome:?}", entry.hook_id());
+        info!("RETAIL_MENUS challenge map select {} {:?} replay={:?} teammates={:?}: {outcome:?}", entry.hook_id(), pick.kind, pick.replay, pick.teammates);
         if let Outcome::Forward(Owner::Engine(name), _) = &outcome {
             if let Some(key) = name.strip_prefix(crate::retail_menus::TELEPORT) {
                 travel.requested.push(key.to_owned());
@@ -3508,10 +3872,10 @@ fn update(
                     ms.stack.request(Layer::Main, Request::Close { screen });
                 }
             }
-            // Sign Up on a challenge (b911 kind 0): the menu closes, the challenge starts in place (anywhere types)
-            // or after a teleport to its sign-up spot.
+            // A challenge's Sign Up or Teleport (82649710, 82649600): the menus close, then `start_sign_ups`.
             if let Some(id) = name.strip_prefix(crate::retail_menus::SIGN_UP) {
-                travel.sign_ups.push(id.to_owned());
+                travel.sign_ups.push(crate::challenge_map::MapSignUp { challenge: id.to_owned(), kind: pick.kind, replay: pick.replay,
+                    teammates: pick.teammates.clone() });
                 for screen in [map, pause].into_iter().flatten() {
                     ms.stack.request(Layer::Main, Request::Close { screen });
                 }
@@ -3538,11 +3902,43 @@ fn update(
     let settings_selected = std::mem::take(&mut ms.settings.selected);
     if result.is_ok() {
         let mut refresh: Option<i32> = None;
-        if let Some(item) = selected {
+        // A question's Yes runs the row it was about.
+        if confirmed.as_ref().is_some_and(|(_, _, park)| *park) {
+            menus.left_park = true;
+        }
+        let (confirmed_item, confirmed_sub) = match confirmed {
+            Some((item, None, _)) => (Some(item), None),
+            Some((item, Some(sub), _)) => (None, Some((item, sub))),
+            None => (None, None),
+        };
+        let action = |item: &str, yes: bool| {
+            let entry = EntryRef::item(item);
+            if yes { MenuAction::Confirm { entry, accepted: true } } else { MenuAction::Select { entry } }
+        };
+        let yes = confirmed_item.is_some();
+        let (selected, sub_selected) = crate::my_parks_host::route(&menus.registry, selected, sub_selected);
+        if let Some(item) = confirmed_item.or(selected) {
             // Retail runs the item (its FE screen); ours goes through the registry: an engine handler pushes a
             // ported FE screen or opens an overlay section, a mod's gets its menu_select event.
-            let outcome = menus.act(MenuAction::Select { entry: EntryRef::item(&item) });
+            let outcome = menus.act(action(&item, yes));
             info!("RETAIL_MENUS select {item}: {outcome:?}");
+            if let Outcome::Confirm(popup) = &outcome {
+                ms.popups.push(crate::popup_host::confirm_popup(popup, MENU_CONFIRM_POPUP));
+                ms.popup_dirty = true;
+                ms.asked_item = Some((item.clone(), None, popup.title == crate::park_setup::DIRTY_TITLE));
+            }
+            if matches!(&outcome, Outcome::Forward(Owner::Engine(name), _) if name == crate::retail_menus::PARK_SAVE) {
+                menus.save_park = true;
+            }
+            if let Outcome::Forward(Owner::Engine(name), _) = &outcome
+                && let Some(request) = crate::challenge_menu::Request::of(name)
+            {
+                // Yes resumes the game and closes the pause menu (8261AFA0).
+                menus.challenge_request = Some(request);
+                if let Some(p) = pause {
+                    ms.stack.request(Layer::Main, Request::Close { screen: p });
+                }
+            }
             if let Outcome::Forward(Owner::Engine(name), _) = &outcome {
                 if let Some(id) = name.strip_prefix(crate::retail_menus::SCREEN) {
                     match backdrop.index(id) {
@@ -3576,11 +3972,43 @@ fn update(
                 }
             }
         }
+        // A sub-option row of the pause menu (8261E4A0). NOT RETAIL YET: the Community and Skate Reel rows do nothing.
+        let yes = confirmed_sub.is_some();
+        if let Some((item, sub)) = confirmed_sub.or(sub_selected) {
+            let outcome = menus.act(action(&item, yes));
+            info!("RETAIL_MENUS select {item} row {sub}: {outcome:?}");
+            if let Outcome::Confirm(popup) = &outcome {
+                ms.popups.push(crate::popup_host::confirm_popup(popup, MENU_CONFIRM_POPUP));
+                ms.popup_dirty = true;
+                ms.asked_item = Some((item.clone(), Some(sub), popup.title == crate::park_setup::DIRTY_TITLE));
+            }
+            if matches!(&outcome, Outcome::Forward(Owner::Engine(name), _) if name == crate::retail_menus::HELP) {
+                menus.help_rows.push(sub);
+                if let Some(p) = pause {
+                    ms.stack.request(Layer::Main, Request::Close { screen: p });
+                }
+            }
+            if matches!(&outcome, Outcome::Forward(Owner::Engine(name), _) if name == crate::retail_menus::PARK) && sub == crate::park_setup::NEW_PARK_ROW {
+                match park {
+                    Some(screen) => ms.stack.request(Layer::Main, Request::push(screen)),
+                    None => warn!("RETAIL_MENUS: no New Park screen (FE 58) in the tables"),
+                }
+            }
+            if matches!(&outcome, Outcome::Forward(Owner::Engine(name), _) if name == crate::retail_menus::PARK) && sub == crate::park_setup::TUTORIAL_ROW {
+                travel.requested.push(crate::teleport_menu::PARK_TUTORIAL.to_owned());
+                if let Some(p) = pause {
+                    ms.stack.request(Layer::Main, Request::Close { screen: p });
+                }
+            }
+        }
         // Settings OnMenuSelect (sub_8260D290): a link row opens its screen (+68) and rebuilds (SetState(1)); other
         // rows go to their handler (engine or mod).
         for row in settings_selected {
             let Some(id) = ms.settings.row_id(row).map(str::to_owned) else { continue };
-            sounds.write(FrontendSound::named("core_a_button"));
+            let widget = menus.registry.data().setting(&id).map_or(skate_core::menus::Widget::Option, |s| s.widget);
+            if let Some(name) = crate::settings_host::select_sound(&id, widget) {
+                sounds.write(FrontendSound::named(name));
+            }
             match menus.act(MenuAction::Select { entry: EntryRef::setting(&id) }) {
                 Outcome::OpenScreen(screen) => {
                     ms.settings.screen = screen;

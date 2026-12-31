@@ -348,9 +348,9 @@ pub(crate) fn set_eye(key: &mut CameraKey, eye: Vec3, anchors: &Anchors) {
     }
 }
 
-/// Vertical field of view (radians) of a lens in mm. NOT RETAIL YET: a 24 mm high gate (retail's mm -> FOV is open).
+/// The camera angle (radians) of a lens in mm.
 pub(crate) fn lens_fov(mm: f32) -> f32 {
-    2.0 * (12.0 / mm.max(1.0)).atan()
+    skate_core::camera_track::lens_angle(mm.max(1.0))
 }
 
 #[cfg(test)]

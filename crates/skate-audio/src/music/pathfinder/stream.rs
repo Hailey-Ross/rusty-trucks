@@ -252,7 +252,7 @@ mod tests {
     use crate::music::pathfinder::format::{Branch, Event, Node};
 
     fn node(kind: Kind, section: u8, branches: &[(i8, i8, Option<u16>)]) -> Node {
-        Node { kind, section, loops: 0, random: false, owner: 0,
+        Node { kind, section, loops: 0, random: false, beats: 0, owner: 0,
             branches: branches.iter().map(|&(lo, hi, target)| Branch { lo, hi, target }).collect() }
     }
 

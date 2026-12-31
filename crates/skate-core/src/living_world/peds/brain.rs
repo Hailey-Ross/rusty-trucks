@@ -48,6 +48,9 @@ pub struct BrainSettings {
     /// Scatter's upper-body channel stop: fade seconds (`826A8E48` writes channel state 5 with 0.2 at `0x82099280`, the
     /// same as `StopChannel`; b824) [code].
     pub scatter_channel_fade: f32,
+    /// The `StopChannel` behavior's fade (Avoid, Collision): its `blendOutTime`, default `0x82099280` 0.2 s (`826C9A20`);
+    /// neither stock graph sets it.
+    pub stop_channel_fade: f32,
     /// DrawTazer's draw time (`826A8258`, timer 37, `0x82099478` 0.133 s) and TazeWantTarget's
     /// delay before the hit (`826A8398`, timer 39, `0x820D06C0` 0.3 s); speeches 66 / 67.
     pub tazer_draw_seconds: f32,
@@ -116,7 +119,7 @@ impl Default for ZombieFollowSettings {
 
 impl Default for BrainSettings {
     fn default() -> Self {
-        Self { wander_speed: 2.0, warn_seconds: 3.5, know_about_seconds: 30.0, mood_want_memory_seconds: 30.0, watch_cone: 0.959_931, watch_ahead: 4.0, warn_speech: 53, tazer_draw_seconds: 0.133, tazer_hit_seconds: 0.3, taze_speech: 66, end_taze_speech: 67, tazer_clip_blend: 0.2, gesture_blend: 0.2, tazer_clip_end: 0.2, greet_seconds: 3.5, conversation_turn_seconds: 3.0, conversation_gather_seconds: 30.0, greet_speech: 56, return_greet_speech: 63, chases_enabled: true, aggressive_capture_distance: 2.0, unreachable_radius: 5.0, reach_check_seconds: 10.0 / 30.0, reach_snap_window: 0.65, scatter_seconds: 180.0, scatter_arrival_radius: 3.0, scatter_channel_fade: 0.2, start_chase_speech: 55, new_chasee_speech: 15, hand_prop: Default::default(), zombie_follow: Default::default(), trip_kind: super::skater_contact::ReactionKind::Knockdown, trip_direction: super::skater_contact::ReactionDirection::FromBack, avoid: super::avoid::AvoidRules::RETAIL, max_recognizers: 16, can_recognize_player: true }
+        Self { wander_speed: 2.0, warn_seconds: 3.5, know_about_seconds: 30.0, mood_want_memory_seconds: 30.0, watch_cone: 0.959_931, watch_ahead: 4.0, warn_speech: 53, tazer_draw_seconds: 0.133, tazer_hit_seconds: 0.3, taze_speech: 66, end_taze_speech: 67, tazer_clip_blend: 0.2, gesture_blend: 0.2, tazer_clip_end: 0.2, greet_seconds: 3.5, conversation_turn_seconds: 3.0, conversation_gather_seconds: 30.0, greet_speech: 56, return_greet_speech: 63, chases_enabled: true, aggressive_capture_distance: 2.0, unreachable_radius: 5.0, reach_check_seconds: 10.0 / 30.0, reach_snap_window: 0.65, scatter_seconds: 180.0, scatter_arrival_radius: 3.0, scatter_channel_fade: 0.2, stop_channel_fade: 0.2, start_chase_speech: 55, new_chasee_speech: 15, hand_prop: Default::default(), zombie_follow: Default::default(), trip_kind: super::skater_contact::ReactionKind::Knockdown, trip_direction: super::skater_contact::ReactionDirection::FromBack, avoid: super::avoid::AvoidRules::RETAIL, max_recognizers: 16, can_recognize_player: true }
     }
 }
 
@@ -136,6 +139,8 @@ pub mod timers {
     pub const SIT: i32 = 24;
     /// LookAt (`LookAtTimer`), Spectate's boredom, cheer and wait-after-cheer timers (b88).
     pub const LOOK_AT: i32 = 6;
+    /// ProTrackSkater's time between greetings (`ProRecTimer`).
+    pub const PRO_RECOGNITION: i32 = 19;
     pub const SPECTATOR_BOREDOM: i32 = 9;
     pub const SPECTATOR_CHEER: i32 = 10;
     pub const WAIT_AFTER_CHEER: i32 = 23;
@@ -315,6 +320,9 @@ pub enum PedOp {
     /// PlayerRecognition (`826A1188` / `8269FDC0`): a recognition line (speech 42 or 45, 50 / 50), the greet gesture,
     /// and the head on the player.
     PlayerRecognition,
+    /// ProTrackSkater (`826A2BE8` / `826A2C80` / `8269FDC0`): a standing pro looks at the player and greets every
+    /// `rec_timer` s.
+    ProTrackSkater { rec_timer: f32 },
     /// `826A3508` Begin: store `speechvalue` on the ped (`ped+2468` through ped vfunc +204,
     /// `82E22798`); the audio side speaks when the value changes. `speechevent` is a label only.
     SendSpeech { value: i32 },
@@ -623,6 +631,7 @@ impl PedOp {
             "MaxRecognizersExceeded" => PedOp::MaxRecognizersExceeded { max: float("maxrecognizers").map_or(5, |m| m as u32) },
             "CanRecognizePlayer" => PedOp::CanRecognizePlayer,
             "PlayerRecognition" => PedOp::PlayerRecognition,
+            "ProTrackSkater" => PedOp::ProTrackSkater { rec_timer: float("RecTimer").unwrap_or(8.0) },
             // The factory reads the float and truncates it (`fctiwz`), default 0.0.
             // Both factories read `timerName` with the default "TimedRangeRandom" (`0x82307E4C`).
             "SetSimpleTimer" => PedOp::SetSimpleTimer { timer: timer(), length: float("length").unwrap_or(0.0) },
@@ -912,6 +921,9 @@ pub const TAZER_INTO: &str = "TazerInto";
 /// The greet and warn gesture fields of a ped anim set (`GreetChannel` `Hash_6F928ECB7DFA7A05`, `WarnChannel`
 /// `Hash_C3298FF93E24D541`; strings `0x82307D1C` / `0x82307D04`, b677).
 pub const GREET_CHANNEL: &str = "GreetChannel";
+/// ProTrackSkater's speech values: while tracking, and with the greeting (`826A2C80`).
+pub const PRO_TRACK_SPEECH: i32 = 32;
+pub const PRO_GREET_SPEECH: i32 = 28;
 pub const WARN_CHANNEL: &str = "WarnChannel";
 pub const TAZER_CYC: &str = "TazerCyc";
 pub const TAZER_OUT: &str = "TazerOut";
@@ -1033,6 +1045,8 @@ pub struct PedBrain {
     pub recognizer: bool,
     /// An upper-body gesture clip still plays (host-set; retail's motion state not 7): a long cheer lasts until it ends.
     pub gesture_busy: bool,
+    /// A standing pro does not greet (`+3277` bit 0x40: a challenge started); host-set.
+    pub greet_blocked: bool,
     /// The tazer: draw state (`brain+3264`: 1 drawing, 2 drawn, 3 putting away, 0 put away; b153), draw requested
     /// (`+3280` 0x40), hit delivered (0x20), line of sight (0x10, host-written), the want it aims at
     /// (`+3268`) and whether it is registered (`ped+2492`).
@@ -1631,6 +1645,11 @@ impl Host for BrainHost<'_> {
                     b.look_at.push(LookTarget::Player);
                 }
             }
+            PedOp::ProTrackSkater { .. } => {
+                if b.look_at.len() < LOOK_AT_DEPTH {
+                    b.look_at.push(LookTarget::Player);
+                }
+            }
             // `8269F7B0`: only with the target found: the gesture, the warn time, the speech; else the want goes when the op
             // deactivates it (b677).
             PedOp::ChannelWarnWantTarget { want, deactivate } => match b.wants.get(want).map(|w| w.target) {
@@ -2049,6 +2068,14 @@ impl Host for BrainHost<'_> {
                     b.explicit_turn = b.waypoint_facing;
                 }
             }
+            PedOp::ProTrackSkater { rec_timer } => {
+                b.speech = Some(PRO_TRACK_SPEECH);
+                if !b.gesture_busy && b.timer(timers::PRO_RECOGNITION) <= 0.0 && !b.greet_blocked {
+                    b.chase_requests.push(ChaseRequest::GestureClip { clip: GREET_CHANNEL });
+                    b.speech = Some(PRO_GREET_SPEECH);
+                    b.set_timer(timers::PRO_RECOGNITION, *rec_timer);
+                }
+            }
             PedOp::ConversationSpeak => {
                 if !b.turn_passed && b.timer(SPEAK_TIMER) <= 0.0 {
                     b.turn_passed = true;
@@ -2247,7 +2274,7 @@ impl Host for BrainHost<'_> {
                 b.explicit_turn = None;
             }
             PedOp::ConversationListenToSpeaker => b.listen_to = None,
-            PedOp::AlertToWantTarget { .. } | PedOp::LookAt { .. } | PedOp::PlayerRecognition => {
+            PedOp::AlertToWantTarget { .. } | PedOp::LookAt { .. } | PedOp::PlayerRecognition | PedOp::ProTrackSkater { .. } => {
                 b.look_at.pop();
             }
             // `826A0500`: pops the attention stack; bored (timer 9 out) -> speech 26.

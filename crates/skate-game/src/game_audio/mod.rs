@@ -238,6 +238,7 @@ impl AudioSettings {
             // overlay offers the refresh.
             crate::setup::mark_stale("audio");
         }
+        crate::setup::check_voices(&config.asset_root, crate::language::id());
         Self { saved, path, muted: config.mute, volume_overrides: RetailVolumeOverrides::default() }
     }
     /// [`Self::more_audible_world`] as `load` would give it, without `load`'s side effects (the migration write, the

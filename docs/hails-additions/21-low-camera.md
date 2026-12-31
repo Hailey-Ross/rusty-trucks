@@ -133,6 +133,20 @@ Tests:
 - `IsInObserverMode` also forces the low graph in retail; our condition maps it to the subject's special-effect flag
   (unchanged by this work).
 
+## The projection (2026-12-30, research b1262)
+
+- Retail [code]: `82802B98` builds the projection from the camera's full angle in radians with m11 = 1 / (angle x 2/pi)
+  (0x822F8B7C) and m00 = m11 / (16/9), without a tangent. A 60 degree camera therefore shows 67.4 degrees, a 66.7 degree
+  one (lens 12) 73.1.
+- Measured: a capture of the recompilation has m11 = 1.5 and m00 = 0.843. The rule gives 1.500 for 60 degrees, a true
+  projection 1.732.
+- Before: ours used the angle as a true field of view, so every view was narrower than retail's.
+- Ours: `camera_track::projected_fov`, used where a retail angle reaches the camera: play, the watched skater, replay
+  keys and highlight clips, cutscenes, the Trick Guide, the Marquee and create-a-skater stage. The camera shake and the
+  lens math keep the angle itself. Cameras a mod sets keep their true field of view.
+- Test: `camera_track` checks the measured m11. Not seen in game yet. NOT RETAIL YET: the portrait and team photo
+  cameras (their projection is not read).
+
 ## Camera slow motion: retail's subject gate (2026-10-23 / 24, USER-ASKS 294, 326)
 
 - **Problem:** desktop session 2026-10-23 17:57 (hails-additions 28181a30), MegaPark full: the user reported significant lag

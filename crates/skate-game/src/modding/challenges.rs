@@ -3,8 +3,12 @@
 //! Details: sdk/ENGINE_API.md "Challenges", docs/hails-additions/42-challenges.md#mod-entry
 use super::Mods;
 use crate::challenges::{ChallengeSignUp, Challenges};
+use crate::living_world::marquee_hosts::MarqueeHosts;
+use crate::manual_connector::LivingWorldOperation;
 use bevy::prelude::*;
 use serde_json::{json, Value};
+use skate_core::living_world::marquee_hosts::{heading, position, Host, HostId};
+use skate_mods::ChallengeLivingWorld;
 
 pub(super) fn snapshot(world: &World) -> Value {
     let (Some(challenges), Some(map)) = (world.get_resource::<Challenges>(), world.get_resource::<crate::map_transition::CurrentMap>()) else {
@@ -110,17 +114,22 @@ pub(crate) fn mod_challenge_id(owner: &str, id: &str) -> String {
     format!("mod:{owner}/{id}")
 }
 
+/// A mod's box as a trigger volume's shape.
+pub(super) fn shape(b: &skate_mods::ChallengeBox) -> skate_data::trigger_volumes::TriggerShape {
+    let (s, c) = b.yaw.sin_cos();
+    skate_data::trigger_volumes::TriggerShape::Box {
+        center: b.center, axes: [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]], half_extents: b.size.map(|v| v * 0.5), fatness: 0.0,
+    }
+}
+
 /// A box volume of a mod's challenge (challenge group), its id from the challenge id and the part.
 fn volume(full: &str, part: &str, b: &skate_mods::ChallengeBox) -> crate::challenges::Volume {
     let name = format!("{full}/{part}");
     let id = format!("{:016x}", name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, c| (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)));
-    let (s, c) = b.yaw.sin_cos();
     let record = skate_data::trigger_volumes::TriggerVolumeRecord {
         id: id.clone(), name: name.clone(), full_name: None, instance_id: None, link_guid: None,
         group: skate_data::trigger_volumes::TriggerGroup::Challenge,
-        shape: skate_data::trigger_volumes::TriggerShape::Box {
-            center: b.center, axes: [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]], half_extents: b.size.map(|v| v * 0.5), fatness: 0.0,
-        },
+        shape: shape(b),
         aabb: None, stream: None, arena: None,
     };
     crate::challenges::Volume { name, id, volume: record }
@@ -152,6 +161,18 @@ pub(super) fn add(world: &mut World, owner: &str, id: &str, d: skate_mods::Chall
         owned_points: d.owned_points.unwrap_or(1000), killed_points: d.killed_points.unwrap_or(1500), challenge_type: Some(9),
         out_of_bounds_time: d.out_of_bounds_time.or(Some(5)), owned_display_time: d.owned_display_time, killed_display_time: d.killed_display_time,
         return_to_area_message: None, objectives: None,
+        connector: crate::manual_connector::ConnectorRow {
+            manuals_connect: d.manuals_connect,
+            living_world_operations: d.living_world.iter().enumerate().map(|(i, o)| LivingWorldOperation {
+                operation: match o {
+                    ChallengeLivingWorld::ClearAll {} => 0,
+                    ChallengeLivingWorld::Clear { .. } => 1,
+                    ChallengeLivingWorld::Close { .. } => 2,
+                },
+                volume: o.area().map(|b| volume(&full, &format!("living_world_{i}"), b)),
+            }).collect(),
+            connector_volumes: d.connector_volumes.iter().enumerate().map(|(i, b)| volume(&full, &format!("connector_{i}"), b)).collect(),
+        },
     };
     let path = world.get_resource::<crate::map_transition::CurrentMap>().and_then(|m| m.path.clone());
     let here = path.as_deref().is_some_and(|p| crate::teleport_menu::same_map(p, &c.map));
@@ -197,6 +218,54 @@ fn remove_full(world: &mut World, full: &str) {
     }
 }
 
+const MAX_HOST_EDITS: usize = 256;
+
+fn edit_host(world: &mut World, owner: &str, id: HostId, host: Option<Host>) -> Result<(), String> {
+    let mut hosts = world.get_resource_mut::<MarqueeHosts>().ok_or("the living world is not ready")?;
+    if hosts.edit_count(owner, &id) >= MAX_HOST_EDITS {
+        return Err(format!("{MAX_HOST_EDITS} changed challenge hosts per mod maximum"));
+    }
+    hosts.set(owner, id, host);
+    Ok(())
+}
+
+/// `sdk.challenges.set_host`: this mod's pro at a challenge; `None` for the map is the loaded one.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn set_host(world: &mut World, owner: &str, id: HostId, entity: String, map: Option<String>, spot: &skate_mods::ChallengePlace,
+                       flag: Option<u32>, challenge_spot: Option<&skate_mods::ChallengePlace>) -> Result<(), String> {
+    let map = match map {
+        Some(map) => map,
+        None => world.get_resource::<crate::map_transition::CurrentMap>().map(|m| m.name.clone()).ok_or("no map is loaded")?,
+    };
+    if world.get_resource::<crate::living_world::peds::PedData>().is_some_and(|d| d.ready() && !d.catalog.entities.contains_key(&entity)) {
+        return Err(format!("unknown living world entity {entity:?}"));
+    }
+    let matrix = |p: &skate_mods::ChallengePlace| place("", "", p).matrix;
+    edit_host(world, owner, id, Some(Host { entity, map, flag: flag.unwrap_or(1), spot: matrix(spot), challenge_spot: challenge_spot.map(matrix) }))
+}
+
+pub(super) fn remove_host(world: &mut World, owner: &str, id: HostId) -> Result<(), String> {
+    edit_host(world, owner, id, None)
+}
+
+pub(super) fn reset_host(world: &mut World, owner: &str, id: HostId) -> Result<(), String> {
+    world.get_resource_mut::<MarqueeHosts>().ok_or("the living world is not ready")?.reset(owner, &id);
+    Ok(())
+}
+
+/// `sdk.challenges.hosts`: the loaded map's hosts, the mods' changes included.
+pub(super) fn hosts(world: &World) -> Value {
+    let (Some(hosts), Some(map)) = (world.get_resource::<MarqueeHosts>(), world.get_resource::<crate::map_transition::CurrentMap>()) else {
+        return json!([]);
+    };
+    hosts.hosts().iter().filter(|(_, h)| h.map.eq_ignore_ascii_case(&map.name)).map(|(id, h)| json!({
+        "challenge": id.0, "element": id.1, "entity": h.entity, "map": h.map, "flag": h.flag,
+        "position": position(&h.spot), "yaw": heading(&h.spot),
+        "challenge_spot": h.challenge_spot.as_ref().map(|s| json!({"position": position(s), "yaw": heading(s)})),
+        "standing": hosts.standing(id),
+    })).collect()
+}
+
 pub(super) fn clear_owner(world: &mut World, owner: &str) {
     let added: Vec<String> = world.get_resource::<Challenges>()
         .map(|c| c.mods.added.iter().filter(|(_, o)| o.as_str() == owner).map(|(id, _)| id.clone()).collect()).unwrap_or_default();
@@ -209,6 +278,9 @@ pub(super) fn clear_owner(world: &mut World, owner: &str) {
     if let Some(mut courses) = world.get_resource_mut::<crate::course_hulls::CourseHulls>() {
         courses.clear_owner(owner);
     }
+    if let Some(mut hosts) = world.get_resource_mut::<crate::living_world::marquee_hosts::MarqueeHosts>() {
+        hosts.clear_owner(owner);
+    }
 }
 
 pub(super) fn clear(world: &mut World) {
@@ -217,6 +289,9 @@ pub(super) fn clear(world: &mut World) {
     }
     if let Some(mut courses) = world.get_resource_mut::<crate::course_hulls::CourseHulls>() {
         courses.clear_requests();
+    }
+    if let Some(mut hosts) = world.get_resource_mut::<crate::living_world::marquee_hosts::MarqueeHosts>() {
+        hosts.clear_edits();
     }
 }
 
@@ -251,7 +326,10 @@ mod tests {
         let b = |center: [f32; 3], size: [f32; 3]| skate_mods::ChallengeBox { center, size, yaw: 0.0 };
         let d = skate_mods::ChallengeDefinition {
             title: "Plaza".into(), boundary: b([0.0; 3], [80.0, 20.0, 80.0]), spot: b([5.0, 0.0, 5.0], [10.0, 4.0, 10.0]),
-            start: skate_mods::ChallengePlace { position: [0.0, 0.0, -20.0], yaw: 0.0 }, owned_points: Some(500), ..Default::default()
+            start: skate_mods::ChallengePlace { position: [0.0, 0.0, -20.0], yaw: 0.0 }, owned_points: Some(500),
+            manuals_connect: Some(false), connector_volumes: vec![b([5.0, 0.0, 5.0], [10.0, 4.0, 10.0])],
+            living_world: vec![super::ChallengeLivingWorld::ClearAll {}, super::ChallengeLivingWorld::Close { area: b([5.0, 0.0, 5.0], [20.0, 4.0, 20.0]) }],
+            ..Default::default()
         };
         super::add(&mut w, "dev.a", "plaza", d).unwrap();
         let c = w.resource::<crate::challenges::Challenges>();
@@ -259,11 +337,55 @@ mod tests {
         let row = c.on_map(map.as_deref()).find(|r| r.id == "mod:dev.a/plaza").expect("on the loaded map");
         assert_eq!((row.family.as_str(), row.owned_points, row.killed_points, row.sign_up_radius), ("own_the_spots", 500, 1500, 10.0));
         assert_eq!(row.location.matrix[3][..3], [0.0, 0.0, -20.0], "the sign-up is the start");
+        assert_eq!((row.connector.manuals_connect, row.connector.connector_volumes.len()), (Some(false), 1));
+        let ops = &row.connector.living_world_operations;
+        assert_eq!(ops.iter().map(|o| (o.operation, o.volume.is_some())).collect::<Vec<_>>(), [(0, false), (2, true)]);
+        assert_eq!(ops[1].volume.as_ref().unwrap().volume.shape.oriented_box().half_extents, [10.0, 2.0, 10.0]);
         let boundary = row.boundary.id.clone();
         assert!(w.resource::<crate::trigger_volumes::TriggerVolumes>().get(&boundary).is_some(), "armed at once");
         super::clear_owner(&mut w, "dev.a");
         assert!(w.resource::<crate::challenges::Challenges>().retail.is_empty());
         assert!(w.resource::<crate::trigger_volumes::TriggerVolumes>().get(&boundary).is_none());
+    }
+
+    #[test]
+    fn a_mods_challenge_hosts_are_listed_for_the_map_and_end_with_the_mod() {
+        use bevy::prelude::*;
+        let mut w = World::new();
+        w.init_resource::<super::MarqueeHosts>();
+        let spot = skate_mods::ChallengePlace { position: [1.0, 2.0, 3.0], yaw: 0.5 };
+        let id = |c: &str| (c.to_owned(), 0);
+        assert!(super::set_host(&mut w, "dev.a", id("a"), "p".into(), None, &spot, None, None).is_err(), "no map to put it on");
+        w.insert_resource(crate::map_transition::CurrentMap {
+            path: Some("maps/DownTown.glb".into()), name: "DownTown".into(), spawn: [0.0; 3], heading: 0.0, generation: 1, audio_tag: None, layout: None,
+        });
+        super::set_host(&mut w, "dev.a", id("a"), "p".into(), None, &spot, None, None).unwrap();
+        super::set_host(&mut w, "dev.a", id("b"), "q".into(), Some("Other".into()), &spot, Some(2), Some(&spot)).unwrap();
+        let list = super::hosts(&w);
+        assert_eq!(list.as_array().unwrap().len(), 1, "only the loaded map's");
+        let h = &list[0];
+        assert_eq!((h["challenge"].as_str(), h["entity"].as_str(), h["map"].as_str(), h["flag"].as_u64(), h["standing"].as_bool()),
+            (Some("a"), Some("p"), Some("DownTown"), Some(1), Some(false)));
+        assert_eq!(h["position"], serde_json::json!([1.0, 2.0, 3.0]));
+        assert!((h["yaw"].as_f64().unwrap() - 0.5).abs() < 1e-6, "the yaw goes in and comes back");
+        super::remove_host(&mut w, "dev.b", id("a")).unwrap();
+        assert_eq!(super::hosts(&w), serde_json::json!([]));
+        super::reset_host(&mut w, "dev.b", id("a")).unwrap();
+        assert_eq!(super::hosts(&w).as_array().unwrap().len(), 1);
+        super::clear_owner(&mut w, "dev.a");
+        assert!(w.resource::<super::MarqueeHosts>().hosts().is_empty());
+    }
+
+    #[test]
+    fn a_mod_changes_at_most_256_challenge_hosts() {
+        let mut w = bevy::prelude::World::new();
+        w.init_resource::<super::MarqueeHosts>();
+        for i in 0..256 {
+            super::remove_host(&mut w, "dev.a", ("a".into(), i)).unwrap();
+        }
+        assert!(super::remove_host(&mut w, "dev.a", ("b".into(), 0)).is_err());
+        super::remove_host(&mut w, "dev.a", ("a".into(), 7)).unwrap();
+        super::remove_host(&mut w, "dev.b", ("b".into(), 0)).unwrap();
     }
 
     #[test]

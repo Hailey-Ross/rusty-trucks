@@ -307,11 +307,11 @@ fn poll(world: &mut World) {
             Ok(phase) => phase,
             Err(error) => { failed(world, error); Phase::Idle }
         },
-        Phase::Loading { job, .. } => match job.join().unwrap_or_else(|_| Err("Map loader failed unexpectedly".into())) {
+        Phase::Loading { job, entry, .. } => match job.join().unwrap_or_else(|_| Err("Map loader failed unexpectedly".into())) {
             Ok(prepared) => {
                 let mut notice = commit(world, prepared);
                 let config = world.resource::<Config>();
-                match crate::map_library::save_default(&config.asset_root, config.map_path.as_deref()) {
+                match crate::map_library::save_default(&config.asset_root, config.map_path.as_deref(), entry.world.as_deref()) {
                     Ok(()) => notice.push_str(" Default map saved."),
                     Err(error) => notice.push_str(&format!(" Could not save default: {error}")),
                 }

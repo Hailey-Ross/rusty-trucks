@@ -95,7 +95,11 @@ pub(crate) struct NisTakeFocus(pub Option<skate_data::ice_camera::TakeFocus>);
 /// The take on screen: a reel clip's while the replay plays one, else the NIS player's; the photo picker's DOF edit
 /// adds to its intensity (826765C0).
 fn update(tuning: Res<DofTuning>, nis: Res<NisTakeFocus>, replay: Option<Res<crate::replay::Replay>>, mut dof: ResMut<NisDof>) {
-    let reel = replay.as_ref().filter(|r| r.active).and_then(|r| r.reel_shot.as_ref()).map(|s| s.focus);
+    let reel = replay.as_ref().filter(|r| r.active).and_then(|r| Some((r.reel_shot.as_ref()?, r.cursor()))).map(|(s, cursor)| {
+        let t = crate::colour_matrix::reel_time(s, cursor);
+        let looking = skate_data::ice_camera::look_distance(&s.track, t);
+        s.focus.as_ref().and_then(|f| f.at(t)).map(|f| looking.map_or(f, |d| f.looking(d)))
+    });
     let photo = replay.as_ref().map_or(0.0, |r| r.photo_dof);
     let focus = match reel { Some(f) => f, None => nis.0 };
     let next = focus.map(|f| NisDof::from_camera(&f.camera(photo), &tuning)).unwrap_or_default();

@@ -105,6 +105,8 @@ pub enum Event {
     /// Continue on the round results / the end options.
     Continue,
     Retry,
+    /// The pause menu's Restart (contest_shared.restartchallenge).
+    RestartChallenge,
     Abandon,
 }
 
@@ -290,6 +292,10 @@ impl ContestRun {
                 out.push(Command::Complete(if self.won { Completion::Owned } else { Completion::Abandoned }));
             }
             Event::Retry if self.state == State::EndOptions => out.extend(self.start()),
+            Event::RestartChallenge if self.state != State::Complete => {
+                out.push(Command::RoundStop);
+                out.extend(self.start());
+            }
             Event::Abandon if self.state != State::Complete => {
                 out.push(Command::MusicTrigger(5));
                 out.push(Command::RoundStop);
@@ -645,6 +651,11 @@ pub struct CompletedAir {
     pub spin_half_turns: i32,
     /// Signed body flips (+0x92C).
     pub flips: i32,
+    /// Height over the takeoff at the end, below 0 for a drop (+0x320).
+    pub rise: f32,
+    /// Distance flown over grass and over stairs (+0xD0, +0x100).
+    pub grass_gap: f32,
+    pub stair_gap: f32,
 }
 
 impl CompletedAir {
@@ -724,7 +735,7 @@ mod tests {
 
     #[test]
     fn air_rounds_score_each_air_by_their_measure_and_skip_lines() {
-        let air = CompletedAir { ticks: 90, horizontal_distance: 7.5, height: 2.25, grab_time: 0.8, spin_half_turns: -3, flips: 1 };
+        let air = CompletedAir { ticks: 90, horizontal_distance: 7.5, height: 2.25, grab_time: 0.8, spin_half_turns: -3, flips: 1, ..Default::default() };
         assert_eq!(air_points(variant::AIR_DISTANCE, &air), Some(7.5));
         assert_eq!(air_points(variant::AIR_GRAB_TIME, &air), Some(0.8));
         assert_eq!(air_points(variant::AIR_HEIGHT, &air), Some(2.25));
@@ -1106,5 +1117,17 @@ mod tests {
         run.start();
         run_until(&mut run, State::RunRound);
         assert!(run.handle(Event::WipeoutOver { competitor: 0 }).is_empty());
+    }
+    #[test]
+    fn the_pause_menus_restart_begins_the_contest_again() {
+        let mut run = ContestRun::new(Params::new(vec![round(RunType::Normal), round(RunType::Normal)], 1));
+        let first = run.start();
+        run_until(&mut run, State::RunRound);
+        run.handle(Event::Score { competitor: 0, points: 500.0 });
+        let out = run.handle(Event::RestartChallenge);
+        assert_eq!(out[0], Command::RoundStop);
+        assert_eq!(out[1..], first[..]);
+        run.handle(Event::Abandon);
+        assert!(run.handle(Event::RestartChallenge).is_empty(), "nothing left to restart");
     }
 }

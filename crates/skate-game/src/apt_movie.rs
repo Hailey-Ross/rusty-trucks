@@ -707,7 +707,7 @@ impl Movie {
     }
     /// MovieClip.attachMovie(linkage, name, depth[, init]): a new clip of the exported (or imported) symbol under
     /// `parent`, named, at a script depth, with the init object's fields copied in (standard AS2 semantics; NOT
-    /// RETAIL YET: the retail handler is not decoded). `None` when the symbol or the parent is unknown.
+    /// RETAIL YET: of the retail handler 82E54020 only the name lookup is decoded: 82E48280 ignores letter case). `None` when the symbol or the parent is unknown.
     pub fn attach(
         &mut self,
         vm: &mut Vm,
@@ -717,7 +717,10 @@ impl Movie {
         depth: i32,
         init: Option<usize>,
     ) -> Result<Option<usize>, String> {
-        let (Some(&character), true) = (self.linkage.get(linkage), self.instances.contains_key(&parent)) else {
+        let symbol = self.linkage.get(linkage).or_else(|| {
+            self.linkage.iter().filter(|(k, _)| k.eq_ignore_ascii_case(linkage)).min_by_key(|(k, _)| k.as_str()).map(|(_, c)| c)
+        });
+        let (Some(&character), true) = (symbol, self.instances.contains_key(&parent)) else {
             return Ok(None);
         };
         let key = depth.saturating_add(SCRIPT_DEPTH);

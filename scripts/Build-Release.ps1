@@ -136,10 +136,13 @@ try {
         pipeline_equivalence = $pipelineEquivalence
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$stage/release.json" -Encoding utf8
     Copy-Item -LiteralPath "$stage/release.json" -Destination (Join-Path $ProjectRoot 'target/release.json')
-    # Seed fresh downloads with Skyline only. Mods stay outside release.json:
+    # Seed fresh downloads with the example mods (both off by default). Mods stay outside release.json:
     # launcher updates (full or patch) never own or overwrite a user's mod packages.
-    $bundledModFiles = @(& git ls-files -- 'mods/Skyline_Drive_Mod/')
-    if ($LASTEXITCODE -ne 0 -or $bundledModFiles.Count -eq 0) { throw 'Tracked Skyline package missing' }
+    $bundledModFiles = @(foreach ($mod in 'Skyline_Drive_Mod', 'BetterCarsExample') {
+        $tracked = @(& git ls-files -- "mods/$mod/")
+        if ($LASTEXITCODE -ne 0 -or $tracked.Count -eq 0) { throw "Tracked example mod $mod missing" }
+        $tracked
+    })
     foreach ($relative in $bundledModFiles) {
         $destination = Join-Path $stage $relative
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null

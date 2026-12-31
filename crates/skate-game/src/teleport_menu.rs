@@ -27,15 +27,36 @@ impl Destination {
     }
 }
 #[derive(Deserialize)]
-struct Catalog { version: u32, destinations: Vec<Destination> }
+struct Catalog {
+    version: u32,
+    destinations: Vec<Destination>,
+    /// Places a menu row goes to that no location list shows (`teleports.menu_places`).
+    #[serde(default)]
+    menu_places: Vec<Destination>,
+}
+
+/// skate.Park's Tutorial (8261E4A0).
+pub(crate) const PARK_TUTORIAL: &str = "park_tutorial";
 
 pub(crate) fn load(assets: &Path) -> Result<Vec<Destination>, String> {
+    catalog(assets).map(|c| c.destinations)
+}
+
+/// Every destination and menu place.
+pub(crate) fn load_all(assets: &Path) -> Result<Vec<Destination>, String> {
+    catalog(assets).map(|mut c| {
+        c.destinations.append(&mut c.menu_places);
+        c.destinations
+    })
+}
+
+fn catalog(assets: &Path) -> Result<Catalog, String> {
     let path = assets.join("private/teleports.json");
     let bytes = std::fs::read(&path).map_err(|e| format!("Teleport locations: {e}"))?;
     let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if catalog.version != 1 { return Err("Unsupported teleport catalog version".into()); }
     let mut ids = std::collections::HashSet::new();
-    for d in &catalog.destinations {
+    for d in catalog.destinations.iter().chain(&catalog.menu_places) {
         if d.name.is_empty() || d.id.is_empty() || !ids.insert(&d.id)
             || d.map.is_empty() || d.map.contains(['/', '\\', ':']) || matches!(d.map.as_str(), "." | "..") {
             return Err("Invalid teleport destination identity".into());
@@ -44,7 +65,7 @@ pub(crate) fn load(assets: &Path) -> Result<Vec<Destination>, String> {
             if !valid_matrix(m) { return Err(format!("Invalid teleport transform: {}", d.name)); }
         }
     }
-    Ok(catalog.destinations)
+    Ok(catalog)
 }
 
 fn valid_matrix(m: [[f32; 4]; 4]) -> bool {
@@ -61,6 +82,19 @@ pub(crate) fn same_map(path: &Path, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_menu_place_travels_but_is_not_listed() {
+        let dir = std::env::temp_dir().join(format!("skate3-menu-places-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("private")).unwrap();
+        let row = |id: &str| format!(r#"{{"id":"{id}","name":"{id}","map":"StartPark","matrix":null}}"#);
+        let text = format!(r#"{{"version":1,"destinations":[{}],"menu_places":[{}]}}"#, row("startpark"), row(PARK_TUTORIAL));
+        std::fs::write(dir.join("private/teleports.json"), text).unwrap();
+        let ids = |v: Vec<Destination>| v.into_iter().map(|d| d.id).collect::<Vec<_>>();
+        let (listed, all) = (ids(load(&dir).unwrap()), ids(load_all(&dir).unwrap()));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((listed.len(), all.last().unwrap().as_str()), (1, PARK_TUTORIAL));
+    }
+
     #[test]
     fn rejects_invalid_destinations_and_preserves_authored_heading() {
         let mut m = skate_core::physics::skeleton_animation_record::IDENTITY;

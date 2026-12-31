@@ -17,7 +17,7 @@ import os
 import re
 import struct
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .teleporters import _sources, parse_trigger, LOCAL, BANKS, MISSIONS
 from .teleports import cstring, label_of, location_records, locator_slots
@@ -25,6 +25,8 @@ from .vlt import hash64
 
 FORMAT = 'skate3rust.challenges'
 ANNOUNCER_FIELD = 'Hash_4F16BE5B61BCC625'
+# The line a cutscene of this challenge asks for as (0, 7257) (audio system +936, 82488330): eight contests set it.
+ANNOUNCER_LINE_FIELD = 'Hash_E217420CB92B15D8'
 NO_ANNOUNCER = 104
 VERSION = 1
 FAMILIES = ('own_the_spots',)
@@ -53,6 +55,9 @@ OBJECTIVES = _field('Objectives')
 # PresentationEvents, played when it fires); EvaluateFailureBeforeCompletionObjectives orders the checks.
 FAILURES_WITH_EVENTS = 'Hash_B69AF085F7A6D275'
 PRESENTATION_EVENTS = 'Hash_BD96B775B855E129'
+SIGN_UP_EVENTS = 'Hash_96A46E5F831631C6'   # the scene of the first sign-up (8255CCB0, b872 section 5)
+# The rows that share one seen mark for that scene (8255CAA8).
+SIGN_UP_SEEN = {'vert_univ_01': 'contest_intro', 'street_univ_01': 'contest_intro'}
 FAILURE_FIRST = 'Hash_B053106604767956'
 # Row +0x104 (Objective_Ctor 82C73908, first byte as a bool): completing the row completes the rest of its group.
 COMPLETES_GROUP = 'Hash_BC7D59ECBB20868D'
@@ -66,6 +71,11 @@ TRIGGERS = 'Hash_D4965ED3BD43EC44'  # tObjectiveTriggers: bytes 0..13 = listens 
 ACTIVATION_MODE = 'Hash_D7332063BE5CC0EB'  # eTriggerActivationMode u32 (0 at once, 2 / 3 volume, 4 wipeout, 5 sequence)
 FRACTION_TOTAL = 'Hash_2B245EC6D20A64AA'  # FractionTotal, short
 MASTER_OBJECTIVE = ('Hash_59A34A6C5074F88A', hash64('global_points_objective'))  # default collection row (82C6D4D8)
+# Which goals a list shows (82C6D5E8), local params: the state bits listed, the state bits listed while a change lingers,
+# and whether the open goals stay listed meanwhile (82C5FDE0, 82C5FD60, 82C60700).
+OBJECTIVE_STATES = 'Hash_2837E2DD59106C10'
+OBJECTIVE_LINGER_STATES = 'Hash_291D6D1B65AEFFD2'
+OBJECTIVE_KEEP_OPEN = 'Hash_E82A28BE11734CFA'
 OBJECTIVE_FLOW = 'Hash_CE53161A0E754F51'  # ObjectiveFlow on the challenge row: u32 mode, u32 window (82C60700; default 0, 1)
 # Tutorials (research b858): the family row, the local data fields the `tutorials` graph reads, and the row's world.
 TUTORIAL = 'tutorial'
@@ -75,6 +85,12 @@ PERSISTENT = _field('Persistent')
 PRESENTATION = {'intro': _field('IntroPresentationEvents'), 'outro': _field('OutroPresentationEvents'),
                 'restart': _field('RestartPresentationEvents')}
 IGNORE_REPOSITION = _field('IgnoreInitialTutorialReposition')
+# Played when an objective becomes active / complete (82C73FC8 plays +0xF78 on state 4 and +0xF7C on state 8).
+ACTIVATION_EVENTS = _field('ActivationEvents')
+COMPLETION_EVENTS = _field('CompletionEvents')
+ENABLE_OBJECT_DROPPER = _field('EnableObjectDropper')
+WORLD_STREAM = _field('WorldStream')
+LAYOUT_FIELD = 'Hash_79B248E8469DC5DA'  # the world row's .park file (park_layout.py)
 WORLD = 'Hash_7565CD2A80E93A5E'  # ClassRefSpec_world, key first (dist_skateschool for the school rows)
 ENTERED = re.compile(r'EnteredVolume\(\s*"(\d+)"\s*,\s*"([^"|]+)\|([^"]+)"')
 SIGN_UP_RADIUS = _field('GlobalActivateRadius')
@@ -163,6 +179,9 @@ SPOT_VOLUMES = _field('SpotVolumes')
 # run_round: a rider's last chance volume (indexed by its start slot) and the bail back to the start (setup_round@192-218).
 RESTART_VOLUMES = _field('RestartLastChanceVolume')
 RESTART_ON_WIPEOUT = _field('RestartOnWipeout')
+MANUALS_CONNECT = _field('SetManualAndWalkAsConnector')  # bank row Bool (8256C918)
+CONNECTOR_VOLUMES = 'Hash_0A67561520C85C04'                # local data row: tTriggerVolumeInstanceID array (8256C738)
+LIVING_WORLD_OPERATIONS = 'Hash_2E5DDC8A3CBEFE6E'         # local data row: tLivingWorldManagementOperation array (82561398)
 ROUND_PATHS = _field('Paths')
 RESULT_COLUMNS = [_field('ResultsScreenHALIDCol%d' % i) for i in (1, 2, 3)]
 MUSIC_TYPE = 'Hash_44754347A934FDCD'  # eChallengeMusicType (research music-challenges section 6)
@@ -313,6 +332,15 @@ def challenge_flow(rows_by_hash, key):
     found = inherited_field(rows_by_hash, (CHALLENGE, key_hash(key)), OBJECTIVE_FLOW)
     raw = bytes.fromhex(found[0]['data']) if found and found[0].get('data') else b''
     return list(struct.unpack_from('>II', raw, 0)) if len(raw) >= 8 else [0, 1]
+
+
+def objective_listing(params):
+    """A row's objective list values from its merged params; a field no row has reads as in MakeObjectives (82C60700:
+    every state, every state, false). The disc's `default` params row has the last two (0, true)."""
+    states, linger = _u32(params.get(OBJECTIVE_STATES)), _u32(params.get(OBJECTIVE_LINGER_STATES))
+    return dict(objective_states=0xFFFFFFFF if states is None else states,
+                objective_linger_states=0xFFFFFFFF if linger is None else linger,
+                objective_keep_open=bool(_bool(params.get(OBJECTIVE_KEEP_OPEN))))
 
 
 def location_field(fields):
@@ -593,6 +621,78 @@ def teleport_locators(key, data, place):
     return out
 
 
+def objective_events(rows_by_hash, objectives, binary, binary_of):
+    """The presentation events each objective plays when it becomes active and when it completes."""
+    def events(objective, name):
+        found = inherited_field(rows_by_hash, objective, name)
+        return decoded_events(found[0], binary_of(found[1]), binary) if found else []
+    return [dict(activation=events(o, ACTIVATION_EVENTS), completion=events(o, COMPLETION_EVENTS)) for o in objectives]
+
+
+def literals(data):
+    """Every string a script in `data` holds: the literals of its programs and its presentation events' arguments."""
+    if isinstance(data, dict):
+        if isinstance(data.get('lit'), str):
+            yield data['lit']
+        for value in data.values():
+            yield from literals(value)
+    elif isinstance(data, list):
+        for value in data:
+            if isinstance(value, str):
+                yield value
+            else:
+                yield from literals(value)
+
+
+def park_scene(data, volumes, locators):
+    """The volumes (decimal instance ids) and locators the scripts of a park tutorial name, from its hull's `volumes`
+    (id: volume) and `locators` (name: matrix); docs/hails-additions/42-challenges.md#park-tutorials."""
+    names = set(literals(data))
+    ids = {int(n) for n in names if n.isdigit()}
+    return dict(
+        volumes=sorted((dict(name=v['name'], id='%016x' % i, volume=v) for i, v in volumes.items() if i in ids),
+                       key=lambda v: (v['name'], v['id'])),
+        locators={n: locators[n] for n in sorted(names & locators.keys())})
+
+
+def world_place(rows_by_hash, world, districts):
+    """(district, world row, layout) of a challenge row's World hash: a stream district itself, else the world row's
+    WorldStream with the .park layout it loads (docs/hails-additions/42-challenges.md#park-tutorials)."""
+    district = next((d for d in districts if hash64(d) == world), None)
+    if district is not None:
+        return district, None, None
+    row = rows_by_hash.get(('world', world))
+    stream = inherited_field(rows_by_hash, ('world', world), WORLD_STREAM)
+    name = ((stream[0].get('data') if stream else None) or '').casefold()
+    if name not in districts:
+        raise ValueError('no district for the row world')
+    layout = inherited_field(rows_by_hash, ('world', world), LAYOUT_FIELD)
+    stem = PureWindowsPath(layout[0]['data']).stem if layout and layout[0].get('data') else None
+    return name, row['key'], stem
+
+
+def called_volumes(data, shape_of):
+    """The volumes the predicates in `data` test (ObjectiveTrigger.IsInVolume / EnteredVolume / ... with the instance
+    id and `DISTRICT|name`), by name; `shape_of(instance)` gives a shape or None (the volume is left out)."""
+    out = {}
+    def walk(node):
+        if isinstance(node, dict):
+            args = node.get('args') or []
+            if 'Volume' in str(node.get('api', '')) and len(args) >= 2:
+                instance, name = (a.get('lit') if isinstance(a, dict) else None for a in args[:2])
+                if isinstance(instance, str) and instance.isdigit() and isinstance(name, str):
+                    shape = shape_of(int(instance))
+                    if shape:
+                        out['%016x' % int(instance)] = dict(name=name.rsplit('|', 1)[-1], id='%016x' % int(instance), volume=shape)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(data)
+    return sorted(out.values(), key=lambda v: v['name'])
+
+
 def decoded_events(field, *binaries):
     """A presentation event list (`progression.presentation_events`) with its string arguments read from the first of
     `binaries` they decode in; when none fits, the event count as before (a row is never dropped over its events)."""
@@ -662,6 +762,45 @@ def _bool(value):
     return bool(int(value['data'][:2], 16)) if value and value.get('data') else None
 
 
+def manual_connector(fields, params, binary, shape_of):
+    """The row's `manuals_connect` and, when it is off, the `connector_volumes` that switch it on inside (doc 42 "Manuals
+    as connectors"). Nothing when the row has no value. `shape_of(instance)` gives a shape or None (left out)."""
+    on = _bool(fields.get(MANUALS_CONNECT))
+    if on is None:
+        return {}
+    if on:
+        return dict(manuals_connect=True)
+    volumes = []
+    for item in ((params.get(CONNECTOR_VOLUMES) or {}).get('array') or {}).get('items') or []:
+        try:
+            _, name, instance = parse_trigger(bytes.fromhex(item), binary)
+        except (ValueError, struct.error, IndexError):
+            continue  # the framework families hold one empty entry
+        shape = shape_of(instance)
+        if shape:
+            volumes.append(dict(name=name, id='%016x' % instance, volume=shape))
+    return dict(manuals_connect=False, connector_volumes=volumes)
+
+
+def living_world_operations(params, shape_of):
+    """The row's `living_world_operations`: {operation, volume} with operation 0 = clear every ped and car, 1 = clear
+    the volume, 2 = clear it and keep it closed while the challenge runs (82561450; doc 26g "Plugin prop check").
+    Nothing without entries. `shape_of(instance)` gives a volume or None: the entry is then left out, as in retail."""
+    out = []
+    for item in ((params.get(LIVING_WORLD_OPERATIONS) or {}).get('array') or {}).get('items') or []:
+        raw = bytes.fromhex(item)
+        if len(raw) < 24:
+            continue
+        operation, instance = struct.unpack_from('>I', raw, 0)[0], struct.unpack_from('>Q', raw, 16)[0]
+        if operation == 0:
+            out.append(dict(operation=0))
+        elif operation in (1, 2):
+            shape = shape_of(instance)
+            if shape:
+                out.append(dict(operation=operation, volume=dict(name=shape['name'], id='%016x' % instance, volume=shape)))
+    return dict(living_world_operations=out) if out else {}
+
+
 def own_the_lots(rows, rows_by_hash, origin, global_locators, text, skipped):
     """Each own the lot row (b922): its children in disc order with their activity type, title / description ids and
     the sign-up locator; DebugOnly lots are left out. The engine sorts the children by type (screen 0x1B)."""
@@ -692,6 +831,7 @@ def own_the_lots(rows, rows_by_hash, origin, global_locators, text, skipped):
             id=key, source=source, map=label_of(district) if district else None, district=district,
             title_id=title_id, title=text.get(title_id) if title_id else None,
             description_id=(fields.get(DESCRIPTION) or {}).get('data') or None, location=location,
+            sign_up_events=decoded_events(fields.get(SIGN_UP_EVENTS), bank_binary),
             children=[dict(id=child, activity_type=_u32(chain(rows, cls, child)[0].get(ACTIVITY_TYPE)),
                            title_id=(chain(rows, cls, child)[0].get(TITLE) or {}).get('data') or None)
                       for child in children]))
@@ -699,6 +839,7 @@ def own_the_lots(rows, rows_by_hash, origin, global_locators, text, skipped):
 
 
 MAP_CATEGORY_TAGS = _field('MapCategoryTags')
+MAP_CATEGORY = 'Hash_50D9293B818507EC'     # the list heading's map_category row, key first (82644228)
 TEAMS = _field('Teams')
 IS_GVR = _field('IsGVR')
 TEAM_NAMES = _field('TeamNames')
@@ -753,6 +894,14 @@ def map_items(rows, origin, global_locators, text):
         raw = bytes.fromhex((fields.get(CHALLENGE_ICON) or {}).get('data') or '')
         key = struct.unpack_from('>Q', raw, 8)[0] if len(raw) >= 16 else 0
         return icon_names.get(key, 'Hash_%016X' % key) if key else None
+
+    category_names = {hash64(k): k for (c, k) in rows if c in ('map_category', 'Hash_%016X' % hash64('map_category'))}
+
+    def category_of(fields):
+        raw = bytes.fromhex((fields.get(MAP_CATEGORY) or {}).get('data') or '')
+        key = struct.unpack_from('>Q', raw, 0)[0] if len(raw) >= 8 else 0
+        return category_names.get(key, 'Hash_%016X' % key) if key else None
+
     items = []
     for (cls, key) in sorted(rows):
         if cls != CHALLENGE or key.endswith('_ol'):
@@ -774,9 +923,9 @@ def map_items(rows, origin, global_locators, text):
         flag = lambda f: ((fields.get(f) or {}).get('data') or '00')[:2] == '01'
         items.append(dict(id=key, challenge_type=kind, title_id=title_id, title=text.get(title_id) if title_id else None,
                           tags=_strings(fields.get(MAP_CATEGORY_TAGS), binary), teams=flag(TEAMS),
-                          global_type=_u32(fields.get(GLOBAL_TYPE)), debug_only=flag(DEBUG_ONLY),
+                          objectives_enabled=flag(OBJECTIVES_ENABLED), global_type=_u32(fields.get(GLOBAL_TYPE)), debug_only=flag(DEBUG_ONLY),
                           map=label_of(district) if district else None, location=location, pool=key in pool,
-                          icon=icon_of(fields)))
+                          icon=icon_of(fields), category=category_of(fields)))
     return items
 
 
@@ -977,22 +1126,26 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             raise ValueError('no local data vault')
         _, archive, vlt_entry, bin_entry = local[key]
         data, binary = read_vault(archive, vlt_entry, bin_entry, 'local')
-        own_row = next((r for r in data['collections'] if r['key'].casefold() == key), None)
+        own_row = next((r for r in data['collections'] if key_hash(r['key']) == key_hash(key)), None)
         own = (own_row or {}).get('fields', {})
         if own_row is not None and own_row['class'] == PARAMS:
             own = merged_fields(own_row, framework, local_params(data['collections']))
         world = int((fields.get(WORLD) or {}).get('data', '0' * 16)[:16], 16)
-        district = next((d for d, _ in global_locators() if hash64(d) == world), None)
-        if district is None:
-            raise ValueError('no district for the row world')
-        folder = work / 'hulls' / MISSIONS / key
-        if key in hulls and not folder.is_dir():
-            hulls[key][0].extract_entries(hulls[key][1], work / 'hulls')
+        district, world_row, layout = world_place(rows_by_hash, world, {d for d, _ in global_locators()})
+        folders = []
+        for hull in required_hulls(fields, bank_binary) or [key]:
+            if hull in hulls:
+                folders.append(work / 'hulls' / MISSIONS / hull)
+                if not folders[-1].is_dir():
+                    hulls[hull][0].extract_entries(hulls[hull][1], work / 'hulls')
+        hull_locators = {}
+        for folder in folders:
+            for _, _, arena in stream_arenas(folder):
+                for record in location_records(arena):
+                    hull_locators.setdefault(record['locator'], []).append(record['matrix'])
 
         def place(name):
-            found = global_locators().get((district, name), [])
-            if not found and folder.is_dir():
-                found = [r['matrix'] for _, _, arena in stream_arenas(folder) for r in location_records(arena) if r['locator'] == name]
+            found = global_locators().get((district, name), []) or hull_locators.get(name, [])
             if len({json.dumps(m) for m in found}) != 1:
                 raise ValueError(f'locator {name}: {len(found)} records')
             return dict(locator=name, matrix=found[0])
@@ -1007,8 +1160,14 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         title_id = (fields.get(TITLE) or {}).get('data') or None
         presentation = {name: decoded_events(own.get(field), binary, bank_binary) for name, field in PRESENTATION.items()}
         objectives = objective_rows(rows_by_hash, refs(fields.get(OBJECTIVES)), bank_binary, binary_of)
+        state_events = objective_events(rows_by_hash, refs(fields.get(OBJECTIVES)), bank_binary, binary_of)
+        park = {}
+        if world_row:
+            volumes = {int(v['instance_id'], 16): v for folder in folders for v in district_volumes(folder, strict=False)}
+            park = dict(park=dict(world=world_row, layout=layout, **park_scene(
+                [presentation, objectives, state_events], volumes, {n: m[0] for n, m in hull_locators.items()})))
         return dict(
-            id=key, family=TUTORIAL, map=label_of(district), district=district,
+            **park, id=key, family=TUTORIAL, map=label_of(district), district=district,
             title_id=title_id, title=text.get(title_id) if title_id else None,
             description_id=(fields.get(DESCRIPTION) or {}).get('data') or None,
             start=start, location=sign_up, sign_up_radius=radius_up or 4.0,
@@ -1017,9 +1176,10 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             persistent=own.get(PERSISTENT, {}).get('data', '00')[:2] == '01',
             ignore_initial_reposition=None if ignore is None else ignore.get('data', '00')[:2] == '01',
             presentation=presentation,
-            objective_flow=challenge_flow(rows_by_hash, key),
-            objectives=objectives,
-            locators=teleport_locators(key, (presentation, objectives), place))
+            object_dropper=(fields.get(ENABLE_OBJECT_DROPPER) or {}).get('data', '00')[:2] == '01',
+            objective_flow=challenge_flow(rows_by_hash, key), **objective_listing(own),
+            objectives=objectives, objective_events=state_events,
+            locators=teleport_locators(key, (presentation, objectives, state_events), place))
 
     def sign_up_location(fields, bank_binary, district, folder):
         """The bank row's Location locator (the sign-up sphere's center, b842 / b843): the district's locators, else the
@@ -1153,6 +1313,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
                 out.append(dict(character=cstring(bank_binary, offset).decode('utf-8'), kind=kind))
             return out
 
+        # C.Objectives (race_shared setup_code@474-497, MakeObjectives): completion and the respawn hint rows.
+        objectives = objective_rows(rows_by_hash, refs(fields.get(OBJECTIVES)), bank_binary, binary_of)
         title_id = (fields.get(TITLE) or {}).get('data') or None
         return dict(
             id=key, family=RACES, map=label_of(district) if district else None, district=district,
@@ -1167,6 +1329,9 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             teams=teams_of(fields, params, binary), intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
             intro=framework_events(by_hash, params, binary, bank_binary, key, PRESENTATION['intro']),
             race_type=i32(params, RACE_TYPE, 0),
+            objective_flow=challenge_flow(rows_by_hash, key), objectives=objectives,
+            objective_volumes=called_volumes(objectives, lambda instance: volume_of(folder, instance)),
+            locators=teleport_locators(key, objectives, start_of),
             team_intro_delay=_f32(framework_field(by_hash, params, binary, key, TEAM_INTRO_DELAY)[0]),
             gates=dict(skipable=flag(params, RACE_SKIPABLE), max_minimap_icons=i32(params, RACE_MAX_MINIMAP_ICONS),
                        grey_icon=refspec_name(params.get(RACE_GREY_ICON)), grey_ribbon=ribbon(params.get(RACE_GREY_RIBBON)),
@@ -1402,6 +1567,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             sign_up_radius=radius(fields, SIGN_UP_RADIUS), discovery_radius=radius(fields, DISCOVERY_RADIUS),
             challenge_type=_u32(fields.get(CHALLENGE_TYPE)), music_type=num(params, MUSIC_TYPE, 'i32', num(fields, MUSIC_TYPE, 'i32')),
             competitors=competitors(COMPETITORS), rounds=rounds, outro_nis=outro,
+            sign_up_events=decoded_events(fields.get(SIGN_UP_EVENTS), bank_binary), sign_up_seen=SIGN_UP_SEEN.get(key),
             teams=dict(teams_of(fields, params, binary), competitors_regular=competitors(GVR_COMPETITORS_REGULAR),
                        competitors_goofy=competitors(GVR_COMPETITORS_GOOFY)),
             intro_nis=framework_nis(by_hash, params, binary, key, INTRO_NIS),
@@ -1536,22 +1702,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
         # The volumes the objectives test (ObjectiveTrigger.IsInVolume / EnteredVolume / ... with the instance id and
         # `DISTRICT|name`): their shapes from the challenge's hull, armed by the host with the run. A film's spot
         # volumes are only in its hull, not in the map's trigger volumes (none on the maps, 2026-11-13).
-        volumes = {}
-        def walk(node):
-            if isinstance(node, dict):
-                args = node.get('args') or []
-                if 'Volume' in str(node.get('api', '')) and len(args) >= 2:
-                    instance, name = args[0].get('lit') if isinstance(args[0], dict) else None, args[1].get('lit') if isinstance(args[1], dict) else None
-                    if isinstance(instance, str) and instance.isdigit() and isinstance(name, str) and folder is not None:
-                        shape = volume_of(folder, int(instance))
-                        if shape:
-                            volumes['%016x' % int(instance)] = dict(name=name.rsplit('|', 1)[-1], id='%016x' % int(instance), volume=shape)
-                for v in node.values():
-                    walk(v)
-            elif isinstance(node, list):
-                for v in node:
-                    walk(v)
-        walk(objectives)
+        volumes = called_volumes(objectives, lambda instance: volume_of(folder, instance) if folder is not None else None)
         # TrackUniqueTrickGroup (b1056: MakeObjectivesFromGroup 82C60CC0 stores the referenced challenge_trick_group
         # key in each group's +0x78), from the challenge's local data: the RefSpec's key, None when absent or zero.
         tracked = p.get(TRACK_UNIQUE_TRICK_GROUP) or fields.get(TRACK_UNIQUE_TRICK_GROUP) or {}
@@ -1581,7 +1732,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             ai_paths=dict(names=names, all_paths=struct.unpack_from('>I', paths, 0x320)[0] == 1 if len(paths) >= 0x328 else True,
                           param=struct.unpack_from('>I', paths, 0x324)[0] if len(paths) >= 0x328 else 0),
             competitors=competitors,
-            objective_volumes=sorted(volumes.values(), key=lambda v: v['name']),
+            objective_volumes=volumes,
+            **manual_connector(fields, p, binary, lambda instance: volume_of(folder, instance) if folder is not None else None),
             highlight=highlight,
             photo_layout=photo_layout(rows_by_hash, p.get(PHOTO_LAYOUT)),
             photo_layout_two_page=photo_layout_two_page(rows_by_hash, p.get(PHOTO_LAYOUT)),
@@ -1592,6 +1744,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             central_messages={k: v for k, v in ((k, ((p.get(f) or fields.get(f)) or {}).get('data')) for k, f in CENTRAL_MESSAGES.items()) if v},
             speech=speech_lines(p, fields), **character_override(p, fields),
             objective_flow=challenge_flow(rows_by_hash, key),
+            **objective_listing(p),
             owned_points=points['owned'], killed_points=points['killed'],
             objectives=objectives,
             activity=dict(type=_u32(fields.get(ACTIVITY_TYPE)), accumulation_type=_u32(p.get(ACCUMULATION_TYPE) or fields.get(ACCUMULATION_TYPE)),
@@ -1696,7 +1849,8 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             thresholds=[number('AIPathScoreThreshold' + level, 0) for level in levels[1:]],
             multipliers=[number('AIScoreMultiplier' + level, d) for level, d in zip(levels, (0.95, 1.0, 1.05, 1.1, 1.15))],
             intro=decoded_events(p.get(PRESENTATION['intro']), binary, bank_binary),
-            central_messages={k: v for k, v in texts.items() if v}, highlight=highlight)
+            central_messages={k: v for k, v in texts.items() if v}, highlight=highlight,
+            **manual_connector(fields, p, binary, lambda instance: volume_of(folder, instance)))
 
     class_of = lambda name: 'Hash_%016X' % hash64(name)
     ribbon_names = {hash64(k): k for (c, k) in rows if c in (class_of('ribbon_indicator'), class_of('ribbon_spline_colour'))}
@@ -1782,6 +1936,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             own_row = next(r for r in data['collections'] if SCORING_BOUNDARY in r['fields'])
             own = own_row['fields']
             params = parameters(own_row, framework, local_params(data['collections']))
+            own_params = merged_fields(own_row, framework, local_params(data['collections']))
             _, spot_name, spot_id = parse_trigger(bytes.fromhex(own[SCORING_BOUNDARY]['data']), binary)
             if START not in own:
                 raise ValueError('no StartLocation')  # ots_ind_01: a leftover beside ots_indu_01..05
@@ -1822,6 +1977,7 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             killed = group_points(rows_by_hash, fields.get(KILLED))
             if owned is None or killed is None:
                 raise ValueError('objectives group without PointRequirement')
+            connector = manual_connector(fields, own_params, binary, lambda instance: volume_of(folder, instance))
         except (KeyError, ValueError, StopIteration) as error:
             skipped.append(f'{key} ({error})')
             continue
@@ -1841,25 +1997,51 @@ def export(game_root, dlc_vaults, dlc_bigs, work, output, text=None, report=prin
             owned_points=owned, killed_points=killed,
             objectives=dict(owned=objective_programs(rows_by_hash, fields.get(OWNED), bank_binary, binary_of),
                             killed=objective_programs(rows_by_hash, fields.get(KILLED), bank_binary, binary_of)),
-            challenge_type=int(fields[CHALLENGE_TYPE]['data'], 16) if CHALLENGE_TYPE in fields else None, **params))
+            challenge_type=int(fields[CHALLENGE_TYPE]['data'], 16) if CHALLENGE_TYPE in fields else None,
+            **connector, **params))
     lots = own_the_lots(rows, rows_by_hash, origin, global_locators, text, skipped)
     items = map_items(rows, origin, global_locators, text)
 
     def announcer_of(key):
-        """The challenge's announcer character (audio system +1036, b1095): field 4F16BE5B61BCC625 of its local
-        data row (class 46A56ADDF284C381, key = the id's hash); 104 (nobody) without one."""
+        """The challenge's announcer character (audio system +1036, b1095) and its own line: fields of its local data row
+        (class 46A56ADDF284C381, key = the id's hash); 104 (nobody) and no line without one."""
         if key not in local:
-            return NO_ANNOUNCER
+            return dict(announcer=NO_ANNOUNCER)
         _, archive, vlt_entry, bin_entry = local[key]
         data, _ = read_vault(archive, vlt_entry, bin_entry, 'local')
         row = next((r for r in data['collections'] if r['class'] == PARAMS
                     and key_hash(r['key']) == hash64(key)), None)
-        field = (row or {}).get('fields', {}).get(ANNOUNCER_FIELD)
-        return int(field['data'], 16) if field else NO_ANNOUNCER
+        fields = (row or {}).get('fields', {})
+        character, line = _u32(fields.get(ANNOUNCER_FIELD)), _u32(fields.get(ANNOUNCER_LINE_FIELD))
+        return dict(announcer=NO_ANNOUNCER if character is None else character, **(dict(announcer_line=line) if line else {}))
+
+    def living_world_of(key):
+        """The challenge's living world operations from its local data row over its parents, the volumes from its hulls."""
+        if key not in local:
+            return {}
+        _, archive, vlt_entry, bin_entry = local[key]
+        data, _ = read_vault(archive, vlt_entry, bin_entry, 'local')
+        row = next((r for r in data['collections'] if r['class'] == PARAMS and key_hash(r['key']) == key_hash(key)), None)
+        if row is None:
+            return {}
+
+        def shape_of(instance):
+            for hull in hull_lists.get(key) or [key]:
+                if hull in hulls:
+                    folder = work / 'hulls' / MISSIONS / hull
+                    if not folder.is_dir():
+                        hulls[hull][0].extract_entries(hulls[hull][1], work / 'hulls')
+                    found = volume_of(folder, instance)
+                    if found:
+                        return found
+            return None
+
+        return living_world_operations(merged_fields(row, framework, local_params(data['collections'])), shape_of)
 
     for section in (result, tutorials, races, contests, follows, films, homs, photos, one_ups, activities):
         for row in section:
-            row['announcer'] = announcer_of(row['id'].casefold())
+            row.update(announcer_of(row['id'].casefold()))
+            row.update(living_world_of(row['id'].casefold()))
     for section in (result, tutorials, races, contests, follows, films, homs, photos, one_ups, activities):
         for row in section:
             row['objective_titles'] = objective_titles(row)

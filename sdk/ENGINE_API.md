@@ -199,6 +199,34 @@ Opt-Ins, or `SKATE_CHALLENGES=1`); `sdk.challenges.on()` says whether it is.
                                   owned_display_time=, killed_display_time=})
                               -- override setup values from the next start; nil options clear
 
+A mod's own challenge (`sdk.challenges.add(id, definition)`, capability `challenge_add`) can act on
+peds and cars (`challenge_add` 2) with `living_world` in its definition, a list of at most 32:
+
+    living_world = {
+        {operation = "clear_all"},            -- at the start every ped and car goes
+        {operation = "clear", area = box},    -- at the start those inside the box go
+        {operation = "close", area = box},    -- the same, and it stays closed to peds until the end
+    }                                         -- box = {center={x, y, z}, size={w, h, d}, yaw=radians}
+
+`sdk.world.close_to_peds({box, ...})` (capability `ped_areas` 1) closes areas outside a challenge.
+
+The pros standing at the challenge spots in free skate (capability `challenge_hosts` 1):
+
+    sdk.challenges.set_host(id, element, {entity=, position={x, y, z}, yaw=, map=, flag=,
+                                          challenge_spot={position={x, y, z}, yaw=}})
+                              -- add or change host 0, 1, ... of a challenge; `entity` is a
+                              --   livingworld_entities record, `yaw` radians (0 faces +z), `map`
+                              --   the loaded one by default. `flag`, while that challenge runs:
+                              --   0 leaves, 1 stays (default), 2 moves to `challenge_spot`
+    sdk.challenges.remove_host(id, element)  -- take one away
+    sdk.challenges.reset_host(id, element)   -- undo this mod's own change to it
+    sdk.challenges.hosts(key) -- sdk.commands.result(key).value = this map's hosts, with
+                              --   `standing` = there now
+
+A host stands only while its challenge is available (not hidden, and active in the career
+unless everything is unlocked; a mod's own challenge is not in the career's list) and the
+player is within about 100 m, never in Free Play or online. At most 256 changed hosts per mod.
+
 Events in `on_event`: `challenge_discovered`, `challenge_started`
 (`{challenge=id}`), `challenge_personal_best` (`{challenge, points}`),
 `challenge_ended` (`{challenge, points, completion="abandoned"|"owned"|"killed"}`).
@@ -221,6 +249,9 @@ the progression actions, flags, the team and achievements.
                               --   unlocks={{kind, name, new}}, unlock_all, active (activated challenges),
                               --   presets={{key, id, name_text}} (teammate presets),
                               --   graph={id, state} or nil, queue}
+    sdk.career.teammate_card()            -- the new teammate's card while it is up, else nil:
+                                          --   {n, name, choice=text id of the picked row, naming, away,
+                                          --   rows={{id, enabled}}}
     sdk.career.add_sales(amount, reason)  -- board sales (counted as bonus sales), runs the checks
     sdk.career.add_money(amount)          -- money, runs the checks
     sdk.career.arm_action(id)             -- arm a progression action (fires at once if it holds)
@@ -237,12 +268,32 @@ the progression actions, flags, the team and achievements.
     sdk.career.set_teammate_preset(n, key)   -- teammate n's look from a preset row (get().presets)
     sdk.career.set_teammate_look(n, profile) -- teammate n's look (a settings/character.json style
                                           --   table; nil clears); removed when the mod stops
+    sdk.career.stat(row)                  -- a career stats row's value, by retail row number (0..64)
+                                          --   or name ("grind_distance"); nil for an unknown row
+    sdk.career.best(row)                  -- a Personal Best's value, by row number (0..34) or name
+    sdk.career.stats()                    -- {totals={{row, name, value}}, bests={{row, name, value}},
+                                          --   moved={seconds per movable object type}}
+    sdk.career.set_team_picks(challenge_id, {character_keys})
+                                          -- who rides beside the player in a team challenge, in slot order
+    sdk.career.clear_team_picks(challenge_id)
+    sdk.career.set_map_rules({sign_up_only={9, 37, 39}, sign_up_labels={[9]="ID_CIC_PLAY_OTS"},
+                              replay_tab="progression_completed", never_ask={19}})
+                                          -- the Challenge Map's option rules (these are retail's); nil restores
+
+The stats are read only and there without the opt-in too. Times are seconds, distances
+meters. `most_collided` holds the row number of the ped type hit most (0 = none). Row
+names: `row::NAMES` and `best::NAMES` in `crates/skate-core/src/career_stats.rs`.
+Team picks: the player's own pick for the challenge wins, then the newest mod's, then
+retail's defaults. Picks and map rules go when the mod stops. Map rules: a list
+replaces retail's, labels are set per challenge type, the newest mod wins per field, and
+a change shows the next time the map opens.
 
 Events in `on_event`: `career_paid` (`{challenge, tier, money, sales, rewards}`),
 `career_action_fired` (`{action, graph}`), `career_milestone`, `career_teammate`,
 `career_tier` (`{tier}`), `career_achievement` (`{achievement}`),
 `career_unlock` (`{kind, unlock, reward}`), `career_team_name` (`{team_name}`),
-`career_teammate_name` (`{n, teammate_name}`), `career_teammate_look` (`{n, set}`).
+`career_teammate_name` (`{n, teammate_name}`), `career_teammate_look` (`{n, set}`, `custom: true` for a look made in the creator), `career_teammate_creator` (`{n, open}`, on closing also `saved`),
+`career_teammate_choice` (`{n, row, choice}`: a row of the teammate card was picked; row 0 create, 1 preset, 2 continue).
 Career changes stay when the mod stops (the graphs they fired cannot be undone);
 the mod's own flags go. Amounts are capped at 10,000,000 per call. Details:
 `docs/hails-additions/43-career.md`.
@@ -518,6 +569,46 @@ to acknowledge suspension, then resets the active player using
 Late joiners wait for the next match; a missing enabled mod aborts preparation
 with an actionable status. Stop/unload returns participants to their pre-match
 positions and restores their cameras. Enable the same package version everywhere.
+
+## skate.PARK pieces (capability `park_pieces = 1`)
+
+    sdk.world.park_pieces("pieces")            -- then sdk.commands.result("pieces").value: {{id, template, position, color?, style?}, ...}
+    sdk.world.set_park_piece(id, {color = {1, 0, 0}, style = "downtown"})
+    sdk.world.reset_park_piece(id)             -- without an id: every piece this mod changed
+
+`color` is 0..1 per channel; `style` is a style name of the Object Dropper's quick menu. One or both. A piece without
+that style, or one that takes no color, stays as it is. Collision and rails follow a style. A style needs game files from
+a setup that exports the styles. `color` and `style` are in the list once the Object Dropper opened or a mod changed a
+piece. Everything goes back when the mod stops.
+
+## Saved parks (capability `saved_parks = 1`)
+
+    sdk.world.saved_parks("parks")             -- then sdk.commands.result("parks").value: {{id, name, layout, pieces, objects, loaded}, ...}
+    sdk.world.save_park("My line")             -- the park the player stands in, as a new saved park
+    sdk.world.load_park("park-1")              -- travel there; {discard = true} gives up unsaved changes
+
+A mod never overwrites or deletes a saved park: a taken name is an error. `load_park` is an error while the park has
+unsaved changes, unless `discard` is set, and in multiplayer. `on_event` gets `park_saved` (`{id, park_name, layout}`)
+for every save, the player's own too.
+
+## Faces (capability `faces = 1`)
+
+The animations choose each skater's expression from its character's face poses. A mod
+can put its own there:
+
+    sdk.player.set_face({{9, 1}})              -- the player
+    sdk.player.set_face({{0, 0.5}, {19, 0.5}}) -- half and half
+    sdk.world.set_npc_face(id, {{4, 1}})       -- one NPC skater, by the id of its living_world events
+    sdk.world.set_all_faces({{26, 1}})         -- the player and every NPC skater
+    sdk.player.set_face(nil)                   -- back to the animations
+
+A list holds at most 16 `{pose index, weight}` pairs, index 0..127, weight 0..1 with at
+least one above 0; the weights count by their share. The game's characters have poses
+0..29 (0 = at rest; 9 opens the jaw), a pose a character lacks is skipped. The newest call
+that covers a skater wins, and each of the three calls is given back with its own `nil`. A
+mod can hold 64 NPC skaters at once; the oldest is dropped beyond that. For a fade, send
+new weights each frame. Everything ends with the mod. Cutscenes play the faces of their
+own clips, and pedestrians and online players are not covered.
 
 ### Native player overlap (capability `player_overlap = 1`)
 

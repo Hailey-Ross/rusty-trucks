@@ -40,6 +40,11 @@ pub(crate) struct SkinStamp {
     pub row_x: Vec4,
     #[uniform(102)]
     pub row_y: Vec4,
+    /// x: how much of `dirt_texture` covers the material (i_params .y / .z, set by `dirt::show`).
+    #[uniform(102)]
+    pub dirt: Vec4,
+    #[texture(108)]
+    pub dirt_texture: Option<Handle<Image>>,
 }
 
 /// The retail stamp placement (rotation, scale k, u, v) as the shader's two rows: M = T(u, v) T(-0.5, -0.5) R(rot)

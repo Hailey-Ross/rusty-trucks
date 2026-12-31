@@ -5,10 +5,11 @@ import unittest
 from pathlib import Path
 
 from tools.asset_pipeline.challenges import (AUTO_HIGHLIGHT, CHALLENGE, DEFINITION, ENTERED, GROUP, KILLED_TIME, OBJECTIVES,
-                                             OUT_OF_BOUNDS_TIME, OWNED_TIME, POINTS, RETURN_MESSAGE, activity_objectives, chain,
+                                             OUT_OF_BOUNDS_TIME, OWNED_TIME, POINTS, RETURN_MESSAGE, activity_objectives, called_volumes, chain,
                                              group_points, highlight_definition, objective_programs, objective_titles, parameters, photo_edits, photo_effects, photo_layout, photo_layout_two_page, photo_layout_kind,
                                              REQUIRED_HULL, required_hulls, teleport_locators, SPEECH_INFO, speech_lines,
-                                             AUDIO_CHARACTER_OVERRIDE, character_override, INCLUDE_321, _bool)
+                                             AUDIO_CHARACTER_OVERRIDE, character_override, INCLUDE_321, _bool,
+                                             LIVING_WORLD_OPERATIONS, living_world_operations)
 from tools.asset_pipeline.retained import carry
 from tools.asset_pipeline.vlt import hash64
 
@@ -33,6 +34,14 @@ class ChallengeData(unittest.TestCase):
         self.assertIs(_bool(heat.get(INCLUDE_321)), False)
         self.assertIs(_bool({'type': 'EA::Reflection::Bool', 'data': '01'}), True)
         self.assertIsNone(_bool({}.get(INCLUDE_321)))
+
+    def test_objective_listing_reads_the_rows_masks_and_retails_defaults(self):
+        from tools.asset_pipeline.challenges import (OBJECTIVE_KEEP_OPEN, OBJECTIVE_LINGER_STATES, OBJECTIVE_STATES,
+                                                     objective_listing)
+        u32 = lambda value: {'type': 'EA::Reflection::UInt32', 'data': '%08X' % value}
+        row = {OBJECTIVE_STATES: u32(0x16), OBJECTIVE_LINGER_STATES: u32(0), OBJECTIVE_KEEP_OPEN: {'type': 'EA::Reflection::Bool', 'data': '01'}}
+        self.assertEqual(objective_listing(row), dict(objective_states=0x16, objective_linger_states=0, objective_keep_open=True))
+        self.assertEqual(objective_listing({}), dict(objective_states=0xFFFFFFFF, objective_linger_states=0xFFFFFFFF, objective_keep_open=False))
 
     def test_speech_lines_name_known_fields_keep_hashes_and_let_the_row_win(self):
         quit_key, replay_key = 'Hash_%016X' % hash64('AudioPlayerQuitChallenge'), 'Hash_%016X' % hash64('AudioBeginReplay')
@@ -197,6 +206,82 @@ class ChallengeData(unittest.TestCase):
         self.assertEqual(out[0]['condition'], {'locals': 0, 'body': [{'return': {'api': 'Lib.Done', 'args': []}}]})
         self.assertEqual(activity_objectives(rows, {}, binary), [])
 
+    def test_a_world_row_gives_its_stream_district_and_layout(self):
+        from tools.asset_pipeline.challenges import LAYOUT_FIELD, WORLD_STREAM, world_place
+        rows = {
+            ('world', hash64('dist_park')): {'class': 'world', 'key': 'dist_park', 'parent': None, 'fields': {
+                WORLD_STREAM: {'data': 'DIST_Park'}, LAYOUT_FIELD: {'data': 'skatepark\\Park_Empty.park'}}},
+            ('world', hash64('dist_park_tutorial')): {'class': 'world', 'key': 'dist_park_tutorial', 'parent': 'dist_park',
+                'fields': {LAYOUT_FIELD: {'data': 'skatepark\\park_tutorial.park'}}}}
+        districts = {'dist_park', 'dist_school'}
+        self.assertEqual(world_place(rows, hash64('dist_park_tutorial'), districts), ('dist_park', 'dist_park_tutorial', 'park_tutorial'))
+        self.assertEqual(world_place(rows, hash64('dist_school'), districts), ('dist_school', None, None))
+        with self.assertRaises(ValueError):
+            world_place(rows, 1, districts)
+
+    def test_objective_events_come_from_the_row_or_its_family(self):
+        from tools.asset_pipeline.challenges import ACTIVATION_EVENTS, objective_events
+        raw = struct.pack('>IIII', 0, 0, 0, 0).hex()
+        field = {'array': {'items': [raw]}}
+        rows = {('C', hash64('family')): {'key': 'family', 'parent': None, 'fields': {ACTIVATION_EVENTS: field}},
+                ('C', hash64('own')): {'key': 'own', 'parent': 'family', 'fields': {}}}
+        found = objective_events(rows, [('C', hash64('own')), ('C', 1)], bytes(16), lambda _row: None)
+        self.assertEqual([len(f['activation']) for f in found], [1, 0])
+        self.assertEqual([f['completion'] for f in found], [[], []])
+
+    def test_a_park_scene_keeps_the_volumes_and_locators_its_scripts_name(self):
+        from tools.asset_pipeline.challenges import park_scene
+        scripts = [{'condition': {'body': [{'init_var': 'target', 'value': {'lit': '17'}},
+                                           {'call': {'api': 'Terrain.Spawn', 'args': [{'var': 'm'}, {'lit': 'spawn'}]}}]}},
+                   {'presentation': [{'type': 'ClearDMOsWithinVolume', 'args': ['18', None], 'mask': 0}]}]
+        volumes = {17: {'name': 'b'}, 18: {'name': 'a'}, 19: {'name': 'c'}}
+        found = park_scene(scripts, volumes, {'spawn': 'M', 'unused': 'N'})
+        self.assertEqual([(v['name'], v['id']) for v in found['volumes']], [('a', '%016x' % 18), ('b', '%016x' % 17)])
+        self.assertEqual(found['locators'], {'spawn': 'M'})
+
+    def test_called_volumes_are_found_in_conditions_and_hints_and_left_out_without_a_shape(self):
+        def call(api, instance, name):
+            return {'api': api, 'args': [{'lit': instance}, {'lit': name}]}
+        rows = [{'condition': {'body': [{'return': call('ObjectiveTrigger.IsInVolume', '18', 'DIST_A|b_vol')}]},
+                 'hints': [{'condition': {'body': [{'if': [[{'not': call('ObjectiveTrigger.EnteredVolume', '17', 'DIST_A|a_vol')}, []]]},
+                                                   {'return': call('ObjectiveTrigger.IsInVolume', '19', 'DIST_A|other_hull')}]}}]}]
+        found = called_volumes(rows, {17: 'A', 18: 'B'}.get)
+        self.assertEqual(found, [dict(name='a_vol', id='%016x' % 17, volume='A'), dict(name='b_vol', id='%016x' % 18, volume='B')])
+        self.assertEqual(called_volumes([], {}.get), [])
+
+    def test_manuals_connect_is_inherited_left_out_when_absent_and_lists_volumes_only_when_off(self):
+        from tools.asset_pipeline.challenges import CONNECTOR_VOLUMES, MANUALS_CONNECT, manual_connector
+        flag = lambda on: {MANUALS_CONNECT: {'type': 'EA::Reflection::Bool', 'data': '01000000' if on else '00000000'}}
+        binary = bytes(1) + b'DIST_A|a_vol|11' + bytes(1) + b'DIST_A|b_vol|12' + bytes(1)
+        item = lambda offset, instance: struct.pack('>IIQ', offset, 0, instance).hex().upper()
+        params = {CONNECTOR_VOLUMES: {'array': {'items': [item(1, 0x11), item(17, 0x12), item(0, 0)]}}}
+        shape = {0x11: 'A'}.get
+        rows = {('c', 'photos'): ('', flag(False)), ('c', 'photo_a'): ('photos', {}), ('c', 'photo_b'): ('photos', flag(True)), ('c', 'other'): ('', {})}
+        out = lambda key, p=params: manual_connector(chain(rows, 'c', key)[0], p, binary, shape)
+        self.assertEqual(out('photo_a'), dict(manuals_connect=False, connector_volumes=[dict(name='a_vol', id='%016x' % 0x11, volume='A')]))
+        self.assertEqual(out('photo_a', {}), dict(manuals_connect=False, connector_volumes=[]))
+        self.assertEqual(out('photo_b'), dict(manuals_connect=True))
+        self.assertEqual(out('other'), {})
+
+    def test_living_world_operations_name_their_volumes_and_drop_missing_ones(self):
+        def field(*items):
+            return {LIVING_WORLD_OPERATIONS: {'type': 'Sk8::Challenge::tLivingWorldManagementOperation', 'array': {'items': list(items)}}}
+        film = '000000020000000000000008000000002C70170600260360'
+        shape = {'name': 'film_univ_05_challengeboundary_01', 'instance_id': '2c70170600260360'}
+        asked = []
+
+        def shape_of(instance):
+            asked.append(instance)
+            return shape if instance == 0x2C70170600260360 else None
+        self.assertEqual(living_world_operations(field(film), shape_of), {'living_world_operations': [
+            {'operation': 2, 'volume': {'name': shape['name'], 'id': '2c70170600260360', 'volume': shape}}]})
+        everything = '00000000000000000000003C000000000000000000000000'
+        missing = '000000010000000000000008000000002C701706003D0321'
+        self.assertEqual(living_world_operations(field(everything, missing), shape_of), {'living_world_operations': [{'operation': 0}]})
+        self.assertEqual(asked, [0x2C70170600260360, 0x2C701706003D0321])
+        self.assertEqual(living_world_operations(field(), shape_of), {})
+        self.assertEqual(living_world_operations({}, shape_of), {})
+
     def test_points_valid_is_inherited_and_read_from_the_parents_bank(self):
         from tools.asset_pipeline.challenges import POINTS_VALID
         own = bytes(1) + b'return true' + bytes(1)
@@ -284,6 +369,17 @@ class ChallengeData(unittest.TestCase):
         race = dict(challenge_type=0x13, death_race_time=90.0)
         self.assertEqual(objective_titles(race)['killed'], [dict(id='ID_OBJECTIVE_DEATH_RACE_KILL', seconds=90.0)])
         self.assertEqual(objective_titles(dict(challenge_type=0x13))['killed'], [])
+
+    def test_an_own_the_lot_row_keeps_its_sign_up_scene(self):
+        from tools.asset_pipeline import challenges as c
+        lot = {c.CHALLENGE_TYPE: {'data': '%08X' % c.LOT_TYPE}, c.LOT_CHILDREN: refspec(CHALLENGE, hash64('otl_a_gap')),
+               c.SIGN_UP_EVENTS: {'array': {'items': ['00' * 16]}}}
+        rows = {(CHALLENGE, 'otl_a'): ('', lot), (CHALLENGE, 'otl_b'): ('', {k: v for k, v in lot.items() if k != c.SIGN_UP_EVENTS}),
+                (CHALLENGE, 'otl_a_gap'): ('', {})}
+        by_hash = {(cls, hash64(key)): {'key': key} for cls, key in rows}
+        lots = c.own_the_lots(rows, by_hash, {k: ('bank', None) for k in rows}, dict, {}, [])
+        self.assertEqual([(r['id'], r['sign_up_events'], [x['id'] for x in r['children']]) for r in lots],
+                         [('otl_a', 1, ['otl_a_gap']), ('otl_b', 0, ['otl_a_gap'])])
 
 
 if __name__ == '__main__':

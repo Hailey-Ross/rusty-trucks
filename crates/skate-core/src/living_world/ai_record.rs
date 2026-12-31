@@ -324,6 +324,15 @@ mod tests {
     }
 
     #[test]
+    fn past_node_0_the_spawn_push_reaches_5_cm_across_the_ground() {
+        let node = [10.0, 2.0, -4.0];
+        let push = |dx: f32, dy: f32, dz: f32| spawn_push([node[0] + dx, node[1] + dy, node[2] + dz], node, [0.0, 0.0, 0.1], false, false);
+        assert!(push(0.03, 0.0, 0.03).is_some(), "4.2 cm");
+        assert!(push(0.04, 0.0, 0.04).is_none(), "5.7 cm");
+        assert!(push(0.0, 0.5, 0.0).is_some(), "height does not count");
+    }
+
+    #[test]
     fn the_record_targets_the_line_pose_and_speed() {
         let t = LineTarget { position: [1.0, 2.0, 3.0], frame: IDENTITY, step: [0.0, 0.0, 0.1] };
         let r = build(&t, [0.0, 0.0, 1.0], &SteerState::default());

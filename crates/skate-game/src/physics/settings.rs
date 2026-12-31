@@ -54,6 +54,7 @@ pub(crate) struct PhysicsSettings {
     pub hall_of_meat: Option<skate_core::hall_of_meat::Tuning>,
     /// The same record's BodyTweak poses and gesture dead zone; None leaves the pose stats unfed.
     pub hall_of_meat_poses: Option<skate_core::hall_of_meat::PoseTable>,
+    pub dirt: skate_core::dirt::Tuning,
     /// The same record's twelve score graphs; None scores no bail.
     pub hall_of_meat_scoring: Option<skate_core::hall_of_meat::HomScoring>,
 }
@@ -179,6 +180,7 @@ impl PhysicsSettings {
             }),
             hall_of_meat: load_hall_of_meat(data).map_err(|error| bevy::log::warn!("HALL_OF_MEAT: no scoring_wipeouts tuning ({error})")).ok(),
             hall_of_meat_poses: load_hall_of_meat_poses(data).map_err(|error| bevy::log::warn!("HALL_OF_MEAT: no BodyTweak poses ({error})")).ok(),
+            dirt: load_dirt(data),
             hall_of_meat_scoring: load_hall_of_meat_scoring(data).map_err(|error| bevy::log::warn!("HALL_OF_MEAT: no score graphs ({error})")).ok(),
         })
     }
@@ -191,6 +193,15 @@ pub(crate) fn load_hall_of_meat(data: &Collections) -> Result<skate_core::hall_o
     let words = data.words::<525>(CLASS, "default", "Hash_1F9B5EA147CBEEE9")?;
     let scale = data.float(CLASS, "default", "Hash_B7514DE7EBDE9D01")?;
     skate_core::hall_of_meat::Tuning::from_words(&words, scale).ok_or_else(|| "BoneSet size".to_owned())
+}
+
+/// How fast bail dirt fades: `scoring_wipeouts/default` layout +0xC00.
+pub(crate) fn load_dirt(data: &Collections) -> skate_core::dirt::Tuning {
+    let mut tuning = skate_core::dirt::Tuning::default();
+    if let Ok(fade) = data.float("Hash_9E4C471BC6EAB615", "default", "Hash_D6CB5A9288BE7AC1") {
+        tuning.fade = fade;
+    }
+    tuning
 }
 
 /// `scoring_wipeouts/default` score graphs (PointNegGraphData8 fields, slot order of layout +0x834.., b880 §1.2).

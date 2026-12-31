@@ -483,6 +483,153 @@ you lose speed and/or get bumped up in the air sometimes"), research b502 / b503
 - **Test:** `a_knife_toe_on_a_raised_deck_is_not_convex` (and unchanged with a gap over 0.005, on the same piece, or
   with the pass off).
 
+## Style variants
+
+The dropper's quick menu can turn a placed piece into the same piece in another style (doc 31, "Color and style of park
+pieces"). `park_layout.py` writes what that needs beside each layout:
+
+- `<layout>.variants.skate`: one instance, at the origin, of every unplaced recipe piece that shares comp and name (up to the
+  style suffix) with a placed one, with the layout's projected lightmap bound.
+- `<layout>.variants.json`: the usual sidecar for them (collision, rails, caps) plus `pieces`, the recipe-ordered list of
+  `template_id`, `name` and `comp` of every piece in those groups, the placed ones included.
+
+The styles are the filter texts of class `ECF326130BF4B510`. The disc recipe has 147 such groups of three. The eight disc
+layouts gain 53 MB (74 to 127 MB); MegaPark gains 92 variants, 13 MB. The DLC layouts were not measured. The export step takes about
+14 s longer for the eight. Older installs lack the files and need a refresh of the `maps` group.
+
+## Park limits
+
+A world row lists the trigger volumes a park may be built in (field `95C47ACE54C98A6D`, 16-byte items with the instance id at +8) and
+the `missions.big` hull that has them (`A9AD0071A6ADCC33`, for example `Mega_skpk_Park_Volumes`). The full and the empty layout of a park share
+them. `object_dropper.py` writes them per layout to `object-dropper/object-dropper.bounds.json`. The recipe flag `AllowCollision` comes from the
+`caps` of the layout and terrain sidecars. Use: [Refused spots for park pieces](27-dynamic-props.md#refused-spots-for-park-pieces).
+
+## Saved parks
+
+**Problem.** Piece colors, styles and dropped objects were gone after a map load. Nothing in the engine saved any of them.
+
+**What retail does** (read in the recomp code, 2026-12-30):
+
+- **Only an explicit save.** The Save row asks for a name (8270A278, `ID_SKATEPARK_NAME_PARK`, 16 characters, starting with the
+  park's own name; a new park has none, 82511D60) and then queues the save (8270A398, 82511FC0). The keyboard does not take an
+  empty name or characters outside its set (826397D8: mode 0, empty not allowed). The row posts flow message 120 (8261BC30) and
+  leaves the pause menu open; it is grayed only while no profile is loaded (8261FB18; flag set by 8251A940 and 82710570).
+  The other callers of the save builder 825121E8 are the undo history (82516E18), a replay save (8251B290) and an online
+  session (826F5048). Closing the editor, leaving the lot and the profile autosave do not write a park.
+- **An existing name asks first.** 82512500 compares the exact name; Yes overwrites that park, No posts flow message 120
+  again (82709F60), so the keyboard comes back with the typed name (8270B3D0). An empty name becomes `Skate Park %u` (82527AA8).
+- **100 parks, all lots together** (825232B0, request type 4). There is no limit per lot. The next one shows
+  `ID_MEMCARD_MAX_SLOTS_REACHED_SKATEPARK`; an overwrite does not go through that check.
+- **What is saved** (825121E8, written by 825129D0): every terrain piece of the park, not a list of changes (828676F0; format 2,
+  so position, rotation, template and tint, 82867F48; the reader is 82868318), every object (82884F18: position, rotation,
+  template, one more word), two more blocks from the same two managers (82867DD8, 82885410), the start matrix, the world row key,
+  the layout path, the teleporters and the name. The color is three floats, not a palette index.
+- **Unsaved changes** set park manager +0x295: an item taken from the catalog (825CAC18), objects picked up (825C9818), the
+  manipulate mode (825CA178) and [inferred] undo / redo (825CBB18, 825C84A8). A finished save (825125A0) and [inferred] a load (825113D8) clear it.
+- **Leaving with unsaved changes asks**, then loses them: New Park (825D2588, `ID_SKATEPARK_DIRTY_DESC`, No first) and the pause
+  menu's Challenge Map row (826203F8; 8261F9D8 opens with the same test). Yes is choice 1 of both. It clears the flag and lets
+  go of the saved park's id (825D2670, 82620530), so a second try does not ask again. New Park tests the lot's lock first
+  (825D28C0).
+- **The pause menu of a park** (8261B1F0): in a world flagged as a skate.PARK, free skate and career use their park variants, which
+  hold the Save row. A challenge and an online session have menus of their own. The variant also needs the San Van pack or one
+  career challenge done (827CE400; [inferred] the Film University one).
+
+**Ours.** `crates/skate-game/src/park_save.rs`, folder `settings/parks`:
+
+- `park-<n>.json`, one per park: `format`, `version`, `name`, `layout`, `pieces` {piece id: `template`, `color`, `stand` (position and
+  basis) and / or `gone`; an id the layout does not have is an added piece} and
+  `objects` (library name, position, basis). Only what differs from the layout is kept. The outcome is the same as with retail's
+  full list, and a park still fits when a mod changes the layout's other pieces.
+- `current.json`: which park each layout opens with.
+- `save(world, name, overwrite)`, `load(world, id)`, `dirty(world)`, `list(world)`. Names, the overwrite question and the limit
+  follow the rules above. Without a name, `save` writes the loaded park again, or a new numbered one.
+- After a map load, `arrive` puts the layout's current park back: objects at once, pieces through `park_edit::restore_saved` as soon
+  as the layout's data is read (model at once, collision and rails after the usual background build).
+- New Park takes the layout out of `current.json`; the park's file stays. The system runs between the menu stage and
+  `challenge_map::start_requested` to see the request.
+- **Safe files.** Written to `.json.part`, flushed, then renamed. A missing, damaged or newer file means the stock park and a
+  `SKATE_PARK_SAVE` log line. A damaged file is never deleted and its number is not used again (retail asks to delete it).
+- **Mods.** Pieces go by their stable id, templates and objects by name. What this install lacks is skipped, logged and written back with
+  the next save. A mod's own look on a piece is not saved: the player's look under it is.
+- In multiplayer the stock park stays, because peers build the world from the same files.
+- The dropped-object list is now cleared at each map load. It kept the old map's body ids, and their models stayed in the world.
+
+**The menus** (`park_save::menu`, 2026-12-30):
+
+- `menu` keeps the pause menu's mode (`FreePlay` / `FreePlayPark`, `Career` / `CareerPark`) and the facts `park_saveable` and
+  `park_dirty` current. The changes are compared only while a menu is open.
+- The Save row opens the on-screen keyboard, then `save_named` saves or raises the overwrite question. A full list offers to open My
+  Parks; a file that can not be written shows a notice.
+- The menu stage now shows the question of any menu interceptor (`popup_host::confirm_popup`, No first) and runs the row on Yes.
+  Before, a row with a question did nothing, also for mods' own confirmations.
+- New Park asks through `ParkSetup::pick` / `answer`.
+- **Restart:** `settings/default-world.json` holds the world row of the default map, so a lot comes up with its layout and its saved
+  park. It is a file of its own because older builds and setup read `default-map.json` as a plain path. It only counts while both
+  files name the same map; without it a map starts as before.
+
+NOT RETAIL YET:
+
+- `current.json` is ours. Retail reaches a saved park through My Parks; which park it opens after a restart is not checked.
+  Without that screen, the lot itself opens with the park last saved on it. That includes a challenge that loads the same layout.
+- My Parks: see [My Parks (FE 59)](#my-parks-fe-59).
+- The park pause menu does not wait for the San Van pack or that career challenge, because New Park does not either.
+- A name of only spaces counts as a cancel.
+- The start matrix, the teleporters and the two extra blocks are not saved: nothing in the engine edits them.
+- Objects dropped outside a skate.PARK are not saved. Retail keeps those in the profile (82510698, up to 0x200 records).
+- Whether changing only a color or a style sets +0x295 is not checked; ours counts it as unsaved.
+
+**Mods.** `sdk.world.saved_parks`, `save_park`, `load_park` and the event `park_saved` (capability `saved_parks`,
+`sdk/ENGINE_API.md`). A mod can add a park, never overwrite or delete one.
+
+**Tests.** `park_save::tests`, `park_setup::tests::unsaved_changes_ask_and_only_yes_loads`,
+`popup_host::tests::a_rows_question_lists_no_first`, `map_library::tests::the_default_map_comes_back_as_the_world_it_was_loaded_as`, `an_edited_park_is_back_after_a_reload_and_a_restart` and
+`saved_pieces_this_install_lacks_are_skipped_and_kept`. Not run and not seen in game yet.
+
+## My Parks (FE 59)
+
+**Problem.** A saved park other than the lot's current one could not be loaded, and none could be deleted, from a menu.
+
+**What retail does** (read in the recomp code and in the movie, 2026-12-30):
+
+- **Opening.** Row 1 of the skate.Park item (8261E4A0) sets up the browser for parks (82624790) and pushes FE 59, the shared
+  `CommonBrowser` movie (`browser/browser.swf`).
+- **Tabs.** Top: My Parks, Downloaded, Community (82624860). Below My Parks: Saved and Shared (82624968). Changing a tab needs
+  the online sign-in (82622328).
+- **Keys** (82621778). B closes. Left / Right move by one, Up / Down by four. Forward stops on the last park (82621B50), back does
+  nothing when the step leaves the list (82621D10). Leaving the eight thumbnails shown asks for the list again. A and Y go to the
+  movie, which calls `OnMediaThumbSelected` (825B8268) and `OnMediaThumbDelete` (825B8350). While one is being answered, the next is ignored.
+- **Movie states.** 5 tabs (82621598), 0 wait (82623BE8), 4 parks ready (8262558C), 9 selection moved.
+- **Load** (8262A570). In a skate.PARK it asks `ID_SKATEPARK_LOAD_PARK_CONFIRM`; choice 0 loads (8262BB60). Elsewhere it loads at once. The
+  load is command 117 (82511DE8), then the front end closes (8262BD38). The browser does not read the unsaved changes flag.
+- **Delete** (82523BC0). `ID_MEMCARD_PROMPT_DELETE_SKATEPARK`; only choice 1 deletes (82523D20).
+- **Text ids:** the tabs come from the table 83027AB0, the load question from 82208D88 (Yes, No), the delete question from
+  82245164 (No, Yes).
+- **A thumbnail** is an array of 21 values (825B7AF0). A saved park fills the name, the location and the DLC flag (82629C80).
+
+**Ours.** `crates/skate-game/src/my_parks_host.rs` (state, keys, natives, questions, the row) and `park_save::browse` (list, load, delete):
+
+- The list is every file in `settings/parks`, lowest number first. Loading is `park_save::load`, the same path as before.
+- With unsaved changes a load asks New Park's question (`park_setup::dirty_popup`), otherwise retail's. On purpose: retail's
+  question does not say that changes are lost.
+- `ParkSaves::delete` removes only `park-<n>.json` right in the saves folder, for a park in the list, when the file is no link and still reads
+  as a saved park. The lot then opens with the stock park. The park being played stays as it is and counts as never saved.
+- The picture is the layout's own thumbnail (`MyParks::picture`).
+- **Mods.** The row is the registry item `MyParks`: a mod can disable it, put a question before it or take its select. A mod that takes the
+  whole `EnterSkatePark` item gets this row too.
+
+NOT RETAIL YET:
+
+- A mod can not hide the row's label or rename it: the label comes from the sub option table, not from the item.
+- The picture shows the lot's layout, not the saved park.
+- The date and the author are empty. Retail's local record leaves the date at 0.
+- Shared, Downloaded, Community, upload, bookmarks and features are online only. Their tabs show and can not be opened. Retail
+  raises an online error there; ours does nothing.
+- Retail's list follows the memory card's slot order.
+- Loading in multiplayer is refused with a notice.
+
+**Tests.** `my_parks_host::tests`, `park_save::tests::only_a_file_a_save_wrote_is_deleted` and
+`park_save::tests::my_parks_lists_asks_and_deletes`. Not compiled, not run and not seen in game yet.
+
 ## Code reference: park_layout.rs
 
 - A world row (`dist_megapark_full`) names a `.park` layout. Setup (`tools/asset_pipeline/park_layout.py`) writes each

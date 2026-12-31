@@ -10,7 +10,7 @@ use crate::scoring::catalog;
 pub struct SignalSettings {
     /// Anticipation only this close to the line, meters (`0x82063B08`, 3.0).
     pub anticipation_distance: f32,
-    /// Look-ahead in recorded 60 Hz frames (`sub_824691A0`, 60).
+    /// Look-ahead in recorded 60 Hz frames (`sub_824691A0`, 60): a start node counts strictly before it.
     pub anticipation_frames: u32,
     /// Posted only while the skater faces the line within this angle (`0x821A9C28`, pi/4).
     pub anticipation_heading: f32,
@@ -48,13 +48,13 @@ pub struct SignalInput {
     pub manual_window: bool,
 }
 
-/// The first start-trick node within `frames` recorded frames after (`node`, `into`)
+/// The first start-trick node less than `frames` recorded frames after (`node`, `into`)
 /// (`sub_82456550`).
 pub fn upcoming_start(line: &ReplayLine, node: u32, into: u32, frames: u32) -> Option<u32> {
-    let mut budget = i64::from(frames) + i64::from(into);
+    let mut ahead = -i64::from(into);
     for i in (node as usize + 1)..line.nodes.len() {
-        budget -= i64::from(line.nodes[i].frames);
-        if budget < 0 {
+        ahead += i64::from(line.nodes[i].frames);
+        if ahead >= i64::from(frames) {
             return None;
         }
         if line.nodes[i].event == node_events::START_TRICK {
@@ -88,7 +88,7 @@ pub fn signals(line: &ReplayLine, s: &SignalSettings, input: &SignalInput, chose
         .flatten()
         .map(|n| line.node_trick(&line.nodes[n as usize]));
     let category = upcoming.and_then(catalog::category);
-    let anticipating = matches!(category, Some(1 | 2)) && input.heading_error.abs() < s.anticipation_heading && slot.category != 8;
+    let anticipating = trick_ahead(upcoming) && input.heading_error.abs() < s.anticipation_heading && slot.category != 8;
     if let (true, Some(recorded)) = (anticipating, upcoming) {
         out.push(("AnticMag".into(), 1.0));
         let angle = if super::npc_tricks::is_nollie(recorded) { core::f32::consts::PI } else { 0.0 };
@@ -374,6 +374,12 @@ pub fn anticipated(line: &ReplayLine, s: &SignalSettings, input: &SignalInput) -
     Some(line.node_trick(&line.nodes[n as usize]))
 }
 
+/// `pc+796 && pc+797`: the [`anticipated`] trick is an ollie or a flip (category 1 / 2). Refuses line switches and
+/// lifts the avoider's stop: docs/hails-additions/26e-living-world-skater-ai.md#upcoming-trick-window
+pub fn trick_ahead(anticipated: Option<i16>) -> bool {
+    matches!(anticipated.and_then(catalog::category), Some(1 | 2))
+}
+
 /// Drop the trick dispatch's signals (the tail from `Trick`).
 pub fn drop_trick_dispatch(out: &mut Vec<Signal>) {
     if let Some(i) = out.iter().position(|x| x.0 == "Trick") {
@@ -599,16 +605,17 @@ mod tests {
 
     #[test]
     fn an_ollie_within_a_second_is_anticipated_then_started() {
-        // 360flip (id 85, category 2) at node 20: 80 frames from node 0, 60 from node 5.
+        // 360flip (id 85, category 2) at node 20: 80 frames from node 0, 60 from node 5, 56 from node 6.
         let l = line(20, 85, &[]);
         let s = SignalSettings::default();
         assert!(sig(&l, &s, &at(0, Some(0)), &|_| 85).is_empty());
-        let near = sig(&l, &s, &at(5, Some(4)), &|_| 85);
+        assert!(sig(&l, &s, &at(5, Some(4)), &|_| 85).is_empty());
+        let near = sig(&l, &s, &at(6, Some(5)), &|_| 85);
         assert_eq!(names(&near), ["AnticMag", "AnticAngle"]);
         assert_eq!(near[1].1, 0.0);
         // Too far off the line or facing away: nothing.
-        assert!(sig(&l, &s, &SignalInput { off_line: 3.5, ..at(5, Some(4)) }, &|_| 85).is_empty());
-        assert!(sig(&l, &s, &SignalInput { heading_error: 1.0, ..at(5, Some(4)) }, &|_| 85).is_empty());
+        assert!(sig(&l, &s, &SignalInput { off_line: 3.5, ..at(6, Some(5)) }, &|_| 85).is_empty());
+        assert!(sig(&l, &s, &SignalInput { heading_error: 1.0, ..at(6, Some(5)) }, &|_| 85).is_empty());
         // Reaching the node: the trick, by its scorable name.
         let go = sig(&l, &s, &at(20, Some(19)), &|_| 85);
         assert_eq!(names(&go), ["Trick", "360flip", "GestureSpeed", "TrickHeight", "DontMirrorTrick"]);
@@ -618,15 +625,15 @@ mod tests {
     /// pushing stops the crouch.
     #[test]
     fn the_writer_gates_anticipation_on_a_manual_and_on_the_push() {
-        let l = line(20, 85, &[(5, node_flags::CROUCHED)]);
+        let l = line(20, 85, &[(6, node_flags::CROUCHED)]);
         let s = SignalSettings::default();
         let mut grinding = TrickSlot { category: 5, ..TrickSlot::default() };
-        assert_eq!(names(&signals(&l, &s, &at(5, Some(4)), &|_| 85, &mut grinding, true)), ["AnticMag", "AnticAngle"]);
+        assert_eq!(names(&signals(&l, &s, &at(6, Some(5)), &|_| 85, &mut grinding, true)), ["AnticMag", "AnticAngle"]);
         let mut manual = TrickSlot { category: 8, ..TrickSlot::default() };
-        assert!(signals(&l, &s, &at(5, Some(4)), &|_| 85, &mut manual, true).is_empty());
-        let facing_away = sig(&l, &s, &SignalInput { heading_error: 1.0, ..at(5, Some(4)) }, &|_| 85);
+        assert!(signals(&l, &s, &at(6, Some(5)), &|_| 85, &mut manual, true).is_empty());
+        let facing_away = sig(&l, &s, &SignalInput { heading_error: 1.0, ..at(6, Some(5)) }, &|_| 85);
         assert_eq!(names(&facing_away), ["Crouch"]);
-        let mut pushed = sig(&l, &s, &at(5, Some(4)), &|_| 85);
+        let mut pushed = sig(&l, &s, &at(6, Some(5)), &|_| 85);
         drop_for_push(&mut pushed);
         assert!(pushed.is_empty());
     }
@@ -636,8 +643,23 @@ mod tests {
     fn the_anticipated_trick_ignores_heading_and_an_open_trick() {
         let l = line(20, 85, &[]);
         let s = SignalSettings::default();
-        assert_eq!(anticipated(&l, &s, &SignalInput { heading_error: 3.0, ..at(5, Some(4)) }), Some(85));
-        assert_eq!(anticipated(&l, &s, &SignalInput { off_line: 3.5, ..at(5, Some(4)) }), None);
+        assert_eq!(anticipated(&l, &s, &SignalInput { heading_error: 3.0, ..at(6, Some(5)) }), Some(85));
+        assert_eq!(anticipated(&l, &s, &SignalInput { off_line: 3.5, ..at(6, Some(5)) }), None);
+    }
+
+    #[test]
+    fn the_look_ahead_ends_strictly_before_60_frames() {
+        let l = line(20, 85, &[]);
+        assert_eq!(upcoming_start(&l, 5, 0, 60), None, "60 frames away");
+        assert_eq!(upcoming_start(&l, 5, 1, 60), Some(20), "59 frames away");
+    }
+
+    #[test]
+    fn only_an_ollie_or_flip_ahead_is_a_trick_ahead() {
+        assert!(trick_ahead(Some(85)));
+        assert!(!trick_ahead(Some(BS_5_O)));
+        assert!(!trick_ahead(Some(3)), "a manual");
+        assert!(!trick_ahead(None));
     }
 
     #[test]

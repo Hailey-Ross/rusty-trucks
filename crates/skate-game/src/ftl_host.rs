@@ -131,6 +131,8 @@ pub(crate) struct FtlData {
     /// The challenge row's ObjectiveFlow (mode, window) for its groups' activate pass; exports before 2026-12-11 lack it.
     #[serde(default = "crate::challenge_objectives::default_flow")]
     pub objective_flow: [u32; 2],
+    #[serde(flatten)]
+    pub listing: crate::challenge_objectives::ListingData,
     /// The owned / killed groups' PointRequirement (the master objective's target); 0 = no master.
     #[serde(default)]
     pub owned_points: i32,
@@ -196,6 +198,9 @@ pub(crate) struct FtlData {
     /// The challenge character (audio system `+1036`, field 4F16BE5B61BCC625 of the local row, b1095); 104 = nobody.
     #[serde(default)]
     pub announcer: Option<u32>,
+    /// `SetManualAndWalkAsConnector` and its volumes (manual_connector.rs); exports before 2026-12-30 lack them (on).
+    #[serde(flatten)]
+    pub connector: crate::manual_connector::ConnectorRow,
 }
 
 /// A tSpeechInfo value (b1096): the speaking character and the script line id.
@@ -351,6 +356,7 @@ pub(crate) fn load_groups(data: &FtlData, volumes: Vec<(String, u64)>, trick_gro
     for g in &mut groups {
         g.objectives.track_unique(tracked);
         g.objectives.set_flow(data.objective_flow);
+        g.objectives.set_listing(data.listing);
         g.objectives.set_requirement(if g.killed { data.killed_points } else { data.owned_points });
     }
     Some(groups)
@@ -360,6 +366,8 @@ pub(crate) struct FtlState {
     pub data: FtlData,
     run: crate::challenge_graph_films::FilmDriver,
     groups: Vec<FtlGroup>,
+    /// The HUD lists the killed it goals (`Params::shows_killed`).
+    shows_killed: bool,
     /// The intro presentation group nis_overview waits for.
     intro_group: Option<String>,
     evaluating: bool,
@@ -443,16 +451,43 @@ pub(crate) struct FollowTheLeader {
     /// MoreActivities on an activity's end dialog: the lot whose list opens again.
     pub reopen_lot: Option<String>,
     /// Graph Challenges: each activity leaf graph's data, loaded at its first run.
-    pub activity_graphs: std::collections::BTreeMap<&'static str, Option<Result<crate::challenge_graph_runtime::Loaded, String>>>,
+    pub activity_graphs: std::collections::BTreeMap<&'static str, crate::challenge_graph_runtime::GraphCache>,
     /// Graph Challenges: objectives_shared's data for films, loaded at the first film run.
-    pub film_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
+    pub film_graph: crate::challenge_graph_runtime::GraphCache,
     /// Graph Challenges: photo_skate2's data for photos, loaded at the first photo run.
-    pub photo_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
+    pub photo_graph: crate::challenge_graph_runtime::GraphCache,
     /// Graph Challenges: 1up's data for one ups, loaded at the first one up run.
-    pub one_up_graph: Option<Result<crate::challenge_graph_runtime::Loaded, String>>,
+    pub one_up_graph: crate::challenge_graph_runtime::GraphCache,
 }
 
 impl FollowTheLeader {
+    /// The running challenge's row and its live groups, for View Objectives; a 1-Up has none.
+    pub(crate) fn goals(&self) -> Option<(&FtlData, Vec<crate::challenge_objectives_screen::Side<'_>>)> {
+        if let Some(s) = self.run.as_ref() {
+            let sides = crate::challenge_objectives_screen::sides(&s.data.objectives.owned, &s.data.objectives.killed, &s.groups);
+            return Some((&s.data, sides));
+        }
+        self.hom.as_ref().map(|s| (&s.data, s.goals())).or_else(|| self.activity.as_ref().map(|s| (&s.data, s.goals())))
+    }
+
+    /// The pause menu's Restart or Quit; false when none of these challenges runs.
+    pub(crate) fn menu_request(&mut self, request: crate::challenge_menu::Request) -> bool {
+        let restart = request == crate::challenge_menu::Request::Restart;
+        if let Some(s) = self.run.as_mut() {
+            let commands = s.run.handle(if restart { Event::RestartChallenge } else { Event::Abandon });
+            s.queued.extend(commands);
+        } else if let Some(s) = self.hom.as_mut() {
+            s.menu_request(restart);
+        } else if let Some(s) = self.one_up.as_mut() {
+            s.menu_request(restart);
+        } else if let Some(s) = self.activity.as_mut() {
+            s.menu_request(restart);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// The rows on `map` with a sign-up sphere, for the sign-up prompt (challenges.rs).
     pub(crate) fn offers<'a>(&'a self, map: Option<&'a std::path::Path>) -> impl Iterator<Item = crate::challenges::Offer> + 'a {
         self.rows.iter().chain(&self.hom_rows).filter_map(move |r| r.sign_up.offer(&r.id, r.family.as_deref().unwrap_or("follow_the_leaders"), r.map.as_deref(),
@@ -472,7 +507,8 @@ impl FollowTheLeader {
 fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map: Res<crate::map_transition::CurrentMap>,
     mut volumes: ResMut<crate::trigger_volumes::TriggerVolumes>, mut population: Option<ResMut<crate::living_world::PopulationState>>,
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>, challenges: Option<Res<crate::challenges::Challenges>>,
-    mut skater: ResMut<crate::physics::SkaterRuntime>, living: Option<Res<crate::living_world::LivingWorldSettings>>) {
+    mut skater: ResMut<crate::physics::SkaterRuntime>, living: Option<Res<crate::living_world::LivingWorldSettings>>,
+    mut travel: Option<ResMut<crate::challenge_map::ChallengeMapTravel>>) {
     let mut wanted = Vec::new();
     if ftl.generation != Some(map.generation) {
         ftl.generation = Some(map.generation);
@@ -507,6 +543,9 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
         }
         if busy || ftl.run.is_some() {
             info!("SKATE_FTL sign-up {} ignored: a challenge is running", s.challenge);
+            if let Some(t) = travel.as_deref_mut() {
+                crate::challenge_map::stored_result(&mut t.replay, &s.challenge, None);
+            }
             continue;
         }
         info!("SKATE_FTL sign-up {}", s.challenge);
@@ -516,14 +555,19 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
         let here = skater.animated_skeleton.roots.animation_to_world;
         let id = id.clone();
         let graph_assets = crate::challenges::graph_assets(living.as_deref(), &config);
-        start(&mut ftl, &id, &config, &map, &mut volumes, here, challenges.as_deref(), graph_assets);
+        let saved = challenges.as_deref().and_then(|c| c.records.get(&id).record().completion);
+        let stored = match travel.as_deref_mut() {
+            Some(t) => t.start_result(&id, saved),
+            None => saved,
+        };
+        start(&mut ftl, &id, &config, &map, &mut volumes, here, challenges.as_deref(), graph_assets, stored);
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config, map: &crate::map_transition::CurrentMap,
     volumes: &mut crate::trigger_volumes::TriggerVolumes, here: [[f32; 4]; 4], challenges: Option<&crate::challenges::Challenges>,
-    graph_assets: Option<&std::path::Path>) {
+    graph_assets: Option<&std::path::Path>, stored: Option<Completion>) {
     let Some(mut data) = ftl.rows.iter().find(|r| r.id == wanted).cloned() else {
         info!("SKATE_FTL {wanted} not found");
         return;
@@ -554,7 +598,7 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
         crate::contest_ai_host::ContestAi::load(&config.asset_root, &data.id, &rows, crate::race_ai_host::start_seed(map.generation))
     };
     let tracking = groups.iter().any(|g| g.objectives.tracks_unique());
-    let p = Params { track_unique: tracking, ..params(&data) };
+    let p = Params { track_unique: tracking, stored: stored.unwrap_or(Completion::Abandoned), killed_group: groups.iter().any(|g| g.killed), ..params(&data) };
     let port = FilmRun::new(p.clone());
     let cache = if p.kind.photo() { &mut ftl.photo_graph } else { &mut ftl.film_graph };
     // Riders that failed to load stay on the port, which abandons; the graph would poll check_ai's wait forever.
@@ -569,7 +613,7 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
     run.set_ai_exist(leader.is_some());
     let commands = run.start();
     info!("SKATE_FTL {wanted}: {} objective groups (killed it: {})", groups.len(), groups.iter().any(|g| g.killed));
-    let mut state = FtlState { data, run, groups, evaluating: false, leader, awaiting_teleport: false, band: Some(FollowerBand::default()),
+    let mut state = FtlState { data, run, groups, shows_killed: p.shows_killed(), evaluating: false, leader, awaiting_teleport: false, band: Some(FollowerBand::default()),
         carry: 0.0, eval_carry: 0.0, leader_last: None, leader_speed: 0.0, leader_path: Vec::new(), last_state: 0, failure_text: None, dialog_open: false, dialog_seconds: 0.0, leaders_in_end: Vec::new(), follow_indicators: Vec::new(), meter: None, queued: Vec::new(), course_wait: Some(0.0), feed: Default::default(), area_checked: false, reel: Default::default(), intro_group: None, photo: None };
     // The first commands run on the next update with the frame's resources.
     state.pending(commands);
@@ -578,7 +622,7 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
 
 /// Graph Challenges for a film, follow the leader or photo: the run on `objectives_shared` / `photo_skate2`, or None
 /// (opt-in off, data missing, a mod changed the row); every reason but the opt-in is logged.
-fn film_graph_run(cache: &mut Option<Result<crate::challenge_graph_runtime::Loaded, String>>, graph_assets: Option<&std::path::Path>,
+fn film_graph_run(cache: &mut crate::challenge_graph_runtime::GraphCache, graph_assets: Option<&std::path::Path>,
     challenges: Option<&crate::challenges::Challenges>, data: &FtlData, p: &Params) -> Option<crate::challenge_graph_films::GraphFilm> {
     let assets = graph_assets?;
     let graph = crate::challenge_graph_films::graph_of(p.kind)?;
@@ -642,7 +686,8 @@ pub(crate) struct SceneTake {
     track: skate_core::camera_track::CameraTrack,
     freezes: Vec<skate_data::ice_camera::FreezePoint>,
     colour: skate_data::ice_camera::TakeColour,
-    focus: Option<skate_data::ice_camera::TakeFocus>,
+    focus: Option<skate_data::ice_camera::TakeFocusKeys>,
+    lens: Option<skate_data::ice_camera::TakeLens>,
 }
 
 /// Every NIS scene's ICE camera takes by name (lower case), from the install's scene table.
@@ -655,8 +700,10 @@ fn scene_cameras(asset_root: &std::path::Path) -> std::collections::HashMap<Stri
         let mut freezes = skate_data::ice_camera::freeze_points(&ice, s.hash).unwrap_or_default().into_iter();
         let mut colours = skate_data::ice_camera::take_colours(&ice, s.hash).unwrap_or_default().into_iter();
         let mut focus = skate_data::ice_camera::take_focus(&ice, s.hash).unwrap_or_default().into_iter();
+        let mut lens = skate_data::ice_camera::take_lens(&ice, s.hash).unwrap_or_default().into_iter();
         Some((s.name.to_ascii_lowercase(), tracks.into_iter().map(|track| SceneTake {
             track, freezes: freezes.next().unwrap_or_default(), colour: colours.next().unwrap_or_default(), focus: focus.next().flatten(),
+            lens: lens.next().flatten(),
         }).collect()))
     }).collect()
 }
@@ -781,21 +828,26 @@ impl ReelState {
         info!("SKATE_FTL highlight clip {scene} frames {}..{} camera {}{}", clip.start, clip.end,
             if track.is_some() { "scene take" } else { "game camera (no scene take)" },
             if self.photographer.is_some() { " from the placed photographer" } else { "" });
-        replay.play_reel_clip(start, end, track.map(|t| crate::replay::ReelTake { track: t.track, located, freezes: t.freezes, colour: t.colour, focus: t.focus }));
+        replay.play_reel_clip(start, end, track.map(|t| crate::replay::ReelTake { track: t.track, located, freezes: t.freezes, colour: t.colour, focus: t.focus, lens: t.lens }));
         self.played += 1;
         self.playing = true;
         true
     }
 }
 
-/// The objective HUD's rows for a group (b844 / b947): the objectives with DisplayInHUD, in row order, each with its
+/// The objective HUD's rows for a live group: the goals the page lists too (82C6D5E8).
+pub(crate) fn group_rows(rows: &[ObjectiveData], group: &DataObjectives) -> Vec<crate::hud_challenge::ObjectiveRow> {
+    objective_rows(rows, &group.states(), group.counts(), &group.listed(rows))
+}
+
+/// The objective HUD's rows (b844 / b947): the `listed` objectives (indices into `rows`), in row order, each with its
 /// title text id (the movie localizes it; `#OBJECTIVE NOT VALID!` without one, as retail's 8264D130) and its state
 /// as the movie reads it: 0 failed, 1 complete, 2 not active yet, 3 active.
-pub(crate) fn objective_rows(rows: &[ObjectiveData], states: &[skate_core::challenges::objectives::State], counts: &[i32]) -> Vec<crate::hud_challenge::ObjectiveRow> {
+fn objective_rows(rows: &[ObjectiveData], states: &[skate_core::challenges::objectives::State], counts: &[i32], listed: &[usize]) -> Vec<crate::hud_challenge::ObjectiveRow> {
     use skate_core::challenges::objectives::State as S;
     // The HUD's row fill (82664CC8) maps the objective status +0x4F8: 1 -> 4 (disabled), 2 -> 2, 4 -> 3, 8 -> 1,
     // anything else -> 0. A row with FractionTotal > 1 is a counter (type 0): `#%d/%d` of its count and total, no clamp.
-    rows.iter().zip(states).enumerate().filter(|(_, (r, _))| r.display_in_hud).map(|(i, (r, s))| crate::hud_challenge::ObjectiveRow {
+    listed.iter().filter_map(|&i| Some((i, rows.get(i)?, states.get(i)?))).map(|(i, r, s)| crate::hud_challenge::ObjectiveRow {
         state: match s {
             S::Failed => 0,
             S::Complete => 1,
@@ -856,8 +908,8 @@ fn update(
     mut autopilot: Option<ResMut<crate::autopilot::Autopilot>>,
     (time, menus, mut follow, mut presenter, mut replay, courses): (Res<Time>, Option<Res<crate::retail_menus::RetailMenus>>, ResMut<crate::visual_indicators::FollowIndicators>, Option<ResMut<crate::presentation_run::Presenter>>, Option<ResMut<crate::replay::Replay>>,
         Option<Res<crate::course_hulls::CourseHulls>>),
-    (mut photographer, mut challenge_indicators, mut world_speech): (ResMut<AnywherePhotographer>, ResMut<crate::visual_indicators::ChallengeIndicators>,
-        Option<ResMut<crate::game_audio::WorldSpeech>>),
+    (mut photographer, mut challenge_indicators, mut world_speech, mut looks): (ResMut<AnywherePhotographer>, ResMut<crate::visual_indicators::ChallengeIndicators>,
+        Option<ResMut<crate::game_audio::WorldSpeech>>, Option<ResMut<crate::screen_looks::ScreenLooks>>),
     (challenges, pad, physics, config, mut pause, tuning): (Option<Res<crate::challenges::Challenges>>, Option<Res<crate::input::ControllerInput>>, Option<Res<crate::physics::GamePhysics>>, Option<Res<crate::config::Config>>, Option<ResMut<crate::pause_man::ThePauseMan>>, Option<Res<ChallengeTuning>>),
     (mut population, index, npc_transforms, mut clocks, mut commands_ecs, replays, mut brains): (
         Option<ResMut<crate::living_world::PopulationState>>,
@@ -1138,6 +1190,7 @@ fn update(
             match e {
                 GroupEvent::Completed(i) => {
                     info!("SKATE_FTL {id} objective {i} complete (killed it group: {killed}) {}", rows.get(i).map_or("", |o| o.key.as_str()));
+                    crate::screen_looks::post(looks.as_deref_mut(), crate::screen_looks::Look::ObjectiveComplete);
                     // ObjectiveComplete to the machine (b933): the partial-objective speech and its highlight.
                     state.reel.completed.push_back((killed, i));
                     commands.extend(state.run.handle(Event::ObjectiveComplete { killed, last: finished.contains(&killed) }));
@@ -1151,12 +1204,12 @@ fn update(
                     info!("SKATE_FTL {id} objective {objective} (killed it group: {killed}) failure row {row} ({text:?}) distances {distances:?}");
                     state.run.set_failure_text(text.clone());
                     state.failure_text = Some(text.unwrap_or_else(|| FAILURE_TEXT.into()));
-                    commands.extend(state.run.handle(Event::ObjectiveFailed));
+                    commands.extend(state.run.handle(Event::ObjectiveFailed { killed }));
                 }
                 // Photos: leaving the PhotoChallengeBoundary (a mode 3 objective volume) fails the shot (b875 §1).
                 GroupEvent::LeftScoringBoundary(i) => {
                     info!("SKATE_FTL {id} left the scoring boundary of objective {i}");
-                    commands.extend(state.run.handle(Event::LeftScoringBoundary));
+                    commands.extend(state.run.handle(Event::LeftScoringBoundary { killed }));
                 }
                 // A hint row plays its presentation only (82C755B8, b942): the leader's speech lines and the start tip.
                 GroupEvent::Hint { objective, row } => {
@@ -1417,13 +1470,12 @@ fn update(
             hud.timer_flag = flag;
         }
     }
-    // The objective HUD (SetupObjectiveHUDData on the first owned group, b875): one row per objective shown on the
-    // HUD, its title text id and its state as the objective movie reads it. NOT RETAIL YET: a replay of an owned
-    // challenge shows the first killed group instead.
+    // The objective HUD (SetupObjectiveHUDData, prefilm_display.hudloaded): one row per objective of the owned group, or
+    // of the killed it group on a replay, with its title text id and its state as the objective movie reads it.
     if hud.is_shown(Component::Objective) {
-        let owned = state.groups.iter().find(|g| !g.killed);
-        let states = owned.map(|g| g.objectives.states()).unwrap_or_default();
-        let rows = objective_rows(&state.data.objectives.owned, &states, owned.map_or(&[][..], |g| g.objectives.counts()));
+        let shown = state.groups.iter().find(|g| g.killed == state.shows_killed);
+        let goals = if state.shows_killed { &state.data.objectives.killed } else { &state.data.objectives.owned };
+        let rows = shown.map(|g| group_rows(goals, &g.objectives)).unwrap_or_default();
         if hud.objectives != rows {
             hud.objectives = rows;
         }
@@ -1464,7 +1516,8 @@ fn update(
     }
 }
 
-/// The `challenges` world tuning (ours, doc 42; retail values by default): the distance meter and the highlight reel.
+/// The `challenges` world tuning (ours, doc 42; retail values by default): the distance meter, the highlight reel and
+/// the park tutorials' tolerances.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub(crate) struct ChallengeTuning {
     pub meter: skate_core::challenges::distance_meter::MeterTuning,
@@ -1473,6 +1526,7 @@ pub(crate) struct ChallengeTuning {
     pub reel_transition_seconds: f32,
     /// A 1-Up's waiting pro steps off after this many seconds at rest (SPEC: the user's account; retail code not found).
     pub wait_step_off_seconds: f32,
+    pub park: skate_core::challenges::park::Tolerance,
 }
 
 impl Default for ChallengeTuning {
@@ -1484,6 +1538,7 @@ impl Default for ChallengeTuning {
             reel_slots: rules.slots,
             reel_transition_seconds: crate::replay::REEL_TRANSITION_SECONDS,
             wait_step_off_seconds: 1.0,
+            park: Default::default(),
         }
     }
 }
@@ -1563,7 +1618,7 @@ mod tests {
     #[test]
     fn a_placed_photographer_plays_the_clip_as_photo_anywhere_located_from_its_spot() {
         let take = SceneTake { track: skate_core::camera_track::CameraTrack { length: 3.33, keys: Vec::new(), segments: Vec::new(), ..Default::default() },
-            freezes: Vec::new(), colour: Default::default(), focus: None };
+            freezes: Vec::new(), colour: Default::default(), focus: None, lens: None };
         let mut reel = ReelState::default();
         reel.scenes = Some([("photo_anywhere".to_owned(), vec![take.clone()]), (PHOTOGRAPHER_SCENE.to_owned(), vec![take])].into_iter().collect());
         let clip = skate_core::challenges::highlights::Highlight { killed: false, start: 60, end: 240,
@@ -1617,7 +1672,7 @@ mod tests {
         use skate_core::challenges::objectives::State as S;
         let rows: Vec<ObjectiveData> = (0..5).map(|i| volume_row(&format!("r{i}"), "v")).collect();
         let states = [S::Inactive, S::Armed, S::Active, S::Complete, S::Failed];
-        let got: Vec<(i32, i32)> = objective_rows(&rows, &states, &[]).iter().map(|r| (r.state, r.kind)).collect();
+        let got: Vec<(i32, i32)> = objective_rows(&rows, &states, &[], &[0, 1, 2, 3, 4]).iter().map(|r| (r.state, r.kind)).collect();
         let check = crate::hud_challenge::CHECK_ROW;
         assert_eq!(got, [(4, check), (2, check), (3, check), (1, check), (0, check)]);
     }
@@ -1703,10 +1758,47 @@ mod tests {
         hidden.display_in_hud = false;
         let mut b = volume_row("film_indu_01_1", "x");
         b.title_id = Some("ID_CHALLENGE_FILM_INDU_01_OWNED02".into());
-        let rows = objective_rows(&[a, hidden, b], &[S::Complete, S::Active, S::Active], &[]);
+        let (rows, states) = ([a, hidden, b], [S::Complete, S::Active, S::Active]);
+        let listed = crate::challenge_objectives::listed(&rows, &states, &[], &Default::default());
+        assert_eq!(listed, [0, 2]);
+        let rows = objective_rows(&rows, &states, &[], &listed);
         let got: Vec<(i32, &str)> = rows.iter().map(|r| (r.state, r.title.as_str())).collect();
         assert_eq!(got, [(1, "ID_CHALLENGE_FILM_INDU_01_OWNED01"), (3, "ID_CHALLENGE_FILM_INDU_01_OWNED02")],
             "DisplayInHUD false leaves the row out (film_indu_01_6, b947)");
+    }
+
+    #[test]
+    fn a_counter_keeps_its_own_count_when_a_row_before_it_is_left_out() {
+        use skate_core::challenges::objectives::State as S;
+        let mut counter = volume_row("b", "x");
+        counter.fraction_total = 7;
+        let rows = objective_rows(&[volume_row("a", "x"), counter], &[S::Complete, S::Active], &[1, 3], &[1]);
+        assert_eq!(rows.iter().map(|r| r.value.as_str()).collect::<Vec<_>>(), ["#3/7"]);
+    }
+
+    #[test]
+    fn a_rows_list_values_reach_its_groups_and_an_older_export_lists_everything() {
+        let row = |extra: serde_json::Value| -> FtlData {
+            let mut json = serde_json::json!({
+                "id": "hom_test", "start": {"locator": "s", "matrix": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}
+            });
+            json.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(json).unwrap()
+        };
+        assert_eq!(row(serde_json::json!({})).listing, Default::default());
+        let mut data = row(serde_json::json!({"objective_states": 0x16, "objective_linger_states": 0x1E, "objective_keep_open": true}));
+        data.objectives.owned = vec![volume_row("a", "end"), volume_row("b", "other")];
+        let mut groups = load_groups(&data, vec![("end".into(), 7), ("other".into(), 9)], Default::default()).unwrap();
+        let group = &mut groups[0].objectives;
+        group.activate_flow();
+        group.enter(7);
+        group.handle(GroupMessage::Tick { gated: false });
+        let shown = |g: &DataObjectives| group_rows(&data.objectives.owned, g).iter().map(|r| r.state).collect::<Vec<_>>();
+        assert_eq!(shown(&*group), [1, 3], "the finished goal lingers");
+        for _ in 0..59 {
+            group.handle(GroupMessage::Tick { gated: false });
+        }
+        assert_eq!(shown(&*group), [3], "then it leaves the list");
     }
 
     /// The exported film_univ_02 (SKATE_TEST_ASSETS = an assets folder with private/challenges.json): a clean line
@@ -1754,7 +1846,7 @@ mod tests {
                 let owned: Vec<usize> = completed.iter().filter(|(g, _)| *g == 0).map(|(_, o)| *o).collect();
                 let want: Vec<usize> = if bail { Vec::new() } else { expected.into_iter().collect() };
                 assert_eq!(owned, want, "grinding in {volume}, bail {bail}");
-                let rows = objective_rows(&data.objectives.owned, &groups[0].objectives.states(), groups[0].objectives.counts());
+                let rows = group_rows(&data.objectives.owned, &groups[0].objectives);
                 let done: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| r.state == 1).map(|(i, _)| i).collect();
                 assert_eq!(done, want, "the HUD rows show it ({volume}, bail {bail})");
                 assert!(groups[0].objectives.states().iter().all(|s| *s != S::Failed));

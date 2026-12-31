@@ -119,6 +119,51 @@ class ParkLayoutTest(unittest.TestCase):
         self.assertEqual(found, dict(texture='megaparklightmap', bounds=[25.5, 254.5, -39.0, 0.0]), 'a missing field reads 0')
         self.assertIsNone(park_layout.projected_lightmap({key_hash(park_layout.LIGHTMAP_NAME_FIELD): dict(data='')}))
 
+    def test_a_piece_turns_into_the_other_styles_of_its_own_comp(self):
+        row = lambda name, comp='Street': dict(name=name, arena='A', caps={}, comp=comp)
+        rows = {'1': row('sp_Ledge_sm_University'), '2': row('sp_ledge_sm_DownTown'), '3': row('sp_Ledge_lg_downtown'),
+                '4': row('sp_Ledge_sm_industrial', 'Plaza'), '5': row('sp_Ledge_sm'), '6': row('Bench_wood')}
+        styles = ['university', 'downtown', 'industrial']
+        self.assertEqual(park_layout.style_base('sp_Ledge_sm_University', styles), 'sp_ledge_sm')
+        self.assertIsNone(park_layout.style_base('Bench_wood', styles))
+        self.assertIsNone(park_layout.style_base('university', styles))
+        self.assertEqual([k for k, _ in park_layout.style_group(rows, {'1', '6'}, styles)], ['1', '2'])
+        self.assertEqual(park_layout.style_group(rows, {'1'}, ()), [])
+
+    def test_styles_are_the_rows_with_a_filter_text(self):
+        from .environment import key_hash
+        filters = {'default': '', 'a': 'University', 'b': '', 'c': 'downtown'}
+
+        class Rows:
+            rows = {(key_hash(park_layout.STYLE_CLASS), k): None for k in filters}
+
+            def resolve(self, _, key):
+                return {key_hash(park_layout.STYLE_FILTER): dict(data=filters[key])}, None
+        self.assertEqual(park_layout.piece_styles(Rows()), ['university', 'downtown'])
+
+    @unittest.skipUnless(os.environ.get('SKATE3_DISC'), 'needs the extracted disc (SKATE3_DISC)')
+    def test_disc_style_variants_are_exported_beside_the_layout(self):
+        import json
+        import tempfile
+        from tools.owned_game.big import BigArchive
+        disc = Path(os.environ['SKATE3_DISC'])
+        sources = park_layout.Sources([BigArchive(disc/'data/big/miscload.big'),
+                                       BigArchive(disc/'data/content/parkassets.big')])
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            park_layout.export(sources, {'w': ('skatepark\\Starter_Fullpark.park', 'DIST_Starter')}, output,
+                               styles=['university', 'industrial', 'downtown'])
+            sizes = {p.name: p.stat().st_size for p in output.iterdir()}
+            print(sizes)
+            base = json.loads((output/'Starter_Fullpark.json').read_text())
+            variants = json.loads((output/'Starter_Fullpark.variants.json').read_text())
+            placed = {i['template_id'] for i in base['instances']}
+            extra = {i['template_id'] for i in variants['instances']}
+            self.assertEqual((len(placed), len(extra)), (37, 66))
+            self.assertFalse(placed & extra)
+            self.assertEqual(len(variants['pieces']), 99)
+            self.assertTrue(extra <= set(variants['collision']))
+
     @unittest.skipUnless(os.environ.get('SKATE3_DISC'), 'needs the extracted disc (SKATE3_DISC)')
     def test_disc_layouts_resolve_every_piece(self):
         from tools.owned_game.big import BigArchive
@@ -140,6 +185,30 @@ class ParkLayoutTest(unittest.TestCase):
         # b424 / b425 counts.
         self.assertEqual(counts, {'MegaPark_Fullpark': 450, 'Industrial_Fullpark': 328, 'Starter_Fullpark': 256,
                                   'startpark_progression': 251, 'Downtown_Fullpark': 238})
+
+    def test_an_empty_park_is_a_layout_and_names_where_its_lightmap_is(self):
+        import json
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        piece = 0x2C70170300030078
+        files = {'skatepark/full.park': layout(2, [((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), piece, (1.0, 1.0, 1.0))]),
+                 'skatepark/empty.park': layout(2, [])}
+        sources = SimpleNamespace(static={f'{piece:016X}': dict(name='da_ramp', comp='Vert', caps={})}, dynamic={}, lightmaps={'l': 0}, models={},
+                                  layouts={key: (None, SimpleNamespace(path=key.replace('.park', '_Lot.park'))) for key in files},
+                                  read=lambda table, key: files[key], layout=lambda field: field)
+        light = dict(texture='L', bounds=[0.0, 1.0, 0.0, 1.0])
+        worlds = {name: (f'skatepark/{name}.park', 'DIST_Lot', None, light) for name in ('empty', 'full')}
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(park_layout, 'piece_template', return_value=(dict(meshes=[]), {})), \
+                mock.patch.object(park_layout, 'lightmap_texture', return_value={}), \
+                mock.patch('tools.asset_pipeline.dynamic_props.write_placements'):
+            written = park_layout.export(sources, worlds, Path(folder), lambda _: None)
+            index = json.loads((Path(folder)/'worlds.json').read_text())['worlds']
+            empty = json.loads((Path(folder)/'empty_Lot.json').read_text())
+        self.assertEqual(written, {'empty_Lot': 0, 'full_Lot': 1})
+        self.assertEqual(sorted(index), ['empty', 'full'])
+        self.assertEqual((empty['instances'], empty['lightmap_from'], empty['projected_lightmap']['texture_id']), ([], 'full_Lot', 'park_lightmap_l'))
 
 
 if __name__ == '__main__':

@@ -3922,6 +3922,7 @@
 82482C68	guess_Speech_UpdateDuckUnlessMode5	Guess: asks the music system for mode 4 unless the audio mode is 5 and updates the speech duck
 82482CE8	guess_MusicSystem_OnNotifyCode11	Guess: Audio vtable 822FBE94 slot +0x64: acts when the arg is 0 and the audio singleton +0x2F0C8 is set (music-challenges.md line 171).
 82482D38	guess_Speech_SetMusicFieldAndTakeLine	Guess: stores +0x1E4, selects the music field and takes speech line slot 99
+82482DB8	guess_Speech_PreloadLine	Guess: AUDIO_SPEECH_CMD 1, loads a speech line without playing it
 82482E28	guess_AudioMgr_PlaySpeechDirect	Guess: vtable 822FBE30 slot 30: character 0 -> the player's character, event above 4999 a subtitled line, else Speech_Play(sys, character, event, 1, 0)
 82482F40	guess_Audio_ReturnFalse	Guess: returns 0
 82482F70	AttribRef_GetFieldBF6096EA	b8.txt: returns Attrib_GetField(ref, 0xBF6096EA617578BB) or the default collection 830D0850; same shape as the solid AttribRef_GetField* getters, block is shared by many systems so the Audio tag is dropped
@@ -4177,7 +4178,7 @@
 8249CE90	guess_MusicSystem_StartChallengeMode	Guess: sets music targets when the state is 4 and the mode is not 5.
 8249D070	RaceAI_UpdateEnvironmentState	retail name UpdateEnvironmentState per our notes
 8249D578	guess_MusicSystem_PickEnvironmentTrack	Guess: run-35 b1: music Attrib collections, guess_Rand_Global32 pick, AudioPath calls; same object as MusicSystem_UpdateEnvironmentState
-8249DC60	guess_MusicSystem_UpdateChallengeMusic	Guess: runs only when the system state +0x4B4 is 4 and the playlist state +0x448 is 4 or 5; stops a speech line first
+8249DC60	MusicSystem_UpdateChase	starts the chase piece (0x1335A0) while peds chase the player; cooldown +0x590 counts replay frames
 8249DE98	guess_MusicSystem_UpdateDucking	Guess: run-35 b3: takes the MusicSystem object (state +0x448, race state +0x450, same object as MusicSystem_UpdateRaceState); unit follows MusicSystem_Ctor 824984F8; one tag per class
 8249E090	guess_MusicSystem_ResumePath	Guess: validates the audio path and resumes music after it (field A8A0F38E15BE962C)
 8249E160	guess_MissionMusic_ClearTarget	Guess: sets the target fields (+0x10, +0x126) to 0xFF
@@ -6559,6 +6560,7 @@
 82569058	guess_WorldMarkers_CopyChaseFlags	Guess: copies +0x14..+0x20 and the singleton 830CFE1C fields +0x250 / +0x254 / +0x46D / +0x46E; slot at 822FF6CC
 825690E0	guess_WorldMarkers_AddEntry	Guess: inserts an entry and reads singleton 830CFE1C +0x250 / +0x254; slot at 822FF6FC
 825691E0	guess_World_ToggleMarkersOnChaseChange	Guess: when the not-chased state changes, walks the map at +0x60 and calls 82C6CF90 with the new state on each entry.
+82569450	guess_IntroSign_SetVisuals	Guess: turns the challenge visuals flag tested at +0xCC bit 9 on or off
 82569478	guess_ChallengeHOMManager_InitEntry	Guess: clears +0x18 / +0x20 of an entry; called twice by ChallengeHOMManager_Ctor
 825694D8	ChallengeHOMManager_OnBailEnd	research/b590-stat-writers.md:74 (Bail-end event [code 0x825694D8]: HOM state this+0x20 == 4 and player index [arg+0x10] == 0; it calls)
 82569678	guess_TeamBrand_UnlockVec	Vector body of the team brand unlock presentation
@@ -7144,6 +7146,7 @@
 8258F488	SkaterMotionGraph_Ctor	Constructor of class 'SkaterMotionGraph': called on the new block right after guess_Mem_AllocNamed with that tag (in 82590DC0).
 8258F638	guess_IntentMap_Ctor	Guess: rusty-trucks/crates/skate-core/src/animation/output/intents.rs:1 (fixed intent map specialization constructed by 8258F638)
 8258F6E0	SkaterMotionGraph_AddMgAttribute	crates/skate-game/src/graph_host/motion_grind.rs:92 (Actor +1800 slot 16 -> 8258F6E0 AddMgAttribute, not InsertIntent)
+8258FB30	guess_MotionGraph_PublishGesture	Guess: writes the skater gesture to MotionGraph +0xCE4
 8258FC58	AttribRef_InitClassE34B3BACEEAF190B	Structural: binds an AttribRef to the collection of Attrib class 0xE34B3BACEEAF190B whose key is argument 2 with the shared default 830D0850
 8258FCC0	guess_Rumble_ChannelVec	Vector body setting a rumble channel
 8258FD90	Vec3_StoreZero	Stores 0.0 (82165A10) into three floats; shared by many SkaterValue vtable slots (never tag a class from it).
@@ -7301,6 +7304,7 @@
 8259C8A0	guess_SkaterPart_SumEightWeights	Guess: Returns the sum of the eight floats +0x5C..+0x78 of the record at part +4 -> +0x28.
 8259C8E8	guess_SkaterValue_ScaleByAttribA28E	Guess: Scales two floats by Attrib field A28EE2F8DF85F6D8 unless kind 4 or flag +0x41
 8259C9A0	guess_SkaterValue_GetRecord28Float24	Guess: Value getter of the skater value table (Attrib class E34B): returns the float +0x24 of the record at owner +4 +0x28
+8259C9B0	Rumble_LandingWheelLevels	the levels of the wheels that latched a touchdown this tick
 8259CA60	guess_SkaterValue_SumRecord28Floats	Guess: Value getter: loops five floats from +0x30 of the record owner +4 +0x28 and combines them
 8259CB30	RumbleSrc_OnBoardWheelsDown	rumble active: (ctx+13 || ctx+14) && ctx+12 (powerslide, wheel)
 8259CB68	guess_SkaterValue_GetVectorLengthIfCount	Guess: Value getter: returns zero when the count +0x18 record is below 1, else a vector length
@@ -7953,6 +7957,8 @@
 825BCB88	Text_FormatScoreOrDNF	Formats a race / team score: negative values give the localized "ID_RACE_DNF", others a digit-grouped integer; caller FeNative_Mission_GetTeamScoreAsString.
 825BCC10	guess_Text_FormatDistance	Clamps a distance to 0 or more and formats it with the "ID_COMMON_DISTANCE" string.
 825BCCB8	guess_Text_FormatTimeOrDash	Non-negative times through Text_FormatDuration, negative ones as a placeholder string.
+825BCD58	guess_EndDialog_CompareRowsByIntScore	Guess: sort comparison of result rows, int score descending (825BCDC8)
+825BCD90	guess_EndDialog_CompareRowsByFloatScore	Guess: sort comparison of result rows, float score descending (825BCDC8)
 825BCDC8	guess_Mission_GetPlayerOrderEntry	Reads the local player order table of the mission record
 825BCE90	guess_Mission_BuildTeamResultEntry	Guess: builds the team result from the player order entries.
 825BD088	FeNative_Mission_GetLocalPlayerTeam	Front end script native 'GetLocalPlayerTeam' registered by 825BAD80 (group label Mission is ours).
@@ -8191,6 +8197,7 @@
 825C91F8	guess_Player_SpawnAtPositionB	Name from the messages it posts (cMsgSpawnPlayerAtPosition; 1 MsgBus_Post calls, 344 bytes); the rest of the body not read.
 825C9350	guess_Player_Unspawn	Name from the messages it posts (cMsgUnspawnPlayer; 1 MsgBus_Post calls, 328 bytes); the rest of the body not read.
 825C9498	PostMsg_UnspawnPlayer	Small function (208 bytes) that builds and posts cMsgUnspawnPlayer (0x9A249E13) through MsgBus_Post.
+825C9568	guess_Dropper_OnPopupAnswer	Guess: puts the dropper sub-state back after a popup answer
 825C9580	guess_PresHudGroup_SyncFlag	Guess: clears bit 4 of the HUD flags +6000 unless flag 0x100000 of +0x218 is set.
 825C96E0	guess_PresHudGroup_ClearBit	Clears bit n of the 64 bit mask +0x218 and refreshes the HUD group by mode
 825C9780	guess_FE_ParkObjectEdit_InitPickRecord	Guess: class tag: CopyCursorAndPlay 825C6458 shows ID_SKATEPARK_OBJECTLIMIT_WARNING / ID_SKATEPARK_TOO_MANY_OBJECTS (82219160 / 82219184, b10 / d12)
@@ -8258,6 +8265,7 @@
 825D0890	FE_ParkSetup_ShowApplyAllStylePopup	Opens the park setup warning popup that asks to apply a style to all objects (ID_SKATEPARK_APPLY_ALL_STYLE with yes / no).
 825D0960	guess_FE_ParkSetupScreen_OnPlaceConfirm	Guess: on choice 0 copies the placement transform to the FE camera rig, clears +0x70 and starts the next item
 825D0A00	guess_FE_ParkSetupScreen_OnPlaceCancel	Guess: on choice 0 resets the item, calls the screen slot 0x14 with mode 9 and moves to the next item, else begins placing
+825D0A88	guess_QuickMenu_OnPasteAnswer	Guess: sets screen +69 so the next A press on Paste is swallowed
 825D0A98	guess_FE_ParkSetupScreen_BeginSave	Guess: Sets +0x84 and the loading busy flag 0x80, then starts the request.
 825D0B20	guess_FE_ParkSetupScreen_ApplyPick	Guess: When idle and the player flag +0x17A0 is set, applies the pick.
 825D0BA8	guess_ParkSetup_CanChangeStyle	Collects the placed objects (8288D840 on simulation +0x124) and checks each by style name; caller FeNative_ParkSetup_IsStyleChangeAllowed.
@@ -8634,7 +8642,7 @@
 825EFEE0	guess_FEStateMan_GetTopScreenWord	Guess: reads +0x468 of the top screen through the session singleton
 825EFF98	guess_FEStateMan_SkipNis	Guess: posts the NISSkip message
 825EFFD8	guess_FEStateMan_GetScreenCount	Guess: returns +0x3C
-825F0028	guess_FEStateMan_PushPending	Guess: pushes the pending screen ids (+0x41C..+0x424) with FEMgr_PushScreen
+825F0028	FEOverlay_OpenCard	opens the screen of an OVERLAY number; 17 opens the end dialog (FE 4) with won and stop-scene set
 825F0320	guess_FEStateMan_ProcessQueue	Guess: walks the pending queue +0x41C..+0x424 and the screen list +0x38 / +0x3C
 825F0560	guess_FEStateMan_RebuildStack	Guess: clears the screen stack and rebuilds the id vectors +0x44C..+0x464
 825F0880	guess_FEStateMan_EraseScreenAt	Guess: erases one screen pointer and its queue entry (+0x43C / +0x440)
@@ -10302,6 +10310,7 @@
 82672178	guess_NISCameraTrack_GetCurrent	Guess: under lock returns the current 0xE0 byte camera record (index +0xE64).
 826721F8	guess_Math_MulMatrix3x4	Guess: VMX product of two transforms (rows +0x30..+0xA0 of the source)
 82672390	guess_NISScene_GetValue44	Guess: Calls slot 0x44 of the scene player (830CFE44 +4 +0x28) for scene id +8
+826723D8	NISClock_SetTime	ICE clock slot +0x24: hands a scene time to the ScenePlayer (828275C0)
 82672400	guess_NISScene_IsSlot38Zero	Guess: True when slot 0x38 of the scene player returns 0 for scene +8
 82672450	guess_NISScene_IsSlot3CZero	Guess: True when slot 0x3C of the scene player returns 0 for scene +8
 82672568	guess_NISScene_BuildFrame	Guess: Reads three vectors (slots 0x68 / 0x6C / 0x70) for scene +8 and builds a look frame into +0xC
@@ -10316,6 +10325,7 @@
 82672E80	guess_NIS_GetAttachPointName	Guess: Names 0..5 from table 83043F3C (_CenterOfBoard_ ...), else a formatted index
 82672EF8	guess_NIS_GetSkaterAttachXform	Guess: Attach point transform (0..5) of the NIS skater record (0xB0 bytes at 83083C38 +0x2E6B0, count +0x2EB70)
 82673560	guess_NIS_GetSkaterAttachXformTuned	Guess: Same attach lookup with scene settings floats 0..2 and value 0x59 applied
+82673C38	NISGameInterface_SetTime	ICE game interface slot +0x2C: sets the scene time (FREEZE_CMD 7 and 9)
 82673C60	guess_NIS_MapSceneKindToCameraMode	Guess: Switch on the scene kind (slot 0x2C) to a camera mode (default 0xF)
 82673DD0	guess_NIS_QueryWorldCollision	Name from the messages it posts (cMsgNISWorldCollisionQuery; 1 MsgBus_Post calls, 520 bytes); the rest of the body not read.
 82673FD8	guess_NIS_FindLoadedScene	Guess: finds the load entry of the current NIS and checks its name.
@@ -10328,9 +10338,12 @@
 82674860	guess_NIS_SnapMarqueeCamera	Guess: Snaps the marquee viewer camera from the NIS camera block 83083C38 +0x2FD20
 826749D0	guess_NIS_GetCameraPosition	Guess: Returns the cached NIS camera position at 830D6608
 82674A68	guess_NIS_GetCameraForward	Guess: Returns the NIS camera forward vector at 830D65F4
+82674BA0	NISCamera_SetRate	NIS camera interface slot +8: stores the take rate on the ScenePlayer +212 (82827D20)
+82674C08	guess_NISCamera_SetViewAngle	Guess: writes the view angle that 82682138 reads for the camera shake
 82674C48	guess_Vt82306EE0_DeletingDtor	Guess: Sets vtable 82306EE0 and frees from the pool on bit 1
 82674CE0	guess_NIS_FindFirstFlaggedSkater	Guess: Walks the NIS skater records for a flagged entry (flags +0x2E73C)
 82674DC8	guess_NIS_GetSkaterRootXform	Guess: Root transform of the first valid NIS skater record
+82674F60	guess_NISCamera_GetLagOffset	Guess: returns a fixed zero vector as the space lag offset
 82675000	guess_Vt823065C0_Ctor	Guess: Sets vtable 823065C0 and zeroes the float fields
 826750E0	guess_NISCamera_Reset	Guess: Clears flags +0x128 / +0x129 and resets the frame to identity
 82675178	guess_NISCamera_SetTarget	Guess: Copies a 0x40 byte transform into +4 and +0x44 and three words into +0x84..+0x8C
@@ -10352,6 +10365,7 @@
 826762C8	guess_IceWidget_RFocus_Ctor	Guess: IceWidget constructor: sets vtable 823066B8 and its label or format strings (first: RFocus), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 826763F0	guess_IceWidget_RFocusDeletingDtor	Guess: runs 82676480 then frees
 82676480	guess_IceWidget_RFocusDtor	Guess: ICE widget dtor: vtable 823066B8 (after guess_IceWidget_RFocus_Ctor)
+82676510	guess_NISCamera_ResetLens	Guess: zeroes the camera lens and blur values after a take
 826765C0	guess_IceTake_ApplyCameraDof	Guess (b1063): camera DOF from take 0x12..0x15 / 0x69 / 0x6A; blur = clamp(take 0x15 + photo DOF, 0, 1) x 3
 82676778	guess_IceTake_ProjectPointToCamSpace	Guess: transforms a point into camera space (83035504) and stores rounded coordinates (+0x174 / +0x178)
 82676900	guess_IceWidget_LabelIfParam69	Guess: returns a label string when take int param 0x69 is set
@@ -10359,12 +10373,14 @@
 82676A48	guess_IceWidget_Lens_Ctor	Guess: IceWidget constructor: sets vtable 82306700 and its label or format strings (first: Lens Nmm), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 82676B70	guess_IceWidget_LensDeletingDtor	Guess: runs 82676C00 then frees
 82676C00	guess_IceWidget_LensDtor	Guess: ICE widget dtor: vtable 82306700 (after guess_IceWidget_Lens_Ctor)
+82676C90	guess_NISCamera_ResetBlur	Guess: zeroes the camera blur values after a take
 82676D48	guess_IceTake_ApplyCameraFov	Guess (b1063): camera view angle = take angle (params 9 / 10) + photo lens degrees
 82676EF8	guess_IceWidget_LabelIfParam65	Guess: returns a label string when take int param 0x65 is set
 82676F90	guess_IceWidget_DrawParamE	Guess: reads take param 0xE and draws it as debug lines
 82677090	guess_IceWidget_Fade_Ctor	Guess: IceWidget constructor: sets vtable 82306748 and its label or format strings (first: Fade N), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 826771B0	guess_IceWidget_FadeDeletingDtor	Guess: runs 82677240 then frees
 82677240	guess_IceWidget_FadeDtor	Guess: ICE widget dtor: vtable 82306748 (after guess_IceWidget_Fade_Ctor)
+82677318	IceTake_ApplyFade	take lanes FADE (percent) and FADE_TO_COLOR (0..4 black, white, red, green, blue)
 82677438	guess_IceWidget_LabelIfParam6E	Guess: returns a label string when take int param 0x6E is set
 82677578	guess_IceWidget_LightRig_Ctor	Guess: IceWidget constructor: sets vtable 82306790 and its label or format strings (first: LightRig), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 826776C0	guess_IceWidget_LightRigDeletingDtor	Guess: runs 82677750 then frees
@@ -10416,19 +10432,19 @@
 82679B28	guess_IceWidget_Contrast_Ctor	Guess: IceWidget constructor: sets vtable 82306A18 and its label or format strings (first: Contrast), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 82679C50	guess_IceWidget_ContrastDeletingDtor	Guess: runs the dtor 82679CE0 then frees (follows the widget ctor)
 82679CE0	guess_IceWidget_ContrastDtor	Guess: ICE widget dtor, called by the deleting dtor 82679C50
-82679D70	guess_IceEnv_SetContrast	Guess: ICE env handler params 0x35..0x38: contrast and midpoint near / far E+0x7C04 / +0x7C08 / +0x7C44 / +0x7C48 (b560, only 4 param channel).
+82679D70	IceEnv_SetContrast	adds the take and photo contrast to both bands
 82679EC0	guess_IceWidget_LabelIfParam78	Guess: returns a label string when take int param 0x78 is set
 82679F58	guess_IceWidget_DrawParam38	Guess: reads take param 0x38 and draws it as debug lines
 8267A008	guess_IceWidget_Saturate_Ctor	Guess: IceWidget constructor: sets vtable 82306A60 and its label or format strings (first: Saturate), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 8267A130	guess_IceWidget_SaturateDeletingDtor	Guess: runs the dtor 8267A1C0 then frees (follows the widget ctor)
 8267A1C0	guess_IceWidget_SaturateDtor	Guess: ICE widget dtor, called by the deleting dtor 8267A130
-8267A250	guess_IceEnv_SetSaturation	Guess: ICE env handler params 0x3A / 0x39: E+0x7C10 / +0x7C50 (b560).
+8267A250	IceEnv_SetSaturation	take and photo saturation, the near value for both bands
 8267A378	guess_IceWidget_LabelIfParam79	Guess: returns a label string when take int param 0x79 is set
 8267A410	guess_IceWidget_DrawParam3A	Guess: reads take param 0x3A and draws it as debug lines
 8267A498	guess_IceWidget_Vt82306AA8_Ctor	Guess: IceWidget constructor: sets vtable 82306AA8 and its label or format strings (first: Near( N, N, N )), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 8267A6B8	guess_IceWidget_Vt82306AA8DeletingDtor	Guess: runs the dtor 8267A748 then frees (follows the widget ctor)
 8267A748	guess_IceWidget_Vt82306AA8Dtor	Guess: ICE widget dtor, called by the deleting dtor 8267A6B8
-8267A840	guess_IceTake_ApplyColorGrade	Guess: converts the HSV take params 0x3B..0x3D and 0x3E..0x40 to RGB into the render globals 83083C38 +0x7C20 / +0x7C60 (with flags 0x7A / 0x7B); copies defaults +0x7AB0 when the enable value +0x200 is 0
+8267A840	IceTake_ApplyTint	tint as a color wheel point and an HSV value (82C872B8), multiplies each band
 8267AA50	guess_IceWidget_LabelIfParam7C	Guess: returns a label string when take int param 0x7C is set
 8267AAE8	guess_IceTake_DebugDrawColors	Guess: draws the two take colors (params 0x3B / 0x3E through Color_HsvToRgb) with debug lines
 8267AD08	guess_IceWidget_CharacterEffectMask_Ctor	Guess: IceWidget constructor: sets vtable 82306AF0 and its label or format strings (first: CharacterEffectMask), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
@@ -10450,6 +10466,7 @@
 8267B870	guess_IceWidget_Shadows_Ctor	Guess: IceWidget constructor: sets vtable 82306BC8 and its label or format strings (first: Shadows), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 8267B988	guess_IceWidget_ShadowsDeletingDtor	Guess: runs the dtor 8267BA18 then frees (follows the widget ctor)
 8267BA18	guess_IceWidget_ShadowsDtor	Guess: ICE widget dtor, called by the deleting dtor 8267B988
+8267BAA8	IceTake_ApplyShadow	take lanes SHADOW_SCALE (cascade half-widths s, 4s, 16s) and the shadow offset
 8267BB90	guess_IceWidget_LabelIfParam7F	Guess: returns a label string when take int param 0x7F is set
 8267BC40	guess_IceWidget_DrawParam47	Guess: reads take param 0x47 and draws it as debug lines
 8267BCF8	guess_IceWidget_ShadowBias_Ctor	Guess: IceWidget constructor: sets vtable 82306C10 and its label or format strings (first: ShadowBias), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
@@ -10475,12 +10492,13 @@
 8267CB48	guess_IceWidget_SunDirection_Ctor	Guess: IceWidget constructor: sets vtable 82306D30 and its label or format strings (first: SunDirection), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 8267CC68	guess_IceWidget_SunDirectionDeletingDtor	Guess: runs the dtor 8267CCF8 then frees (follows the widget ctor)
 8267CCF8	guess_IceWidget_SunDirectionDtor	Guess: ICE widget dtor, called by the deleting dtor 8267CC68
-8267CD88	guess_IceTake_ApplyIntParam4E	Guess: rounds take param 0x4E and applies it (830BC0BC, 83083C5C)
+8267CD88	IceTake_ApplySunDirection	SUN_DIRECTION in degrees to the light direction of rendering.default
 8267CED8	guess_IceWidget_LabelIfParam85	Guess: returns a label string when take int param 0x85 is set
 8267CF88	guess_IceWidget_DrawParam50	Guess: reads take param 0x50 and draws it as debug lines
 8267D040	guess_IceWidget_AudioEffect_Ctor	Guess: IceWidget constructor: sets vtable 82306D78 and its label or format strings (first: AudioEffect), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 8267D160	guess_IceWidget_AudioEffectDeletingDtor	Guess: runs the dtor 8267D1F0 then frees (follows the widget ctor)
 8267D1F0	guess_IceWidget_AudioEffectDtor	Guess: ICE widget dtor, called by the deleting dtor 8267D160
+8267D280	guess_IceTake_ResetSpeechSkipCurrent	Guess: speech reader reset that leaves the current segment out
 8267D298	guess_IceTake_ApplyEventTrack86	Guess: event key track 0x86 / 0x87 on 830CFDC4
 8267D408	guess_IceWidget_LabelIfParam86	Guess: returns a label string when take int param 0x86 is set
 8267D690	guess_IceWidget_AudioMusic_Ctor	Guess: IceWidget constructor: sets vtable 82306DC0 and its label or format strings (first: AudioMusic), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
@@ -10492,13 +10510,14 @@
 8267DD00	guess_IceWidget_AudioSpeech_Ctor	Guess: IceWidget constructor: sets vtable 82306E08 and its label or format strings (first: AudioSpeech), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 8267DE20	guess_IceWidget_AudioSpeechDeletingDtor	Guess: runs the dtor 8267DEB0 then frees (follows the widget ctor)
 8267DEB0	guess_IceWidget_AudioSpeechDtor	Guess: ICE widget dtor, called by the deleting dtor 8267DE20
-8267DF58	guess_IceTake_ApplyEventTrack8A	Guess: fires take keys from the last index (+0xC) up to the current key (+0x464): kind key 0x8A, args 0x8C / 0x8B; kind 1 calls 830CFDC4 slot 0x74(arg), kind 2 slot 0x78(arg, arg2)
+8267DF40	guess_IceTake_ResetSpeech	Guess: speech reader reset; the current segment plays again
+8267DF58	IceTake_ApplySpeech	AUDIO_SPEECH_CMD reader: every segment passed since the last read, in order
 8267E130	guess_IceWidget_LabelIfParam8A	Guess: returns a label string when take int param 0x8A is set
 8267E268	FEMsg_EnumNameB	Debug name lookup for another message id of the 0x88..0x8E set.
 8267E448	guess_IceWidget_AudioPost_Ctor	Guess: IceWidget constructor: sets vtable 82306E50 and its label or format strings (first: AudioPost), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
 8267E568	guess_IceWidget_AudioPostDeletingDtor	Guess: runs the dtor 8267E5F8 then frees (follows the widget ctor)
 8267E5F8	guess_IceWidget_AudioPostDtor	Guess: ICE widget dtor, called by the deleting dtor 8267E568
-8267E688	guess_IceTake_ApplyEventTrack8D	Guess: event key track 0x8D / 0x8E on 830CFDC4
+8267E688	IceTake_ApplyPostEvent	sound post reader of a take, same rule as 8267DF58
 8267E7F0	guess_IceWidget_LabelIfParam8D	Guess: returns a label string when take int param 0x8D is set
 8267E8F0	FEMsg_EnumNameC	Debug name lookup for another message id of the 0x88..0x8E set.
 8267EA78	guess_IceWidget_Freeze_Ctor	Guess: IceWidget constructor: sets vtable 82306E98 and its label or format strings (first: Freeze), allocates the 0x268 byte widget info block; the body uses the string ICEWidgetInfoList
@@ -10509,8 +10528,8 @@
 8267EFE0	guess_IceTake_GetPropertyText	Guess: returns the display text for take property 0x8F / 0x90
 8267F0A0	guess_IceTake_DebugPrintMode	Guess: prints the take mode name from table 83025C20 and value 0x90 to the debug log
 8267F168	NIS_ApplyFreezeCmd	One ICE FREEZE_CMD point: 1 / 3 hold the NIS clock (+0x28 vt BC 0.0, vt C0 time x 1/30 s), 2 stop it, 4 (photo shot) hold time / 30 s and post cMsgNISFEEvent 11, 5 (sequence shot) post cMsgNISFEEvent 0x2F after a skater check
-8267F778	guess_NIS_FEFadeStepA	When the fade timer (83083C38 +0x7CC8) is negative copies +0x7C00 to +0x7CB4 and steps
-8267F860	guess_NIS_FEFadeStepB	Twin of guess_NIS_FEFadeStepA
+8267F778	NISFlash_StartPhoto	FREEZE_CMD 4 / 5: starts the brightness, contrast and saturation ramps of the photo flash
+8267F860	NISFlash_StartRestart	FREEZE_CMD 9: starts the weaker flash when a take starts over
 8267F950	guess_MsgQueue_PostLocked	Under the timed mutex +0x10 posts a message (MsgBus_Post, 6) to the queue +4 and decrements the pending count +0x30.
 8267FA48	guess_Vector_InsertBytes	Guess: inserts bytes into a byte vector.
 8267FBD0	guess_NIS_CopyMarqueeXform	Guess: copies the three marquee camera vectors +0x10 / +0x20 / +0x30
@@ -10956,6 +10975,7 @@
 8269FAC0	SGBehaviour_ChannelGreetWantTarget_Slot12	Slot 12 of the SGBehaviour node "ChannelGreetWantTarget" (vtable 8230A3FC, built by SGBehaviour_ChannelGreetWantTarget_Ctor). Slot meaning not known (structural name).
 8269FC30	SGBehaviour_ChannelGreetWantTarget_Slot13	Slot 13 of the SGBehaviour node "ChannelGreetWantTarget" (vtable 8230A3FC, built by SGBehaviour_ChannelGreetWantTarget_Ctor). Slot meaning not known (structural name).
 8269FD70	SGBehaviour_AlertToWantTarget_Slot12	Slot 12 of the StateGraph behaviour "AlertToWantTarget" (vtable 8230A438, built by SGBehaviour_Create_AlertToWantTarget); behaviour base vtable 8230C338: slot 11 pure virtual, slots 12 to 14 empty by default. Slot meaning not known (structural name).
+8269FDC0	LookAtTarget_End	behavior End: pops the target pushed on the look-at stack by 8269FD70
 8269FDF0	PedAI_ApproachWantTarget	retail name ApproachWantTarget per our notes
 8269FEB8	SGBehaviour_StopChannel_Slot12	Slot 12 of the StateGraph behaviour "StopChannel" (vtable 8230A4B0, built by SGBehaviour_Create_StopChannel); behaviour base vtable 8230C338: slot 11 pure virtual, slots 12 to 14 empty by default. Slot meaning not known (structural name).
 8269FEE8	SGBehaviour_Spectate_Ctor	Constructor of the SGBehaviour node "Spectate": called by SGBehaviour_Create_Spectate on the new block; sets vtable 8230A4EC.
@@ -14442,7 +14462,7 @@
 827A6D78	guess_PresView_SetupSurfaces	Guess: Selects the view, sets the surfaces and viewport and resets the GPU cache.
 827A6E70	guess_PresCamera_InitAttribRefs	Guess: binds two Attrib refs to the default collection and inits the sub objects.
 827A6F60	guess_PresCamera_AttribRefsBody	Guess: attrib ref init body (no named callees).
-827A71D8	guess_Pres_EnvFadeRampStep	Guess: advances a timer and ramps a value from start to end over the in, hold and out times (override environment fade)
+827A71D8	NISFlash_RampValue	value of one flash ramp (rise, hold, way back measured from the end of the rise)
 827A7298	guess_EnvBlend_UpdateLightFog	Guess: Blends the light / fog parameters; b557 notes it skips four blends while greenscreen is on.
 827A73C8	guess_PresCamera_InitDefaults	Guess: loads float constants into the camera record.
 827A7620	guess_ReplayProvider2_Dtor	Guess: research/b346-retail-replay-providers.md:45 (provider 2, 0x6F60 bytes, vtable 0x82310FFC, characters; writer 827A7698)
@@ -15784,6 +15804,8 @@
 82827B98	guess_NISMan_PickRandomTakeB	Guess: second take picker (slot 0xB0, Rand_Global32)
 82827CD0	SceneMgr_SetField1C	Scene manager slot 12: stores the argument at +0x1C.
 82827CF8	DataMan_GetController	DataMan vt+0x10: returns +0x1C (the controller).
+82827D20	ScenePlayer_SetTakeRate	stores the take rate factor at +212
+82827D40	ScenePlayer_GetRate	slot +0xC8: product of the four scene rates
 82827D60	guess_PedBrainVt82312478_DeletingDtorA	Guess: Sets vtable 82312478 and frees itself to the per player heap
 82827DE8	guess_SceneDir_CountIce	Scans a device directory for ice entries and parses their numbers, then formats the result
 82827EB0	IceCamera_LoadTrack	crates/skate-data/src/ice_camera.rs:1 (//! ICE camera tracks from the disc (scene.big ice_%03d.bin, 82827EB0), little-endian.)
@@ -16557,7 +16579,7 @@
 8285E760	guess_NISLoader_GetLoadState	0 when nothing (or another id) is loaded, else 1, or 2 when +0x25C is set
 8285E7F8	guess_NISLoader_UnloadAll	posts cMsgNISUnloadAll (6B7C67B9) and clears +0x168 when a load is active
 8285E888	guess_NISLoader_LoadByName	copies the first name of the list to +0x4E, builds the request at +0x90 / +0x170, stores the id from the scene service at +0x258
-8285E968	guess_GameSession_StartMission	Guess: checks the session state and mission timer, inits the park pieces and starts the mission presentation (+0x46..+0x270, 83035200); pushes pause mode 12 on ThePauseMan (830CFE24): the world step stops while the scene plays (b1053)
+8285E968	NIS_StartBasic	starts a cutscene; the fifth argument is stored at +0x4D as skippable
 8285EC08	guess_GameSession_PostVisualTransition	Replay NIS enter: unless an NIS runs (+0x46) stores the skippable flag (+0x4D), sets FE +0xF0+0x18 bit 4, starts visual transition kind 6 (REPLAYNISLOADSCREEN = BloomToWhite), pushes input modes 12 and 8 and posts cMsgNISEnterReplay (research b1052)
 8285EE18	guess_GameSession_SmallBody	Guess: body with no calls (+0x10..+0x95)
 8285EF78	guess_GameSession_SwapPair	Guess: swaps +0x250 / +0x254
@@ -16921,6 +16943,7 @@
 8287E1D0	guess_ParkPiece_GetWorldPosition	Guess: transforms the piece local position +0x40 of the item record
 8287E390	guess_ParkSetup_ItemKeyDiffersFromCurrent	Guess: compares the item key from slot 4 with the current park key at +0xD0
 8287E3F0	guess_ParkPlacement_CanPlace	Guess: Can place check including movable pieces (b480 inferred).
+8287E460	guess_ParkObject_SetTint	Guess: sets the tint of a placed park object
 8287E4C0	guess_ParkSetup_ItemFlagSet	Guess: finds the item by its key and tests its flag byte is set and not 0xFF
 8287E520	guess_ParkSetup_GetPieceCategory	Guess: returns the low 7 bits of +0x58 minus one of the released handle, 0x8F when out of range
 8287E588	guess_ParkSetup_FindItemByKey	Searches the park item collection (830CFD94 +0x120 -> +0x3B4C) for the key.
@@ -17059,7 +17082,9 @@
 82889DA0	guess_PinPlayer_StopObjectB	Guess: stops the object at +4 through its owner list.
 82889E38	guess_PinPlayer_StopObjectC	Guess: stops the object at +8 through its owner list.
 82889EA8	guess_ParkSetup_SetBusyAndNotify	Guess: Sets +0xE, calls slot 8 of the object +4 and notifies the owner.
+82889F58	guess_Dropper_PlaceWithSnap	Guess: matches the snap points of the held item, then tests the placement (82889940)
 8288A540	guess_ParkSetup_FreeArray1374	Guess: frees an array to pool +0x1374 unless it is the inline one
+8288A5E0	guess_Dropper_FindSnap	Guess: matches the snap points of the held item with nearby objects
 8288AB50	guess_NetSession_StateVecB	Guess: vector body of the session state update.
 8288AC90	guess_ProcSnap_CopyVectors	Guess: copies the vectors +0x10..+0x30
 8288ADA8	guess_ParkSetup_EvalPieceQueryA	Guess: Copies +0x10..+0x1C into a 0x190 byte query block and runs guess_Input_EvaluateQuery on +8 with the record index from (+0xC +4)+0x2E0.
@@ -26073,6 +26098,7 @@
 82C8CBA0	guess_Noise_FractalSum6	Guess: Sums six octaves of a noise function (82C8CAB0): each octave multiplies the frequency and the amplitude by fixed factors.
 82C8CC20	guess_IceLiteTake_UpdateChildren	Guess: run-35 gs1: ICELITE block
 82C8CCC0	guess_ReplayMixer_CountClipKinds	Guess: walks the intrusive list and checks each node kind (slot +0x24) for 5 / 4 / 1
+82C8CDB8	guess_ReplayDataMan_GetFrame	Guess: returns +0x28, the replay frame number (the chase music cooldown counts it)
 82C8CDC0	Object_GetField0C	Returns the word at +0xC; shared by many vtables (slot +0x24 of the presentation handlers, TeleportEventServiceProvider and others), so the slot meaning differs per class.
 82C8CDD0	guess_IceLiteCam_DestroySingleton	Guess: frees the take blocks at +0x14E4 and +0 of 8303740C and clears it
 82C8CFE0	guess_IceLiteCam_IsStateZero	Guess: run-35 b2: +0x29C8 is the IceLite camera state (SetMode, SeekActiveScene)
@@ -30929,6 +30955,7 @@
 82E52FE0	guess_Apt_ReallocGlobal7554	Guess: frees and reallocates the global block at 83037554.
 82E53B88	guess_AptMovieClip_LocalToGlobal	Guess: reads the x and y members of the point argument, transforms them by each parent matrix up the chain (82E82C98) and writes them back
 82E53CF0	guess_AptMovieClip_GlobalToLocal	Guess: reads the x and y members of the point argument, collects the parent chain and applies the inverted matrices from the root down, then writes them back
+82E54020	guess_AemsCommand_ResolveName	Guess: resolves a symbol name, ignoring letter case (82E48280)
 82E55750	guess_Apt_ReleaseGlobals5EC	Guess: releases the global at 830855EC.
 82E55C00	guess_AptObject_Ctor	Guess: Apt object constructor, vtable 8232DA28, empty string, adds a ref to the owner argument.
 82E55DA8	guess_AptDisplay_DispatchEvent4	Guess: Dispatches clip event 4 through the dynamic handler table 82FC9A3C.

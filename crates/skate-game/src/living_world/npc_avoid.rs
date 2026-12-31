@@ -6,6 +6,7 @@ use super::peds::{PedBody, Pedestrian};
 use super::vehicles::{CarMotion, TrafficCar};
 use super::{LivingWorldObservers, LivingWorldSettings, NetRole, PopulationState};
 use bevy::prelude::*;
+use skate_core::living_world::ai_signals;
 use skate_core::living_world::avoid::{self, AvoidMode, AvoidOutput, AvoidSelf, AvoidState, Obstacle, ObstacleKind};
 use skate_core::living_world::replay::{node_flags, project_on_line};
 use std::collections::BTreeMap;
@@ -222,6 +223,14 @@ pub(crate) fn avoid(
             lateral: if width > 1e-4 { a.offset / width } else { 0.0 },
         };
         let from = replay.cursor.node;
+        // The replay tier has no path controller state: the same window from its cursor.
+        a.state.trick_ahead = match sim {
+            Some(sim) => sim.trick_ahead(&replay.cursor.line),
+            None => {
+                let input = ai_signals::SignalInput { node: from, frame_in_segment: replay.cursor.frame_in_segment, last_node: None, off_line: a.offset.abs(), heading_error: 0.0, manual_window: false };
+                ai_signals::trick_ahead(ai_signals::anticipated(line, &settings.npc_simulated.signals, &input))
+            }
+        };
         let out = if riding { avoid::evaluate(&s, &mut a.state, &me, &near, &|p| project_on_line(line, from, p, s.radius_skater)) } else { AvoidOutput { own_speed: speed, cap: f32::MAX, ..Default::default() } };
         // Speed: hold the cursor back (cap) or let it catch up (floor), on the ground only.
         // Mode 6 enters sub-mode 4 (`sub_8246D560`), which skips the speed shape (`sub_82470830`).
@@ -229,7 +238,7 @@ pub(crate) fn avoid(
             skate_core::living_world::ai_controller::enter_low_prop(&mut a.controller);
         }
         if riding && speed > 1e-3 && !a.low_prop() {
-            let rate = out.shape_speed(speed, false) / speed;
+            let rate = out.shape_speed(speed, out.trick_ahead) / speed;
             a.lag = (a.lag + (1.0 - rate) * super::npc_skaters::FRAMES_PER_TICK as f32).max(0.0);
         }
         // Steering: towards the gap (mode 3) or the skitch entry (mode 4, `+5976`; b65), back to the line otherwise.

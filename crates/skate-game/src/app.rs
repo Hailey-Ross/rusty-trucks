@@ -138,6 +138,8 @@ pub(crate) fn build(
                 file_path: config.asset_root.to_string_lossy().into_owned(),
                 ..default()
             })
+            .set(bevy::gltf::GltfPlugin::default()
+                .add_custom_vertex_attribute("ROPA_PARTICLE", crate::skate_world::ATTRIBUTE_ROPA_PARTICLE))
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: config.multiplayer.title.clone().unwrap_or_else(|| crate::brand::NAME.into()),
@@ -221,6 +223,7 @@ pub(crate) fn build(
     .add_plugins(crate::retail_backdrop::BackdropPlugin)
     .add_plugins(crate::cursor_autohide::CursorAutoHidePlugin)
     .add_plugins(crate::team_brand::TeamBrandPlugin)
+    .add_plugins(crate::cloth_runtime::ClothPlugin)
     .add_plugins(crate::nis_dof::NisDofPlugin)
     .add_plugins(crate::page_path::PagePathPlugin)
     .add_plugins((
@@ -247,6 +250,7 @@ pub(crate) fn build(
     app.add_plugins(crate::custom_models::CustomModelsPlugin);
     app.add_plugins(crate::trigger_volumes::TriggerVolumesPlugin);
     app.add_plugins(crate::career_stats_host::CareerStatsPlugin);
+    app.add_plugins(crate::dirt::DirtPlugin);
     app.add_plugins(crate::retail_menus::RetailMenusPlugin);
     app.add_plugins(crate::modding::ModdingPlugin);
     app.add_plugins(crate::object_dropper::ObjectDropperPlugin);

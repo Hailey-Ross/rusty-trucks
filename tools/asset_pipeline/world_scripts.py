@@ -205,8 +205,10 @@ def export(game_root, dlc_bigs, work, output, report=print):
         hulls = {}
         for e in archive.entries:
             path = e.path.replace('\\', '/').lower()
-            if path.startswith(MISSIONS) and path.count('/') == 4 and path.split('/')[3] in definitions:
-                hulls.setdefault(path.split('/')[3], []).append(e)
+            hull = path.split('/')[3] if path.startswith(MISSIONS) and path.count('/') == 4 else ''
+            # The park tutorials place scripted objects with no definition of their own.
+            if hull in definitions or hull.startswith('tut_park_'):
+                hulls.setdefault(hull, []).append(e)
         for hull, hull_entries in sorted(hulls.items()):
             archive.extract_entries(hull_entries, work / 'hulls', overwrite=True)
             for _, _, arena in stream_arenas(work / 'hulls' / MISSIONS / hull):

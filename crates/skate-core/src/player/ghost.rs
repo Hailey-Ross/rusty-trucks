@@ -12,13 +12,13 @@ pub struct GhostSettings {
     pub enabled: bool,
     /// Seconds from placement to fully opaque (retail 1.0, sub_82594488 compares timer < 1.0).
     pub fade_in_seconds: f32,
-    /// Opacity the fade waits at while the hold condition is set (retail 0.68, 0x82099764).
+    /// Opacity the fade waits at while the hold condition is set (retail 0.5, 0x8209975C).
     pub hold_alpha: f32,
 }
 
 impl Default for GhostSettings {
     fn default() -> Self {
-        Self { enabled: false, fade_in_seconds: 1.0, hold_alpha: 0.68 }
+        Self { enabled: false, fade_in_seconds: 1.0, hold_alpha: 0.5 }
     }
 }
 
@@ -147,7 +147,7 @@ mod tests {
         for _ in 0..600 {
             f.step(DT, &s, true);
         }
-        assert!(f.opacity > 0.68 && f.opacity < 0.70, "{}", f.opacity);
+        assert!(f.opacity > 0.5 && f.opacity < 0.52, "{}", f.opacity);
         for _ in 0..60 {
             f.step(DT, &s, false);
         }

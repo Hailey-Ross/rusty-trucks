@@ -28,7 +28,7 @@ pub const FORMAT: &str = "skate3-menu-movies";
 /// Largest mod movie file accepted (the biggest retail menu movie is well below this).
 pub const MAX_MOD_MOVIE_BYTES: u64 = 16 << 20;
 /// Menu manifest version setup writes; history of what each version added: docs/hails-additions/31-retail-menus.md#menu-manifest-versions
-pub const VERSION: u64 = 16;
+pub const VERSION: u64 = 17;
 /// Oldest manifest version this engine reads and what older sets lack: docs/hails-additions/31-retail-menus.md#oldest-menu-manifest
 pub const OLDEST_VERSION: u64 = 5;
 /// Texture key prefix of a named runtime image (`Game.ImageRenderer_Load`): `image/<image_key>`.
@@ -142,6 +142,13 @@ fn read_json(path: &Path) -> Result<Value, String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The disc spells one folder two ways (hudComponents, hudcomponents). A set exported on Windows has it once, in lower
+/// case, so a copy of it on a case-sensitive disk needs the second try.
+fn movie_path(root: &Path, file: &str) -> std::path::PathBuf {
+    let path = root.join(file);
+    if path.is_file() { path } else { root.join(file.to_ascii_lowercase()) }
+}
+
 impl RetailMenuMovies {
     /// Reads the exported set; an absent set gives an empty resource.
     pub fn read(root: &Path) -> Result<Self, String> {
@@ -159,13 +166,14 @@ impl RetailMenuMovies {
             .as_object()
             .cloned()
             .ok_or("menu movie shared.json is not an object")?;
+        crate::language::set_english(shared.get("language"));
         let mut out = Self { shared, ..Self::default() };
         for (key, file) in manifest["movies"].as_object().ok_or("menu movie list missing")? {
             let file = file.as_str().ok_or("menu movie file missing")?;
             if file.contains("..") {
                 return Err(format!("menu movie path escapes its folder: {file}"));
             }
-            out.base.insert(library_key(key), merged(read_json(&root.join(file))?, &out.shared));
+            out.base.insert(library_key(key), merged(read_json(&movie_path(root, file))?, &out.shared));
         }
         for (key, image) in manifest["images"].as_object().into_iter().flatten() {
             let path = image["rgba"].as_str().ok_or("menu image path missing")?;
@@ -668,6 +676,16 @@ mod tests {
         let mut vm = Vm::new();
         movie.initialize(&mut vm).unwrap();
         crate::apt_scene::draw(&movie, &vm, &m.scene(key, &movie)).unwrap()
+    }
+
+    #[test]
+    fn a_movie_in_a_lower_case_folder_is_found() {
+        let root = std::env::temp_dir().join(format!("skate-menu-case-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("movies/hudcomponents")).unwrap();
+        std::fs::write(root.join("movies/hudcomponents/a.json"), "{}").unwrap();
+        assert!(movie_path(&root, "movies/hudComponents/a.json").is_file());
+        assert!(!movie_path(&root, "movies/hudComponents/b.json").is_file());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

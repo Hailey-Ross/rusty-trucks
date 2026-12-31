@@ -53,13 +53,20 @@ impl HandBank {
     /// The blend of poses `(index, weight)` (weights normalized; unknown indices skipped): translations and scales mix
     /// linearly, rotations by a sign-aligned normalized sum.
     pub fn blend(&self, weights: &[(usize, f32)]) -> Option<Vec<Sqt>> {
-        let used: Vec<(&Vec<Sqt>, f32)> = weights.iter().filter_map(|&(i, w)| self.poses.get(i).filter(|_| w > 0.0).map(|p| (p, w))).collect();
-        let total: f32 = used.iter().map(|(_, w)| w).sum();
-        let first = used.first()?.0;
-        (total > 0.0).then(|| (0..first.len()).map(|b| {
+        let zero = Sqt { scale: [0.0; 4], rotation: [0.0; 4], translation: [0.0; 4] };
+        let mut out = vec![zero; self.poses.first()?.len()];
+        self.blend_into(weights.iter().copied(), &mut out).then_some(out)
+    }
+
+    /// [`Self::blend`] into `out` (one entry per bone); false, with `out` untouched, when no known pose has a weight.
+    pub fn blend_into(&self, weights: impl Iterator<Item = (usize, f32)> + Clone, out: &mut [Sqt]) -> bool {
+        let used = weights.filter_map(|(i, w)| self.poses.get(i).filter(|_| w > 0.0).map(|p| (p, w)));
+        let total: f32 = used.clone().map(|(_, w)| w).sum();
+        let Some((first, _)) = used.clone().next().filter(|_| total > 0.0) else { return false };
+        for (b, slot) in out.iter_mut().enumerate().take(first.len()) {
             let mut out = Sqt { scale: [0.0; 4], rotation: [0.0; 4], translation: [0.0; 4] };
             let reference = first[b].rotation;
-            for (pose, w) in &used {
+            for (pose, w) in used.clone() {
                 let s = &pose[b];
                 let w = w / total;
                 let dot: f32 = (0..4).map(|k| s.rotation[k] * reference[k]).sum();
@@ -74,8 +81,9 @@ impl HandBank {
             if len > 0.0 {
                 out.rotation = out.rotation.map(|v| v / len);
             }
-            out
-        }).collect())
+            *slot = out;
+        }
+        true
     }
 }
 

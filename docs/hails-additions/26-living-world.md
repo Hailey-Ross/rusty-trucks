@@ -134,6 +134,7 @@ the file of their topic (and get a line here).
 - [Peds give up a chase they cannot reach (2026-10-13)](26g-living-world-ped-interactions.md#peds-give-up-a-chase-they-cannot-reach-2026-10-13)
 - [Diagnostics: still peds report what they are doing (2026-10-16)](26g-living-world-ped-interactions.md#diagnostics-still-peds-report-what-they-are-doing-2026-10-16)
 - [Standing pros: where the challenge hosts stand (placement export, 2026-10-16)](26g-living-world-ped-interactions.md#standing-pros-where-the-challenge-hosts-stand-placement-export-2026-10-16)
+- [Standing pros: the host controller (2026-12-30)](26g-living-world-ped-interactions.md#standing-pros-the-host-controller-2026-12-30)
 - [IsFacingSkater: a half angle through a cosine, and its distance (2026-10-16)](26g-living-world-ped-interactions.md#isfacingskater-a-half-angle-through-a-cosine-and-its-distance-2026-10-16)
 - [A ped that lost its prop no longer stalls a conversation (2026-10-17)](26g-living-world-ped-interactions.md#a-ped-that-lost-its-prop-no-longer-stalls-a-conversation-2026-10-17)
 - [A full mood store evicts by priority (2026-10-17)](26g-living-world-ped-interactions.md#a-full-mood-store-evicts-by-priority-2026-10-17)

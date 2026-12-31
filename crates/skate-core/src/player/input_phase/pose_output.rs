@@ -98,8 +98,10 @@ impl Default for AnimationOutputFields {
 }
 
 /// Scoring2 reset82DE4468 clears the conditioner capability mask at204.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScoringOutputFields {
+    /// 1 for 30 ticks from a bone breaking (82DAF1D8), else 0.
+    pub broken_bone_200: f32,
     pub capabilities_204: u32,
 }
 

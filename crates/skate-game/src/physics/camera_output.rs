@@ -158,8 +158,7 @@ pub(crate) fn publish(
             trick_125: bit(p.flags_2480, 11),
             //Completed State503 Fill82D4E0A8, consumed as Ground322 by the camera.
             hippy_jump_322: physical.ground.hippy_jumping_322,
-            //Scoring2 reset82DE4468; HoM duration stays inactive in this host.
-            broken_bone_duration_200: 0.0,
+            broken_bone_duration_200: physical.scoring.broken_bone_200,
             //AirCollector82DA78D0 publishes the world conditioner capability mask.
             capabilities_204: physical.scoring.capabilities_204,
         },

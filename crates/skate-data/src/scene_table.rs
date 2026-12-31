@@ -134,6 +134,7 @@ mod tests {
         assert_eq!((film.len(), space(&film[0])), (1, (2, 4)), "at the skater's position");
         let generic = takes("highlight_generic");
         assert_eq!(generic.iter().map(space).collect::<Vec<_>>(), [(2, 4), (0, 1), (0, 1)], "three takes, two in the player's frame");
+        assert!(generic.iter().all(|t| t.segments[0].bungee) && !takes("highlight_owned")[0].segments[0].bungee);
         assert_eq!(space(&takes("Replay_Film_Generic_Med")[0]).0, 3, "a located scene");
     }
     /// The photo NIS's shots (82849738 / 8285F220 count the take's FREEZE_CMD == 4 segments). Data-gated.
@@ -159,7 +160,7 @@ mod tests {
         let points = crate::ice_camera::freeze_points(&ice, s.hash).unwrap();
         assert!(points[0].iter().all(|p| p.command == 4 && p.frames == 10 && p.hold_seconds() == Some(1.0 / 3.0)), "{points:?}");
         let colour = crate::ice_camera::take_colours(&ice, s.hash).unwrap();
-        let c = colour[0];
+        let c = colour[0].at(0.0);
         assert!(c.brightness.is_some_and(|[n, f]| n.abs() < 0.01 && f.abs() < 0.01), "{c:?}");
         assert!(c.contrast.is_some_and(|([n, _], _)| (n - 1.0).abs() < 0.01), "{c:?}");
         assert!(c.saturation.is_some_and(|s| s.abs() < 0.02), "the photo takes are neutral (within half a step of 11 / 256): {c:?}");

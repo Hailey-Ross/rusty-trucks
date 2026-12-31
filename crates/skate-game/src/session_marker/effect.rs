@@ -10,6 +10,9 @@ use bevy::{
     sprite_render::{AlphaMode2d, Material2d, Material2dPlugin},
 };
 
+/// Retail steps the noise once per rendered frame (827EDE58), about 30 a second.
+const STEP: f64 = 1. / 30.;
+
 #[derive(Clone, Debug, ShaderType)]
 struct Params {
     scroll: Vec4,
@@ -79,8 +82,8 @@ mod shader_path_tests {
             app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs_f64(dt));
             app.world_mut().resource_mut::<super::super::SessionMarker>().progress = progress;
             reference_time += dt;
-            while reference_time >= 1. / 60. {
-                reference_time -= 1. / 60.;
+            while reference_time >= STEP {
+                reference_time -= STEP;
                 reference.advance();
             }
             let expected = Params {
@@ -169,8 +172,8 @@ fn present(
     mut screen: Query<(&mut Transform, &mut Visibility), With<Screen>>,
 ) {
     runtime.time += time.delta_secs_f64();
-    while runtime.time >= 1. / 60. {
-        runtime.time -= 1. / 60.;
+    while runtime.time >= STEP {
+        runtime.time -= STEP;
         runtime.noise.advance();
     }
     // The hold's amount, or a mod's (`sdk.audio.teleport_effect`) when larger: the same

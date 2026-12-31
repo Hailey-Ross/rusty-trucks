@@ -23,6 +23,8 @@ pub struct PushSettings {
     pub look_ahead_distance: f32,
     /// A line slope (rise over run) below this reduces the factor (`0x822572AC`, -0.22).
     pub downhill_slope: f32,
+    /// The slope is taken to the recorded position this many frames ahead (820D4924, 30).
+    pub slope_frames: f32,
     /// Faster than this reduces the factor, m/s (`0x82257278`, 11.0).
     pub fast_speed: f32,
     /// No push with a heading error this large or larger, radians (tunable `86923C10`, 40 degrees).
@@ -50,6 +52,7 @@ impl Default for PushSettings {
             off_board_frames: 60,
             look_ahead_distance: 3.0,
             downhill_slope: -0.22,
+            slope_frames: 30.0,
             fast_speed: 11.0,
             max_heading_error: 40f32.to_radians(),
             off_line_distance: 2.0,
@@ -83,7 +86,7 @@ pub struct PushInput {
     /// Recorded frames to the next start-trick / off-board node, when within the look-ahead ([`frames_to`]).
     pub trick_frames: Option<u32>,
     pub off_board_frames: Option<u32>,
-    /// The line slope at the cursor ([`slope`]).
+    /// The line slope from the cursor to [`ahead`] ([`slope`]).
     pub slope: f32,
     /// The skater's stance-mirror and riding-fakie bits (`SkaterAnimation::stance()`), which pick the foot.
     pub mirrored: bool,
@@ -98,11 +101,27 @@ pub fn target_speed(step: Vec3, off_line: f32, s: &PushSettings) -> f32 {
     if off_line > s.off_line_distance { speed.max(s.min_target) } else { speed }
 }
 
-/// Rise over horizontal run of the recorded step (`sub_8246B9C0`: 0 when the run is under 0.001). Retail takes the
-/// recorded position (`pc+0x1E0`) and a second point; the step (`pc+0x1F0`) as that difference is inferred.
-pub fn slope(step: Vec3) -> f32 {
-    let run = step[0].hypot(step[2]);
-    if run < 0.001 { 0.0 } else { step[1] / run }
+/// Rise over horizontal run from one point to another (`sub_8246B9C0`: 0 when the run is at most 0.001).
+pub fn slope(from: Vec3, to: Vec3) -> f32 {
+    let run = (to[0] - from[0]).hypot(to[2] - from[2]);
+    if run <= 0.001 { 0.0 } else { (to[1] - from[1]) / run }
+}
+
+/// The recorded position `frames` after (`node`, `into`), the line's last one past its end (`pc+0x1E0`, sampled at
+/// 8246D560 through 82456628 and 82459E40).
+pub fn ahead(line: &ReplayLine, node: u32, into: u32, frames: f32) -> Option<Vec3> {
+    let mut left = into as f32 + frames;
+    let mut a = line.nodes.get(node as usize)?;
+    for b in line.nodes.iter().skip(node as usize + 1) {
+        let length = f32::from(b.frames);
+        if left < length {
+            let t = left / length;
+            return Some(std::array::from_fn(|k| a.position[k] + (b.position[k] - a.position[k]) * t));
+        }
+        left -= length;
+        a = b;
+    }
+    Some(a.position)
 }
 
 /// Recorded frames from (`node`, `into`) to the first later node `pred` accepts, if it is under `limit` frames away
@@ -320,12 +339,25 @@ mod tests {
     }
 
     #[test]
+    fn the_slope_looks_half_a_second_ahead() {
+        use crate::living_world::replay::ReplayNode;
+        let node = |x: f32, y: f32, frames| ReplayNode { position: [x, y, 0.0], step: [0.0; 3], board: [128; 4], skater: [128; 4], frames, event: 0, flags: 0, jump: None, width: [0; 2] };
+        // Flat for 20 frames, then a bank down.
+        let line = ReplayLine { id: [0; 16], flags: 0, skill: 0, nodes: vec![node(0.0, 0.0, 0), node(2.0, 0.0, 20), node(4.0, -2.0, 20)], jumps: Vec::new(), groups: Vec::new() };
+        assert_eq!(ahead(&line, 0, 0, 30.0), Some([3.0, -1.0, 0.0]));
+        assert!((slope([0.0; 3], [3.0, -1.0, 0.0]) + 1.0 / 3.0).abs() < 1e-6);
+        assert_eq!(ahead(&line, 0, 15, 0.0), Some([1.5, 0.0, 0.0]));
+        assert_eq!(ahead(&line, 1, 10, 30.0), Some([4.0, -2.0, 0.0]), "past the end");
+        assert_eq!(ahead(&line, 7, 0, 30.0), None);
+    }
+
+    #[test]
     fn target_speed_floors_far_off_the_line_and_slope_is_rise_over_run() {
         let s = PushSettings::default();
         let step = [0.05, 0.0, 0.0]; // 3 m/s
         assert!((target_speed(step, 1.0, &s) - 3.0).abs() < 1e-5);
         assert!((target_speed(step, 2.5, &s) - 4.0).abs() < 1e-5);
-        assert!((slope([3.0, -1.0, 4.0]) + 0.2).abs() < 1e-6);
-        assert_eq!(slope([0.0, 1.0, 0.0]), 0.0);
+        assert!((slope([1.0, 1.0, 1.0], [4.0, 0.0, 5.0]) + 0.2).abs() < 1e-6);
+        assert_eq!(slope([0.0; 3], [0.0, 1.0, 0.0]), 0.0);
     }
 }

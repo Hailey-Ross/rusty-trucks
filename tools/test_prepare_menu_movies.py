@@ -80,8 +80,8 @@ class MenuMovieRules(unittest.TestCase):
             two = one + [{'rgba_file': '0001_b.Texture.rgba', 'width': 2, 'height': 2}]
             bundles.append(bundle('data/fe/source/images/map/two', two))
             (cache / 'manifest.json').write_text(json.dumps({'bundles': bundles}), encoding='utf-8')
-            with self.assertRaises(ValueError):
-                menus.named_images(cache, runtime, ('data/fe/source/images/map/',))
+            images = menus.named_images(cache, runtime, ('data/fe/source/images/map/',))
+            self.assertEqual(list(images), ['fe/source/images/map/test'], 'a texture pack is no named image')
 
     def test_install_verifies_hashes_and_replaces(self):
         with tempfile.TemporaryDirectory() as temp:

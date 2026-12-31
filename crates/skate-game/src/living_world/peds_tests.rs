@@ -737,9 +737,11 @@ fn living_world_car_box_matches_the_car_proxy() {
         secondary: [1.0; 4],
         engine: String::new(),
         paint_gain: 1.0,
+        gloss: 1.0,
         wheel_radius: 0.3,
         bounds: [[-1.0, 0.0, -2.0], [1.0, 1.4, 2.6]],
         spawn_tick: 0,
+        own: None,
     };
     let pose = Transform::from_translation(Vec3::new(10.0, 2.0, 3.0)).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
     let b = car_box(&car, &pose);
@@ -1056,12 +1058,34 @@ fn a_ped_walking_into_a_ped_makes_it_stumble_unless_zombie_mode() {
     use skate_core::living_world::peds::skater_contact::{CollisionRules, ReactionKind};
     let rules = CollisionRules::default();
     let ped = Vec3::new(0.0, 0.0, 0.0);
-    let hit = |speed: f32, zombie: bool| ped_hit(ped, 0.0, [0.0, 0.0, -0.6], [0.0, 0.0, speed], &rules, false, zombie).map(|h| h.0);
+    let hit = |speed: f32, zombie: bool| ped_hit(ped, 0.0, [0.0, 0.0, -0.6], [0.0, 0.0, speed], &rules, false, zombie, false).map(|h| h.0);
     assert_eq!(hit(1.4, false), Some(ReactionKind::Standing));
     assert_eq!(hit(5.0, false), Some(ReactionKind::Standing), "a run is below the ped knock-down speed");
     assert_eq!(hit(6.5, false), Some(ReactionKind::Knockdown));
     assert_eq!(hit(1.4, true), None);
     assert_eq!(hit(-1.4, false), None, "moving apart");
+}
+
+/// A ped attempting a takedown knocks another ped down on touch at any speed, zombie cheat included, when the touched
+/// ped's set allows knock-downs (`82E39974`, `82E3D968`); only such a touch counts on the touched ped (`82E399A4`).
+#[test]
+fn a_ped_attempting_a_takedown_knocks_a_touched_ped_down() {
+    use skate_core::living_world::peds::skater_contact::{CollisionRules, ReactionKind};
+    let hit = |rules: &CollisionRules, zombie: bool, forced: bool| ped_hit(Vec3::ZERO, 0.0, [0.0, 0.0, -0.6], [0.0, 0.0, 1.4], rules, false, zombie, forced).map(|h| h.0);
+    let rules = CollisionRules::default();
+    assert_eq!(hit(&rules, false, true), Some(ReactionKind::Knockdown));
+    assert_eq!(hit(&rules, true, true), Some(ReactionKind::Knockdown));
+    assert_eq!(hit(&rules, false, false), Some(ReactionKind::Standing));
+    let marquee = CollisionRules { can_knock_down: false, ..rules };
+    assert_eq!(hit(&marquee, false, true), Some(ReactionKind::Standing));
+
+    let id = |serial| LivingWorldId { kind: skate_core::living_world::Kind::Pedestrian, serial };
+    let pending = [PedContact { touched: id(1), toucher: id(2), toucher_at: [0.0; 3], velocity: [0.0; 3] }];
+    let attempting = std::collections::BTreeSet::from([id(2)]);
+    assert!(tackled(&pending, id(1), id(2).to_u64(), &attempting, true));
+    assert!(!tackled(&pending, id(1), id(2).to_u64(), &attempting, false), "the set allows no knock-down");
+    assert!(!tackled(&pending, id(1), id(3).to_u64(), &attempting, true), "touched by someone else");
+    assert!(!tackled(&pending, id(1), id(2).to_u64(), &Default::default(), true), "not attempting");
 }
 
 /// An ended approach drops its one-point route (research b177: before, the point stayed and every give-up re-planned

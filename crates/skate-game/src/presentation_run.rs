@@ -3,9 +3,11 @@
 //! replace the logged stubs one by one; a mod registers or overrides a handler by name.
 //! Details: docs/hails-additions/42-challenges.md#presentation-handler-registry
 #![allow(dead_code)] // set_engine / set_mod: the ported hosts and the mod API are the next callers
+use crate::hud_analyser::{HudMeters, Meter};
 use bevy::log::info;
 use skate_core::presentation::{Event, Handlers, Manager, Out, EVENT_TYPES};
 use skate_core::challenges::callout::{Instruction, Panel};
+use skate_core::challenges::park::DropperRules;
 use skate_core::presentation_fade::{Fade, FadeMode, FadeMsg};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -41,8 +43,12 @@ pub struct Presenter {
     pub trick_display: Arc<Mutex<TrickDisplayParts>>,
     /// ShowMapTutorial requests not yet taken by the map tutorial screen (`map_tutorial`).
     pub map_tutorial: Arc<Mutex<u32>>,
+    /// The on-screen help meters that are on (`hud_analyser`).
+    pub meters: Arc<Mutex<HudMeters>>,
     /// WorldScriptCommand requests for `world_script_runtime`.
     pub world_script: Arc<Mutex<WorldScriptRequests>>,
+    /// What a park tutorial's events allow in the Object Dropper.
+    pub dropper: Arc<Mutex<DropperRules>>,
     /// Groups that finished or were removed (`presentationeventgroupfinished`), for owners that wait on a group
     /// (the career's Execute); the newest 64 kept.
     finished: Vec<String>,
@@ -97,12 +103,23 @@ impl Default for Presenter {
         }
         let map_tutorial = Arc::new(Mutex::new(0));
         handlers.set_engine("ShowMapTutorial", Box::new(MapTutorialHandler { requests: map_tutorial.clone() }));
+        let meters = Arc::new(Mutex::new(HudMeters::default()));
+        for (meter, show, hide) in [(Meter::Analyzer, "ShowTrickAnalyzer", "HideTrickAnalyzer"),
+            (Meter::Pump, "ShowPumpMeter", "HidePumpMeter"), (Meter::Manual, "ShowManualMeter", "HideManualMeter")] {
+            handlers.set_engine(show, Box::new(MeterHandler { host: meters.clone(), meter, show: true }));
+            handlers.set_engine(hide, Box::new(MeterHandler { host: meters.clone(), meter, show: false }));
+        }
         let world_script = Arc::new(Mutex::new(WorldScriptRequests::default()));
         for (kind, wait) in [("WorldScriptCommand", false), ("WorldScriptCommandAndWait", true)] {
             handlers.set_engine(kind, Box::new(WorldScriptHandler { host: world_script.clone(), wait, guid: None }));
         }
+        let dropper = Arc::new(Mutex::new(DropperRules::default()));
+        for kind in ["EnableObjectDropper", "DisableObjectDropper", "HideObjectDropperUI", "ShowObjectDropperUI", "HideObjectDropperCursor",
+            "AddAllObjectDropperInputFilters", "ClearObjectDropperInputFilters", "RemoveObjectDropperInputFilter", "ClearDMOsWithinVolume"] {
+            handlers.set_engine(kind, Box::new(DropperHandler { rules: dropper.clone() }));
+        }
         Self { manager: Manager::default(), handlers, fade, callout, sim, grants, speech, speech_out, cast_out, nis, sfx, teleport,
-            player, replay, trick_display, map_tutorial, world_script, finished: Vec::new(), driven: false }
+            player, replay, trick_display, map_tutorial, meters, world_script, dropper, finished: Vec::new(), driven: false }
     }
 }
 
@@ -114,14 +131,67 @@ impl Presenter {
         if !lines.may_play(line) {
             return false;
         }
-        let Some(file) = lines.pick(line) else { return false };
+        self.start_line(&mut lines, line).is_some()
+    }
+
+    fn start_line(&self, lines: &mut SpeechLines, line: (u32, u32)) -> Option<u64> {
+        let file = lines.pick(line)?;
         let path = lines.audio.join(format!("{file}.wav"));
         let seconds = wav_seconds(&path).unwrap_or(0.0);
-        lines.begin(seconds);
+        let started = if line.0 == SFX_POST {
+            lines.sting = seconds;
+            lines.sting_started += 1;
+            lines.sting_started
+        } else {
+            lines.begin(seconds, &file)
+        };
         if let Ok(mut out) = self.speech_out.lock() {
             out.push(SpeechPlay { file: path, character: line.0, id: line.1, seconds });
         }
-        true
+        Some(started)
+    }
+
+    /// A cutscene's line or sting (824A6728 / 824A63F0): a sting has its own stream and stops the running line; a line
+    /// replaces the running one and plays over a sting; both streams busy refuse it. Returns the count for
+    /// [`Self::stop_line`] / [`Self::stop_sting`].
+    pub fn play_scene_line(&self, line: (u32, u32)) -> Option<u64> {
+        let mut lines = self.speech.lock().ok()?;
+        if !lines.lines.contains_key(&line) || line.0 != SFX_POST && lines.playing > 0.0 && lines.sting > 0.0 {
+            return None;
+        }
+        if lines.playing > 0.0 {
+            self.cut(&mut lines);
+            lines.started += 1;
+        }
+        self.start_line(&mut lines, line)
+    }
+
+    fn cut(&self, lines: &mut SpeechLines) {
+        lines.playing = 0.0;
+        lines.stop = true;
+        if let Ok(mut out) = self.speech_out.lock() {
+            out.retain(|p| p.character == SFX_POST);
+        }
+    }
+
+    /// Stops that sting if it still plays (824A6850).
+    pub fn stop_sting(&self, sting: u64) {
+        let Ok(mut lines) = self.speech.lock() else { return };
+        if lines.sting_started == sting && lines.sting > 0.0 {
+            lines.sting = 0.0;
+            lines.stop_sting = true;
+            if let Ok(mut out) = self.speech_out.lock() {
+                out.retain(|p| p.character != SFX_POST);
+            }
+        }
+    }
+
+    /// Stops that line if it still plays (824A6850).
+    pub fn stop_line(&self, line: u64) {
+        let Ok(mut lines) = self.speech.lock() else { return };
+        if lines.started == line && lines.playing > 0.0 {
+            self.cut(&mut lines);
+        }
     }
 
     /// One update: the fade object steps its 60 Hz ticks first (the owner's update 825523E0), then the manager.
@@ -131,6 +201,7 @@ impl Presenter {
         }
         if let Ok(mut s) = self.speech.lock() {
             s.playing = (s.playing - dt).max(0.0);
+            s.sting = (s.sting - dt).max(0.0);
         }
         let out = self.manager.update(dt, &mut self.handlers);
         self.driven = true;
@@ -205,13 +276,36 @@ impl Presenter {
 
     /// The fade overlay alpha (0 clear, 1 covered); retail draws no overlay from it (research b1081).
     pub fn fade_alpha(&self) -> f32 {
-        self.fade.lock().map(|f| f.alpha).unwrap_or(0.0)
+        self.fade.lock().map(|f| f.alpha.max(f.graph.unwrap_or(0.0))).unwrap_or(0.0)
     }
 
     /// The amount the last fade tick posted (cMsgFadeAmount NormalizedAmount), None when that tick posted none: what
     /// the post_fx grade reads (827A9CA0 -> 827AAF10, reset to -1 after each record).
     pub fn fade_amount(&self) -> Option<f32> {
-        self.fade.lock().ok().and_then(|f| f.posted)
+        self.fade.lock().ok().and_then(|f| f.graph.or(f.posted))
+    }
+
+    /// A challenge script's Effects.StartEffect fade on this fade object (contests, lessons).
+    pub fn start_fade(&self, mode: FadeMode, seconds: f32) {
+        if let Ok(mut f) = self.fade.lock() {
+            let msgs = f.fade.start(mode, seconds);
+            f.take(msgs);
+        }
+    }
+
+    /// Ends every fade at once, clear (82D5C080).
+    pub fn clear_fade(&self) {
+        if let Ok(mut f) = self.fade.lock() {
+            let msgs = f.fade.reset();
+            f.take(msgs);
+        }
+    }
+
+    /// The amount a challenge graph's own fade posted this frame (one_up_host.rs), None when it posts none.
+    pub fn set_graph_fade(&self, amount: Option<f32>) {
+        if let Ok(mut f) = self.fade.lock() {
+            f.graph = amount;
+        }
     }
 }
 
@@ -222,6 +316,8 @@ pub struct FadeHost {
     pub alpha: f32,
     /// The amount the last tick posted, None when it posted none (kept over frames that run no tick).
     pub posted: Option<f32>,
+    /// [`Presenter::set_graph_fade`].
+    graph: Option<f32>,
     finished: [bool; 4],
     carry: f32,
 }
@@ -301,6 +397,27 @@ pub fn load_speech(presenter: bevy::prelude::Res<Presenter>, config: bevy::prelu
     }
 }
 
+/// Scripted dialogue captions: a line with a text shows it while it plays (824A9D38), page by page, and clears it at its
+/// end (824A54D0). docs/hails-additions/42-challenges.md#presentation-speech
+pub fn captions(presenter: bevy::prelude::Res<Presenter>, time: bevy::prelude::Res<bevy::prelude::Time>,
+                line: Option<bevy::prelude::ResMut<crate::movie_player::MovieSubtitle>>,
+                mut state: bevy::prelude::Local<(u64, Option<skate_data::subtitles::TimedLine>)>) {
+    let Some(mut line) = line else { return };
+    let Ok(lines) = presenter.speech.lock() else { return };
+    let (seen, shown) = &mut *state;
+    if lines.playing <= 0.0 {
+        *shown = None;
+    } else if *seen != lines.started {
+        *shown = crate::language::string(&lines.caption).and_then(|text| skate_data::subtitles::TimedLine::new(&text));
+    } else {
+        *shown = shown.take().and_then(|s| s.after(time.delta_secs() * 1000.0));
+    }
+    *seen = lines.started;
+    if line.page.as_deref() != shown.as_ref().map(|s| s.page()) {
+        line.set_page(shown.as_ref().map(|s| s.page().to_owned()));
+    }
+}
+
 /// The nis.big export (`private/audio/speech/nis.json`, decoded lines in `speech/nis/<file>.wav`) by (character,
 /// speech id), and the eSk8Characters speaker names (`menu-tables.json` speakers). Data a mod can replace.
 #[derive(Default)]
@@ -319,7 +436,23 @@ pub struct SpeechLines {
     pub playing: f32,
     /// Counts the lines started; a Speech whose line was stopped by a later one ends (cMsgSpeechEnded).
     started: u64,
+    /// The caption's text id of the line started last.
+    caption: String,
+    /// The playing line was stopped; `nis_speech` takes this and ends its voice.
+    pub stop: bool,
+    /// A cutscene's sting (its own stream): seconds left, the count of stings started, stopped.
+    sting: f32,
+    sting_started: u64,
+    pub stop_sting: bool,
 }
+
+/// The text id of a take's caption (82481FE8: the file name behind a prefix, in capitals).
+fn caption_id(file: &str) -> String {
+    format!("SPEECH_SCRIPTED_{}", file.to_ascii_uppercase())
+}
+
+/// The SFXPost character: a cutscene's stings.
+pub const SFX_POST: u32 = 99;
 
 /// The one line that may cut in while a line plays (824A4EE8): SkateCoach (31) 5706, Coach Frank's quit line.
 pub const QUIT_LINE: (u32, u32) = (31, 5706);
@@ -330,8 +463,9 @@ impl SpeechLines {
         self.playing <= 0.0 || line == QUIT_LINE
     }
 
-    fn begin(&mut self, seconds: f32) -> u64 {
+    fn begin(&mut self, seconds: f32, file: &str) -> u64 {
         self.playing = seconds;
+        self.caption = caption_id(file);
         self.started += 1;
         self.started
     }
@@ -356,9 +490,9 @@ impl SpeechLines {
         for (id, entry) in manifest.as_ref().and_then(|m| m["stingers"].as_object()).into_iter().flatten() {
             let (Ok(id), Some(file)) = (id.parse::<u32>(), entry["file"].as_str()) else { continue };
             let path = asset_root.join("private/audio").join(file).with_extension("");
-            lines.insert((99, id), vec![path.to_string_lossy().into_owned()]);
+            lines.insert((SFX_POST, id), vec![path.to_string_lossy().into_owned()]);
         }
-        Self { speakers, lines, audio, cast, picks: BTreeMap::new(), rng: 0x9E37_79B9, playing: 0.0, started: 0 }
+        Self { speakers, lines, audio, cast, picks: BTreeMap::new(), rng: 0x9E37_79B9, playing: 0.0, started: 0, caption: String::new(), stop: false, sting: 0.0, sting_started: 0, stop_sting: false }
     }
 
     /// The main-cast event of a cast speech id (824AC050's table, [`Self::cast`]).
@@ -500,7 +634,7 @@ impl Handler for SpeechHandler {
         let path = lines.audio.join(format!("{file}.wav"));
         let seconds = wav_seconds(&path).unwrap_or(0.0);
         info!("PRESENTATION {} {speaker} ({character}) {id}: {file} {seconds:.2} s", event.kind);
-        self.line = lines.begin(seconds);
+        self.line = lines.begin(seconds, &file);
         if self.wait {
             self.left = seconds.min(SPEECH_TIMEOUT);
         }
@@ -519,6 +653,19 @@ impl Handler for SpeechHandler {
     }
     fn stop(&mut self, _event: &Event) {
         self.left = 0.0;
+    }
+}
+
+/// The Object Dropper events (doc 42 "Park tutorials"), done at once.
+struct DropperHandler {
+    rules: Arc<Mutex<DropperRules>>,
+}
+
+impl Handler for DropperHandler {
+    fn start(&mut self, event: &Event) {
+        if let Ok(mut r) = self.rules.lock() {
+            r.event(&event.kind, event.args[0].as_deref());
+        }
     }
 }
 
@@ -889,6 +1036,35 @@ impl Handler for MinimalScoringHandler {
     }
     fn stop(&mut self, _event: &Event) {
         self.set(true);
+    }
+}
+
+/// The Show / Hide events of the trick analyzer, pump meter and manual meter (start 82579FD0, undo 8257A160): Show
+/// turns the other two off. Undo does the opposite. Done at once; stop does nothing.
+pub struct MeterHandler {
+    host: Arc<Mutex<HudMeters>>,
+    meter: Meter,
+    show: bool,
+}
+
+impl MeterHandler {
+    fn set(&self, show: bool) {
+        if let Ok(mut h) = self.host.lock() {
+            if show {
+                h.show_only(self.meter);
+            } else {
+                h.set(self.meter, false);
+            }
+        }
+    }
+}
+
+impl Handler for MeterHandler {
+    fn start(&mut self, _event: &Event) {
+        self.set(self.show);
+    }
+    fn undo(&mut self, _event: &Event) {
+        self.set(!self.show);
     }
 }
 
@@ -1272,6 +1448,28 @@ mod tests {
     }
 
     #[test]
+    fn a_spoken_line_shows_its_caption_while_it_plays() {
+        use bevy::prelude::*;
+        crate::language::set_mod_text([(caption_id("99_9999_TST-CAP_1"), "[1000]One[2000]Two".to_owned())].into());
+        let mut app = App::new();
+        app.init_resource::<Time>().init_resource::<crate::movie_player::MovieSubtitle>().init_resource::<Presenter>().add_systems(Update, captions);
+        let page = |app: &mut App, ms: u64| {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(ms));
+            app.update();
+            app.world().resource::<crate::movie_player::MovieSubtitle>().page.clone()
+        };
+        assert_eq!(page(&mut app, 16), None);
+        app.world().resource::<Presenter>().speech.lock().unwrap().begin(5.0, "99_9999_tst-cap_1");
+        assert_eq!(page(&mut app, 16).as_deref(), Some("One"));
+        assert_eq!(page(&mut app, 1000).as_deref(), Some("Two"));
+        app.world().resource::<Presenter>().speech.lock().unwrap().playing = 0.0;
+        assert_eq!(page(&mut app, 16), None, "the line ended");
+        app.world().resource::<Presenter>().speech.lock().unwrap().begin(5.0, "99_9999_NO-TEXT_1");
+        assert_eq!(page(&mut app, 16), None);
+        crate::language::set_mod_text(Default::default());
+    }
+
+    #[test]
     fn every_retail_type_has_a_handler_and_unknown_ones_finish() {
         let mut r = Registry::default();
         assert!(EVENT_TYPES.iter().all(|k| r.source(k) == Some(Source::Engine)));
@@ -1560,6 +1758,36 @@ mod tests {
     }
 
     #[test]
+    fn a_sting_has_its_own_stream_beside_one_scene_line() {
+        let p = Presenter::default();
+        for (c, id) in [(40, 5001), (40, 5002), (SFX_POST, 7001)] {
+            p.speech.lock().unwrap().lines.insert((c, id), vec![format!("{c}_{id}")]);
+        }
+        let run = |line: f32, sting: f32| {
+            let mut l = p.speech.lock().unwrap();
+            (l.playing, l.sting) = (line, sting);
+        };
+        let left = || { let l = p.speech.lock().unwrap(); (l.playing, l.sting) };
+        let sting = p.play_scene_line((SFX_POST, 7001)).unwrap();
+        run(0.0, 4.0);
+        let first = p.play_scene_line((40, 5001)).expect("a line plays over the sting");
+        run(3.0, 4.0);
+        assert_eq!(p.play_scene_line((40, 5002)), None, "both streams are busy");
+        run(3.0, 0.0);
+        assert_ne!(p.play_scene_line((40, 5002)), Some(first), "a newer line replaces the older");
+        run(3.0, 0.0);
+        p.stop_line(first);
+        assert_eq!(left().0, 3.0, "not that line any more");
+        p.play_scene_line((SFX_POST, 7001)).unwrap();
+        assert_eq!(left().0, 0.0, "a sting stops the running line");
+        assert!(p.speech.lock().unwrap().stop);
+        run(0.0, 4.0);
+        p.stop_sting(sting);
+        assert_eq!(left().1, 4.0, "an older sting");
+        assert_eq!(p.play_scene_line((40, 9999)), None);
+    }
+
+    #[test]
     fn takes_play_round_robin_two_alternate_and_more_shuffle_each_pass() {
         let mut l = SpeechLines::default();
         l.lines.insert((31, 1), vec!["a".into(), "b".into()]);
@@ -1632,5 +1860,27 @@ mod minimal_scoring_tests {
         assert_eq!(parts(&host).states([true; 3]), vec![20, 22, 24]);
         on.stop(&event);
         assert_eq!(parts(&host).states([false; 3]), vec![21, 23, 25]);
+    }
+
+    #[test]
+    fn meter_events_leave_one_meter_on_and_undo_does_the_opposite() {
+        let host = Arc::new(Mutex::new(HudMeters::default()));
+        let event = Event { kind: "ShowTrickAnalyzer".into(), args: [None, None], mask: 0 };
+        let handler = |meter, show| MeterHandler { host: host.clone(), meter, show };
+        let on = || {
+            let h = host.lock().unwrap();
+            [Meter::Analyzer, Meter::Pump, Meter::Manual].map(|m| h.on(m))
+        };
+        handler(Meter::Manual, true).start(&event);
+        handler(Meter::Analyzer, true).start(&event);
+        assert_eq!(on(), [true, false, false]);
+        handler(Meter::Manual, false).start(&event);
+        assert_eq!(on(), [true, false, false], "Hide clears its own only");
+        handler(Meter::Analyzer, true).stop(&event);
+        assert_eq!(on(), [true, false, false]);
+        handler(Meter::Pump, false).undo(&event);
+        assert_eq!(on(), [false, true, false]);
+        handler(Meter::Pump, true).undo(&event);
+        assert_eq!(on(), [false; 3]);
     }
 }

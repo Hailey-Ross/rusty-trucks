@@ -343,7 +343,7 @@ fn living_world_traffic_material_uniform_is_the_retail_constant_set() {
     use super::vehicle_material::{alpha_mode, params, Program, AMBIENT};
     let rows = [[0.05, 1.0, 12.0, 3.0], [1.5, 1.4, 1.2, 9.0], [8.0, 7.0, 5.0, 10.0], [0.0, 0.0, 0.0, 60.0], [0.0, 0.0, 0.0, 0.75], [0.0, 0.0, 0.0, 0.5]];
     let light = Vec4::new(0.0, 1.0, 0.0, 2.5);
-    let p = params(Program::Glass, &rows, [0.9, 0.8, 0.1, 1.0], [0.2, 0.2, 0.2, 1.0], 1.0, light, true, false);
+    let p = params(Program::Glass, &rows, [0.9, 0.8, 0.1, 1.0], [0.2, 0.2, 0.2, 1.0], 1.0, 1.0, light, true, false);
     // i_colorize_red = secondary, i_colorize_blue = chassis (vehicle_defaultPS c21 / c22).
     assert_eq!(p.red, Vec4::new(0.2, 0.2, 0.2, 1.0));
     assert_eq!(p.blue, Vec4::new(0.9, 0.8, 0.1, 1.0));
@@ -354,7 +354,7 @@ fn living_world_traffic_material_uniform_is_the_retail_constant_set() {
     assert_eq!(p.rows[8], Vec4::ZERO, "rows past the export's are zero");
     assert_eq!(p.light, light);
     // A mod gain scales both colors, not their alpha.
-    let g = params(Program::Chassis, &rows, [0.5, 0.25, 0.0, 1.0], [0.1, 0.1, 0.1, 1.0], 2.0, light, false, false);
+    let g = params(Program::Chassis, &rows, [0.5, 0.25, 0.0, 1.0], [0.1, 0.1, 0.1, 1.0], 2.0, 0.5, light, false, false);
     assert_eq!(g.blue, Vec4::new(1.0, 0.5, 0.0, 1.0));
     assert_eq!(g.options.x, 0.0);
     // Retail render state: opaque body, alpha-blended glass (no depth write).

@@ -631,6 +631,26 @@ def speech_requested() -> bool:
     return os.environ.get('SKATE_SETUP_SPEECH', '') != '0'
 
 
+# The disc's speech folders; every other language has English voices.
+SPEECH_LANGUAGES = ('english', 'french', 'german')
+
+
+def speech_language(installed: str = '') -> str:
+    """The voices to export: SKATE_SETUP_SPEECH_LANGUAGE (the game passes its own language), else what the installed
+    audio version (`installed`) names, else English."""
+    asked = os.environ.get('SKATE_SETUP_SPEECH_LANGUAGE', '').strip().lower()
+    if not asked:
+        found = re.search(r'\+speech:([a-z]+)', installed)
+        asked = found[1] if found else 'english'
+    return asked if asked in SPEECH_LANGUAGES else 'english'
+
+
+def speech_archive(audio_root: Path, name: str) -> Path:
+    """One speech archive in the chosen language, English where the disc has no such file."""
+    chosen = audio_root/speech_language()/name
+    return chosen if chosen.is_file() else audio_root/'english'/name
+
+
 def decode_speech(archive_path: Path, index: dict, output: Path, work: Path, vgmstream: Path, decode, log,
                   events=FREE_ROAM_EVENTS) -> int:
     """Decode the takes of `events` to output/<clip stem>/<take>.wav (`decode` = audio_export._decode).

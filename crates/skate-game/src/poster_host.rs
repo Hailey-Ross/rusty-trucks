@@ -3,8 +3,44 @@
 use crate::apt_vm::{Value, Vm};
 use bevy::prelude::Resource;
 use crate::fe_language::{format_string, format_typed, teammate_text, template, Arg, NumberFormat};
-use skate_core::challenges::poster::{Outcome, Poster, Title};
+use skate_core::challenges::poster::{Mate, Outcome, Page, Poster, PosterView, TeamPick, Title};
 use std::collections::BTreeMap;
+
+/// The teammates picked for a challenge, by character key, in slot order. Empty = the defaults ride. A retry keeps it;
+/// the next poster's start or a sign-up from the map replaces it (doc 42 "Pick Teammates").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TeamSelection {
+    pub challenge: String,
+    pub characters: Vec<String>,
+}
+
+impl TeamSelection {
+    /// The teammates to seat for `challenge`: the picks, then the joined ones not picked.
+    pub fn riders(&self, challenge: &str, joined: Vec<String>) -> Vec<String> {
+        if self.challenge != challenge || self.characters.is_empty() {
+            return joined;
+        }
+        let rest = joined.into_iter().filter(|j| !self.characters.contains(j));
+        self.characters.iter().cloned().chain(rest).collect()
+    }
+}
+
+/// The joined career teammates' character keys, in member order.
+pub(crate) fn joined(team: &skate_core::career::team::Team) -> Vec<String> {
+    team.teammates.iter().filter(|t| t.joined).map(|t| t.character.clone()).collect()
+}
+
+/// A Teams row's riders on its poster. `defaults`: the player's team slots (8256D4F0); `name`: a character's name.
+pub(crate) fn add_team(view: &mut PosterView, gvr: bool, team: Option<&skate_core::career::team::Team>, defaults: Vec<String>,
+    name: impl Fn(&str) -> String) {
+    let mates: Vec<Mate> = team.into_iter().flat_map(|t| &t.teammates).filter(|t| t.joined)
+        .map(|t| Mate { character: t.character.clone(), name: format!("#{}", t.name) }).collect();
+    let defaults = defaults.into_iter().map(|c| {
+        mates.iter().find(|m| m.character == c).cloned().unwrap_or_else(|| Mate { name: name(&c), character: c })
+    }).collect();
+    view.teammates = team.is_some() && !gvr;
+    view.team = Some(TeamPick::new(team.map(|t| t.name.clone()).unwrap_or_default(), mates, defaults));
+}
 
 /// The poster between the sign-up and the menu stage: the sign-up opens it, the stage shows it and takes A / B, the
 /// sign-up takes the outcome.
@@ -12,11 +48,40 @@ use std::collections::BTreeMap;
 pub(crate) struct PosterScreen {
     pub poster: Option<Poster>,
     pub outcome: Option<Outcome>,
+    /// Who rides beside the player in the challenge last started from a poster.
+    pub selection: TeamSelection,
+    /// Mods' picks by mod id, newest last (doc 43 "Team picks from a mod").
+    pub mod_picks: Vec<(String, TeamSelection)>,
     /// The stage has the poster movie and the screens switch is on; without it the sign-up starts at once.
     pub available: bool,
 }
 
 impl PosterScreen {
+    /// The teammates to seat for `challenge`: the player's own picks, else the newest mod's, else the joined ones.
+    pub fn riders(&self, challenge: &str, joined: Vec<String>) -> Vec<String> {
+        let player = Some(&self.selection).filter(|s| s.challenge == challenge && !s.characters.is_empty());
+        match player {
+            Some(s) => s.riders(challenge, joined),
+            None => self.default_riders(challenge, joined),
+        }
+    }
+
+    /// The riders a new poster lists before the player picks: the newest mod's, else the joined ones.
+    pub fn default_riders(&self, challenge: &str, joined: Vec<String>) -> Vec<String> {
+        match self.mod_picks.iter().rev().map(|(_, s)| s).find(|s| s.challenge == challenge) {
+            Some(s) => s.riders(challenge, joined),
+            None => joined,
+        }
+    }
+
+    /// Set (empty: drop) mod `owner`'s picks for `challenge`.
+    pub fn set_mod_picks(&mut self, owner: &str, challenge: &str, characters: Vec<String>) {
+        self.mod_picks.retain(|(o, s)| o != owner || s.challenge != challenge);
+        if !characters.is_empty() {
+            self.mod_picks.push((owner.to_owned(), TeamSelection { challenge: challenge.to_owned(), characters }));
+        }
+    }
+
     /// A face button on the shown poster (2 = A, 3 = B); closes it on Start / Cancel.
     pub fn press(&mut self, key: u8) -> Option<Outcome> {
         let outcome = self.poster.as_mut()?.press(key);
@@ -27,7 +92,10 @@ impl PosterScreen {
         if let Outcome::State(_) = outcome {
             return Some(outcome);
         }
-        self.poster = None;
+        let poster = self.poster.take();
+        if let (Outcome::Start(challenge), Some(p)) = (&outcome, poster) {
+            self.selection = TeamSelection { challenge: challenge.clone(), characters: p.view.team.map(|t| t.picks()).unwrap_or_default() };
+        }
         self.outcome = Some(outcome.clone());
         Some(outcome)
     }
@@ -116,12 +184,40 @@ impl PosterHost {
                 self.poster.set_lot_index(number(args, 0).filter(|n| *n >= 0.0).unwrap_or(0.0) as usize);
                 Value::Undefined
             }
-            // Screen vt+0x48 825ED218: every row is enabled outside page 3 (the teammate pick, not ported).
-            ("Game", "OnMenuGetItemEnabled") => Value::Bool(true),
+            // Screen vt+0x48 825ED218: every row is enabled outside page 3 (the teammate pick).
+            ("Game", "OnMenuGetItemEnabled") => Value::Bool(match view.team.as_ref().filter(|_| self.poster.page == Page::PickTeammates) {
+                Some(t) => t.row_enabled(number(args, 1).filter(|n| *n >= 0.0).unwrap_or(0.0) as usize),
+                None => true,
+            }),
+            ("Game", "OnMenuHilight") if self.poster.page == Page::PickTeammates => {
+                self.poster.set_teammate_row(number(args, 1).filter(|n| *n >= 0.0).unwrap_or(0.0) as usize);
+                Value::Undefined
+            }
+            // 825BFF98: the member's index, on the poster and on the Challenge Map's page (arg 0).
+            ("Mission", "SetTeammateMenuIndex") => {
+                if let Some(i) = number(args, 1).filter(|n| *n >= 0.0) {
+                    self.poster.set_teammate_row(i as usize + 1);
+                }
+                Value::Undefined
+            }
+            ("Mission", "GetTeammateSelectionIndex") => Value::Number(view.team.as_ref().map_or(0, TeamPick::picked) as f64),
+            ("TeammateSelect", "GetTeamName") => Value::Text(view.team.as_ref().map(|t| t.team_name.clone()).unwrap_or_default()),
+            ("TeammateSelect", "GetNumTeammatesForChallenge") => Value::Number(view.team.as_ref().map_or(0, TeamPick::slots) as f64),
+            // [count, name, ...]: the page puts '#' before a name, the poster's rider list shows it as is.
+            ("TeammateSelect", "GetAvailableTeammates") => {
+                let mates = view.team.as_ref().map(|t| t.mates.as_slice()).unwrap_or_default();
+                let names = mates.iter().map(|m| Value::Text(m.name.trim_start_matches('#').into()));
+                Value::Object(vm.array(std::iter::once(Value::Number(mates.len() as f64)).chain(names).collect())?)
+            }
+            ("TeammateSelect", "GetSelectedTeammates") => {
+                let mates = view.team.as_ref().map(TeamPick::selected).unwrap_or_default();
+                let names = mates.iter().map(|m| if m.name.starts_with('#') { Value::Text(m.name.clone()) } else { text(Some(&m.name), language) });
+                Value::Object(vm.array(std::iter::once(Value::Number(mates.len() as f64)).chain(names).collect())?)
+            }
             ("SignUpPoster", "GetSortedOTLActivityIndex") => Value::Number(self.poster.lot.as_ref().map_or(0, |l| l.index) as f64),
             ("SignUpPoster", "IsCompetitorChallenge") => Value::Bool(false),
             ("SignUpPoster", "GetCompetitors") => Value::Object(vm.array(Vec::new())?),
-            // Arg 0 (isInMap) is false on this screen.
+            // Arg 0 (isInMap) is true from the Challenge Map's page.
             ("Mission", "IsDescriptionEnabled") => Value::Bool(view.description.as_ref().is_some_and(|d| !d.id.is_empty())),
             ("Mission", "IsObjectivesEnabled") => Value::Bool(view.objectives_enabled),
             ("Mission", "IsChallengeKillable") => Value::Bool(view.killable),
@@ -130,9 +226,10 @@ impl PosterHost {
             ("Mission", "GetBoardSalesReward") => Value::Number(if flag(args, 1) { view.rewards.1 } else { view.rewards.0 } as f64),
             ("Mission", "GetCoopBoardSaleBonusReward") => Value::Number(view.rewards.2 as f64),
             ("Mission", "AreRewardsShownForChallenge") => Value::Bool(view.rewards_shown),
-            ("Mission", "ShowCareerTeammates") => Value::Bool(view.teammates),
+            // 825BFE48: the row's Teams field.
+            ("Mission", "ShowCareerTeammates") => Value::Bool(view.team.is_some()),
             ("Mission", "IsCompetitorsEnabled") => Value::Bool(false),
-            ("Mission", "HasUnlockedEnoughTeammatesForChallenge") => Value::Bool(view.teammates),
+            ("Mission", "HasUnlockedEnoughTeammatesForChallenge") => Value::Bool(view.can_sign_up),
             ("HUDComponents", "SignUp_GetNumObjectives") => Value::Number(objectives(flag(args, 0)).len() as f64),
             ("HUDComponents", "SignUp_GetObjectiveTitle") => {
                 let i = number(args, 0).filter(|n| *n >= 0.0).map_or(usize::MAX, |n| n as usize);
@@ -146,7 +243,62 @@ impl PosterHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skate_core::challenges::poster::PosterView;
+    use skate_core::career::team::Team;
+
+    fn team_view(joined: usize) -> PosterView {
+        let mut team = Team::default();
+        for _ in 0..joined {
+            team.unlock_teammate();
+        }
+        for (i, t) in team.teammates.iter_mut().enumerate() {
+            t.name = format!("Mate{}", i + 1);
+        }
+        let mut view = PosterView { challenge_id: "street_dwtn_01".into(), can_sign_up: true, ..PosterView::default() };
+        add_team(&mut view, false, Some(&team), vec!["teammate_01".into(), "teammate_02".into()], |c| c.to_owned());
+        view
+    }
+
+    #[test]
+    fn the_teammate_natives_list_the_joined_members_and_the_picks_reach_the_start() {
+        let mut host = PosterHost { poster: Poster::new(team_view(3)), teammates: Vec::new() };
+        let mut vm = Vm::new();
+        let (language, numbers) = (BTreeMap::new(), NumberFormat::default());
+        let mut call = |host: &mut PosterHost, o: &str, m: &str, args: &[Value]| host.call(&mut vm, &language, &numbers, o, m, args).unwrap().unwrap();
+        let n = |v: f64| Value::Number(v);
+        assert_eq!(call(&mut host, "TeammateSelect", "GetNumTeammatesForChallenge", &[]), n(2.0));
+        assert_eq!(call(&mut host, "TeammateSelect", "GetTeamName", &[]), Value::Text("MyTeamName".into()));
+        assert!(matches!(call(&mut host, "TeammateSelect", "GetAvailableTeammates", &[]), Value::Object(_)));
+        assert_eq!(host.poster.view.team.as_ref().unwrap().mates.iter().map(|m| m.character.as_str()).collect::<Vec<_>>(),
+            ["teammate_01", "teammate_02", "teammate_03"], "member 4 has not joined");
+        call(&mut host, "SignUpPoster", "SetCICMenuOptionIndex", &[n(1.0)]);
+        let mut screen = PosterScreen { poster: Some(host.poster.clone()), ..Default::default() };
+        assert_eq!(screen.press(2), Some(Outcome::State(30)));
+        host.poster = screen.poster.clone().unwrap();
+        assert_eq!(call(&mut host, "Game", "OnMenuGetItemEnabled", &[n(0.0), n(0.0)]), Value::Bool(false), "the team name header");
+        call(&mut host, "Game", "OnMenuHilight", &[n(0.0), n(3.0)]);
+        screen.poster = Some(host.poster.clone());
+        assert_eq!(screen.press(2), None, "the key goes on to the movie");
+        host.poster = screen.poster.clone().unwrap();
+        assert_eq!(call(&mut host, "Mission", "GetTeammateSelectionIndex", &[Value::Bool(false)]), n(1.0));
+        assert_eq!(call(&mut host, "Game", "OnMenuGetItemEnabled", &[n(0.0), n(3.0)]), Value::Bool(false), "picked");
+        call(&mut host, "Mission", "SetTeammateMenuIndex", &[Value::Bool(false), n(0.0)]);
+        screen.poster = Some(host.poster.clone());
+        assert_eq!(screen.press(2), Some(Outcome::State(20)));
+        screen.poster.as_mut().unwrap().set_index(0);
+        assert_eq!(screen.press(2), Some(Outcome::Start("street_dwtn_01".into())));
+        assert_eq!(screen.selection.characters, ["teammate_03", "teammate_01"]);
+        let joined = || vec!["teammate_01".to_string(), "teammate_02".into(), "teammate_03".into()];
+        assert_eq!(screen.selection.riders("street_dwtn_01", joined()), ["teammate_03", "teammate_01", "teammate_02"]);
+        assert_eq!(screen.selection.riders("race_dwtn_01", joined()), joined(), "another challenge seats the defaults");
+    }
+
+    #[test]
+    fn a_goofy_vs_regular_row_shows_its_riders_without_the_pick_entry() {
+        let mut view = PosterView { can_sign_up: true, ..PosterView::default() };
+        add_team(&mut view, true, Some(&Team::default()), vec!["busenitz".into()], |c| format!("ID_{c}"));
+        assert!(!view.teammates);
+        assert_eq!(view.team.unwrap().selected()[0].name, "ID_busenitz");
+    }
 
     #[test]
     fn natives_answer_from_the_view() {

@@ -395,7 +395,8 @@ the line's end; mode 6 enters sub-mode 4, which skips the speed shape (replay an
 simulated skater's trick dispatch.
 
 **NOT RETAIL YET.** Mode 7 is wired for simulated skaters only (section below). The replay tier keeps its recorded
-tricks in sub-mode 4. The chooser's mode-7 gates `S+71` and `+6007` are not modeled.
+tricks in sub-mode 4. The chooser's mode-7 gate `S+71` is not modeled; `+6007` is since 2026-12-30
+([Upcoming trick window](#upcoming-trick-window)).
 
 **Verification.** skate-core `ai_controller` (4) and `ai_signals` tests; skate-game npc / living_world 80 pass. Not
 play-tested.
@@ -647,8 +648,8 @@ challenge spots do not get mad.
   TrackingSkater (IsFacingSkater / ProTrackSkater) and HoldAtSpawn (ProWaitingForSkater). It has no MonitorEnvironment
   and no AddressWants, which `pedestrian/Pedestrian.xml` runs, so a pro stumbles on a bump but never gets a mood
   [data, verified 2026-10-16]. Our collision rules already give `marquee` no knock-down
-  (`skate-data/tests/ped_anim_data.rs:112`). Standing pros are not spawned by our engine yet (branch plan: challenge
-  hosts, spawn positions open); when they are, they must run the marquee graph, never the pedestrian graph.
+  (`skate-data/tests/ped_anim_data.rs:112`). Standing pros are spawned since 2026-12-30 and run the marquee graph
+  ([26g](26g-living-world-ped-interactions.md#standing-pros-the-host-controller-2026-12-30)).
 
 **Change (2026-10-16).** NPC skaters say the `130_collide` line when bumped:
 - `skate-audio` `AudioState::collide_vehicle` / `collide_skater` / `collide_other` (`+596` / `+600` / `+608`), filled
@@ -794,7 +795,8 @@ keyed by the NPC skater's stable id.
 - **Change (user 2026-10-17: the handover holds one tick, functionally the same as retail, no visible stop):**
   - placed at rest (zero velocity); the hold counts only once the placement teleport has landed;
   - on the hold's last tick the push (`ai_record::spawn_push`) is applied once when the skater is still within the
-    radius of where it stood when the hold started (retail: of the node it was placed on), not on off-board nodes;
+    radius of where it stood when the hold started (retail: of the node it was placed on; respawns do so since
+    2026-12-30, [Put-back launch](#put-back-launch)), not on off-board nodes;
   - the per-tick push in the path branch is gone (retail has none there);
   - hold lengths: one tick at a replay -> sim switch (`HANDOVER_HOLD_TICKS`, engine handover), 30 ticks after a
     reset placement (stage-6 stuck respawn, `npc_simulated.placement_hold_seconds` 0.5 s), 8 ticks after a bail
@@ -1256,7 +1258,7 @@ posts no push in retail either) and pushes on slow ones, where ours posted nothi
 `frames_to` / `trick_frames` / `off_board_frames` and the pure `push` decision. `npc_sim.rs` posts its intents after
 the ground steer on ground ticks on the board, outside a hold, a respawn wait and skitching; the debug line
 `NPC_SKATER_AI_PUSH` names where a push run starts. Mods: `npc_simulated.push`, `push_factor`, `push_reduce`,
-`push_fast_speed`, `push_downhill_slope`, `push_max_heading_deg`, `push_right_foot`.
+`push_fast_speed`, `push_downhill_slope`, `push_slope_frames`, `push_max_heading_deg`, `push_right_foot`.
 
 **Foot and brake (b347; verified both getters in the recomp code) [code].** The foot: `RightPush` when the
 SkaterAnim component's (`0x82453410`, "ISkaterAnim") stance-mirror bit (slot +0x1C `82B97140`, flags bit 30) differs
@@ -1268,8 +1270,13 @@ past its first node and the heading error is under 40 degrees, with a magnitude 
 the target and that it glides (`ai_push::brake`, `BrakeSettings`; mods `npc_simulated.brake`, `brake_factor`,
 `brake_ramp`). Tests `the_foot_follows_stance_and_fakie_like_retail`, `brakes_only_far_above_the_target_with_a_ramp`.
 
-**Not retail yet / open.** The slope uses the recorded step as the second point (retail passes the recorded
-position and a second point; inferred). The 0.99 factor of `sub_824681D8() == 23` (mode not decoded) is not ported.
+**Slope (2026-12-30) [code].** Retail takes the slope from the cursor's recorded position to the recorded position 30 frames
+ahead (820D4924; walked by 82456628, blended by 82459E40, stored at `pc+0x1E0`), the last node past the line's end. Ours used
+the current step; now `ai_push::ahead` and `slope_frames`, test `the_slope_looks_half_a_second_ahead`. Skaters stop pushing
+before a bank, not on it.
+
+**Not retail yet / open.** The 0.99 factor applies in Follow the Leader only (`sub_824681D8` answers the challenge type, 23)
+and is not ported.
 Whether the graph's push adds speed on top of the board path for an AI skater as for the player is expected (shared
 graph) but not traced.
 
@@ -1697,3 +1704,32 @@ landing loss of skater #7 at node 26. Not play-tested.
 - **Retail keeps the same half [trace].** A recomp hook on the velocity step `82C05868` (`AIPULL`, research-hooks, category `aiskater`, the same 1.5 m/s filter), a muted 6 min idle run at DownTown [-221.8, 40.0, 1.7] with the player off the board: 927 pulls by 3 NPC skaters, gain 0.5 and cap 0.2, one pull per skater every 16.6 ms (60 Hz, as ours). Applied a median 0.19 to 0.20 m/s per tick, kept 0.09 to 0.10 m/s per tick toward the target (faster than the target 0.098, slower 0.090), against ours 0.18 applied and 0.09 kept. So the pull and what survives of it match retail; the half lost to the board solve is retail behavior, not ours.
 - **Open:** the take-offs that launch below 0.8 of the recorded speed (29 of 145 accepted in the 300 s DownTown run, the node 41 bail among them: ours 5.8 m/s against the recorded 7.84). The windup, the launch clamp, the pull, the line-end chain, the body point and the KnownAir hand-over all match retail; which of those 29 cases are real losses (as at node 41) and which follow recordings that slow down themselves is not sorted yet.
 - **Sorted with `NPC_TAKEOFF` (2026-11-03).** New log line (`living_world/npc_sim.rs`, log only): on the first air tick after a trick dispatch, the NPC, its line node, our deck speed, the recording's own speed at that node and the node before, and the nearest recorded jump's start speed. A muted 600 s DownTown run, 241 take-offs: 188 at the recorded approach speed, 19 below the recorded jump speed but at the approach speed (the recording slows down there itself), and 33 real losses below 0.8 of the recorded approach (ratios 0.40 to 0.80; 20 in PhysicsAir, 13 in KnownAir). That first count measured on the first air tick, which includes the KnownAir hand-over dip (b816): at node 32 all six NPCs launched at 8.3 m/s, above the recorded 7.33, and node 24 was a pop out of a 5-0 grind. The line now also gives `launch`, the GroundAnimation launch speed recorded during the windup, and `from`, the state the take-off came from. A muted 300 s DownTown run: of 102 take-offs from GroundAnimation, 20 launch below 0.8 of the recorded approach (6 more are slow on the first air tick only); since the launch never falls below 0.8 of the body speed, those 20 were already riding slower than the recording before the trick. 13 of the 20 are within the first 25 nodes of a line, where a new NPC starts from the spawn push (0.75 of the recorded speed, as retail); the others (nodes 56, 60, 93, 135 to 137, 189) are open. Second machine (the laptop, 600 s muted runs on 66fc2419, the first-air-tick measure): DownTown 35 of 254 take-offs below 0.8 of the recorded approach (14 %, the desktop 33 of 241) at the same repeating spots (nodes 21, 25, 32, 137), 15 bails, 0 panics; University 0 of 160 (all at 0.88 to 0.97 of the recording), 12 bails, 0 panics. Same runs on 80424d68 (with `launch`): DownTown 36 of 211 GroundAnimation take-offs launch below 0.8 of the recorded approach (17 %, the desktop 20 %), 12 of them in the first 25 nodes, node 137 again with four NPCs; University 95 of 160, all one jump at node 5 just after the spawn, launching at 6.45 m/s = 0.75 of the recorded 8.6 (the spawn push) and riding the recorded arc at 8.3 m/s from the next tick. `launch` is blank for take-offs that did not come through GroundAnimation, by design, and for 8 GroundAnimation ones that recorded no jump. Node 137 is no loss either: the line (`...4182`) rides up a kicker from the trick node 132 and leaves it at node 136 with a recorded jump start velocity of 8.84 m/s; the step speed of the take-off node (11.67) is the jump transition, not the approach, and ours launches at 8.03 to 8.17 (0.91). Measured against the recorded jump start speed where a jump lies within 6 nodes, the laptop DownTown run has 27 of 203 GroundAnimation launches below 0.8, 11 in the first 25 nodes. The worst later one (andrew_reynolds, line `...9244` node 58 -> 60: 3.38 against 7.85) pops onto a 0.4 m ledge 2 frames after the trick node in the recording, while every traced NPC pop comes 8 PhysicsGround plus 5 to 6 GroundAnimation ticks after the dispatch (about 0.23 s), so ours reaches the ledge face mid-windup. The 8 + 5 to 6 ticks are the stock ollie windup, not a delay of ours (research b820): the trick intent reaches the graphs on the dispatch tick, `FromAntic` plays the `_G` clip (not interruptable), PhysicsGround becomes GroundAnimation when the animated board lifts past `animated_board_threshold` (`player/selector/ground.rs`, TU3 `0x82BDC6C8`), and the take-off follows on `_A`; retail's dispatch `8246A080` / `82469448` adds no timer or early fire for ollies and flips (lead 0, b188), so retail spends the same windup. The recordings agree: from every start-trick node to its first airborne node (`npc_line_dump <pack> gaps`), DownTown 1696 pops with a median of 19 frames (70 % at 14 or more, 6 % at 5 or fewer), University 1661 with a median of 17 (68 %, 8 %). Node 58's 2-frame gap is one of the few short ones; with the windup retail plays it pops about 1.9 m later too. So the remaining slow launches past the spawn ramp are recording outliers, not a port difference. Not proven with a recomp hook (the hooks b820 names: `8246A2E0`, `0x82BDC6C8` and the ground selector, near line `...9244` node 58).
+
+## Upcoming trick window
+
+**Problem.** A simulated skater could change lines, brake or step off its board in the last second before a recorded ollie or flip.
+
+**Retail [code].**
+- `824691A0` stores the first start-trick node ahead: found (`pc+796`) and "category 1 or 2" (`pc+797`). More than 3.0 m off the line (`82063B08`) finds nothing. The walk `82456550` starts with the next node's frames times the part of the segment left, and gives up once the sum is 60 or more, before it looks at the node: 59 frames away counts, 60 does not.
+- The path tick `8246D560` handles the node change first (`8246D3C0`), then the avoider, and runs `824691A0` last, so the first two read the previous tick's result. It is skipped in controller sub-mode 4 and, on the ground, in avoider modes 4 and 5; the old value then stays. The path reset `82468AC8` (line switch, placement) clears it.
+- **Line switch (`8246BEE0`):** refused with both bytes set. The line's end does not come here, so a chain is never refused.
+- **Avoider (`82465578`):** `8246D560` copies "both set" to avoider `+6007`. A tall prop with the cap under 0.1 then stays in mode 2 instead of going to mode 7 or 0, and the speed shape `82470830` does not apply mode 2's cap. The low prop test (mode 6) and mode 1's floor are not affected.
+- Two more gates of `8246BEE0` are not ported. `pc+922` is copied every tick from a skater state byte (`824660A0`); its meaning is not decoded, a recomp trace had it at 1 for the whole ride of 24 controllers, and ours is the constant `SteerState::on_board_steering`. The other reads `pc+4` `+64`, which is the controller's "Influence" object, not an AI profile: its constructor (`824658C0`) and the Move task's (`824733A0`) both write 1, and `82471458` copies the task's value over. Whether a script ever writes 0 is not checked.
+
+**Ours.** `ai_signals::upcoming_start` ends strictly before `anticipation_frames`. `ai_signals::trick_ahead` is the two bytes; `NpcSim` keeps it from the end of one tick to the next and drops it on a line switch or a placement. `replay::may_branch` is the switch gate. `AvoidState::trick_ahead` goes into `evaluate`, which keeps mode 2, and every `shape_speed` call lifts the cap with it. A replay-tier skater takes the same window from its cursor for the avoider only; its line switches stay ungated, as they were. No new tuning values: the window is the signal settings' 3.0 m and 60 frames. The value is plain per-skater state, decided on the host.
+
+**Verification.** Unit tests, written but not run yet: `the_look_ahead_ends_strictly_before_60_frames`, `only_an_ollie_or_flip_ahead_is_a_trick_ahead`, `a_trick_ahead_the_air_walking_or_an_open_trick_refuse_a_line_switch`, `a_trick_ahead_keeps_slow_down_and_lifts_the_cap`. Three older signal tests stood exactly 60 frames before the trick and moved one node closer. Not play-tested.
+
+**Open.** `8246D560` also clears an open trick of category 4 or 8 in mode 2 with a cap under 1.0, on the ground and with `+6007` clear; not ported. The mode 7 gate on state byte 71 is not ported.
+
+## Put-back launch
+
+**Problem.** After a respawn the launch was allowed whenever the skater had not moved since its hold began, even if it had come to rest away from its node.
+
+**Retail [code] (`824701F8`).** On the hold's last tick the body point (`82467FC8`) is compared with the position of recorded node `pc+816`, x and z only. At 0.05 m or more (`82165A00`; 0.01 m at node 0, `820D71E8`) there is no push and the skater rolls off from rest.
+
+**Ours.** The test in `npc_sim.rs` measures from the recorded node after every respawn. The replay -> sim handover still measures from where its one-tick hold began: retail has no such switch, and a refused push there would stop a skater that was already riding. In one recorded session 2 of 18 handovers sat more than 0.05 m from their node (estimated from the start speed lines). `NPC_SKATER_PUSH` now logs both distances.
+
+**Verification.** Unit tests, not run yet: `past_node_0_the_spawn_push_reaches_5_cm_across_the_ground`, `the_spawn_push_starts_near_line_speed_only_on_the_node`. Not play-tested.
+
+The push is the placed node's own step (node `+12`) x 60 x 0.75, ours too since 2026-12-30; the handover keeps the next node's.

@@ -208,6 +208,9 @@ pub struct MenuTables {
     /// The career stats rows in index order (65 in TU3). Empty in tables extracted before they were added.
     #[serde(default)]
     pub career_stats: Vec<StatRow>,
+    /// The Personal Bests labels in row order (35 in TU3). Empty in tables extracted before they were added.
+    #[serde(default)]
+    pub personal_bests: Vec<String>,
     /// The eSk8Characters speaker names in id order (104; TU3 0x82232694, the Speech presentation handler's map,
     /// research b874 / doc 42 "Presentation speech"): `SkateCoach` = 31. Empty in tables extracted before they were
     /// added.
@@ -1011,6 +1014,17 @@ fn career_stats(img: &Image) -> Result<(u32, Vec<StatRow>), String> {
         .ok_or_else(|| "career stats table not found".into())
 }
 
+/// Located by content: 16-byte records (value, least value, label, flag) from the one labeled "ID_RECORD_BESTS_10".
+fn personal_bests(img: &Image) -> Result<(u32, Vec<String>), String> {
+    img.pointers_to_string("ID_RECORD_BESTS_10")
+        .into_iter()
+        .map(|label_at| label_at - 8)
+        .map(|start| (start, (0..).map_while(|i| img.string_at(start + i * 16 + 8).filter(|l| l.starts_with("ID_RECORD_BESTS_"))).collect::<Vec<_>>()))
+        .filter(|(_, rows)| rows.len() >= 20)
+        .max_by_key(|(_, rows)| rows.len())
+        .ok_or_else(|| "personal bests table not found".into())
+}
+
 // ---------------------------------------------------------------- settings screen titles
 
 /// Located by content: two consecutive pointers to "ID_GAMESETTINGS_TITLE" (screens 0 and 1), then one string id
@@ -1319,6 +1333,10 @@ pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
     let (sub_options_at, sub_options) = sub_options(&img)?;
     let (trick_categories_at, gestures_at, buttons_at, trick_guide) = trick_guide(&img)?;
     let (stats_at, career_stats) = career_stats(&img)?;
+    let (bests_at, personal_bests) = personal_bests(&img).unwrap_or_else(|e| {
+        eprintln!("MENU_TABLES {e}");
+        (0, Vec::new())
+    });
     let (speakers_at, speakers) = speakers(&img)?;
     let (ipod_at, ipod_tracks) = ipod_tracks(&img);
     let ipod_ids = enum_ids(&img, ipod_at, ipod_tracks.len());
@@ -1356,6 +1374,7 @@ pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
         ("trick_guide_gestures", gestures_at),
         ("trick_guide_buttons", buttons_at),
         ("career_stats", stats_at),
+        ("personal_bests", bests_at),
         ("speakers", speakers_at),
         ("ipod_tracks", ipod_at),
         ("dj_pieces", dj_at),
@@ -1384,6 +1403,7 @@ pub fn extract(image: &XexImage) -> Result<MenuTables, String> {
         sub_options,
         trick_guide,
         career_stats,
+        personal_bests,
         speakers,
         ipod_tracks,
         ipod_ids,

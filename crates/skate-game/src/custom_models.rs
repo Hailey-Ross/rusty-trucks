@@ -39,6 +39,8 @@ impl Entry {
 struct NativeCharacter {
     key: String,
     category: String,
+    #[serde(default)]
+    recipe: String,
 }
 pub(crate) fn native_animation_style(key: &str) -> &'static str {
     // TU3 GetCACSettings 82590BE0..82590DBC; other Marquees use Aggressive.
@@ -110,6 +112,11 @@ impl CustomModels {
     }
     pub(crate) fn online_native_path(&self, key: &str) -> Option<String> {
         self.entries.iter().find(|e|e.native.as_ref().is_some_and(|n|n.key==key)).map(|e|e.asset_path("character.glb"))
+    }
+    /// The roster model of a marquee recipe; the living world's `<recipe>_prop` is the same person holding a prop.
+    pub(crate) fn recipe_path(&self, recipe: &str) -> Option<String> {
+        let recipe = recipe.strip_suffix("_prop").unwrap_or(recipe);
+        self.entries.iter().find(|e| e.native.as_ref().is_some_and(|n| n.recipe == recipe)).map(|e| e.asset_path("character.glb"))
     }
     pub(crate) fn native_style(&self) -> Option<&'static str> {
         self.active

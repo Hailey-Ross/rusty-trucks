@@ -3369,6 +3369,10 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMeshBindGroup<I> {
             is_morphed,
             has_motion_vector_prepass,
         ) else {
+            // A morphed mesh waiting for its upload has no group yet; a failure would drop the rest of the phase.
+            if is_morphed {
+                return RenderCommandResult::Skip;
+            }
             return RenderCommandResult::Failure(
                 "The MeshBindGroups resource wasn't set in the render phase. \
                 It should be set by the prepare_mesh_bind_group system.\n\

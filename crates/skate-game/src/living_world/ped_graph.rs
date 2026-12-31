@@ -12,6 +12,11 @@ pub(crate) const AI_GRAPH: &str = "private/stock/data/state/livingworldentities/
 pub(crate) const CONVERSATION_GRAPH: &str = "private/stock/data/state/livingworldentities/pedestrian/plugin/conversation.stategraph";
 pub(crate) const MOTION_GRAPH: &str = "private/stock/data/state/livingworldentities/pedestrian/MotionGraph_Pedestrian.stategraph";
 
+/// The compiled graph of an entity's `ai_graph` source.
+pub(crate) fn stategraph_path(source: &str) -> String {
+    format!("private/stock/data/{}.stategraph", source.trim_end_matches(".xml"))
+}
+
 /// The ped AI graph, compiled, with its operations parsed per behavior and condition id.
 pub(crate) struct PedGraph {
     pub graph: LoadedGraph,

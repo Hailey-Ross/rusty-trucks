@@ -1,4 +1,5 @@
-//! The reward summary and milestone card natives (FERewardSummary, research b873 §4, b899 §1.1 / 1.2).
+//! The reward summary and milestone card natives (FERewardSummary, research b873 §4, b899 §1.1 / 1.2) and the
+//! teammate card's (FE 66, research b1259).
 //! Details: docs/hails-additions/43-career.md#change-the-reward-presentation-careerpresentationrs
 use crate::apt_vm::{Value, Vm};
 use skate_core::career::presentation::{Card, SummaryView};
@@ -8,11 +9,56 @@ pub struct RewardSummaryHost {
     pub view: SummaryView,
     /// The countdown the summary shows ("Going to Rewards in {0}").
     pub timer: f64,
+    /// The teammate card on the stage.
+    pub teammate: Option<TeammateView>,
+    /// Rows picked on it this update (`Game.OnMenuSelect`).
+    pub picks: Vec<i64>,
+}
+
+/// What the teammate card's movie asks for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TeammateView {
+    pub card: skate_core::career::presentation::TeammateCard,
+    /// Team members, the player included.
+    pub members: usize,
+    pub team_name: String,
+    /// The team logo's asset name.
+    pub logo: String,
+    /// The card has the menu callbacks (no other front-end screen is on top of it).
+    pub on_top: bool,
 }
 
 impl RewardSummaryHost {
-    /// A FERewardSummary member call; None for anything else.
-    pub fn call(&self, vm: &mut Vm, object: &str, method: &str, args: &[Value]) -> Result<Option<Value>, String> {
+    /// The teammate card's natives: `TeamManagement` (registrar 825C3498) and its menu's callbacks.
+    fn teammate_call(&mut self, vm: &mut Vm, object: &str, method: &str, args: &[Value]) -> Result<Option<Value>, String> {
+        let Some(t) = &self.teammate else { return Ok(None) };
+        let row = || args.get(1).map_or(-1, |v| i64::from(crate::apt_vm::to_integer(v)));
+        Ok(Some(match (object, method) {
+            // 825C36B0: [members, team name, logo asset, member photos...]. NOT RETAIL YET: no photos (none is taken
+            // of a teammate).
+            ("TeamManagement", "GetTeamData") => {
+                let mut items = vec![Value::Number(t.members as f64), Value::Text(format!("#{}", t.team_name)), Value::Text(t.logo.clone())];
+                items.extend((0..t.members).map(|_| Value::Text(String::new())));
+                Value::Object(vm.array(items)?)
+            }
+            ("TeamManagement", "Unlock_GetTeammateToEdit") => Value::Number(t.card.n as f64),
+            ("TeamManagement", "GetIsUnlockScreenInTransition") => Value::Bool(t.card.hidden()),
+            ("Game", "OnMenuGetItemEnabled") if t.on_top => Value::Bool(t.card.enabled(row())),
+            ("Game", "OnMenuHilight") if t.on_top => Value::Undefined,
+            ("Game", "OnMenuSelect") if t.on_top => {
+                let row = row();
+                self.picks.push(row);
+                Value::Undefined
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    /// A FERewardSummary or teammate card member call; None for anything else.
+    pub fn call(&mut self, vm: &mut Vm, object: &str, method: &str, args: &[Value]) -> Result<Option<Value>, String> {
+        if let Some(value) = self.teammate_call(vm, object, method, args)? {
+            return Ok(Some(value));
+        }
         if object != "FERewardSummary" {
             return Ok(None);
         }
@@ -87,7 +133,7 @@ mod tests {
         let tab = Tab { id: "gear".into(), title: "ID_REWARD_TAB_GEAR".into(), list: true, kinds: vec![5] };
         let mut view = SummaryView { tabs: vec![(tab, vec![card("shoe")])], milestones: vec![card("m1"), card("m2")], ..Default::default() };
         view.totals.cash_owned = 500;
-        RewardSummaryHost { view, timer: 3.0 }
+        RewardSummaryHost { view, timer: 3.0, ..Default::default() }
     }
 
     fn item(vm: &mut Vm, v: &Value, i: &str) -> Value {
@@ -99,7 +145,7 @@ mod tests {
 
     #[test]
     fn summary_natives_answer_from_the_view() {
-        let h = host();
+        let mut h = host();
         let mut vm = Vm::new();
         assert_eq!(h.call(&mut vm, "FERewardSummary", "GetBaseCashReward", &[]).unwrap(), Some(Value::Number(500.0)));
         let names = h.call(&mut vm, "FERewardSummary", "GetUnlockCategoryNames", &[]).unwrap().unwrap();
@@ -113,8 +159,30 @@ mod tests {
     }
 
     #[test]
+    fn the_teammate_card_answers_its_rows_and_teammate_only_while_it_shows() {
+        use skate_core::career::presentation::TeammateCard;
+        let mut h = host();
+        let mut vm = Vm::new();
+        let n = Value::Number;
+        assert_eq!(h.call(&mut vm, "Game", "OnMenuSelect", &[n(0.0), n(2.0)]).unwrap(), None);
+        assert_eq!(h.call(&mut vm, "TeamManagement", "GetTeamData", &[]).unwrap(), None);
+        h.teammate = Some(TeammateView { card: TeammateCard::new(2, false), members: 3, team_name: "Shred Co".into(), logo: "logo_a".into(), on_top: true });
+        assert_eq!(h.call(&mut vm, "TeamManagement", "Unlock_GetTeammateToEdit", &[]).unwrap(), Some(n(2.0)));
+        assert_eq!(h.call(&mut vm, "TeamManagement", "GetIsUnlockScreenInTransition", &[]).unwrap(), Some(Value::Bool(false)));
+        let data = h.call(&mut vm, "TeamManagement", "GetTeamData", &[]).unwrap().unwrap();
+        assert_eq!((item(&mut vm, &data, "0"), item(&mut vm, &data, "2")), (n(3.0), Value::Text("logo_a".into())));
+        assert_eq!(item(&mut vm, &data, "5"), Value::Text(String::new()), "teammate 2's photo slot");
+        let enabled: Vec<_> = (0..3).map(|r| h.call(&mut vm, "Game", "OnMenuGetItemEnabled", &[n(0.0), n(f64::from(r))]).unwrap().unwrap()).collect();
+        assert_eq!(enabled, [Value::Bool(false), Value::Bool(true), Value::Bool(true)]);
+        h.call(&mut vm, "Game", "OnMenuSelect", &[n(0.0), n(1.0)]).unwrap();
+        assert_eq!(h.picks, [1]);
+        h.teammate.as_mut().unwrap().on_top = false;
+        assert_eq!(h.call(&mut vm, "Game", "OnMenuSelect", &[n(0.0), n(1.0)]).unwrap(), None, "a screen on top takes it");
+    }
+
+    #[test]
     fn milestone_info_is_three_parallel_arrays() {
-        let h = host();
+        let mut h = host();
         let mut vm = Vm::new();
         let info = h.call(&mut vm, "FERewardSummary", "GetMilestoneUnlockInfo", &[]).unwrap().unwrap();
         let desc = item(&mut vm, &info, "2");

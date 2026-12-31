@@ -10,7 +10,7 @@ mod animated_skeleton;
 pub(crate) mod camera_output;
 mod clock;
 pub(crate) mod colliders;
-mod context_sets;
+pub(crate) mod context_sets;
 mod controls;
 mod manual_landing_log;
 mod foot_ik;
@@ -144,6 +144,9 @@ pub(crate) struct GamePhysics {
     /// The peds' body A displacements the last prop steps solved (`living_world::ped_body::push_ped_proxies` applies
     /// them before the next step): (body A id, displacement, contact normal along it).
     pub(crate) ped_prop_shoves: Vec<(u64, Vector3, Vector3, Vector3)>,
+    /// Peds, cars and simulated skaters the player may pass over this tick (`context_sets`); emptied by
+    /// `multiplayer::prepare`, filled by the systems that add their bodies.
+    pub(crate) passing: Vec<skate_core::challenges::context_set::Passing>,
     pub(crate) network_active: bool,
     pub(crate) network_contacts: usize,
     clock: clock::SimulationClock,
@@ -843,6 +846,7 @@ impl GamePhysics {
         let initial_skater_settings = SkaterSettings::of(&settings);
         Ok(Self {
             network_proxies: network::Proxies::default(),
+            passing: Vec::new(),
             npc_sim_proxy_mark: None,
             actor_prop_volumes: Vec::new(),
             on_foot_vehicles: None,
@@ -881,6 +885,12 @@ impl GamePhysics {
         })
     }
 
+    /// The EEntityType of a `scoring_entities` row.
+    pub(crate) fn entity_type(&self, row: Option<&String>) -> u32 {
+        let types = self.settings.hall_of_meat_scoring.as_ref().map(|s| &s.entity_types);
+        row.and_then(|r| types?.get(r)).copied().unwrap_or(skate_core::hall_of_meat::NO_ENTITY_TYPE)
+    }
+
     /// A worker `GamePhysics` for one simulated NPC on another thread, sharing worlds; never steps props.
     pub(crate) fn npc_worker(&self) -> Result<GamePhysics, String> {
         let spawn = RetailAffineTransform::IDENTITY;
@@ -893,6 +903,7 @@ impl GamePhysics {
             on_foot_vehicles: self.on_foot_vehicles.clone(),
             ped_prop_volumes: self.ped_prop_volumes.clone(),
             ped_prop_shoves: Vec::new(),
+            passing: Vec::new(),
             network_active: self.network_active,
             network_contacts: 0,
             clock: parts.clock,

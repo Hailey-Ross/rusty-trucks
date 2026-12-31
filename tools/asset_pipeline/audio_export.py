@@ -1713,7 +1713,8 @@ def _convert(game_root: Path, private: Path, work: Path, vgmstream: Path, report
     if mixmap:
         manifest['aems']['mixmap'] = mixmap
     manifest['aems']['splice'] = splice_trees(files, output, BANKS + WORLD_SPLICE_BANKS + tuple(sorted(prop_bnks)))
-    speech = audio_root/'english'/'livingworldspeech.big'
+    from .world_audio import speech_archive
+    speech = speech_archive(audio_root, 'livingworldspeech.big')
     if speech.is_file():
         report('Indexing world speech')
         from .world_audio import decode_speech, speech_index, speech_requested
@@ -1726,7 +1727,7 @@ def _convert(game_root: Path, private: Path, work: Path, vgmstream: Path, report
             decode_speech(speech, index, output/'speech'/'livingworld', work/'speech', vgmstream, _decode, log)
             entry['audio'] = 'speech/livingworld'
         manifest['speech'] = {'livingworld': entry}
-    main_cast = audio_root/'english'/'maincastspeech.big'
+    main_cast = speech_archive(audio_root, 'maincastspeech.big')
     if main_cast.is_file():
         report('Indexing main-cast speech')
         from .world_audio import MAIN_CAST_EVENTS, decode_speech, speech_index, speech_requested
@@ -1740,7 +1741,7 @@ def _convert(game_root: Path, private: Path, work: Path, vgmstream: Path, report
                           events=MAIN_CAST_EVENTS)
             entry['audio'] = 'speech/maincast'
         manifest.setdefault('speech', {})['maincast'] = entry
-    nis = audio_root/'english'/'nis.big'
+    nis = speech_archive(audio_root, 'nis.big')
     if nis.is_file():
         # Presentation speech (tutorial coach lines and the career's NIS lines), not ped speech: always decoded.
         report('Decoding presentation speech')
@@ -1750,7 +1751,7 @@ def _convert(game_root: Path, private: Path, work: Path, vgmstream: Path, report
         (output/'speech'/'nis.json').write_text(json.dumps(index), encoding='utf-8')
         decode_nis(nis, index, output/'speech'/'nis', work/'speech_nis', vgmstream, _decode, log)
         manifest.setdefault('speech', {})['nis'] = {'index': 'speech/nis.json', 'audio': 'speech/nis'}
-    announcer = audio_root/'english'/'announcerspeech.big'
+    announcer = speech_archive(audio_root, 'announcerspeech.big')
     if announcer.is_file():
         report('Indexing announcer speech')
         from .world_audio import ANNOUNCER_EVENTS, decode_speech, speech_index, speech_requested
@@ -1764,7 +1765,7 @@ def _convert(game_root: Path, private: Path, work: Path, vgmstream: Path, report
                           events=ANNOUNCER_EVENTS)
             entry['audio'] = 'speech/announcer'
         manifest.setdefault('speech', {})['announcer'] = entry
-    cameraman = audio_root/'english'/'cameramanspeech.big'
+    cameraman = speech_archive(audio_root, 'cameramanspeech.big')
     if cameraman.is_file():
         # The filmer's lines (film challenges, research b1131): presentation speech like nis.big, so always decoded.
         report('Decoding filmer speech')

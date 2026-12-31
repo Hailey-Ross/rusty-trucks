@@ -812,14 +812,6 @@ impl PedAnimPlayer {
         }
     }
 
-    /// Stop the channel with its clip's own blend-out (the Collision state machine's `StopChannel` behavior,
-    /// `motiongraph_collision.xml`; NOT RETAIL YET: the behavior's fade is in code not read).
-    pub fn channel_stop_own(&mut self) {
-        if let Some(c) = self.channel.as_mut() {
-            c.stopping = true;
-        }
-    }
-
     /// The slot is free (`skeleton+140 == 7`).
     pub fn channel_idle(&self) -> bool {
         self.channel.is_none()

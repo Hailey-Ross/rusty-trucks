@@ -30,11 +30,54 @@ pub(super) fn snapshot(world: &World) -> Value {
         "unlocks": c.unlocks.granted.iter().map(|((kind, name), new)| json!({"kind": kind, "name": name, "new": new})).collect::<Vec<_>>(),
         "unlock_all": c.unlocks.unlock_all,
         "presets": state.presets.iter().map(|p| json!({"key": p.row.key, "id": p.row.id, "name_text": p.row.name_text})).collect::<Vec<_>>(),
+        "teammate_card": teammate_card(world),
         "active": c.active,
         "achievements": state.awards.achievements.granted.keys().collect::<Vec<_>>(),
         "graph": c.runner.running.as_ref().map(|r| json!({"id": r.graph, "state": r.state})),
         "queue": c.runner.queue,
     })
+}
+
+/// The open teammate card (`sdk.career.teammate_card`), null while none is up.
+fn teammate_card(world: &World) -> Value {
+    use skate_core::career::presentation::TeammateChoice;
+    let Some(card) = world.get_resource::<crate::career::RewardScreens>().and_then(|s| s.teammate.as_ref()) else { return Value::Null };
+    json!({"n": card.n, "name": card.name, "choice": card.choice.map(TeammateChoice::id), "naming": card.naming(), "away": card.hidden(),
+        "rows": TeammateChoice::ALL.iter().zip(0..).map(|(c, row)| json!({"id": c.id(), "enabled": card.enabled(row)})).collect::<Vec<_>>()})
+}
+
+/// The player's career stats and Personal Bests, read only (`sdk.career.stats`).
+pub(super) fn stats_snapshot(world: &World) -> Value {
+    use skate_core::career_stats::{best, row};
+    let Some(host) = world.get_resource::<crate::career_stats_host::CareerStatsHost>() else { return Value::Null };
+    let mut totals = host.stats.values.clone();
+    // Retail works this row out when it shows it: here the hit row of the ped type hit most.
+    if let Some(v) = totals.get_mut(row::MOST_COLLIDED) {
+        *v = host.stats.most_collided().map_or(0.0, |t| (row::PED_HITS + t) as f32);
+    }
+    json!({"totals": totals, "total_names": row::NAMES.as_slice(), "bests": host.stats.bests, "best_names": best::NAMES.as_slice(),
+        "moved": host.stats.moved})
+}
+
+/// Who rides beside the player in `challenge` when the player picked nobody (None clears it).
+pub(super) fn team_picks(world: &mut World, owner: &str, challenge: &str, characters: Option<Vec<String>>) -> Result<(), String> {
+    let mut poster = world.get_resource_mut::<crate::poster_host::PosterScreen>().ok_or("the challenges are not ready")?;
+    info!("SKATE_CAREER mod {owner} team_picks {challenge} {characters:?}");
+    poster.set_mod_picks(owner, challenge, characters.unwrap_or_default());
+    Ok(())
+}
+
+/// The mod's changes to the Challenge Map's option rules (None clears them); `retail_menus::clear_owner` drops them.
+pub(super) fn map_rules(world: &mut World, owner: &str, rules: Option<skate_mods::ChallengeMapRules>) -> Result<(), String> {
+    let mut menus = world.get_resource_mut::<crate::retail_menus::RetailMenus>().ok_or("menus are not ready")?;
+    let patch = rules.map(|r| skate_core::challenge_map::ChoiceRulesPatch {
+        sign_up_only: r.sign_up_only,
+        sign_up_labels: r.sign_up_labels.into_iter().filter_map(|(t, label)| Some((t.parse().ok()?, label))).collect(),
+        replay_tab: r.replay_tab,
+        never_ask: r.never_ask,
+    });
+    menus.registry.set_choice_rules(skate_core::menus::Owner::Mod(owner.to_owned()), patch);
+    Ok(())
 }
 
 /// Queued career events as `on_event` to every running mod.
@@ -235,6 +278,12 @@ pub(super) fn sync_content(world: &mut World, mods: &Mods) {
 
 /// Every mod stopped: all namespaced flags go (retail flag names have no `:`).
 pub(super) fn clear(world: &mut World) {
+    if let Some(mut poster) = world.get_resource_mut::<crate::poster_host::PosterScreen>() {
+        poster.mod_picks.clear();
+    }
+    if let Some(mut menus) = world.get_resource_mut::<crate::retail_menus::RetailMenus>() {
+        menus.registry.clear_mod_choice_rules();
+    }
     let Some(mut state) = world.get_resource_mut::<CareerState>() else { return };
     let before = state.career.runner.flags.len();
     state.career.runner.flags.retain(|k, _| !k.contains(':'));
@@ -250,6 +299,9 @@ pub(super) fn clear(world: &mut World) {
 
 /// A stopped mod's namespaced flags go; its other career changes stay (see the module doc).
 pub(super) fn clear_owner(world: &mut World, owner: &str) {
+    if let Some(mut poster) = world.get_resource_mut::<crate::poster_host::PosterScreen>() {
+        poster.mod_picks.retain(|(o, _)| o != owner);
+    }
     let Some(mut state) = world.get_resource_mut::<CareerState>() else { return };
     let prefix = format!("{owner}:");
     let before = state.career.runner.flags.len();
@@ -259,5 +311,87 @@ pub(super) fn clear_owner(world: &mut World, owner: &str) {
     }
     if state.career.runner.flags.len() != before {
         state.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{career_stats_host::CareerStatsHost, poster_host::{PosterScreen, TeamSelection}, retail_menus::RetailMenus};
+    use skate_core::{career_stats::{best, row}, challenge_map::ChoiceRules, menus::{MenuData, Owner}};
+
+    #[test]
+    fn the_stats_snapshot_names_every_row() {
+        let mut world = World::new();
+        assert!(stats_snapshot(&world).is_null());
+        let mut host = CareerStatsHost::default();
+        host.record(row::GRIND_DISTANCE, 4.5);
+        host.record(row::PED_HITS + 1, 2.0);
+        host.best(best::GRIND, 3.5);
+        world.insert_resource(host);
+        let s = stats_snapshot(&world);
+        assert_eq!((s["totals"][row::GRIND_DISTANCE].as_f64(), s["total_names"][row::GRIND_DISTANCE].as_str()), (Some(4.5), Some("grind_distance")));
+        assert_eq!((s["bests"][best::GRIND].as_f64(), s["best_names"][best::GRIND].as_str()), (Some(3.5), Some("grind")));
+        assert_eq!(s["totals"][row::MOST_COLLIDED].as_f64(), Some((row::PED_HITS + 1) as f64));
+        for (values, names) in [("totals", "total_names"), ("bests", "best_names")] {
+            assert_eq!(s[values].as_array().map(Vec::len), s[names].as_array().map(Vec::len));
+        }
+    }
+
+    #[test]
+    fn the_teammate_card_shows_while_it_is_up() {
+        use skate_core::career::presentation::TeammateCard;
+        let mut world = World::new();
+        assert!(teammate_card(&world).is_null());
+        world.init_resource::<crate::career::RewardScreens>();
+        assert!(teammate_card(&world).is_null());
+        let mut card = TeammateCard::new(2, false);
+        card.select(1);
+        world.resource_mut::<crate::career::RewardScreens>().teammate = Some(card);
+        assert_eq!(teammate_card(&world), json!({"n": 2, "name": "", "choice": "ID_PRESET_LISTING_TITLE", "naming": true, "away": false, "rows": [
+            {"id": "ID_CREATE_CUSTOM_TEAMMATE", "enabled": false}, {"id": "ID_PRESET_LISTING_TITLE", "enabled": true}, {"id": "ID_COMMON_CONTINUE", "enabled": true}]}));
+    }
+
+    #[test]
+    fn mod_team_picks_yield_to_the_players_and_go_with_the_mod() {
+        let mut world = World::new();
+        world.init_resource::<PosterScreen>();
+        let joined = || vec!["t1".to_owned(), "t2".to_owned()];
+        let riders = |world: &World, id: &str| world.resource::<PosterScreen>().riders(id, joined());
+        assert_eq!(riders(&world, "c1"), joined());
+        team_picks(&mut world, "a", "c1", Some(vec!["t2".into()])).unwrap();
+        team_picks(&mut world, "b", "c1", Some(vec!["pro".into()])).unwrap();
+        assert_eq!(riders(&world, "c1"), ["pro", "t1", "t2"], "the newest mod");
+        assert_eq!(riders(&world, "c2"), joined());
+        // A start without a pick writes an empty selection.
+        world.resource_mut::<PosterScreen>().selection = TeamSelection { challenge: "c1".into(), characters: Vec::new() };
+        clear_owner(&mut world, "b");
+        assert_eq!(riders(&world, "c1"), ["t2", "t1"]);
+        let own = TeamSelection { challenge: "c1".into(), characters: vec!["t1".into()] };
+        world.resource_mut::<PosterScreen>().selection = own.clone();
+        assert_eq!(riders(&world, "c1"), ["t1", "t2"], "the player's pick wins");
+        assert_eq!(world.resource::<PosterScreen>().default_riders("c1", joined()), ["t2", "t1"], "a new poster lists the mod's");
+        clear_owner(&mut world, "a");
+        assert_eq!(world.resource::<PosterScreen>().selection, own, "and stays");
+        team_picks(&mut world, "a", "c2", Some(vec!["t2".into()])).unwrap();
+        team_picks(&mut world, "a", "c2", None).unwrap();
+        assert!(world.resource::<PosterScreen>().mod_picks.is_empty());
+    }
+
+    #[test]
+    fn map_rules_patch_retails_and_go_with_the_mod() {
+        let mut world = World::new();
+        world.insert_resource(RetailMenus::new(MenuData::default(), true));
+        let rules = |world: &World| world.resource::<RetailMenus>().registry.choice_rules();
+        let patch = skate_mods::ChallengeMapRules { sign_up_labels: [("31".to_owned(), "ID_X".to_owned())].into(), never_ask: Some(Vec::new()),
+            ..Default::default() };
+        map_rules(&mut world, "a", Some(patch.clone())).unwrap();
+        let now = rules(&world);
+        assert_eq!((now.sign_up_labels[&31].as_str(), now.never_ask.len(), now.sign_up_only), ("ID_X", 0, ChoiceRules::default().sign_up_only));
+        world.resource_mut::<RetailMenus>().registry.remove_owner(&Owner::Mod("a".into()));
+        assert_eq!(rules(&world), ChoiceRules::default());
+        map_rules(&mut world, "a", Some(patch)).unwrap();
+        clear(&mut world);
+        assert_eq!(rules(&world), ChoiceRules::default());
     }
 }

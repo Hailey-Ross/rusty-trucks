@@ -3921,6 +3921,7 @@ guess_AudioSystem_SetGameMode 0x82482C50 f
 guess_Speech_UpdateDuckUnlessMode5 0x82482C68 f
 guess_MusicSystem_OnNotifyCode11 0x82482CE8 f
 guess_Speech_SetMusicFieldAndTakeLine 0x82482D38 f
+guess_Speech_PreloadLine 0x82482DB8 f
 guess_AudioMgr_PlaySpeechDirect 0x82482E28 f
 guess_Audio_ReturnFalse 0x82482F40 f
 AttribRef_GetFieldBF6096EA 0x82482F70 f
@@ -4176,7 +4177,7 @@ guess_MusicSystem_SelectGameStateMusic 0x8249C9E8 f
 guess_MusicSystem_StartChallengeMode 0x8249CE90 f
 RaceAI_UpdateEnvironmentState 0x8249D070 f
 guess_MusicSystem_PickEnvironmentTrack 0x8249D578 f
-guess_MusicSystem_UpdateChallengeMusic 0x8249DC60 f
+MusicSystem_UpdateChase 0x8249DC60 f
 guess_MusicSystem_UpdateDucking 0x8249DE98 f
 guess_MusicSystem_ResumePath 0x8249E090 f
 guess_MissionMusic_ClearTarget 0x8249E160 f
@@ -6558,6 +6559,7 @@ guess_ChallengeHOMManager_SignUpGate 0x82568FA8 f
 guess_WorldMarkers_CopyChaseFlags 0x82569058 f
 guess_WorldMarkers_AddEntry 0x825690E0 f
 guess_World_ToggleMarkersOnChaseChange 0x825691E0 f
+guess_IntroSign_SetVisuals 0x82569450 f
 guess_ChallengeHOMManager_InitEntry 0x82569478 f
 ChallengeHOMManager_OnBailEnd 0x825694D8 f
 guess_TeamBrand_UnlockVec 0x82569678 f
@@ -7143,6 +7145,7 @@ guess_SkaterMotionGraph_DeletingDtor 0x8258F420 f
 SkaterMotionGraph_Ctor 0x8258F488 f
 guess_IntentMap_Ctor 0x8258F638 f
 SkaterMotionGraph_AddMgAttribute 0x8258F6E0 f
+guess_MotionGraph_PublishGesture 0x8258FB30 f
 AttribRef_InitClassE34B3BACEEAF190B 0x8258FC58 f
 guess_Rumble_ChannelVec 0x8258FCC0 f
 Vec3_StoreZero 0x8258FD90 f
@@ -7300,6 +7303,7 @@ guess_HashMap_HashEntries 0x8259C7D0 f
 guess_SkaterPart_SumEightWeights 0x8259C8A0 f
 guess_SkaterValue_ScaleByAttribA28E 0x8259C8E8 f
 guess_SkaterValue_GetRecord28Float24 0x8259C9A0 f
+Rumble_LandingWheelLevels 0x8259C9B0 f
 guess_SkaterValue_SumRecord28Floats 0x8259CA60 f
 RumbleSrc_OnBoardWheelsDown 0x8259CB30 f
 guess_SkaterValue_GetVectorLengthIfCount 0x8259CB68 f
@@ -7952,6 +7956,8 @@ guess_Score_FormatPointsTextA 0x825BCB08 f
 Text_FormatScoreOrDNF 0x825BCB88 f
 guess_Text_FormatDistance 0x825BCC10 f
 guess_Text_FormatTimeOrDash 0x825BCCB8 f
+guess_EndDialog_CompareRowsByIntScore 0x825BCD58 f
+guess_EndDialog_CompareRowsByFloatScore 0x825BCD90 f
 guess_Mission_GetPlayerOrderEntry 0x825BCDC8 f
 guess_Mission_BuildTeamResultEntry 0x825BCE90 f
 FeNative_Mission_GetLocalPlayerTeam 0x825BD088 f
@@ -8190,6 +8196,7 @@ guess_Player_UnspawnAndAbandon 0x825C9118 f
 guess_Player_SpawnAtPositionB 0x825C91F8 f
 guess_Player_Unspawn 0x825C9350 f
 PostMsg_UnspawnPlayer 0x825C9498 f
+guess_Dropper_OnPopupAnswer 0x825C9568 f
 guess_PresHudGroup_SyncFlag 0x825C9580 f
 guess_PresHudGroup_ClearBit 0x825C96E0 f
 guess_FE_ParkObjectEdit_InitPickRecord 0x825C9780 f
@@ -8257,6 +8264,7 @@ FE_ParkSetup_ShowApplyAllColorPopup 0x825D07C0 f
 FE_ParkSetup_ShowApplyAllStylePopup 0x825D0890 f
 guess_FE_ParkSetupScreen_OnPlaceConfirm 0x825D0960 f
 guess_FE_ParkSetupScreen_OnPlaceCancel 0x825D0A00 f
+guess_QuickMenu_OnPasteAnswer 0x825D0A88 f
 guess_FE_ParkSetupScreen_BeginSave 0x825D0A98 f
 guess_FE_ParkSetupScreen_ApplyPick 0x825D0B20 f
 guess_ParkSetup_CanChangeStyle 0x825D0BA8 f
@@ -8633,7 +8641,7 @@ guess_FEStateMan_RefreshUiPosition 0x825EFE38 f
 guess_FEStateMan_GetTopScreenWord 0x825EFEE0 f
 guess_FEStateMan_SkipNis 0x825EFF98 f
 guess_FEStateMan_GetScreenCount 0x825EFFD8 f
-guess_FEStateMan_PushPending 0x825F0028 f
+FEOverlay_OpenCard 0x825F0028 f
 guess_FEStateMan_ProcessQueue 0x825F0320 f
 guess_FEStateMan_RebuildStack 0x825F0560 f
 guess_FEStateMan_EraseScreenAt 0x825F0880 f
@@ -10301,6 +10309,7 @@ guess_NISCameraTrack_CopyCurrentXform 0x82672118 f
 guess_NISCameraTrack_GetCurrent 0x82672178 f
 guess_Math_MulMatrix3x4 0x826721F8 f
 guess_NISScene_GetValue44 0x82672390 f
+NISClock_SetTime 0x826723D8 f
 guess_NISScene_IsSlot38Zero 0x82672400 f
 guess_NISScene_IsSlot3CZero 0x82672450 f
 guess_NISScene_BuildFrame 0x82672568 f
@@ -10315,6 +10324,7 @@ guess_NISScene_GetIndexPlus6 0x82672E30 f
 guess_NIS_GetAttachPointName 0x82672E80 f
 guess_NIS_GetSkaterAttachXform 0x82672EF8 f
 guess_NIS_GetSkaterAttachXformTuned 0x82673560 f
+NISGameInterface_SetTime 0x82673C38 f
 guess_NIS_MapSceneKindToCameraMode 0x82673C60 f
 guess_NIS_QueryWorldCollision 0x82673DD0 f
 guess_NIS_FindLoadedScene 0x82673FD8 f
@@ -10327,9 +10337,12 @@ guess_Vt82306F30_DeletingDtor 0x826747D8 f
 guess_NIS_SnapMarqueeCamera 0x82674860 f
 guess_NIS_GetCameraPosition 0x826749D0 f
 guess_NIS_GetCameraForward 0x82674A68 f
+NISCamera_SetRate 0x82674BA0 f
+guess_NISCamera_SetViewAngle 0x82674C08 f
 guess_Vt82306EE0_DeletingDtor 0x82674C48 f
 guess_NIS_FindFirstFlaggedSkater 0x82674CE0 f
 guess_NIS_GetSkaterRootXform 0x82674DC8 f
+guess_NISCamera_GetLagOffset 0x82674F60 f
 guess_Vt823065C0_Ctor 0x82675000 f
 guess_NISCamera_Reset 0x826750E0 f
 guess_NISCamera_SetTarget 0x82675178 f
@@ -10351,6 +10364,7 @@ guess_IceWidget_DrawParam10 0x82676220 f
 guess_IceWidget_RFocus_Ctor 0x826762C8 f
 guess_IceWidget_RFocusDeletingDtor 0x826763F0 f
 guess_IceWidget_RFocusDtor 0x82676480 f
+guess_NISCamera_ResetLens 0x82676510 f
 guess_IceTake_ApplyCameraDof 0x826765C0 f
 guess_IceTake_ProjectPointToCamSpace 0x82676778 f
 guess_IceWidget_LabelIfParam69 0x82676900 f
@@ -10358,12 +10372,14 @@ guess_IceWidget_DrawParam13 0x82676998 f
 guess_IceWidget_Lens_Ctor 0x82676A48 f
 guess_IceWidget_LensDeletingDtor 0x82676B70 f
 guess_IceWidget_LensDtor 0x82676C00 f
+guess_NISCamera_ResetBlur 0x82676C90 f
 guess_IceTake_ApplyCameraFov 0x82676D48 f
 guess_IceWidget_LabelIfParam65 0x82676EF8 f
 guess_IceWidget_DrawParamE 0x82676F90 f
 guess_IceWidget_Fade_Ctor 0x82677090 f
 guess_IceWidget_FadeDeletingDtor 0x826771B0 f
 guess_IceWidget_FadeDtor 0x82677240 f
+IceTake_ApplyFade 0x82677318 f
 guess_IceWidget_LabelIfParam6E 0x82677438 f
 guess_IceWidget_LightRig_Ctor 0x82677578 f
 guess_IceWidget_LightRigDeletingDtor 0x826776C0 f
@@ -10415,19 +10431,19 @@ guess_IceWidget_DrawParam31 0x82679A98 f
 guess_IceWidget_Contrast_Ctor 0x82679B28 f
 guess_IceWidget_ContrastDeletingDtor 0x82679C50 f
 guess_IceWidget_ContrastDtor 0x82679CE0 f
-guess_IceEnv_SetContrast 0x82679D70 f
+IceEnv_SetContrast 0x82679D70 f
 guess_IceWidget_LabelIfParam78 0x82679EC0 f
 guess_IceWidget_DrawParam38 0x82679F58 f
 guess_IceWidget_Saturate_Ctor 0x8267A008 f
 guess_IceWidget_SaturateDeletingDtor 0x8267A130 f
 guess_IceWidget_SaturateDtor 0x8267A1C0 f
-guess_IceEnv_SetSaturation 0x8267A250 f
+IceEnv_SetSaturation 0x8267A250 f
 guess_IceWidget_LabelIfParam79 0x8267A378 f
 guess_IceWidget_DrawParam3A 0x8267A410 f
 guess_IceWidget_Vt82306AA8_Ctor 0x8267A498 f
 guess_IceWidget_Vt82306AA8DeletingDtor 0x8267A6B8 f
 guess_IceWidget_Vt82306AA8Dtor 0x8267A748 f
-guess_IceTake_ApplyColorGrade 0x8267A840 f
+IceTake_ApplyTint 0x8267A840 f
 guess_IceWidget_LabelIfParam7C 0x8267AA50 f
 guess_IceTake_DebugDrawColors 0x8267AAE8 f
 guess_IceWidget_CharacterEffectMask_Ctor 0x8267AD08 f
@@ -10449,6 +10465,7 @@ guess_IceWidget_DrawParam43 0x8267B810 f
 guess_IceWidget_Shadows_Ctor 0x8267B870 f
 guess_IceWidget_ShadowsDeletingDtor 0x8267B988 f
 guess_IceWidget_ShadowsDtor 0x8267BA18 f
+IceTake_ApplyShadow 0x8267BAA8 f
 guess_IceWidget_LabelIfParam7F 0x8267BB90 f
 guess_IceWidget_DrawParam47 0x8267BC40 f
 guess_IceWidget_ShadowBias_Ctor 0x8267BCF8 f
@@ -10474,12 +10491,13 @@ guess_IceWidget_DrawParam4C 0x8267CAE8 f
 guess_IceWidget_SunDirection_Ctor 0x8267CB48 f
 guess_IceWidget_SunDirectionDeletingDtor 0x8267CC68 f
 guess_IceWidget_SunDirectionDtor 0x8267CCF8 f
-guess_IceTake_ApplyIntParam4E 0x8267CD88 f
+IceTake_ApplySunDirection 0x8267CD88 f
 guess_IceWidget_LabelIfParam85 0x8267CED8 f
 guess_IceWidget_DrawParam50 0x8267CF88 f
 guess_IceWidget_AudioEffect_Ctor 0x8267D040 f
 guess_IceWidget_AudioEffectDeletingDtor 0x8267D160 f
 guess_IceWidget_AudioEffectDtor 0x8267D1F0 f
+guess_IceTake_ResetSpeechSkipCurrent 0x8267D280 f
 guess_IceTake_ApplyEventTrack86 0x8267D298 f
 guess_IceWidget_LabelIfParam86 0x8267D408 f
 guess_IceWidget_AudioMusic_Ctor 0x8267D690 f
@@ -10491,13 +10509,14 @@ FEMsg_EnumNameA 0x8267DB78 f
 guess_IceWidget_AudioSpeech_Ctor 0x8267DD00 f
 guess_IceWidget_AudioSpeechDeletingDtor 0x8267DE20 f
 guess_IceWidget_AudioSpeechDtor 0x8267DEB0 f
-guess_IceTake_ApplyEventTrack8A 0x8267DF58 f
+guess_IceTake_ResetSpeech 0x8267DF40 f
+IceTake_ApplySpeech 0x8267DF58 f
 guess_IceWidget_LabelIfParam8A 0x8267E130 f
 FEMsg_EnumNameB 0x8267E268 f
 guess_IceWidget_AudioPost_Ctor 0x8267E448 f
 guess_IceWidget_AudioPostDeletingDtor 0x8267E568 f
 guess_IceWidget_AudioPostDtor 0x8267E5F8 f
-guess_IceTake_ApplyEventTrack8D 0x8267E688 f
+IceTake_ApplyPostEvent 0x8267E688 f
 guess_IceWidget_LabelIfParam8D 0x8267E7F0 f
 FEMsg_EnumNameC 0x8267E8F0 f
 guess_IceWidget_Freeze_Ctor 0x8267EA78 f
@@ -10508,8 +10527,8 @@ guess_IceWidget_LabelIfParam8F_8267EED8 0x8267EED8 f
 guess_IceTake_GetPropertyText 0x8267EFE0 f
 guess_IceTake_DebugPrintMode 0x8267F0A0 f
 NIS_ApplyFreezeCmd 0x8267F168 f
-guess_NIS_FEFadeStepA 0x8267F778 f
-guess_NIS_FEFadeStepB 0x8267F860 f
+NISFlash_StartPhoto 0x8267F778 f
+NISFlash_StartRestart 0x8267F860 f
 guess_MsgQueue_PostLocked 0x8267F950 f
 guess_Vector_InsertBytes 0x8267FA48 f
 guess_NIS_CopyMarqueeXform 0x8267FBD0 f
@@ -10955,6 +10974,7 @@ SGBehaviour_ChannelGreetWantTarget_Ctor 0x8269F9F0 f
 SGBehaviour_ChannelGreetWantTarget_Slot12 0x8269FAC0 f
 SGBehaviour_ChannelGreetWantTarget_Slot13 0x8269FC30 f
 SGBehaviour_AlertToWantTarget_Slot12 0x8269FD70 f
+LookAtTarget_End 0x8269FDC0 f
 PedAI_ApproachWantTarget 0x8269FDF0 f
 SGBehaviour_StopChannel_Slot12 0x8269FEB8 f
 SGBehaviour_Spectate_Ctor 0x8269FEE8 f
@@ -14441,7 +14461,7 @@ guess_MVManager_BroadcastToEntries 0x827A6CE8 f
 guess_PresView_SetupSurfaces 0x827A6D78 f
 guess_PresCamera_InitAttribRefs 0x827A6E70 f
 guess_PresCamera_AttribRefsBody 0x827A6F60 f
-guess_Pres_EnvFadeRampStep 0x827A71D8 f
+NISFlash_RampValue 0x827A71D8 f
 guess_EnvBlend_UpdateLightFog 0x827A7298 f
 guess_PresCamera_InitDefaults 0x827A73C8 f
 guess_ReplayProvider2_Dtor 0x827A7620 f
@@ -15783,6 +15803,8 @@ guess_NISMan_PickRandomTakeA 0x82827A60 f
 guess_NISMan_PickRandomTakeB 0x82827B98 f
 SceneMgr_SetField1C 0x82827CD0 f
 DataMan_GetController 0x82827CF8 f
+ScenePlayer_SetTakeRate 0x82827D20 f
+ScenePlayer_GetRate 0x82827D40 f
 guess_PedBrainVt82312478_DeletingDtorA 0x82827D60 f
 guess_SceneDir_CountIce 0x82827DE8 f
 IceCamera_LoadTrack 0x82827EB0 f
@@ -16556,7 +16578,7 @@ guess_GameSession_UpdateTimedScore 0x8285E5B8 f
 guess_NISLoader_GetLoadState 0x8285E760 f
 guess_NISLoader_UnloadAll 0x8285E7F8 f
 guess_NISLoader_LoadByName 0x8285E888 f
-guess_GameSession_StartMission 0x8285E968 f
+NIS_StartBasic 0x8285E968 f
 guess_GameSession_PostVisualTransition 0x8285EC08 f
 guess_GameSession_SmallBody 0x8285EE18 f
 guess_GameSession_SwapPair 0x8285EF78 f
@@ -16920,6 +16942,7 @@ guess_ParkSetup_CollectValuesFromMap 0x8287DB88 f
 guess_ParkPiece_GetWorldPosition 0x8287E1D0 f
 guess_ParkSetup_ItemKeyDiffersFromCurrent 0x8287E390 f
 guess_ParkPlacement_CanPlace 0x8287E3F0 f
+guess_ParkObject_SetTint 0x8287E460 f
 guess_ParkSetup_ItemFlagSet 0x8287E4C0 f
 guess_ParkSetup_GetPieceCategory 0x8287E520 f
 guess_ParkSetup_FindItemByKey 0x8287E588 f
@@ -17058,7 +17081,9 @@ guess_ParkSetup_IsPickedValid 0x82889D08 f
 guess_PinPlayer_StopObjectB 0x82889DA0 f
 guess_PinPlayer_StopObjectC 0x82889E38 f
 guess_ParkSetup_SetBusyAndNotify 0x82889EA8 f
+guess_Dropper_PlaceWithSnap 0x82889F58 f
 guess_ParkSetup_FreeArray1374 0x8288A540 f
+guess_Dropper_FindSnap 0x8288A5E0 f
 guess_NetSession_StateVecB 0x8288AB50 f
 guess_ProcSnap_CopyVectors 0x8288AC90 f
 guess_ParkSetup_EvalPieceQueryA 0x8288ADA8 f
@@ -26072,6 +26097,7 @@ Noise1D_Sample 0x82C8CAB0 f
 guess_Noise_FractalSum6 0x82C8CBA0 f
 guess_IceLiteTake_UpdateChildren 0x82C8CC20 f
 guess_ReplayMixer_CountClipKinds 0x82C8CCC0 f
+guess_ReplayDataMan_GetFrame 0x82C8CDB8 f
 Object_GetField0C 0x82C8CDC0 f
 guess_IceLiteCam_DestroySingleton 0x82C8CDD0 f
 guess_IceLiteCam_IsStateZero 0x82C8CFE0 f
@@ -30928,6 +30954,7 @@ guess_AptValue_NumberToString 0x82E51178 f
 guess_Apt_ReallocGlobal7554 0x82E52FE0 f
 guess_AptMovieClip_LocalToGlobal 0x82E53B88 f
 guess_AptMovieClip_GlobalToLocal 0x82E53CF0 f
+guess_AemsCommand_ResolveName 0x82E54020 f
 guess_Apt_ReleaseGlobals5EC 0x82E55750 f
 guess_AptObject_Ctor 0x82E55C00 f
 guess_AptDisplay_DispatchEvent4 0x82E55DA8 f

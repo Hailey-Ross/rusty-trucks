@@ -61,6 +61,11 @@ pub(crate) struct Frame {
     pub revert_exited: bool,
     /// GlobalMetrics +0x14 input byte +0x7C (82DAA8E0); its writer is not found (b1105), taken as set.
     pub metrics_124: bool,
+    /// The hips and the packed surface straight under them (Ground +0xC0, +0x104).
+    pub hips: [f32; 3],
+    pub ground: Option<u32>,
+    /// What the air passed over, per context group.
+    pub over: [u32; skate_core::challenges::context_set::GROUPS],
 }
 
 /// The Ground collector's hold thresholds (82DAB2A8, research b1070), retail values as defaults.
@@ -95,6 +100,10 @@ pub(crate) enum StatEvent {
     BodyFlipAttempt,
     /// The air ended landed with this many body flips (82773C00, |P+0x2674|).
     BodyFlips(u32),
+    /// An air ended landed (0x82773C00).
+    Air { air: skate_core::challenges::contest_run::CompletedAir, over: [u32; skate_core::challenges::context_set::GROUPS] },
+    /// A sequence ended without a bail (0x827743A0).
+    Sequence { points: f32, seconds: f32, tricks: u32 },
 }
 /// One banked sequence: its score and whether it ended in a bail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +120,13 @@ pub(crate) struct BankedSequence {
 pub(crate) const SEQUENCE_CATEGORIES: usize = 14;
 
 const BANKED_CAP: usize = 16;
+
+/// What an air's points are multiplied by for passing over vehicles, peds, skaters and props (82DA8550), each once.
+fn over_factor(over: [u32; skate_core::challenges::context_set::GROUPS], scalar: impl Fn(u16) -> f32) -> f32 {
+    use skate_core::challenges::context_set::{GROUP_PEDS, GROUP_SKATERS, GROUP_VEHICLES, GROUP_WORLD_OBJECTS};
+    [(GROUP_VEHICLES, 0x644), (GROUP_PEDS, 0x654), (GROUP_SKATERS, 0x64c), (GROUP_WORLD_OBJECTS as usize, 0x65c)]
+        .into_iter().filter(|(group, _)| over[*group] > 0).map(|(_, offset)| scalar(offset)).product()
+}
 
 pub(crate) struct Runtime {
     pub data: ScoringData,
@@ -143,6 +159,8 @@ pub(crate) struct Runtime {
     air_horizontal: f32,
     air_height: f32,
     air_grab_time: f32,
+    air_rise: f32,
+    air_gaps: skate_core::scoring::gap::AirGaps,
     completed_airs: Vec<skate_core::challenges::contest_run::CompletedAir>,
     /// Grind lengths committed this frame (82DA9B08 counted branch: P+0x3927, the grind tracker's distance P+0x38F0).
     completed_grinds: Vec<f32>,
@@ -154,6 +172,7 @@ pub(crate) struct Runtime {
     manual_exits: u32,
     revert_id: Option<usize>,
     sequence_active: bool,
+    sequence_seconds: f32,
     pub(crate) holds: SequenceHolds,
     /// Input +0xAE4 bit 30 -> Ground +0x3B1 (82DA3C68): set in free skate, clear while a contest runs (b1104).
     pub(crate) score_gate: bool,
@@ -242,6 +261,8 @@ impl Runtime {
             air_horizontal: 0.,
             air_height: 0.,
             air_grab_time: 0.,
+            air_rise: 0.,
+            air_gaps: Default::default(),
             completed_airs: Vec::new(),
             completed_grinds: Vec::new(),
             landing_countdown: 0,
@@ -251,6 +272,7 @@ impl Runtime {
             manual_exits: 0,
             revert_id: None,
             sequence_active: false,
+            sequence_seconds: 0.,
             holds: SequenceHolds::default(),
             score_gate: true,
             sequence_score: 0.,
@@ -671,15 +693,22 @@ impl Runtime {
                     self.seq_flipped = true;
                 }
                 if complete {
-                    self.completed_airs.push(skate_core::challenges::contest_run::CompletedAir {
+                    self.air_gaps.land(f.ground, f.hips);
+                    let air = skate_core::challenges::contest_run::CompletedAir {
                         ticks: self.collector_ticks,
                         horizontal_distance: self.air_horizontal,
                         height: self.air_height,
                         grab_time: self.air_grab_time,
                         spin_half_turns: self.spin_turns,
                         flips: self.body_flip_count,
-                    });
-                    for (i, reward) in self.air_metrics.into_iter().enumerate() {
+                        rise: self.air_rise,
+                        grass_gap: self.air_gaps.grass.total(),
+                        stair_gap: self.air_gaps.stairs.total(),
+                    };
+                    self.completed_airs.push(air);
+                    self.stat_events.push(StatEvent::Air { air, over: f.over });
+                    let over = over_factor(f.over, |offset| self.data.collector.scalar(offset));
+                    for (i, reward) in self.air_metrics.map(|m| m * over).into_iter().enumerate() {
                         // Skate 3 ExitAir82DA86B4..86F4 credits built-in metric
                         // IDs directly. These have enum metadata, but no VLT
                         // scorable record; descriptor lookup would discard them.
@@ -702,7 +731,8 @@ impl Runtime {
             self.spin_turns = 0;
             self.body_flip_count = 0;
             self.air_metrics = [0.; 5];
-            (self.air_horizontal, self.air_height, self.air_grab_time) = (0., 0., 0.);
+            (self.air_horizontal, self.air_height, self.air_grab_time, self.air_rise) = (0., 0., 0., 0.);
+            self.air_gaps = skate_core::scoring::gap::AirGaps::start(f.ground);
             self.air_repetition = 1.;
             self.air_repetition_set = false;
             self.air_factor = 1.;
@@ -815,6 +845,8 @@ impl Runtime {
             let scale = self.air_factor * self.air_repetition;
             self.air_horizontal = (dx * dx + dz * dz).sqrt();
             self.air_height = self.peak - self.start[1];
+            self.air_rise = f.position[1] - self.start[1];
+            self.air_gaps.update(f.ground, f.hips);
             self.air_metrics[0] =
                 self.data.collector.curve(0x3c0, self.air_horizontal) * scale;
             self.air_metrics[1] =
@@ -991,6 +1023,7 @@ impl Runtime {
             .timer
             .advance(f.dt, self.data.combo_drain, combo_scale, false);
         let bailout = self.collector == Collector::None && self.sequence_active;
+        self.sequence_seconds = if self.sequence_active { self.sequence_seconds + f.dt } else { 0. };
         // 82DA37B0 finishes the sequence on the first update slot 5 answers false.
         if self.sequence_active && (bailout || self.idle_ticks >= 1 && self.landing_countdown == 0)
         {
@@ -1004,6 +1037,10 @@ impl Runtime {
             self.sequence_score =
                 self.session
                     .publish_sequence(&self.data.session_rules(), 1., bailout, true);
+            if !bailout {
+                self.stat_events.push(StatEvent::Sequence { points: self.sequence_score, seconds: self.sequence_seconds,
+                    tricks: self.seq_tricks.iter().map(|n| u32::from(*n)).sum() });
+            }
             if self.banked.len() < BANKED_CAP {
                 self.banked.push(BankedSequence { score: self.sequence_score as i32, wiped_out: bailout, tricks: self.seq_tricks, flipped: self.seq_flipped });
             }

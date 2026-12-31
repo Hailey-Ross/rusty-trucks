@@ -1608,9 +1608,9 @@ traces (last 40): {:?}", game.calls, &traces[traces.len().saturating_sub(40)..])
         if set.has_named_image("fe/source/images/map/map1024") {
             assert!(set.image("image/fe/source/images/map/map1024").is_some());
         }
-        // A on the first folder (Downtown) through the movie's picker, then A on its first location.
+        // A on the first folder (Downtown) through the movie's picker, on its first location, then on its page's Teleport.
         let mut selected = None;
-        for _ in 0..2 {
+        for _ in 0..3 {
             stage.call_path("_global.ScreenManager.UpdateInput", vec![Value::Text(id.clone()), Value::Text("2".into()), Value::Text("0".into())], &mut game).unwrap();
             for _ in 0..8 {
                 stage.update(16.0, &movies, &mut game).unwrap();
@@ -1625,8 +1625,90 @@ traces (last 40): {:?}", game.calls, &traces[traces.len().saturating_sub(40)..])
             selected = selected.or(game.challenge_map.selected.clone());
         }
         eprintln!("stack {:?} selected {selected:?} calls after keys {:?}", game.challenge_map.state.stack, game.calls);
-        assert_eq!(game.challenge_map.state.stack.len(), 1, "A opened the Downtown folder");
-        assert!(selected.is_some_and(|e| e.kind == skate_core::menus::EntryKind::FeLocation), "A picked a location");
+        assert_eq!(game.challenge_map.state.stack.len(), 2, "A opened the Downtown folder, then a location's page");
+        assert!(selected.is_some_and(|p| p.entry.kind == skate_core::menus::EntryKind::FeLocation), "A picked its Teleport");
+    }
+
+    /// A challenge's page in the retail movie: its three options, the teammate page's two picks and back, then Sign Up
+    /// with them. Data-gated.
+    #[test]
+    fn retail_challenge_map_page_picks_teammates_and_signs_up() {
+        use skate_core::challenge_map::{Card, ChoiceKind};
+        use skate_core::challenges::poster::{Mate, PosterView, TeamPick};
+        use skate_core::menus::{facts, EntryKind, EntryRef, Handler, MapNode, Owner};
+        let Some(root) = crate::apt_imports::test_menu_set() else {
+            return;
+        };
+        let set = crate::retail_menu_movies::RetailMenuMovies::read(&root).unwrap();
+        let movies = set.movies.clone();
+        let (mut data, loaded) = crate::retail_menus::read(&crate::apt_imports::main_checkout().join("assets"));
+        if !loaded || !movies.contains_key("source/screens/map/challengemap") {
+            eprintln!("skipped: no menu tables or no challenge map");
+            return;
+        }
+        let node = |kind, key: &str, parent: Option<&str>| MapNode { entry: EntryRef::map(kind, key),
+            parent: parent.map(|p| EntryRef::map(EntryKind::MapListing, p)), label: format!("ID_{key}"), order: 0 };
+        data.map_nodes = vec![node(EntryKind::MapListing, "progression", None), node(EntryKind::MapListing, "progression_active", Some("progression")),
+            node(EntryKind::Challenge, "c1", Some("progression_active"))];
+        let mut registry = crate::retail_menus::RetailMenus::new(data, true).registry;
+        registry.register_handler(EntryRef::map(EntryKind::Challenge, "c1"),
+            Handler { owner: Owner::Engine("signup:c1".into()), select: true, highlight: false, callback: None });
+        let context = skate_core::menus::MenuContext::new("Career").with(facts::GAME_MODE, 1.0);
+        let language = movies.get("source/screens/main/core_menu").map(|m| m.text_assets.language.clone()).unwrap_or_default();
+        let mut game = crate::crossbar_host::FrontEnd::new(&registry, &context, &language);
+        game.challenge_map.open(&registry, &context, "progression");
+        let mate = |n: usize| Mate { character: format!("teammate_0{n}"), name: format!("#Mate{n}") };
+        let team = TeamPick::new("Team".into(), (1..5).map(mate).collect(), (1..3).map(mate).collect());
+        let view = PosterView { challenge_id: "c1".into(), can_sign_up: true, teammates: true, team: Some(team), ..Default::default() };
+        game.challenge_map.state.cards = std::sync::Arc::new([("c1".to_owned(), Card { challenge_type: 8, view, new: false })].into());
+        let mut stage = Stage::new(&game).unwrap();
+        stage.load_root("source/screens/main", &movies, &mut game).unwrap();
+        for _ in 0..4 {
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        let text = |s: &str| Value::Text(s.into());
+        stage.call_path("_global.ScreenManager.RegisterTemplate", vec![text("ChallengeMap")], &mut game).unwrap();
+        for (name, i) in [("AptNext", "2"), ("AptPrevious", "3"), ("AptUp", "12"), ("AptDown", "13")] {
+            stage.call_path("_level0._root.RegisterAptInputEnum", vec![text(name), text(i)], &mut game).unwrap();
+        }
+        let args = ["source/screens/map/challengemap.swf", "screen", "0", "ChallengeMap"].map(text).to_vec();
+        stage.call_path("_global.ScreenManager.OpenScreen", args, &mut game).unwrap();
+        for _ in 0..120 {
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        let id = game.calls.iter().find_map(|c| c.strip_prefix("Game.OnScreenLoaded(")).map(|c| c.trim_end_matches(')').to_owned()).expect("the movie loaded");
+        // A key to the movie, then the states it queued, as the stage posts them.
+        let key = |stage: &mut Stage, game: &mut crate::crossbar_host::FrontEnd, key: Option<&str>| {
+            if let Some(key) = key {
+                stage.call_path("_global.ScreenManager.UpdateInput", vec![text(&id), text(key), text("0")], game).unwrap();
+            }
+            for _ in 0..8 {
+                stage.update(16.0, &movies, game).unwrap();
+            }
+            for state in std::mem::take(&mut game.challenge_map.states) {
+                stage.call_path("_global.ScreenManager.SetScreenState", vec![text(&id), text(&state.to_string())], game).unwrap();
+            }
+            for _ in 0..8 {
+                stage.update(16.0, &movies, game).unwrap();
+            }
+        };
+        key(&mut stage, &mut game, None);
+        key(&mut stage, &mut game, Some("2"));
+        assert!(game.challenge_map.state.page().is_some(), "A opened the challenge's page");
+        key(&mut stage, &mut game, Some("13"));
+        key(&mut stage, &mut game, Some("13"));
+        key(&mut stage, &mut game, Some("2"));
+        assert!(game.challenge_map.state.picking(), "the third option is Pick Teammates; calls {:?}", game.calls);
+        key(&mut stage, &mut game, Some("2"));
+        assert!(game.challenge_map.state.picking());
+        key(&mut stage, &mut game, Some("2"));
+        assert!(!game.challenge_map.state.picking(), "the last slot returns to the page");
+        key(&mut stage, &mut game, Some("2"));
+        let pick = game.challenge_map.selected.take().expect("A on Sign Up");
+        assert_eq!((pick.kind, pick.teammates), (ChoiceKind::SignUp, vec!["teammate_01".to_owned(), "teammate_02".to_owned()]));
+        let unanswered: Vec<&String> = game.calls.iter().filter(|c| ["FEChallengeMap.", "TeammateSelect."].iter().any(|o| c.starts_with(o))).collect();
+        assert!(unanswered.is_empty(), "calls nobody answered: {unanswered:?}");
+        assert!(stage.draw(|key, movie| set.scene(key, movie)).is_ok());
     }
 
     /// The Trick Guide (pause menu Learn > Trick Guide, template 29 TrickTutorial, movie tricks/trickguide) through the
@@ -2065,6 +2147,105 @@ traces (last 40): {:?}", game.calls, &traces[traces.len().saturating_sub(40)..])
         }
         eprintln!("draws before {before}, with the poster {}", draws.len());
         assert!(draws.len() > before + 4, "the poster adds no draws ({before} -> {})", draws.len());
+    }
+
+    /// The poster's teammate page (movie state 30) in the retail movie: the picker skips the team name header and a
+    /// picked member, so two A presses pick members 1 and 2. Data-gated.
+    #[test]
+    fn retail_pick_teammates_page_moves_past_a_picked_member() {
+        use skate_core::challenges::poster::{Mate, Outcome, Poster, PosterView, TeamPick, STATE_PICK_TEAMMATES, STATE_SIGN_UP};
+        let Some(root) = crate::apt_imports::test_menu_set() else {
+            return;
+        };
+        let set = crate::retail_menu_movies::RetailMenuMovies::read(&root).unwrap();
+        let movies = set.movies.clone();
+        let (data, loaded) = crate::retail_menus::read(&crate::apt_imports::main_checkout().join("assets"));
+        if !loaded || !movies.contains_key("source/screens/challenge/challenge_signup") {
+            eprintln!("skipped: no menu tables or no challenge_signup");
+            return;
+        }
+        let registry = crate::retail_menus::RetailMenus::new(data, true).registry;
+        let context = skate_core::menus::MenuContext::new("FreePlay");
+        let language = movies.get("source/screens/main/core_menu").map(|m| m.text_assets.language.clone()).unwrap_or_default();
+        let mut game = crate::crossbar_host::FrontEnd::new(&registry, &context, &language);
+        let mate = |n: usize| Mate { character: format!("teammate_0{n}"), name: format!("#Mate{n}") };
+        let team = TeamPick::new("Team".into(), (1..5).map(mate).collect(), (1..3).map(mate).collect());
+        let view = PosterView { can_sign_up: true, teammates: true, team: Some(team), ..Default::default() };
+        game.poster = Some(crate::poster_host::PosterHost { poster: Poster::new(view), teammates: Vec::new() });
+        let mut stage = Stage::new(&game).unwrap();
+        stage.load_root("source/screens/main", &movies, &mut game).unwrap();
+        for _ in 0..4 {
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        let text = |s: &str| Value::Text(s.into());
+        stage.call_path("_global.ScreenManager.RegisterTemplate", vec![text("SignUp_Poster")], &mut game).unwrap();
+        let args = ["source/screens/challenge/challenge_signup.swf", "screen", "0", "SignUp_Poster"].map(text).to_vec();
+        stage.call_path("_global.ScreenManager.OpenScreen", args, &mut game).unwrap();
+        for _ in 0..40 {
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        stage.call_path("_global.ScreenManager.ShowScreen", vec![text("600"), text("true")], &mut game).unwrap();
+        let state = |n: i32| vec![Value::Text("600".into()), Value::Text(n.to_string())];
+        stage.call_path("_global.ScreenManager.SetScreenState", state(STATE_SIGN_UP), &mut game).unwrap();
+        game.poster.as_mut().unwrap().poster.set_index(1);
+        assert_eq!(game.poster.as_mut().unwrap().poster.press(2), Outcome::State(STATE_PICK_TEAMMATES));
+        stage.call_path("_global.ScreenManager.SetScreenState", state(STATE_PICK_TEAMMATES), &mut game).unwrap();
+        stage.update(16.0, &movies, &mut game).unwrap();
+        assert_eq!(game.poster.as_mut().unwrap().poster.press(2), Outcome::Ignored);
+        stage.call_path("_global.ScreenManager.UpdateInput", vec![text("600"), text("2"), text("0")], &mut game).unwrap();
+        stage.update(16.0, &movies, &mut game).unwrap();
+        assert_eq!(game.poster.as_mut().unwrap().poster.press(2), Outcome::State(STATE_SIGN_UP), "the cursor left the picked member");
+        assert_eq!(game.poster.as_ref().unwrap().poster.view.team.as_ref().unwrap().picks(), ["teammate_01", "teammate_02"]);
+    }
+
+    /// The teammate card's rows (FE 66) in the retail movie: the cursor starts past the grayed Create row, and A posts
+    /// the row through Game.OnMenuSelect. Data-gated.
+    #[test]
+    fn retail_teammate_card_picks_its_rows_and_skips_the_gray_one() {
+        use skate_core::career::presentation::{TeammateCard, TEAMMATE_STATE_PHOTO, TEAMMATE_STATE_SIGN};
+        let Some(root) = crate::apt_imports::test_menu_set() else {
+            return;
+        };
+        let set = crate::retail_menu_movies::RetailMenuMovies::read(&root).unwrap();
+        let movies = set.movies.clone();
+        let (data, loaded) = crate::retail_menus::read(&crate::apt_imports::main_checkout().join("assets"));
+        if !loaded || !movies.contains_key("source/screens/unlock/unlock_teammate") {
+            eprintln!("skipped: no menu tables or no unlock_teammate");
+            return;
+        }
+        let registry = crate::retail_menus::RetailMenus::new(data, true).registry;
+        let context = skate_core::menus::MenuContext::new("FreePlay");
+        let language = movies.get("source/screens/main/core_menu").map(|m| m.text_assets.language.clone()).unwrap_or_default();
+        let mut game = crate::crossbar_host::FrontEnd::new(&registry, &context, &language);
+        game.reward_summary.teammate = Some(crate::reward_summary_host::TeammateView {
+            card: TeammateCard::new(1, false),
+            members: 2,
+            team_name: "Team".into(),
+            logo: String::new(),
+            on_top: true,
+        });
+        let mut stage = Stage::new(&game).unwrap();
+        stage.load_root("source/screens/main", &movies, &mut game).unwrap();
+        for _ in 0..4 {
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        let text = |s: &str| Value::Text(s.into());
+        stage.call_path("_global.ScreenManager.RegisterTemplate", vec![text("TeammateUnlock")], &mut game).unwrap();
+        let args = ["source/screens/unlock/unlock_teammate.swf", "screen", "0", "TeammateUnlock"].map(text).to_vec();
+        stage.call_path("_global.ScreenManager.OpenScreen", args, &mut game).unwrap();
+        for _ in 0..40 {
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        stage.call_path("_global.ScreenManager.ShowScreen", vec![text("600"), text("true")], &mut game).unwrap();
+        for state in [TEAMMATE_STATE_SIGN, TEAMMATE_STATE_PHOTO] {
+            stage.call_path("_global.ScreenManager.SetScreenState", vec![text("600"), Value::Text(state.to_string())], &mut game).unwrap();
+        }
+        // A, Down, A (AptNext 2, AptDown 13).
+        for key in ["2", "13", "2"] {
+            stage.call_path("_global.ScreenManager.UpdateInput", vec![text("600"), text(key), text("0")], &mut game).unwrap();
+            stage.update(16.0, &movies, &mut game).unwrap();
+        }
+        assert_eq!(game.reward_summary.picks, [1, 2], "Preset Skaters, then Continue");
     }
 
     /// The photo shot picker's movie (FE 2 PhotoSelect, research b1062) opened like retail_menu_stage does it over eight

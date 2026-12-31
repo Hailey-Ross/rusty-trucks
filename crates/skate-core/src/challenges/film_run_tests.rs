@@ -144,7 +144,7 @@ fn follow_the_leader_ends_abandoned_when_the_ten_second_window_runs_out_and_a_ba
 fn follow_the_leader_too_far_behind_fails_the_objective_and_ends_the_run() {
     let mut run = ftl();
     to_running(&mut run);
-    let out = run.handle(Event::ObjectiveFailed);
+    let out = run.handle(Event::ObjectiveFailed { killed: false });
     assert!(out.contains(&Command::FailAllObjectives) && out.contains(&Command::CentralMessage(Message::ObjectiveFailure)));
     assert_eq!(run.state(), State::KilledIt, "cleanup ran and went on");
     let out = tick_until(&mut run, State::EndOptions, 100);
@@ -162,7 +162,7 @@ fn follow_the_leader_too_far_behind_fails_the_objective_and_ends_the_run() {
 fn a_loss_disables_the_pause_menu_twice_and_a_failed_objective_picks_the_end_speech() {
     let mut run = ftl();
     to_running(&mut run);
-    let out = run.handle(Event::ObjectiveFailed);
+    let out = run.handle(Event::ObjectiveFailed { killed: false });
     // killed_it.stateenter@2 and @15
     assert!(out.ends_with(&[Command::PauseMenu(false), Command::PinPlayer(true), Command::PauseMenu(false)]), "{out:?}");
     let out = tick_until(&mut run, State::EndOptions, 100);
@@ -171,7 +171,7 @@ fn a_loss_disables_the_pause_menu_twice_and_a_failed_objective_picks_the_end_spe
     let mut run = ftl();
     to_running(&mut run);
     run.handle(Event::ObjectiveComplete { killed: false, last: false });
-    run.handle(Event::ObjectiveFailed);
+    run.handle(Event::ObjectiveFailed { killed: false });
     let out = tick_until(&mut run, State::EndOptions, 100);
     assert!(out.contains(&Command::Speech(Speech::FailedAttemptOneObjective)), "{out:?}");
 }
@@ -371,16 +371,37 @@ fn a_photo_rearms_after_a_bail_or_a_failed_objective_and_fails_outside_its_scori
     }
     assert!(out.contains(&Command::ResetObjectives) && !out.contains(&Command::RepositionPlayer), "re-armed in place: {out:?}");
     assert_eq!(run.state(), State::ChallengeRunning);
-    run.handle(Event::ObjectiveFailed);
+    run.handle(Event::ObjectiveFailed { killed: false });
     assert_eq!(run.state(), State::ChallengeRunning, "a failed photo objective re-arms");
     let mut out = Vec::new();
     for _ in 0..100 {
         out.extend(run.tick());
     }
     assert!(out.contains(&Command::ResetObjectives));
-    run.handle(Event::LeftScoringBoundary);
+    run.handle(Event::LeftScoringBoundary { killed: false });
     assert_eq!(run.result(), Flow::Lose);
     assert_eq!(run.state(), State::ChallengeRunning, "the selector resumes until every objective is done");
     let p = Params::retail(Kind::AnywherePhoto);
     assert!(p.allow_player_bail && p.allow_objective_failure && p.rules.no_boundary && !p.reset_objectives_on_marker);
+}
+
+#[test]
+fn a_replay_is_judged_on_its_killed_it_goals() {
+    let run = |stored, killed_group| {
+        let mut r = FilmRun::new(Params { stored, killed_group, ..Params::retail(Kind::Film) });
+        to_running(&mut r);
+        r
+    };
+    let own = Event::AllObjectivesComplete { killed: false };
+    let mut first = run(Completion::Abandoned, true);
+    assert!(first.handle(Event::ObjectiveFailed { killed: true }).is_empty(), "a first attempt ignores a failed kill goal");
+    first.handle(own.clone());
+    assert_eq!(first.result(), Flow::Win);
+    let mut again = run(Completion::Owned, true);
+    assert!(again.handle(own.clone()).is_empty() && again.handle(Event::ObjectiveFailed { killed: false }).is_empty());
+    again.handle(Event::AllObjectivesComplete { killed: true });
+    assert_eq!(again.result(), Flow::Kill);
+    let mut plain = run(Completion::Owned, false);
+    plain.handle(own);
+    assert_eq!(plain.result(), Flow::Win, "a row without kill goals is owned again");
 }

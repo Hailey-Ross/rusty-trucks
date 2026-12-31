@@ -184,6 +184,23 @@ fn rail_view_puts_static_rails_first_then_props_then_cars_under_one_cap() {
 }
 
 #[test]
+fn replaced_piece_rails_leave_the_map_rails_alone() {
+    let rail = Rail { name: "map".into(), points: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]], closed: false, native: None };
+    let map = StaticProvider::authored(&[rail]).unwrap();
+    let piece = |id: u32, x: f32| {
+        let segment = super::props::PropSegment { start: [0., 0., 0., 1.], end: [0., 0., 1., 1.], min: [0., 0., 0.], max: [0., 0., 1.] };
+        let rail = super::props::PropRail { guids: [1, 2], segments: vec![segment] };
+        crate::park_layout::PieceRails { piece: id, segments: crate::park_layout::pose_rails(id, &[1., 0., 0., 0., 1., 0., 0., 0., 1., x, 0., 0.], &[rail]) }
+    };
+    let placed = map.clone().with_pieces(&[piece(1, 10.0), piece(2, 20.0)]).unwrap();
+    let changed = placed.replace_pieces(&[piece(1, 30.0)]).unwrap();
+    let near = |p: &StaticProvider, x: f32| p.query([x - 0.5, -1.0, -1.0], [x + 0.5, 1.0, 2.0]).unwrap().len();
+    assert_eq!([0.0, 10.0, 20.0].map(|x| near(&placed, x)), [1, 1, 1]);
+    assert_eq!([0.0, 10.0, 20.0, 30.0].map(|x| near(&changed, x)), [1, 0, 0, 1]);
+    assert_eq!(map.replace_pieces(&[]).unwrap().primitives().len(), map.primitives().len());
+}
+
+#[test]
 fn course_rails_merge_after_the_map_and_resolve_their_own_guids() {
     let rails = |x: f32, n: usize| -> Vec<Rail> {
         (0..n).map(|i| Rail {

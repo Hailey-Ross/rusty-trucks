@@ -9,6 +9,7 @@ pub const SCORE_TYPE_COUNT: usize = 14;
 pub mod carrier;
 pub mod catalog;
 pub mod conversions;
+pub mod gap;
 pub mod session;
 pub mod timer;
 

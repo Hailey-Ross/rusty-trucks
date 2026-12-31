@@ -194,7 +194,7 @@ pub fn skater_reaction(body_speed: [f32; 2], gate: [f32; 2], rules: &CollisionRu
     (!immune).then_some(ReactionKind::Standing)
 }
 
-/// 82E38FB8 kind 5 with a ped toucher: ped thresholds, zombie cheat, forced knock-down (NOT RETAIL YET source): docs/hails-additions/26g-living-world-ped-interactions.md#ped-touching-ped
+/// 82E38FB8 kind 5 with a ped toucher: ped thresholds, zombie cheat, `forced` by a toucher attempting a takedown (82E3D968): docs/hails-additions/26g-living-world-ped-interactions.md#ped-touching-ped
 pub fn ped_reaction(body_speed: [f32; 2], gate: [f32; 2], rules: &CollisionRules, immune: bool, zombie: bool, forced: bool) -> Option<ReactionKind> {
     if !(body_speed[0] > gate[0] || body_speed[1] > gate[1]) {
         return None;
@@ -280,6 +280,14 @@ mod tests {
         assert_eq!(reaction_direction(at(30.0), f), ReactionDirection::FromBack);
         assert_eq!(reaction_direction(at(150.0), f), ReactionDirection::FromFront);
         assert_ne!(reaction_direction(at(40.0), f), ReactionDirection::FromBack);
+        // The boundaries: 35 / 145 on the left, -35 / -145 on the right (0x8206D148, 0x822F9428..30).
+        for (deg, expected) in [
+            (34.9, ReactionDirection::FromBack), (35.1, ReactionDirection::FromLeft), (144.9, ReactionDirection::FromLeft), (145.1, ReactionDirection::FromFront),
+            (-34.9, ReactionDirection::FromBack), (-35.1, ReactionDirection::FromRight), (-144.9, ReactionDirection::FromRight), (-145.1, ReactionDirection::FromFront),
+        ] {
+            // `at` turns toward +x, where the cross product negates the angle.
+            assert_eq!(reaction_direction(at(-deg), f), expected, "{deg}");
+        }
     }
 
     #[test]

@@ -35,6 +35,8 @@ pub struct Node {
     pub loops: i8,
     /// +0x04 bits 12..14 == 1: pick with a random value (entry nodes).
     pub random: bool,
+    /// Beats the segment holds (+0x04: bars in bits 0..7 times beats per bar in bits 8..11); 0 = none given.
+    pub beats: u32,
     /// Audio / router nodes: the entry node they belong to; entry / exit nodes: an ordinal (+0x08).
     pub owner: u16,
     pub branches: Vec<Branch>,
@@ -202,7 +204,7 @@ impl Graph {
                 }
                 branches.push(Branch { lo: r.u8(p)? as i8, hi: r.u8(p + 1)? as i8, target: (target != 0xFFFF).then_some(target) });
             }
-            nodes.push(Node { kind, section: ((f2 >> 5) & 0x3F) as u8, loops, random: (f4 >> 12) & 7 == 1, owner: r.u16(at + 8)?, branches });
+            nodes.push(Node { kind, section: ((f2 >> 5) & 0x3F) as u8, loops, random: (f4 >> 12) & 7 == 1, beats: (f4 & 0xFF) * ((f4 >> 8) & 0xF), owner: r.u16(at + 8)?, branches });
         }
         let mut events = Vec::with_capacity(events_n);
         for i in 0..events_n {

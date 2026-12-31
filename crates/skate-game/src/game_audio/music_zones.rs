@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use super::emitters::MusicZone;
-use super::music::{Music, MusicRequest, Track};
+use super::music::{output, Music, MusicRequest, Track, TrackMix};
 
 /// The world music graph and its DJ variable and events (id24 of retail's 0x15EEFA7 start, 0x15B4DEF end,
 /// 0x162EA22 the x3 stinger).
@@ -28,12 +28,21 @@ const IPOD_PLAY: u32 = 0x16_D750;
 /// (sections 5..12) and sets `raceoverlay` to -1; Win posts 0xC17631, Lose 0x88B48E (UpdateRaceState 8249E680
 /// sub-states 6 / 7); after the end the music holds 250 console frames (`default.59BE3547112AAC36`) and the graph's
 /// end before free roam (here the zones) returns.
-const GAME_SET: &str = "game";
+pub(super) const GAME_SET: &str = "game";
 const RACE_VAR: &str = "raceoverlay";
 const RACE_START: u32 = 0x3B_E42D;
 const RACE_WIN: u32 = 0xC1_7631;
 const RACE_LOSE: u32 = 0x88_B48E;
 const RACE_END_FRAMES: f32 = 250.0;
+const ALMOST_OVER_FADE_SECONDS: f32 = 3.0;
+const CHASE_VAR: &str = "numchasers";
+const CHASE_START: u32 = 0x13_35A0;
+const CHASE_CAUGHT: u32 = 0x94_5272;
+const CHASE_ESCAPE: u32 = 0xB9_B8F8;
+/// A chase's ending owns the music at least this long (822F95E8).
+const CHASE_END_SECONDS: f32 = 14.0;
+/// Ten replay frames (82C8CDB8), taken at the console's rate.
+const CHASE_COOLDOWN: f32 = 10.0 / CONSOLE_FPS;
 /// Retail's frame clock for its music counters (the 360's ~30 fps, memory console-cadence).
 const CONSOLE_FPS: f32 = 30.0;
 /// eChannelMapPreset values.
@@ -89,6 +98,24 @@ pub(crate) struct MusicZonesData {
     /// screens with state 0 are not listed (research b1024).
     #[serde(default)]
     pub fe_music_states: BTreeMap<String, i32>,
+    /// The playlist preset a zone needs to be heard; none = retail's DJ preset.
+    #[serde(default)]
+    pub zone_preset: Option<i32>,
+}
+
+impl MusicZonesData {
+    /// A Music Player song's gain: its entry in the every-song playlist, else 1 (8249C8D0).
+    pub(crate) fn song_gain(&self, ids: &EnumIds, track: i32) -> f32 {
+        let id = usize::try_from(track - 1).ok().and_then(|i| ids.ipod.get(i));
+        self.playlists.get(FE_PLAYLIST_MENUS)
+            .and_then(|l| l.songs.iter().find(|s| Some(&s.0) == id)).map_or(1.0, |s| s.1)
+    }
+
+    /// Whether a zone with this playlist can win (824A2330): its preset is the music manager's (+0x648). A playlist
+    /// that is not in the data has no preset.
+    pub(crate) fn zone_heard(&self, playlist: u64) -> bool {
+        self.playlists.get(&format!("{playlist:016X}")).is_some_and(|l| l.preset == self.zone_preset.unwrap_or(PRESET_DJ))
+    }
 }
 
 /// UpdateMode 82499468 in the Interactive Mode: music state 2 sets this playlist (no TU3 screen posts 2) ...
@@ -103,6 +130,12 @@ pub(crate) fn fe_playlist(state: i32) -> Option<&'static str> {
         3 | 4 => Some(FE_PLAYLIST_MENUS),
         _ => None,
     }
+}
+
+/// The top FE screen's music state: 0 (the row sets none) leaves the music as it is (82499468); no screen is state 1,
+/// the zones.
+fn fe_state(top: Option<&str>, data: &MusicZonesData) -> i32 {
+    top.map_or(1, |k| data.fe_music_states.get(k).copied().unwrap_or(0))
 }
 
 /// A race's music tuning (class 4ADAC090BCE2A930; UpdateRaceState's control 8249E9B8).
@@ -173,6 +206,19 @@ fn tier(multiplier: f32) -> &'static str {
     }
 }
 
+/// The chase music's sting and its control values for one chaser / for more.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ChaseMusic {
+    pub overlay: Option<(std::path::PathBuf, f32)>,
+    pub controls: [i32; 2],
+}
+
+impl Default for ChaseMusic {
+    fn default() -> Self {
+        Self { overlay: None, controls: [26, 76] }
+    }
+}
+
 /// What plays and the chooser's timers (the manager's environment block).
 #[derive(Default, Debug)]
 pub(crate) struct Environment {
@@ -194,6 +240,8 @@ pub(crate) struct Environment {
     score_at_entry: f32,
     sent_control: Option<i32>,
     rng: u32,
+    /// Per DJ playlist, the pieces played since all of them were (82499B68).
+    played: BTreeMap<u64, u64>,
     /// The race music runs (state 6): `Some(ended)`, with the end hold left once the race ended.
     race: Option<bool>,
     race_hold: f32,
@@ -203,6 +251,9 @@ pub(crate) struct Environment {
     race_counter: f32,
     /// A contest's playlist owns the music (8249E1E8, state 9).
     contest: bool,
+    /// A chase owns the music (state 5): `Some(None)` while it runs, the ending's time once it ended.
+    chase: Option<Option<f32>>,
+    chase_cooldown: f32,
 }
 
 impl Environment {
@@ -211,11 +262,28 @@ impl Environment {
         if hi <= lo { lo } else { lo + (self.rng >> 8) as i32 % (hi - lo + 1) }
     }
 
+    /// A random piece of `count` not played yet; once all are, the round starts over (82499B68).
+    fn next_piece(&mut self, playlist: u64, count: usize) -> usize {
+        let count = count.min(64);
+        let mut played = self.played.get(&playlist).copied().unwrap_or(0);
+        let mut open: Vec<usize> = (0..count).filter(|i| played & (1 << i) == 0).collect();
+        if open.is_empty() {
+            played = 0;
+            open = (0..count).collect();
+        }
+        let pick = open[self.random(0, open.len() as i32 - 1) as usize];
+        self.played.insert(playlist, played | 1 << pick);
+        pick
+    }
+
     /// A mission music trigger (eSk8MissionMusicTrigger) for a race (8248B258 -> 8249E498): 0 Countdown / 1 Start start
     /// the race music (Start only when nothing plays), 8 Win / 9 Lose post the ending, 12 StopChallengeMusic stops it
     /// (NOT RETAIL YET: 8249BB00 not read). HalfWay / ThreeQuarters / StraightAway (2..4) are not ported (their
     /// sub-states 3..5 are not read).
     pub(crate) fn race_trigger(&mut self, code: u8, nothing_playing: bool, overlay: Option<(std::path::PathBuf, f32)>, tuning: Option<RaceTuning>) -> Vec<MusicRequest> {
+        if self.chase.is_some() && matches!(code, 0 | 1) {
+            return Vec::new();
+        }
         let starting = matches!(code, 0 | 1) && (self.race.is_none() || code == 1 && nothing_playing && self.race == Some(false));
         let mut out = self.race_trigger_inner(code, nothing_playing, overlay);
         if starting && !out.is_empty() {
@@ -234,10 +302,11 @@ impl Environment {
 
     /// A mission music trigger for a contest / demo (the playlist branch of 8248B258 -> 8249E1E8): 0 Countdown stops
     /// the music (request 1), 1 Start plays the challenge's playlist (request 2, licensed songs on the soundtrack graph,
-    /// UpdateChallengeState 8249FCF0), 12 StopChallengeMusic gives the music back to the zones. NOT RETAIL YET: 6
-    /// AlmostOver fades the stream to level 2 over 3000 ms (no fades yet), 7 Over (state 3) is not read further.
+    /// UpdateChallengeState 8249FCF0), 6 AlmostOver fades it to silence over 3000 ms (request 10, 8249E320), 12
+    /// StopChallengeMusic gives the music back to the zones. NOT RETAIL YET: 7 Over (state 3) is not read further.
     pub(crate) fn contest_trigger(&mut self, code: u8, playlist: Option<&Playlist>, ids: &EnumIds) -> Vec<MusicRequest> {
         match code {
+            0 | 1 if self.chase.is_some() => Vec::new(),
             0 => {
                 self.contest = true;
                 self.playing = None;
@@ -246,11 +315,12 @@ impl Environment {
             1 => {
                 self.contest = true;
                 let tracks: Vec<Track> = playlist.map(|l| l.songs.iter()
-                    .filter_map(|s| EnumIds::value(&ids.ipod, s.0))
-                    .map(|k| Track::Graph { set: IPOD_SET.into(), var: IPOD_VAR.into(), value: k, play: IPOD_PLAY })
+                    .filter_map(|s| Some((EnumIds::value(&ids.ipod, s.0)?, s.1)))
+                    .map(|(value, gain)| Track::Graph { set: IPOD_SET.into(), var: IPOD_VAR.into(), value, play: IPOD_PLAY, mix: TrackMix { output: output::CHALLENGE, gain } })
                     .collect()).unwrap_or_default();
                 if tracks.is_empty() { Vec::new() } else { vec![MusicRequest::Queue { tracks, once: false }] }
             }
+            6 if self.contest => vec![MusicRequest::FadeOut(ALMOST_OVER_FADE_SECONDS)],
             12 if self.contest => {
                 self.contest = false;
                 self.playing = None;
@@ -262,7 +332,7 @@ impl Environment {
 
     fn race_trigger_inner(&mut self, code: u8, nothing_playing: bool, overlay: Option<(std::path::PathBuf, f32)>) -> Vec<MusicRequest> {
         let start = || MusicRequest::Queue {
-            tracks: vec![Track::Graph { set: GAME_SET.into(), var: RACE_VAR.into(), value: -1, play: RACE_START }],
+            tracks: vec![Track::Graph { set: GAME_SET.into(), var: RACE_VAR.into(), value: -1, play: RACE_START, mix: TrackMix { output: output::RACE, gain: 1.0 } }],
             once: true,
         };
         match code {
@@ -277,9 +347,9 @@ impl Environment {
             8 | 9 if self.race == Some(false) => {
                 self.race = Some(true);
                 self.race_hold = RACE_END_FRAMES / CONSOLE_FPS;
-                // UpdateRaceState sub-states 6 / 7: the race overlay (8249F130), then the ending. NOT RETAIL YET: the
-                // overlay is not synced to the beat (829559A8) and its extra gain factors (+0x440) are not applied.
-                let mut out: Vec<MusicRequest> = overlay.map(|(file, gain)| MusicRequest::Overlay { file, gain }).into_iter().collect();
+                // UpdateRaceState sub-states 6 / 7: the race overlay (8249F130) on the song's next beat,
+                // then the ending.
+                let mut out: Vec<MusicRequest> = overlay.map(|(file, gain)| MusicRequest::Overlay { file, mix: TrackMix { output: output::RACE, gain }, sync: true }).into_iter().collect();
                 out.push(MusicRequest::Post { event: if code == 8 { RACE_WIN } else { RACE_LOSE } });
                 out
             }
@@ -293,12 +363,55 @@ impl Environment {
         }
     }
 
+    /// One frame of the chase music (8249DC60, 8249DE98): `chasers` after the player, `caught` this frame, `blocked` while a
+    /// challenge runs. docs/hails-additions/11-audio.md "The chase music".
+    pub(crate) fn chase(&mut self, chasers: usize, caught: bool, blocked: bool, music: &ChaseMusic, piece_done: bool, dt: f32) -> Vec<MusicRequest> {
+        let mut out = Vec::new();
+        self.chase_cooldown = (self.chase_cooldown - dt).max(0.0);
+        match &mut self.chase {
+            None => {
+                if chasers == 0 || blocked || self.race.is_some() || self.contest || self.chase_cooldown > 0.0 {
+                    return out;
+                }
+                self.chase = Some(None);
+                self.playing = None;
+                self.sent_control = None;
+                out.push(MusicRequest::Queue {
+                    tracks: vec![Track::Graph { set: GAME_SET.into(), var: CHASE_VAR.into(), value: 1, play: CHASE_START, mix: TrackMix { output: output::CHASE, gain: 1.0 } }],
+                    once: true,
+                });
+                out.extend(music.overlay.clone().map(|(file, gain)| MusicRequest::Overlay { file, mix: TrackMix { output: output::CHASE_STING, gain }, sync: false }));
+            }
+            // A challenge holds the ending back (8249DC60 returns at 8279E180 before it looks at the chasers).
+            Some(ending @ None) if !blocked && (caught || chasers == 0) => {
+                *ending = Some(0.0);
+                out.push(MusicRequest::Post { event: if caught { CHASE_CAUGHT } else { CHASE_ESCAPE } });
+            }
+            Some(Some(time)) => {
+                *time += dt;
+                if *time > CHASE_END_SECONDS && piece_done {
+                    self.chase = None;
+                    self.sent_control = None;
+                    self.chase_cooldown = CHASE_COOLDOWN;
+                    return out;
+                }
+            }
+            Some(None) => {}
+        }
+        let control = music.controls[usize::from(chasers > 1)];
+        if self.sent_control != Some(control) {
+            self.sent_control = Some(control);
+            out.push(MusicRequest::Control(control));
+        }
+        out
+    }
+
     /// One frame: the requests for the music (empty when nothing changes).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn frame(&mut self, data: &MusicZonesData, ids: &EnumIds, zone: Option<&super::emitters::MusicZoneWinner>, speed: f32,
         unridden: bool, multiplier: f32, score: f32, piece_done: bool, dt: f32) -> Vec<MusicRequest> {
         let mut out = Vec::new();
-        if self.contest {
+        if self.contest || self.chase.is_some() {
             return out;
         }
         if let Some(ended) = self.race {
@@ -335,7 +448,10 @@ impl Environment {
             return out;
         }
         let default = data.interactive.get("default").copied().unwrap_or_default();
-        self.cooldown = (self.cooldown - dt).max(0.0);
+        // 8249C9E8: only while no track plays.
+        if self.playing.is_none() {
+            self.cooldown = (self.cooldown - dt).max(0.0);
+        }
         self.stinger_cooldown = (self.stinger_cooldown - dt).max(0.0);
         let dj_playing = matches!(self.playing, Some((_, PRESET_DJ))) && !piece_done;
         if let Some((key, PRESET_DJ)) = self.playing {
@@ -344,8 +460,7 @@ impl Environment {
             } else if self.piece_left > 0.0 {
                 self.piece_left -= dt;
                 if self.piece_left <= 0.0 {
-                    // The piece's time is up: its end section plays out, then the cooldown (NOT RETAIL YET: which of
-                    // the two cooldown fields 824984A0 reads).
+                    // The piece's time is up: its end section plays out, then the cooldown (824984A0).
                     out.push(MusicRequest::Post { event: DJ_END });
                     self.cooldown = default.cooldown_short.unwrap_or(2.5);
                     let _ = key;
@@ -358,8 +473,8 @@ impl Environment {
                 match list.preset {
                     PRESET_LICENSED if self.playing.map(|p| p.0) != Some(w.playlist) => {
                         let tracks: Vec<Track> = list.songs.iter()
-                            .filter_map(|s| EnumIds::value(&ids.ipod, s.0))
-                            .map(|k| Track::Graph { set: IPOD_SET.into(), var: IPOD_VAR.into(), value: k, play: IPOD_PLAY })
+                            .filter_map(|s| Some((EnumIds::value(&ids.ipod, s.0)?, s.1)))
+                            .map(|(value, gain)| Track::Graph { set: IPOD_SET.into(), var: IPOD_VAR.into(), value, play: IPOD_PLAY, mix: TrackMix { output: output::SONG_ZONE, gain } })
                             .collect();
                         if !tracks.is_empty() {
                             out.push(MusicRequest::Queue { tracks, once: false });
@@ -371,10 +486,10 @@ impl Environment {
                         self.counter = if fast { self.counter + 1 } else { 0 };
                         if self.counter > default.speed_checks.unwrap_or(5) && !list.pieces.is_empty() {
                             self.counter = 0;
-                            let pick = self.random(0, list.pieces.len() as i32 - 1) as usize;
+                            let pick = self.next_piece(w.playlist, list.pieces.len());
                             let piece = list.pieces[pick];
                             if let Some(value) = EnumIds::value(&ids.dj, piece.0) {
-                                out.push(MusicRequest::Queue { tracks: vec![Track::Graph { set: WORLD_SET.into(), var: DJ_VAR.into(), value, play: DJ_START }], once: true });
+                                out.push(MusicRequest::Queue { tracks: vec![Track::Graph { set: WORLD_SET.into(), var: DJ_VAR.into(), value, play: DJ_START, mix: TrackMix { output: output::DJ_ZONE, gain: piece.1 } }], once: true });
                                 self.playing = Some((w.playlist, PRESET_DJ));
                                 self.piece_left = piece.2;
                                 self.control_tier = None;
@@ -458,8 +573,8 @@ pub(crate) struct EnvironmentHost {
 fn fe_playlist_request(key: Option<&'static str>, data: &MusicZonesData, ids: &EnumIds) -> MusicRequest {
     let list = key.and_then(|k| data.playlists.get(k));
     let tracks = list.map(|l| l.songs.iter()
-        .filter_map(|s| EnumIds::value(&ids.ipod, s.0))
-        .map(|k| Track::Graph { set: IPOD_SET.into(), var: IPOD_VAR.into(), value: k, play: IPOD_PLAY })
+        .filter_map(|s| Some((EnumIds::value(&ids.ipod, s.0)?, s.1)))
+        .map(|(value, gain)| Track::Graph { set: IPOD_SET.into(), var: IPOD_VAR.into(), value, play: IPOD_PLAY, mix: TrackMix { output: output::MENU, gain } })
         .collect()).unwrap_or_default();
     MusicRequest::MenuPlaylist { key: key.map(str::to_owned), tracks, shuffle: list.is_none_or(|l| l.mode != 0) }
 }
@@ -478,7 +593,14 @@ pub(crate) fn environment(
     config: Res<crate::config::Config>,
     time: Res<Time>,
     backdrop: Option<Res<crate::fe_backdrop::FeBackdrop>>,
+    groups: Option<Res<crate::living_world::peds::PedChaseGroups>>,
+    mut peds: MessageReader<crate::living_world::peds::PedEvent>,
+    challenges: Option<Res<crate::challenges::Challenges>>,
+    ftl: Option<Res<crate::ftl_host::FollowTheLeader>>,
 ) {
+    use crate::living_world::peds::{PedEvent, PLAYER_TARGET_BASE};
+    let caught = peds.read().filter(|e| matches!(**e, PedEvent::Taze { target, .. } | PedEvent::Takedown { target, success: true, .. }
+        | PedEvent::ChaseCaught { target } if target == PLAYER_TARGET_BASE)).count() > 0;
     let Some(library) = library else { return };
     let interactive = music.soundtrack_off && music.owner.is_none();
     let triggers = races.as_mut().map(|r| std::mem::take(&mut r.music)).unwrap_or_default();
@@ -498,11 +620,8 @@ pub(crate) fn environment(
     let ids = host.ids.get_or_insert_with(|| enum_ids(&config.asset_root)).clone();
     // The top FE screen's music state (ask 677): Create-a-Skater, the credits, the trick tutorial and the web screen
     // play every soundtrack song at random over the zones; leaving brings the zones' music back where it was.
-    // NOT RETAIL YET: retail restores the zones' request on the next state-1 screen (8249A580); ours on any screen
-    // without a playlist state.
-    let state = backdrop.as_ref().and_then(|b| b.top_key())
-        .and_then(|k| library.music_zones().fe_music_states.get(k).copied()).unwrap_or(0);
-    let want = fe_playlist(state);
+    let state = fe_state(backdrop.as_ref().and_then(|b| b.top_key()), library.music_zones());
+    let want = if state == 0 { host.menu } else { fe_playlist(state) };
     if want != host.menu {
         let request = fe_playlist_request(want, library.music_zones(), &ids);
         info!("AUDIO_MUSIC FE music state {state}: {}", want.map_or("back to the zones".to_owned(), |k| format!("playlist {k}")));
@@ -527,6 +646,17 @@ pub(crate) fn environment(
         let requests = host.env.contest_trigger(code, playlist, &ids);
         for r in &requests {
             info!("AUDIO_MUSIC contest trigger {code}: {r:?}");
+        }
+        music.requests.extend(requests);
+    }
+    let chasers = groups.as_ref().and_then(|g| g.0.get(&PLAYER_TARGET_BASE)).map_or(0, |g| g.chasers.len());
+    let challenge = challenges.is_some_and(|c| c.run.is_some() || c.tutorial.is_some())
+        || ftl.is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some() || f.activity.is_some())
+        || contests.is_some_and(|c| c.run.is_some()) || races.is_some_and(|r| r.run.is_some());
+    if chasers > 0 || host.env.chase.is_some() || host.env.chase_cooldown > 0.0 {
+        let requests = host.env.chase(chasers, caught, challenge, &library.chase_music(), done, time.delta_secs());
+        for r in requests.iter().filter(|r| !matches!(r, MusicRequest::Control(_))) {
+            info!("AUDIO_MUSIC chase chasers={chasers} caught={caught}: {r:?}");
         }
         music.requests.extend(requests);
     }
@@ -563,6 +693,67 @@ mod tests {
     }
 
     #[test]
+    fn a_chase_owns_the_music_until_its_ending_has_played() {
+        let music = ChaseMusic { overlay: Some(("scratch.wav".into(), 1.75)), ..Default::default() };
+        let mut env = Environment::default();
+        assert!(env.chase(1, false, true, &music, true, 0.1).is_empty(), "a challenge keeps its own music");
+        let start = env.chase(1, false, false, &music, true, 0.1);
+        assert!(matches!(&start[0], MusicRequest::Queue { tracks, once: true } if matches!(&tracks[0], Track::Graph { play: CHASE_START, .. })));
+        assert!(matches!(start[1], MusicRequest::Overlay { mix: TrackMix { output: 3, gain: 1.75 }, .. }) && start[2] == MusicRequest::Control(26));
+        assert_eq!(env.chase(3, false, false, &music, false, 0.1), [MusicRequest::Control(76)]);
+        assert!(env.race_trigger(0, true, None, None).is_empty(), "a race start is refused during a chase");
+        assert!(env.frame(&data(), &ids(), Some(&zone(0xBB)), 0.0, false, 1.0, 0.0, true, 0.1).is_empty());
+        assert!(env.chase(3, true, true, &music, false, 0.1).is_empty(), "a challenge holds the ending back");
+        assert_eq!(env.chase(3, true, false, &music, false, 0.1), [MusicRequest::Post { event: CHASE_CAUGHT }]);
+        assert_eq!(env.chase(0, false, false, &music, true, 13.0), [MusicRequest::Control(26)]);
+        assert!(env.chase.is_some(), "the ending owns the music for 14 seconds");
+        env.chase(0, false, false, &music, false, 2.0);
+        assert!(env.chase.is_some(), "and until its piece stops");
+        env.chase(0, false, false, &music, true, 0.1);
+        assert!(env.chase.is_none());
+        assert!(env.chase(1, false, false, &music, true, 0.2).is_empty(), "the cooldown");
+        assert!(!env.chase(1, false, false, &music, true, 0.2).is_empty());
+        assert_eq!(env.chase(0, false, false, &music, false, 0.1), [MusicRequest::Post { event: CHASE_ESCAPE }]);
+    }
+
+    #[test]
+    fn a_dj_zone_plays_every_piece_before_one_repeats() {
+        let mut env = Environment { rng: 7, ..Default::default() };
+        for _ in 0..3 {
+            let mut round: Vec<usize> = (0..5).map(|_| env.next_piece(1, 5)).collect();
+            round.sort();
+            assert_eq!(round, [0, 1, 2, 3, 4]);
+        }
+        assert_eq!(env.next_piece(2, 1), 0);
+        assert_eq!(env.next_piece(2, 1), 0, "a single piece plays again");
+    }
+
+    #[test]
+    fn a_screen_without_a_music_state_changes_nothing() {
+        let data = MusicZonesData { fe_music_states: [("a".to_owned(), 3), ("b".to_owned(), 1)].into(), ..Default::default() };
+        assert_eq!([Some("a"), Some("b"), Some("other"), None].map(|k| fe_state(k, &data)), [3, 1, 0, 1]);
+    }
+
+    #[test]
+    fn free_skate_hears_the_dj_zones_only() {
+        let mut d = data();
+        assert_eq!([0xAA, 0xBB, 0xCC].map(|p| d.zone_heard(p)), [true, false, false]);
+        d.zone_preset = Some(PRESET_LICENSED);
+        assert_eq!([0xAA, 0xBB, 0xCC].map(|p| d.zone_heard(p)), [false, true, false]);
+    }
+
+    #[test]
+    fn the_pause_between_pieces_waits_for_the_track_to_end() {
+        let (d, ids) = (data(), ids());
+        let mut e = Environment { playing: Some((0xAA, PRESET_DJ)), cooldown: 2.5, ..Default::default() };
+        e.frame(&d, &ids, None, 0.0, false, 1.0, 0.0, false, 1.0);
+        assert_eq!(e.cooldown, 2.5, "the end section still plays");
+        e.frame(&d, &ids, None, 0.0, false, 1.0, 0.0, true, 1.0);
+        e.frame(&d, &ids, None, 0.0, false, 1.0, 0.0, true, 1.0);
+        assert!(e.cooldown < 2.5);
+    }
+
+    #[test]
     fn a_licensed_zone_queues_its_known_songs_at_once() {
         let mut e = Environment::default();
         let out = e.frame(&data(), &ids(), Some(&zone(0xBB)), 0.0, false, 1.0, 0.0, false, 0.1);
@@ -586,7 +777,7 @@ mod tests {
         for _ in 0..6 {
             started = e.frame(&d, &ids, Some(&zone(0xAA)), fast, false, 1.0, 0.0, false, 0.1);
         }
-        assert!(matches!(&started[0], MusicRequest::Queue { tracks, once: true } if tracks[0] == Track::Graph { set: "world".into(), var: "dj".into(), value: 2, play: DJ_START }), "{started:?}");
+        assert!(matches!(&started[0], MusicRequest::Queue { tracks, once: true } if tracks[0] == Track::Graph { set: "world".into(), var: "dj".into(), value: 2, play: DJ_START, mix: TrackMix { output: output::DJ_ZONE, gain: 1.8 } }), "{started:?}");
         assert_eq!(started[1], MusicRequest::Control(15));
         let doubled = e.frame(&d, &ids, None, fast, false, 2.0, 0.0, false, 0.1);
         assert_eq!(doubled, [MusicRequest::Control(112)], "leaving the zone does not cut the piece; x2 lifts the control");
@@ -602,11 +793,11 @@ mod tests {
         let (d, ids) = (data(), ids());
         let mut e = Environment::default();
         let start = e.race_trigger(0, true, None, None);
-        assert!(matches!(&start[0], MusicRequest::Queue { tracks, once: true } if tracks[0] == Track::Graph { set: "game".into(), var: "raceoverlay".into(), value: -1, play: RACE_START }));
+        assert!(matches!(&start[0], MusicRequest::Queue { tracks, once: true } if tracks[0] == Track::Graph { set: "game".into(), var: "raceoverlay".into(), value: -1, play: RACE_START, mix: TrackMix { output: output::RACE, gain: 1.0 } }));
         assert!(e.race_trigger(1, false, None, None).is_empty(), "Start while the countdown's piece plays changes nothing");
         assert!(e.frame(&d, &ids, Some(&zone(0xBB)), 0.0, false, 1.0, 0.0, false, 0.1).is_empty(), "zones wait during the race");
         let cymbal = (std::path::PathBuf::from("music_overlays/Cymbal_Overlay.wav"), 1.2);
-        assert_eq!(e.race_trigger(8, false, Some(cymbal.clone()), None), [MusicRequest::Overlay { file: cymbal.0, gain: 1.2 }, MusicRequest::Post { event: RACE_WIN }]);
+        assert_eq!(e.race_trigger(8, false, Some(cymbal.clone()), None), [MusicRequest::Overlay { file: cymbal.0, mix: TrackMix { output: output::RACE, gain: 1.2 }, sync: true }, MusicRequest::Post { event: RACE_WIN }]);
         e.frame(&d, &ids, None, 0.0, false, 1.0, 0.0, true, 9.0);
         assert!(e.race.is_none(), "after 250 console frames and the graph's end the race lets go");
         assert_eq!(e.frame(&d, &ids, Some(&zone(0xBB)), 0.0, false, 1.0, 0.0, false, 0.1).len(), 1, "the zones choose again");
@@ -636,6 +827,7 @@ mod tests {
         let out = e.contest_trigger(1, d.playlists.get("00000000000000BB"), &ids);
         assert!(matches!(&out[0], MusicRequest::Queue { tracks, once: false } if tracks.len() == 2));
         assert!(e.frame(&d, &ids, Some(&zone(0xBB)), 0.0, false, 1.0, 0.0, false, 0.1).is_empty(), "zones wait");
+        assert_eq!(e.contest_trigger(6, None, &ids), [MusicRequest::FadeOut(3.0)]);
         assert_eq!(e.contest_trigger(12, None, &ids), [MusicRequest::Stop { owner: None }]);
         assert_eq!(e.frame(&d, &ids, Some(&zone(0xBB)), 0.0, false, 1.0, 0.0, false, 0.1).len(), 1, "the zones choose again");
     }

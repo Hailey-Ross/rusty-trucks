@@ -1,6 +1,10 @@
 """World sound sources' setup helpers, checked on synthetic data (never game data)."""
+import os
 import struct
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from tools.asset_pipeline import world_audio as world
 
@@ -190,6 +194,30 @@ class SpeechRules(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SpeechLanguage(unittest.TestCase):
+    def test_the_game_then_the_installation_then_english_choose_the_voices(self):
+        key = 'SKATE_SETUP_SPEECH_LANGUAGE'
+        with mock.patch.dict(os.environ):
+            os.environ.pop(key, None)
+            self.assertEqual(world.speech_language(), 'english')
+            self.assertEqual(world.speech_language('abc+dlc:x+speech:german'), 'german')
+            os.environ[key] = 'French'
+            self.assertEqual(world.speech_language('abc+speech:german'), 'french')
+            os.environ[key] = 'english'
+            self.assertEqual(world.speech_language('abc+speech:german'), 'english')
+            os.environ[key] = '../spanish'
+            self.assertEqual(world.speech_language(), 'english')
+
+    def test_an_archive_the_language_lacks_is_the_english_one(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {'SKATE_SETUP_SPEECH_LANGUAGE': 'french'}):
+            root = Path(folder)
+            for name in ('english/nis.big', 'english/announcerspeech.big', 'french/nis.big'):
+                (root/name).parent.mkdir(exist_ok=True)
+                (root/name).write_bytes(b'')
+            self.assertEqual(world.speech_archive(root, 'nis.big'), root/'french/nis.big')
+            self.assertEqual(world.speech_archive(root, 'announcerspeech.big'), root/'english/announcerspeech.big')
 
 
 class NisLineNames(unittest.TestCase):

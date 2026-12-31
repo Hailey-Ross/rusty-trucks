@@ -75,8 +75,7 @@ pub(super) struct MusicZoneState {
 
 /// Per frame: the music zones holding the listener and the winner (sub_828EB410): the winner persists across frames;
 /// a reached zone of the winner's attribute keeps the smallest distance, a zone of another attribute takes over, so
-/// among different kinds the last reached wins. NOT RETAIL YET: the playlist preset gate (`+0x648`, 824A2330) passes
-/// every zone (its writer is not found).
+/// among different kinds the last reached wins. Only zones with the current playlist preset take part (824A2330).
 pub(super) fn music_zones(
     mut state: Local<MusicZoneState>,
     map: Res<crate::map_transition::CurrentMap>,
@@ -95,6 +94,9 @@ pub(super) fn music_zones(
             .filter(|(_, r)| r.kind == 4 && r.flags == 0)
             .filter_map(|(f, r)| {
                 let playlist = u64::from_str_radix(r.playlist.as_deref()?, 16).ok()?;
+                if !library.music_zones().zone_heard(playlist) {
+                    return None;
+                }
                 let s = r.scalars;
                 Some(MusicZoneRecord {
                     shape: Shape { position: Vec3::from(r.position), extent: Vec3::from(r.extent), forward: Vec3::new(s[1], s[2], s[3]), core: s[0] },

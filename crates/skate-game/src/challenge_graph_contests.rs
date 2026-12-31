@@ -613,6 +613,7 @@ impl GraphContest {
             }
             Event::Continue => self.message("hudcontinue", &[]),
             Event::Retry => self.message("hudretry", &[]),
+            Event::RestartChallenge => self.message("restartchallenge", &[]),
             Event::Abandon => self.message("abandonchallenge", &[]),
             // aircompleted@13-15 / grindcompleted@10-12 compare Wipedout with 0.0. The host gated the move; a gated one
             // reaches the graph as a zero measure (the graph sees no boundary volume).
@@ -702,6 +703,13 @@ impl ContestDriver {
 
     pub(crate) fn with_graph(id: &str, port: ContestRun, graph: GraphContest) -> ContestDriver {
         ContestDriver { port, graph: Some(Box::new(graph)), id: id.to_string(), diverged: false }
+    }
+
+    /// The end dialog is up over the outro: the choice reaches the script as hudcontinue / hudretry.
+    pub(crate) fn outro_dialog(&mut self) {
+        if let Some(g) = self.graph.as_deref_mut() {
+            g.fold.outro = false;
+        }
     }
 
     pub(crate) fn on_graph(&self) -> bool {

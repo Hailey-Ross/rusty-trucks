@@ -337,6 +337,38 @@ fn a_ped_side_steps_a_skater_up_to_three_seconds_ahead() {
     assert_eq!(o.side_step(p, v, r, Ignore::default()), [0.0; 2], "mod switch off");
 }
 
+/// Retail's contact push (`82E9D0C0`): two bands (0.91 m and 0.78 m between the centers), damped by the closing speed;
+/// only the part across the path turns the ped.
+#[test]
+fn a_ped_beside_a_moving_body_is_pushed_off_its_path() {
+    let skater = |x: f32, z: f32, v: [f32; 3]| ObstacleInput { id: SKATER_OBSTACLE_BASE, center: [x, 0.9, z], axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], half_extents: [0.3, 0.9, 0.3], velocity: v, inactive: false, held: false };
+    let mut o = NavObstacles::new(ObstacleParams::default());
+    let (p, base) = ([0.0, 0.0, 0.0], [0.0, 1.0]);
+    let walk = [0.0, 1.4];
+    let mut at = |x: f32, z: f32, v: [f32; 3], own: [f32; 2]| {
+        o.update(&[skater(x, z, v)]);
+        o.contact_push(p, base, own, Ignore::default())
+    };
+    assert_eq!(at(0.92, 0.0, [0.0; 3], walk), [0.0; 2], "out of reach");
+    let outer = at(0.8, 0.0, [0.0; 3], walk);
+    assert!((outer[0] + 3.9).abs() < 1e-3 && outer[1] == 0.0, "full outer band, away from the body: {outer:?}");
+    let half = at(0.91 - 0.0325, 0.0, [0.0; 3], walk);
+    assert!((half[0] + 1.95).abs() < 1e-3, "half the band, half the push: {half:?}");
+    let inner = at(0.7, 0.0, [0.0; 3], walk);
+    assert!((inner[0] + 16.9).abs() < 1e-3, "both bands: {inner:?}");
+    let coming = at(0.8, 0.0, [-1.0, 0.0, 0.0], walk);
+    assert!((coming[0] + 3.9 + 0.7 * 60.0_f32.sqrt()).abs() < 1e-3, "a body coming closer pushes harder: {coming:?}");
+    let leaving = at(0.8, 0.0, [0.0; 3], [-1.0, 1.4]);
+    assert!(leaving[0] > outer[0], "damped once the ped moves away: {leaving:?}");
+    let ahead = at(0.0, 0.8, [0.0; 3], walk);
+    assert!(ahead[0].abs() < 1e-6 && ahead[1].abs() < 1e-5, "head-on is the slide's job: {ahead:?}");
+    o.update(&[skater(0.7, 0.0, [0.0; 3])]);
+    assert_eq!(o.contact_push(p, base, walk, Ignore { id: None, skaters: true }), [0.0; 2], "SkaterAvoidance off");
+    o.set_params(ObstacleParams { contact_push: [0.0; 2], ..ObstacleParams::default() });
+    o.update(&[skater(0.7, 0.0, [0.0; 3])]);
+    assert_eq!(o.contact_push(p, base, walk, Ignore::default()), [0.0; 2], "switched off");
+}
+
 /// Retail's contact slide (`82E9D0C0`, b698): a ped walking head-on into a standing skater slides round it instead of
 /// standing pressed against it (DownTown 2026-10-29: 45 s); a cut prop keeps the face clamp.
 #[test]

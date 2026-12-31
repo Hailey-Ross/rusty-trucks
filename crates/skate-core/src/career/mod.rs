@@ -237,6 +237,9 @@ pub struct Career {
     /// Challenges the career activated (ActivateChallenge / ActivateGroup, minus DeactivateChallenge): with gating
     /// on, only these can be discovered and signed up for.
     pub active: std::collections::BTreeSet<String>,
+    /// Activated and not played yet (retail's +0x60 list, saved with the status): first in its map category, icon
+    /// `new`.
+    pub new: std::collections::BTreeSet<String>,
     /// Deferred presentation events (DeferEventsAndChangeState), played FIFO when the presentation releases.
     pub deferred: std::collections::VecDeque<graph::Event>,
     /// This result's cash and board sales for the reward summary, cleared when it closes.
@@ -431,7 +434,16 @@ impl Career {
         if self.active.contains(id) || self.status.get(id).is_some_and(|c| *c != Completion::Abandoned) {
             return false;
         }
+        self.new.insert(id.to_owned());
         self.active.insert(id.to_owned())
+    }
+
+    /// 827CD038: the challenge is not new any more; an own the lot activity takes its lot along.
+    pub fn clear_new(&mut self, id: &str, lot: Option<&str>) {
+        self.new.remove(id);
+        if let Some(lot) = lot {
+            self.new.remove(lot);
+        }
     }
 
     /// The active list after a result (CompleteChallenge 8283FD00, research b918, checked): an owned / killed result
@@ -444,6 +456,7 @@ impl Career {
         }
         self.active.remove(challenge);
         if reactivate {
+            self.new.insert(challenge.to_owned());
             self.active.insert(challenge.to_owned());
         }
     }
@@ -590,6 +603,9 @@ mod tests {
         assert!(c.activate("new"));
         assert!(!c.activate("new"));
         assert_eq!(c.active.iter().map(String::as_str).collect::<Vec<_>>(), ["new", "quit"]);
+        assert_eq!(c.new, c.active);
+        c.clear_new("new", Some("quit"));
+        assert!(c.new.is_empty() && c.active.len() == 2);
     }
 
     #[test]

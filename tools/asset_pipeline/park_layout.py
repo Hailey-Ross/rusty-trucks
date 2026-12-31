@@ -344,10 +344,42 @@ def layout_teleporters(sources, stem, stream, parsed, roles):
     return result
 
 
-def export(sources, worlds, output, report=print, roles=None):
+# The piece styles (park editor "visual types"): a piece's style is the text after its name's last underscore (8287E980).
+STYLE_CLASS, STYLE_FILTER = 'Hash_ECF326130BF4B510', 'Hash_E110094B3121CE36'
+
+
+def piece_styles(collections):
+    """The name suffixes that are styles, lower case (rows with a filter text)."""
+    from .environment import key_hash
+    result = []
+    for (cls, key), _ in collections.rows.items():
+        if cls == key_hash(STYLE_CLASS):
+            fields, _ = collections.resolve(STYLE_CLASS, key)
+            text = (fields.get(key_hash(STYLE_FILTER)) or {}).get('data')
+            if text and text.lower() not in result:
+                result.append(text.lower())
+    return result
+
+
+def style_base(name, styles):
+    """`name` without its style suffix, lower case; None for a piece without a style."""
+    base, found, suffix = name.rpartition('_')
+    return base.lower() if found and suffix.lower() in styles else None
+
+
+def style_group(recipe_rows, placed, styles):
+    """The recipe rows a placed piece can turn into, itself included: same comp and same name up to the style
+    (82877098), in recipe order, as [(template id, row)]."""
+    key = lambda row: (row['comp'].lower(), style_base(row['name'], styles))
+    wanted = {key(recipe_rows[p]) for p in placed if p in recipe_rows}
+    return [(piece, row) for piece, row in recipe_rows.items() if key(row)[1] is not None and key(row) in wanted]
+
+
+def export(sources, worlds, output, report=print, roles=None, styles=()):
     """Write every layout a world row names (with at least one piece) to `output`; returns {layout: pieces}.
     `roles` (teleporter_roles): the teleporter pieces, written as the layouts' teleporters (`teleporters.json`
-    beside the layouts) instead of drawn pieces (retail draws nothing there)."""
+    beside the layouts) instead of drawn pieces (retail draws nothing there). `styles` (piece_styles): each layout
+    also gets `<layout>.variants.skate` / `.json`, the other styles of its pieces, for the style change in game."""
     from .dynamic_props import write_placements
     roles = roles or {}
     teleporters = []
@@ -355,7 +387,23 @@ def export(sources, worlds, output, report=print, roles=None):
     index, written = {}, {}
     with tempfile.TemporaryDirectory(prefix='skate-park-') as temporary:
         work = Path(temporary)
-        templates, movable_templates, textures, missing = {}, {}, {}, set()
+        templates, movable_templates, textures, missing, lightmaps = {}, {}, {}, set(), {}
+
+        def known(key):
+            if key not in templates and key not in missing:
+                try:
+                    found = piece_template(sources, key, work)
+                except (ValueError, KeyError, IndexError, struct.error) as error:
+                    # One undecodable piece RX2 leaves that piece out, never the whole park (reported per layout).
+                    report(f'Park piece {key} ({sources.static.get(key, {}).get("name")}): {error}')
+                    found = None
+                if found is None:
+                    missing.add(key)
+                else:
+                    templates[key], more = found
+                    textures.update(more)
+            return key in templates
+
         for world, (field_value, stream, *extra) in sorted(worlds.items()):
             colours, lightmap = (extra + [None, None])[:2]
             layout = sources.layout(field_value)
@@ -372,19 +420,7 @@ def export(sources, worlds, output, report=print, roles=None):
                 if int(piece['piece'], 16) == 0 or piece['piece'] in roles:
                     continue  # retail 82868318 skips id 0; teleporter pieces have no model
                 key = piece['piece']
-                if key not in templates and key not in missing:
-                    try:
-                        found = piece_template(sources, key, work)
-                    except (ValueError, KeyError, IndexError, struct.error) as error:
-                        # One undecodable piece RX2 leaves that piece out, never the whole park (reported per layout).
-                        report(f'Park piece {key} ({sources.static.get(key, {}).get("name")}): {error}')
-                        found = None
-                    if found is None:
-                        missing.add(key)
-                    else:
-                        templates[key], more = found
-                        textures.update(more)
-                if key not in templates:
+                if not known(key):
                     continue
                 recipe_row = sources.static[key]
                 placements.append(dict(instance_id=instance_id(stem, 's', piece['index']), template_id=key,
@@ -421,6 +457,8 @@ def export(sources, worlds, output, report=print, roles=None):
             if movable:
                 write_placements(stem, stream, movable, movable_templates, textures, output/(stem + '.props.skate'),
                                  layout=layout)
+            placed = {p['template_id'] for p in placements}
+            group = [(key, row) for key, row in style_group(sources.static, placed, styles) if known(key)]
             unresolved = sorted(({p['piece'] for p in parsed['static']} | {p['piece'] for p in parsed['dynamic']}) & missing)
             # The park's projected lightmap, bound as each piece material's lightmap channel (sampled at the projected
             # position, not a UV set; retail_world.wgsl park branch). None: neutral 1, as a world without one.
@@ -437,9 +475,30 @@ def export(sources, worlds, output, report=print, roles=None):
                                  layout=layout, version=parsed['version'], origin_world_hash=parsed['origin_world_hash'],
                                  dynamic=dynamic, missing_pieces=unresolved, shadow_colours=colours,
                                  projected_lightmap=lit)
+            variants = [dict(instance_id=instance_id(stem, 'v', key), template_id=key, matrix=np.eye(4).tolist(),
+                             name=row['name'], caps=row['caps']) for key, row in group if key not in placed]
+            if variants:
+                sidecar = write_placements(stem, stream, variants, layout_templates, textures,
+                                           output/(stem + '.variants.skate'), layout=layout,
+                                           pieces=[dict(template_id=key, name=row['name'], comp=row['comp']) for key, row in group])
+                (output/(stem + '.variants.json')).write_text(json.dumps(sidecar, separators=(',', ':')))  # a third of the indented size
+            if not placements:
+                # An empty park: no package, but pieces can be placed on it.
+                (output/(stem + '.json')).write_text(json.dumps(dict(map=stem, instances=[], layout=layout, shadow_colours=colours,
+                                                                     projected_lightmap=lit)), encoding='utf-8')
+            if lit:
+                lightmaps.setdefault(lit['texture_id'], []).append((stem, bool(placements)))
             written[stem] = len(placements)
-            report(f'Park layout {stem}: {len(placements)} pieces, {len(movable)}/{len(dynamic)} movable, {len(unresolved)} missing')
-    index = {w: v for w, v in index.items() if written.get(v['layout'])}
+            report(f'Park layout {stem}: {len(placements)} pieces, {len(movable)}/{len(dynamic)} movable, {len(unresolved)} missing, '
+                   f'{len(variants)} style variants')
+        # An empty park takes its lightmap from the package of a layout on the same stream.
+        for users in lightmaps.values():
+            source = next((stem for stem, placed in users if placed), None)
+            for stem, placed in users:
+                if source and not placed:
+                    path = output/(stem + '.json')
+                    path.write_text(json.dumps(dict(json.loads(path.read_text(encoding='utf-8')), lightmap_from=source)), encoding='utf-8')
+    index = {w: v for w, v in index.items() if v['layout'] in written}
     (output/'worlds.json').write_text(json.dumps(dict(version=1, worlds=index), indent=2), encoding='utf-8')
     (output/'teleporters.json').write_text(json.dumps(dict(version=1, teleporters=teleporters), indent=1), encoding='utf-8')
     report(f'Park teleporters: {len(teleporters)}')

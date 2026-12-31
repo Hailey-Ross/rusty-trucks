@@ -7,6 +7,8 @@
 // (row 9). The base record is the identity.
 @group(0) @binding(3) var depth: texture_depth_2d;
 @group(0) @binding(4) var<uniform> grade: array<vec4<f32>, 10>;
+// The retail bloom (retail_bloom.rs, fast_uber tf3), black when off.
+@group(0) @binding(5) var bloom: texture_2d<f32>;
 
 fn graded(c: vec3<f32>, base: u32) -> vec3<f32> {
     let v = vec4<f32>(c, 1.0);
@@ -15,18 +17,19 @@ fn graded(c: vec3<f32>, base: u32) -> vec3<f32> {
 
 @fragment
 fn fragment(i: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let c = textureSample(source,source_sampler,i.uv);
+    let uv = vec2<f32>(i.uv.x, fract(i.uv.y + grade[7].y));
+    let c = textureSample(source,source_sampler,uv);
     let xe = max(c.rgb*exposure.x/2.5,vec3<f32>(0.0));
     let t = saturate(1.0-xe);
     let tm = max(xe*0.25+0.75,vec3<f32>(1.0))-t*t;
-    var curve = sqrt(max(tm*0.5,vec3<f32>(0.0)))*1.41;
+    var curve = sqrt(max(tm*0.5,vec3<f32>(0.0)))*1.41 + textureSampleLevel(bloom,source_sampler,uv,0.0).rgb;
     // visualfxPS before the matrices: toward the luma in the bloom color by f_bloomColor.w (b100 / b679).
     let luma = dot(curve, vec3<f32>(0.3, 0.5, 0.2));
     curve = curve + grade[9].w * (luma * grade[9].rgb - curve);
     // The color matrix after the curve, before the clamp: near and far mixed linearly in view depth (reverse-Z
     // infinite perspective: view depth = near / depth; depth 0 = far away).
     let size = vec2<f32>(textureDimensions(depth));
-    let d = textureLoad(depth, vec2<i32>(clamp(i.uv * size, vec2<f32>(0.0), size - 1.0)), 0);
+    let d = textureLoad(depth, vec2<i32>(clamp(uv * size, vec2<f32>(0.0), size - 1.0)), 0);
     let z = select(1.0e9, grade[7].x / d, d > 0.0);
     let wa = saturate(z * grade[6].x + grade[6].z);
     let wb = saturate(z * grade[6].y + grade[6].w);
