@@ -20,7 +20,7 @@ Why the name? It's written in Rust, and trucks are the bits that hold your wheel
 
 - **It should feel like Skate 3.** I port systems from Skate 3's own code (read through the [skate3recomp](https://github.com/mchughalex/skate3recomp) recompilation and Ghidra) instead of guessing how they work. Anything I haven't worked out yet is marked "NOT RETAIL YET" until I have.
 - **Your disc, your game.** Every value, model, sound and menu movie comes from your own disc during setup. Nothing from the game lives in this repository.
-- **Made to be modded.** Every system gets a Lua entry point (the mod SDK, API 2) from day one, and the disc's values are just defaults a mod can change. If you want to build something on top of it, I want that to be easy.
+- **Made to be modded.** Every system gets a Lua entry point (the mod SDK, API 2) from day one, and the disc's values are just defaults a mod can change. If you want to build something on top of it, I want that to be easy. An example mod, BetterCarsExample, comes with the game: it adds new cars to the traffic and its files show how to add your own. It is off until you turn it on in the mods list.
 - **Ready for skating together.** New systems are written so they can be shared between players later (stable ids, events that can go over a network). There's no multiplayer yet, but I don't want to paint us into a corner.
 - **Show the work.** Every change gets a write-up in [`docs/hails-additions/`](docs/hails-additions/README.md) with the evidence and the tests, so anyone can check it or build on it.
 
@@ -55,7 +55,7 @@ Everything here is in the `hails-additions` build, and the [release notes](https
 - **The loading screen:** Skate 3's tips screen, with Coach Frank and your career stats, while a map loads.
 - **Instant replay:** the last 90 seconds of the whole world with sound, the replay editor, and Save to PC.
 - **Your DLC:** the DLC maps, Challenge Map folders, skate.Park layouts and teleporters from the packs you own.
-- **World shading:** Skate 3's lightmaps and shaders for fences, signs, billboards, traffic lights and trees, and props that sit in a building's or bridge's shade the way they do in Skate 3.
+- **World shading:** Skate 3's lightmaps and shaders for fences, signs, billboards, traffic lights and trees, and props that sit in a building's or bridge's shade the way they do in Skate 3. New and not play-tested yet: Skate 3's glow around bright spots, and shirts, jackets and hair that move as you skate.
 - **Audio:** Skate 3's audio engine, ported natively, with audio modding.
 - **Music:** Skate 3's soundtrack from your disc, the Music Player (Playlist Mode or Interactive Mode with the map's music zones and race music), and Custom Music to play your own songs.
 - **Stream-safe mode:** for streaming and recording. In the launcher, go to **Tools** and press **Stream-safe mode**: it downloads free-to-use music (every artist credited), plays it instead of the soundtrack, and writes a `CREDITS.txt` you can paste into your stream or video description. The Music Player lists those songs so you can pick one or turn some off, and the Guide / F1 / Esc menu gets a **Skip Song** button while they play.
@@ -73,11 +73,11 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
 - **Use everything on the disc.** I'm listing every file on the Skate 3 disc, checking which ones setup already converts, and closing the gaps. The biggest ones left:
   - [ ] Particle effects: landing dust, sliding dust, rolling pebbles and the deep water splash play now; steam, smoke and the rest of the world effects are next.
   - [x] Contest and challenge courses: setup exports them from your disc and they appear (with collision and rails) when their challenge or contest round starts.
-  - [ ] Faces that move (facial animation)
+  - [ ] Faces that move: skaters change expression as they ride, and in cutscenes (new, not play-tested yet)
   - [x] Menu and HUD text in French, German, Italian, Spanish and Dutch from your disc (pick one on the language screen at start, or in `data/settings/language.json`; [doc 52](docs/hails-additions/52-languages.md))
   - [x] The language screen at start, like Skate 3's
   - [ ] French and German speech
-  - [ ] The filmer's lines and the music stingers: setup exports them now; the game plays them next
+  - [ ] The filmer's lines in film and photo challenges (new, not play-tested yet)
   - [ ] The color grading tables
 - **Check what's already there.** I'm going back over everything built so far, mine and other people's, to find the parts that only look right: values somebody picked by eye, or logic that doesn't follow the game's own code. The living world (people, other skaters, cars), the skater's physics, and scoring and challenges come first; camera, audio, graphics, menus, replay, controls and props come after.
 - **Career mode and challenges:** every challenge kind plays, and the career runs from Skate 3's intro to its photos and magazine. Next up:
@@ -99,7 +99,7 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [x] No single huge texture upload in one frame at start-up
   - [ ] Check the newer texture path on unknown graphics cards before trusting it, and on the Steam Deck and Mac
   - [ ] Packed files for speech and menus, and loading character parts only when needed
-- **Further out:** the pros at their challenge spots, the rest of the Object Dropper (quick menu, the other popups), and multiplayer.
+- **Further out:** the rest of the Object Dropper (the other popups), and multiplayer.
 
 Every change and its evidence is written up in [`docs/hails-additions/`](docs/hails-additions/README.md). Anything that doesn't match Skate 3 yet is marked "NOT RETAIL YET" there, so you can see exactly what's left.
 
@@ -121,7 +121,8 @@ This is where you can help the most. A few things I'd love a second pair of eyes
 - **New:** the challenge checklist. Do the goals appear in the same order as Skate 3's, do the ticks show up when you finish one, and do counting goals ("3/5") count up with a tick sound?
 - **New:** Hall of Meat challenges with a points total. Do your bails add up toward it, and does the challenge finish once you reach it? (Run **Refresh Game Files** in the launcher once first.)
 - **New:** people and cars placed by Hall of Meat challenges. When one of these challenges starts, do its people (a reporter and camera crew, for example) appear and stand on their spots, do its cars drive their paths, and are they all gone after it ends? (Run **Refresh Game Files** once first.)
-- **New:** the language screen when the game starts. Can you move through the languages and pick one, does the text change right away, and does it close by itself if you wait?
+- **New:** the language screen when the game starts. Does it come up by itself on a black screen, before the logo video? Can you move through the languages and pick one, does the text change right away, and does it close by itself if you wait?
+- **New:** the BetterCarsExample mod. Turn it on in the mods list and watch the traffic. Do the new cars show up in different colors, some shiny and some matte? Can you grab them, ride on them and grind them? Do they go away when you turn the mod off?
 - **New:** NPC skaters reacting to your tricks. Do they react when you land a big trick, rather than all through a long line?
 - **New:** Options > Music Player, and the soundtrack in Interactive Mode. Does the music feel like Skate 3's?
 - **New:** Stream-safe mode (launcher > Tools). Do the songs and their names show up, can you pick and skip songs in the Music Player and with Skip Song, and does the soundtrack stay quiet everywhere (menus, replays, contests)?
@@ -132,6 +133,9 @@ This is where you can help the most. A few things I'd love a second pair of eyes
 - **New:** leave a contest's area while it runs. Does the static grow over the screen and put you back inside, as in Skate 3?
 - **New:** the newer map texture path. Do the maps look right, with sharp tree bark and nothing missing or flickering? If something looks wrong, set Graphics > Performance > Texture Path to Compatibility, see if it goes away, and tell me. (Run **Refresh Game Files** in the launcher once first.)
 - **New:** props in shade. Push a bench or bin under a bridge or next to a tall building: does it darken like the ground around it?
+- **New:** moving clothes and hair, and the glow around bright spots. Do shirts, jackets and hair swing naturally, and does the glow look like Skate 3's? (Run **Refresh Game Files** in the launcher once first.)
+- **New:** the trick analyzer and the manual meter (pause menu, Learn > On Screen Help). Do they show the right thing for your tricks and manuals?
+- **New:** the Hall of Meat score while you bail. For free skate, turn on Hall Of Meat Mode in Options > Game Settings first. Does it count up like Skate 3's?
 
 **Found something?** Every game the launcher starts saves a session log (without the launcher, use `PLAY-WITH-LOG.bat`). Tell me which opt-ins were on and roughly when and where it happened, attach the log (and a short video if you can) to a [test report](https://github.com/Hailey-Ross/rusty-trucks/issues/new?title=Test%20report%3A%20), and I'll dig in. One problem per session makes it much easier to track down.
 
