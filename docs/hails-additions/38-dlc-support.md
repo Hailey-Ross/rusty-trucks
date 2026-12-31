@@ -1,7 +1,6 @@
 # DLC support: the player's own Skate 3 DLC packages
 
-Part of upstream PR #52 (the user's decision, 2026-10-20: DLC support goes into PR 52 with everything else). Branch
-`world/replay`.
+The player's own DLC packages, read at setup.
 
 ## Problem
 
@@ -267,7 +266,7 @@ data. Open: no recomp trace confirms retail plays the SkateSchool bed there.
   NOT RETAIL YET: the language's own sort string.
 - Category headers (research b454) [code + movie data]: after the sort retail inserts a map_category row before each
   category run; the screen draws it as a picker header (`UpdateStuffMenuItems` -> `AddSpecificItem(label,
-  mHeaderItem)`, list [3] of `GetStuffMenuItems` `8264AF28`), labelled by the category's `Hash_465698DD3CC73CA2`
+  mHeaderItem)`, list [3] of `GetStuffMenuItems` `8264AF28`), labeled by the category's `Hash_465698DD3CC73CA2`
   (`82644430`), not grayed (`82646D18`), skipped by the cursor (`82D0D100`, the movie's picker) and by A (`826475B8`),
   and not counted; normal rows indent 16 px when a list has one. A folder whose inherited `Hash_EAFE7F250C154184` is
   set and that holds one category shows no header (University, Downtown and the other location folders). The

@@ -1,6 +1,7 @@
 # Water
 
-Branch: `gameplay/water`. Status: **behavior matched to retail footage (shallow water solid, deep water floats, board floats, water camera with vignette, entry splash, `water.alpha` look approved in play; small bodies calmer and waves slowed, awaiting check).**
+Status: **behavior matched to retail footage.** The water physics were later replaced by the recovered retail path; see
+"What else b3c96793 removed" below.
 
 ## Problem
 
@@ -1007,8 +1008,7 @@ body areas, `slow_pca`, `water_time`, tests), `retail_world.wgsl`, `retail_mater
 
 ## Verification
 
-- Unit test `physics::player_input::tests::water_contact_prefers_the_skater_body_height`.
-- `cargo test --locked -p skate-game --release --bin skate3rust -- water_contact`: passes.
+- (The `water_contact` unit test went away with `physics/water.rs`, see "What else b3c96793 removed".)
 - Release build staged into `bin\`; `--test-world --check-assets` → `SKATE_ASSETS_READY`.
 - In play, first build: rode on top of the water, no bail (led to the water bail above).
 - In play, second build: bails on University fountain basin (F2), University reservoir (F3) and DownTown fountain (F4). Log shows `WATER_BAIL ... state=KnownAir` on each drop.
@@ -1056,12 +1056,12 @@ body areas, `slow_pca`, `water_time`, tests), `retail_world.wgsl`, `retail_mater
 
 - `crates/skate-core/src/player/selector/mod.rs` (`AirTimeoutFrames`, `RETAIL_AIR_TIMEOUT_FRAMES`), `crates/skate-game/src/physics/respawn.rs` (`RespawnReason`, `PlayerRespawn`, `RespawnSettings`), `crates/skate-game/src/physics/air_timeout_tests.rs` (new), `crates/skate-game/src/physics/player_state/selection.rs`, `crates/skate-game/src/physics/player_state/wipeout_output.rs`, world tuning `respawn` domain (`crates/skate-mods/src/world_tuning.rs`, `crates/skate-game/src/modding/world_tuning.rs`).
 - `crates/skate-data/examples/water_surfaces.rs` (new, diagnostic only: surface types, water heights, `WATER_POINTS`, `WATER_VIEW`, `RENDER_AT`, `MODEL_MATERIALS`, `TEXTURES`, `MATERIAL`; SKATE material ids are 1-based).
-- `crates/skate-game/src/physics/player_input/mod.rs` (`publish_water`, unit test).
+- `crates/skate-game/src/physics/player_input/mod.rs` (`publish_water`, unit test; removed later).
 - `crates/skate-game/src/physics/frame.rs` (call site).
 - `crates/skate-game/src/physics/wipeout.rs` (water bail request).
 - `mods/water-test-teleport/` (dev-only test mod: F2/F3/F4/F7 into the water, Shift+key view spots, F5 position readout; the "Teleported" line clears after 5 s; committed on the fork for testing, dropped from the upstream branch).
 - `crates/skate-core/src/physics/board_world.rs` (`is_water_tag`, water skip in `query_primitives`, `water_surface_at`) and `board_world/tests.rs` (`water_is_not_solid_but_reports_its_surface`).
-- `crates/skate-game/src/physics/water.rs` (new), wired from `physics.rs` (`finish_skater`), `skeleton_feedback.rs` and `frame.rs`.
+- `crates/skate-game/src/physics/water.rs` (removed later, see "What else b3c96793 removed"), wired from `physics.rs` (`finish_skater`), `skeleton_feedback.rs` and `frame.rs`.
 - `crates/skate-game/src/camera/water.rs` (new), `camera/runtime.rs` (`water` argument, `water_vignette`), `camera.rs`, `physics/camera_output.rs` (water bail state).
 - `crates/skate-game/src/retail_exposure.rs`, `retail_exposure.wgsl` (retail meter input, `exposure` domain), `retail_tone.wgsl` (vignette).
 - `crates/skate-game/src/water_splash.rs` (new), `main.rs`, `app.rs` (plugin).

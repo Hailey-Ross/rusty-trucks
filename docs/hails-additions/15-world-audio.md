@@ -1,6 +1,6 @@
 # Hooking up world audio (traffic, pedestrians, NPC skaters)
 
-Part of PR #32 (branch `gameplay/audio`; doc [11](11-audio.md) has the ported audio itself).
+Doc [11](11-audio.md) has the ported audio itself.
 
 ## Problem
 

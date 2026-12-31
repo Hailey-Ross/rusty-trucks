@@ -1,7 +1,7 @@
 # 39. skate.Park layouts: the Full / Basic worlds place their pieces
 
-Part of PR #52 (living world, item 9 of its list; asked by the user 2026-10-20: our Skate.Park entries do not seem to
-load the maps properly; for instance Stadium - Full has many placed objects that build it).
+Asked for on 2026-10-20: the skate.Park entries did not load their maps properly; for instance Stadium - Full has many placed
+objects that build it.
 
 ## Problem
 

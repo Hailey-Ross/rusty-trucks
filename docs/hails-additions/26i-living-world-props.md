@@ -1,6 +1,6 @@
 # 26i: Living world: Props
 
-Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)). Branch `world/living-world`.
+Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)).
 
 ## Props pulled toward the player, 2026-10-05
 

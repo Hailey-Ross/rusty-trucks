@@ -60,7 +60,7 @@ What it does:
 - **One game at a time:** it starts nothing while `skate3rust.exe`, `skate3.exe` or `rpcs3.exe` runs. While a game
   runs, `PLAYING.txt` exists in the state folder, so other tools and scripts can wait for it.
 
-Windows only. Needs Windows PowerShell 5.1 (built in) and winget (App Installer, built into Windows 10 1809+ and 11);
+`launcher.ps1` and `setup.ps1` are Windows only (Linux and macOS use the next section). They need Windows PowerShell 5.1 (built in) and winget (App Installer, built into Windows 10 1809+ and 11);
 the first-time setup installs the rest.
 
 ## Linux and macOS: get your computer ready
@@ -128,7 +128,7 @@ picks another branch (default `hails-additions`, from `fork_url`).
 | File | What it is |
 |---|---|
 | `SkateLauncher.exe` | The window Steam starts: menu, controller and keyboard input, result screens. Build it with `build.bat`. |
-| `SkateLauncher.cs` | Its source (C# 5, built with the compiler that ships with Windows). |
+| `SkateLauncher.cs` | The old C# launcher, only compiled when the download fails; it replaces itself with the Skate launcher at its next start. |
 | `launcher.ps1` | Does the work: versions, builds, launching, session checks, tools. The window runs it; it runs from a shell too. |
 | `setup.ps1` | The first-time setup: `setup.ps1` checks, `setup.ps1 -Install` installs what is missing. |
 | `launcher.bat` | `launcher.bat <entry> [label] [-Version <id>]` from a keyboard; no argument opens the window. |

@@ -116,7 +116,7 @@ skate-game 995 (236 ignored), skate-mods 107 passed; `--ignored` 234 passed, 2 f
 - **Measured (4 threads):** the suite without the menu tests 7 s (1207 passed, 251 ignored), the 33 menu tests 34 s
   (all passed); the whole suite with the new default 39 s (1240 passed, 251 ignored), against 699 s before.
 - **Also:** a fetch or commit in any worktree no longer rebuilds skate-game
-  ([doc 25](25-perf-diagnostics.md#build-stamp-for-local-builds)).
+  ([doc 25](25-perf-diagnostics.md#build-stamp-for-local-builds-2026-10-24-user-asks-328)).
 
 ## Open questions
 

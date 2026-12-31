@@ -1,6 +1,6 @@
 # 56. Faces (skater face banks)
 
-Status 2026-12-30, world/challenges: written, not built or seen in game yet. The character export keeps the face joints,
+Status 2026-12-31: built, not seen in game yet. The character export keeps the face joints,
 the clips' `FACE` keys are read, and the player and the NPC skaters blend their character's face poses each frame.
 The actors of the in-engine cutscenes show the face of their scene clip, and a mod can set a skater's face.
 Needs a Refresh Game Files (character models, customizer, pro roster). Research `b1109-facial-animation.md`,
@@ -166,4 +166,4 @@ Engine:
 - Not run yet, cutscenes and mods: `faces::tests::a_scene_clip_moves_another_head_from_its_own_bind`,
   `a_clip_without_face_bones_rests_the_face`, `modding::faces::tests`, `faces_validate_and_the_lua_calls_submit_them`
   (skate-mods), and the data test `the_installed_scene_clips_move_faces` (`SKATE3_ASSET_ROOT`): 353 clips, 78 moving, Coach Frank's blink.
-- Open: a build, a data refresh, a close-up in game, a side-by-side with retail.
+- Open: a data refresh, a close-up in game, a side-by-side with retail.

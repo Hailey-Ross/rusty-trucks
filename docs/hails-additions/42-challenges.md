@@ -1,7 +1,8 @@
 # 42. Challenges (own the spot first)
 
-Branch `world/challenges` (from `world/replay`; becomes its own upstream PR once #52 has landed). Status: research done,
-setup export, the challenge HUD movies and the own the spot state machine (skate-core) landed; the engine side (runner, timers, objectives, HUD, completion) is next.
+Status: ported and in the game for own the spot, own the lot, tutorials, races, contests, films, photos, follow the leader,
+1-ups and Hall of Meat. Many also run on retail's own state graphs behind the Graph Challenges opt-in (off by default).
+Each section lists what is still open.
 
 ## Problem
 
@@ -1125,7 +1126,7 @@ while active; session marker used / set, cleared by the next group tick after it
 b894; 32 entries each, oldest dropped), the
 `ObjectiveTriggers` mask byte per message (b864) with the second pass (byte 4) after a completion, the per-sequence
 and per-wipeout resets, Flow (activate / deactivate / reset / status) and Reset (reset all / fail all). The condition
-is a callback until the translated predicate form lands (research b867). Not wired into play yet. The translated form
+is a callback; play passes the translated predicate form (research b867). The translated form
 (`crates/skate-core/src/challenges/predicate.rs`, research b867): values (nil, boolean, number, string, list),
 expressions and statements for the subset the 3,795 parseable retail scripts use (if chains, locals, `vars`, globals,
 and / or returning operands with short-circuit, comparisons and + / -, numeric for, API calls by resolved index),
@@ -1290,7 +1291,7 @@ call most table loads lead to, each library name from r4 at that call, and each 
 as `Broadcasters.Ports`; any branch, a value without a name or a name without a value fails the step).
 No value list is hard-coded. Three reads retail answers with nil stay absent: `AI.eSkillLevel.Invalid`,
 `Contest.eContestType.Trick_List` and the whole `Service` library (`Service.eServiceType` is not in TU3, so `Service`
-is nil there and reading it raises). Loader layering (not built yet): the install's file
+is nil there and reading it raises). Loader layering: the install's file
 first, then each mod folder's `enums.json` adds or replaces single entries (library, enum, entry), so a mod can add
 an enum for its own graph without copying the retail tables.
 
@@ -1328,7 +1329,7 @@ Test: an ignored test runs every teleporter in the install's teleporters.json th
 no-stage path. Not covered: the graph's own popup texts (`Title`, `TeleportExitTitles`; the popup keeps teleporters.rs's
 texts), multiplayer (the runner is local-player only), snapshots of the runners.
 
-Mods (Rust side not built yet; b1114 section 5): a mod graph is named `mod:<mod id>/<graph>`; a mod handler for (graph,
+Mods (design; mod `challenge_graphs` folders load, the rest was not checked again): a mod graph is named `mod:<mod id>/<graph>`; a mod handler for (graph,
 state, message) wins over a mod graph of that name, which wins over the retail graph; a challenge row can point its
 `graph` at a mod graph; disabling the mod removes its graphs.
 
@@ -1351,7 +1352,7 @@ identical output for the full setup is still to run (not while the user plays).
 window order (`WindowLevel::AlwaysOnBottom`), never focused, no splash. Automated `--verify` runs use it (with `--mute`
 and `SKATE_REPORT_CHILD=1`) so a test run never covers what the user has open. Not a player setting.
 
-## Change: tutorials (research b858; in progress)
+## Change: tutorials (research b858)
 
 - State machine `crates/skate-core/src/challenges/tutorial.rs` from the retail `tutorials` graph (b858 §1): make the
   HUD, objectives, intro presentation, setup, asset load, running (reposition beyond 10 m unless the row says
@@ -1718,7 +1719,7 @@ leader's, plus this racer's timer minus the leader's finish time once the leader
 Moddability: `RaceTuning` (reference speed, epsilon, the 1 s leaderboard refresh) defaults to the retail values and a
 race can replace them; a course is built from any volume points. Multiplayer: the tracker is pure data keyed by stable
 racer ids, deterministic and frame-rate independent; the authority runs it. Tests in `race.rs` (ETA at 9 m/s,
-projection skip, later legs, zero-length segment, rank classes, gap). Not wired into the game yet.
+projection skip, later legs, zero-length segment, rank classes, gap). In play: `race_host.rs`.
 
 ## Change: the race run (`crates/skate-core/src/challenges/race_run.rs`)
 
@@ -1742,13 +1743,12 @@ PlayerWon (that write at `run_heat.triggerentercollision` pc 385-391 runs only f
 then `JMP`); `end_heat` pc 213-244 sets it only when the local player is in places 1..PlaceHigherToWin of the
 standings (score = racers - finish position) with a time above 0, and `killed_it` clears KilledIt without it. The
 game mode test (`Challenge.GetGameMode` 828401D0) gives SinglePlayer in career, so this path runs. The best time is written on any finish, won or not, when there is no stored best (under
-1 s) or the new time beats it [data, b982]. Our records keep `high_score: i32` (`challenge_records.rs`); races need a
-time field when the run is wired in.
+1 s) or the new time beats it [data, b982]. The best time is kept as `best_time` in `settings/challenges.json`.
 
 Moddability: every time, the place needed and the split volumes are data (`Params`, defaults the graph constants).
 Multiplayer: the machine is pure events -> commands; the authority runs it. Tests in `race_run.rs`: killed it, owned
 it, behind an AI loses but keeps the best time, the time limit's last 30 s then fail, skipped / backward splits, leg
-change, best time and retry, abandon. Not wired into the game yet (AI racers, HUD, records).
+change, best time and retry, abandon. In play: `race_host.rs`, AI racers in `race_ai_host.rs`.
 
 ## Change: races in play (`race_host.rs`)
 
@@ -1758,8 +1758,8 @@ from `challenges.json` and starts `SKATE_RACE=<id>` on that race's map (behind t
 player's trigger entries and 60 Hz ticks to the race run, updates the tracker from the player's position, shows the
 challenge timer for the last TimeLimitWarning seconds and the owned it / killed it banners, writes ID_RACE_FINISHED
 or ID_MISSION_CHALLENGE_FAILED as a central message, keeps the best time (`best_time` in `settings/challenges.json`,
-a new optional field) and the completion, and sends the result to the career. Sign-up: see "Sign-up (2026-11-13)" under follow the leader. Not yet: DPO
-lines, leaderboard, gates and the results screen (b995 / b997; results
+a new optional field) and the completion, and sends the result to the career. Sign-up: see "Sign-up (2026-11-13)" under follow the leader. Added later: DPO
+lines, leaderboard and gates. Not checked: the results screen (b995 / b997; results
 continue at once, as the end dialog does without its movie). A completed race leaves the career's active list:
 race_shared's `complete` calls CompleteChallenge with no re-activate flag (`CALL 5 3 1`, two arguments; research
 b998), as films, follow the leader, hall of meat and contests do; only own the spot (true) and tutorials
@@ -1811,7 +1811,7 @@ course from the split centers).
   the title label.
 - Ours: `hud_challenge::Component::Leaderboard` (own sync: 3, 1, 4 to show, 4 on a change, 2 to hide),
   `ChallengeHudState::leaderboard` (`LeaderboardHud { layout, title, rows }`, `LeaderboardRow { id, rank, score,
-  score_text, name, highlight }`, serialisable, stable racer ids), the natives above; `race_host` builds the rows at
+  score_text, name, highlight }`, serializable, stable racer ids), the natives above; `race_host` builds the rows at
   `Leaderboard(true)` (the player as a `#name` literal from settings/player.json, each AI racer by its look's `name_id`
   from skater_profiles.json, e.g. ID_COMMON_DANNY_WAY) and refreshes rank and time from `RaceTracker` every
   `RaceTuning::hud_refresh_seconds`. Export: `tools/prepare_hud.py` adds `leaderboardhud.json` and
@@ -2596,7 +2596,7 @@ course from the split centers).
 
 ## Change: race AI racers (`challenges/race_ai.rs`)
 
-The AI side of a race (b978 port steps 5-6), in progress. Done so far:
+The AI side of a race (b978 port steps 5-6):
 - Setup exports every challenge family's AI lines (research b969): `data/content/aipaths/AIPATH_Challenge_<set>.rx2`
   in `miscload.big` are RW4 arenas holding AIPATHDATA, the same objects as the city tiles, so they go through the
   same reader into `private/living_world/challenge_paths/<set>.bin` + `index.json` (the pack and index layout of
@@ -3127,7 +3127,7 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
 
 **Change.** `crates/skate-core/src/challenges/film_run.rs`: the graph as an engine-independent machine in the own the spot / tutorial runner style (deferred state changes, enter on flush): 18 states (initial .. complete), the per-type rule table (`Rules::retail`), `ChallengeResultSelector` (films repair and go on unless every objective is complete or the film timer ran out; follow the leader ends unless a boundary it has was left [inferred, b875 §5]), the timers (countdown delay 1.5 s, PrefilmTime, the film timer with its low-time warning, out of bounds 5 s, owned pending 0.5 s, wipeout 1.5 s, objective failed 1.5 s, AI restart 1 s / 0.2 s, the FTL window 10 s, check_ai poll 0.25 s), the result mapping (Win -> Owned, Kill -> Killed, Lose -> Abandoned). Every row value and graph constant is in `Params` with the family defaults (`Params::retail`), so a mod row can change them.
 
-**Not yet.** Follow the leader (next section), films and anywhere films are hosted by `ftl_host.rs`. SimulPlay and the photo states are left out.
+Follow the leader (next section), films and anywhere films are hosted by `ftl_host.rs`; photos run on the retail `photo_skate2` graph (`challenge_graph_films.rs`). This machine leaves out SimulPlay and the photo states.
 
 **Verification.** Tests `follow_the_leader_wins_when_the_owned_objective_completes_and_waits_half_a_second_for_a_kill`, `follow_the_leader_ends_abandoned_when_the_ten_second_window_runs_out_and_a_bail_changes_nothing`, `follow_the_leader_too_far_behind_fails_the_objective_and_ends_the_run`, `a_film_runs_out_of_time_and_a_wipeout_rearms_instead_of_ending`, `leaving_a_films_boundary_counts_down_and_coming_back_cancels_it`, `a_kill_beats_a_pending_owned_and_the_retail_values_are_data`.
 

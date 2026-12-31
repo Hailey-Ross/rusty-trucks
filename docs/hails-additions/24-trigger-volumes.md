@@ -1,6 +1,6 @@
 # 24: Named trigger volumes, exported, tracked, moddable
 
-Branch: `feature/trigger-volumes` (from `main` 4488651). Related: PR #25 / doc 05 (drops the same boxes from solid
+Related: doc [05](05-collision-volumes.md) (drops the same boxes from solid
 collision). This change does not touch collision, so it neither needs nor conflicts with #25.
 
 ## Problem

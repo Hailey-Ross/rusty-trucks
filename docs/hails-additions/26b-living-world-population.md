@@ -1,6 +1,6 @@
 # 26b: Living world: Data and the population core
 
-Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)). Branch `world/living-world`.
+Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)).
 
 ## Change (milestone 1: data)
 
@@ -158,7 +158,7 @@ replay_tests.rs}`, `crates/skate-game/src/living_world/{npc_skaters.rs, npc_test
 
 **Verification.** New tests: `census_centre_follows_the_3d_velocity_like_sub_826b7530`,
 `npc_fades_out_over_the_last_second_and_goes_below_alpha_0_2`,
-`leave_fade_waits_while_a_branch_is_ahead_and_is_data_driven` (skate-core),
+`leave_fade_waits_while_a_branch_is_ahead_and_is_data_driven` (skate-core, since removed),
 `living_world_npc_skaters_fade_out_before_their_line_ends` (skate-game). All living_world tests pass.
 
 **Drawing the fade and the spawn fade in (follow-up, same day).** Evidence [code]: `sub_825926F8` (skater spawn

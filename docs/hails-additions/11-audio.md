@@ -1,6 +1,6 @@
 # 11. Game audio (ambience, rolling, trick cues, footsteps, water)
 
-**Branch:** `gameplay/audio`, merged upstream as PR #32 on 2026-10-06 (upstream form `audio/retail-audio`; both branches gone). **Status:** implemented and tuned
+**Status:** implemented and tuned
 by ear over ~15 play sessions with the user (2026-10-01). Most cues are confirmed in play; the rest are marked
 **not yet confirmed** below. All sample choices are project choices, not retail event data.
 
@@ -491,7 +491,7 @@ runtime:
   6-channel pan, sends;
 - the MixMap mixer and the granular rolling bed.
 Specs written so far: evaluator (all 40 opcodes, checked against the recompiled game across all 376
-banks), voice graph, and a prior-art survey. The MixMap and grain player specs are in progress.
+banks), voice graph, and a prior-art survey. The MixMap and grain player specs followed.
 
 **Design goal: modular and moddable (2026-10-02).**
 - Each subsystem sits behind a clear boundary: formats, evaluator, voice graph, mixer and buses, MixMap,
@@ -944,7 +944,7 @@ Causes of the remaining differences, each checked against retail rather than the
   retail's GRINDS voices in all_20261002_164620 / 20261001_211347 / long_dt_c (the last two deleted: re-verify on
   clean data) are samples 13/14, 20–23, 55/56
   (= our surfaces 0/1 and 4–9 through the program, the local tool `grind_census.py`), never 94/95, with pitch ratio
-  p50 0.98–1.00 and low-pass (LPF) 24971 / high-pass (HPF) 0 like ours (`tools/retail_voices.py`). So **pitch and sample choice are retail;
+  p50 0.98–1.00 and low-pass (LPF) 24971 / high-pass (HPF) 0 like ours (`tools/recomp-trace/retail_voices.py`). So **pitch and sample choice are retail;
   the PoC's grind is not**. Retail's grind sound is mostly the collision manager's Splice layers (ledge start 954 with
   464 events, 968, 958, 969, 876–878 in 164620, levels 0.1–0.4) with GRINDS underneath (p50 0.007, p90 0.15): those
   layers are the next port (below) and the likely reason ours "isn't the same sound". **Corrected in the next
@@ -959,7 +959,7 @@ Causes of the remaining differences, each checked against retail rather than the
   louder than the PoC. What differs is the host: our stereo fold is the title's table (0.707·L + 0.5·C + 0.5·Ls, spec)
   while the PoC trims its downmix (0.6 × (L + 0.707·C + 0.5·Ls), not retail): ours is 1.4 dB (front) to 4.4 dB
   (surround) hotter for the same mix, and until this stage the impacts that retail puts 17–23 dB over the bed were
-  missing, so the bed was all there was. Against the retail capture (`tools/e2e/retail_windows.py`) the bed cannot be
+  missing, so the bed was all there was. Against the retail capture (`tools/recomp-trace/retail_windows.py`) the bed cannot be
   isolated: the capture's floor at rest is −32 dBFS (ambience, emitters) and only three clean straight-roll windows
   exist; the per-voice levels agree (retail grain voices p50 0.15 / p90 0.27, ours gain A 0.21–0.24).
 - **"Sync":** nothing headless shows a lag (our and the PoC's envelopes follow the same speed sweep); the in-game
@@ -1069,7 +1069,7 @@ shift of the special state is still not modeled.
 module docs): `sub_82486EF0` posts a 48-byte message (materials A/B, impact tiers, position, two contact levels) to an
 LRU (least recently used) router over ten slots; each slot's `SFXObj_Collision` (`sub_824D1E00` / `sub_824D1F68` / `sub_824D2318`) starts one
 Splice voice per material: the sample from the material's AudioSurface record (layout read from the disc schema,
-`tools/vault_layout.py`) by its **kind** (the TU3 table at `0x8302D6E8`: 0 Skate_Collisions, 1 Skate_Metal, 2
+`tools/vault-inspect/vault_layout.py`) by its **kind** (the TU3 table at `0x8302D6E8`: 0 Skate_Collisions, 1 Skate_Metal, 2
 HOM_Set_1), its tier and the other material's collision class, and updates it from the slot's Collision controller
 outputs (category level 12..21, pitch 1/22, azimuth from the slot's 3-D block at the message position). Contact levels
 `sub_82496C58` (the 13E20D39 window record), impact bands `sub_82497088` (the 7DAFF70B record). Ported posters:
@@ -3095,8 +3095,8 @@ in ours. The remaining rate gap is +19 % (the foot-down proxy, not the game's ow
 - Needs an in-game listening check.
 
 **Addendum: the user's session 084712 (2026-10-03, build 04:20, all fixes on).** University,
-real-play state log `state_20261003_084712.tsv` (0 malformed, new columns). The user: "sounded SO MUCH BETTER, I WOULD
-CALL IT ALMOST OR EXACTLY RETAIL"; the footsteps while running / walking "sounded amazing too". Local tools:
+real-play state log `state_20261003_084712.tsv` (0 malformed, new columns). Judged in play as almost or exactly
+retail, the footsteps while running / walking included. Local tools:
 `plants.py`, `regions.py`, `bails_cmp.py`.
 - *State55 plants: one per stroke, as in the recomp.* The lower rate is riding style (slow riding, walking between
   bails; confirmed by the user), not a missing plant.
@@ -3601,7 +3601,7 @@ included here. Upstream PRs #4 / #1 by @andrewnakas (research notes) were also a
 Setup decodes the disc's EA-XMA audio with [vgmstream](https://github.com/vgmstream/vgmstream) (pinned
 r2117, hash-checked).
 
-Research for the native audio runtime (specs in progress, 2026-10-02) also draws on:
+Research for the native audio runtime (2026-10-02) also draws on:
 - [dbalatoni13/nfsmw](https://github.com/dbalatoni13/nfsmw) (CC0): a matching decompilation of Need for
   Speed: Most Wanted's EA audio library. Official AEMS opcode and bank-header names and state layouts.
 - [BurnoutDecomp/BP-Decomp_Workflow](https://github.com/BurnoutDecomp/BP-Decomp_Workflow) and
@@ -4387,10 +4387,9 @@ bail clear, as the recomp's 094336 summary; voices / Σg² = `bails_cmp.py`, −
 
 **Listening (user, 2026-10-03, bin\ 11:34 with the bail speed curve; session `state_20261003_113953`, 0 malformed):** "Sounds so much better!"
 
-### The turn and brake slews on the console cadence (2026-10-03, user decision "on the decision lets go for like retail"; `grain::board::OwnerSlews`, `game_audio/grain_bed.rs`)
+### The turn and brake slews on the console cadence (2026-10-03; `grain::board::OwnerSlews`, `game_audio/grain_bed.rs`)
 
-The user decided on the open item of "The turn intensity after release" above: "on the decision lets go for like
-retail".
+Decision on the open item of "The turn intensity after release" above: do it like retail.
 
 **Retail's mechanism (TU3 recompilation, reference only).**
 - The SkateBoard process `sub_824C6A78` (vtable `0x822FC780`, called with the frame's dt in f1) runs, in order:

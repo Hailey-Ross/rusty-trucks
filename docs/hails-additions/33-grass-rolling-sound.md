@@ -1,6 +1,5 @@
 # 33. Rolling on grass and dirt: no stand-in grain, retail routing pinned for every surface
 
-Branch `fix/grass-rolling` (from `hails-additions` d7e5d09; the touched code files are identical on `main` b3c9679); the fix is also on `world/living-world` (2026-10-09).
 Status: **the grain bed's stand-in grains are replaced by retail's routing and every surface tag is pinned by a parity
 test. The grass report itself is not a bug: retail plays the same SpiderCracks layer (Class_rolling layer 5) on that
 grass. Retail code and retail collision data both give seam pattern 1 there, and the user confirmed it in the recomp

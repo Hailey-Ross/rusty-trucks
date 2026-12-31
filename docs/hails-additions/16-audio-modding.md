@@ -217,7 +217,7 @@ no mod subscribes. Muting, replacing or layering a retail sound: declarative rul
 - Example: `sdk/examples/audio-example` (self-made chimes as a location set on the format-demo map, a click layered on
   pops from the events). A larger dev test mod (off by default) is `mods/audio-content-test`.
 
-## G. Implementation (for the upstream PR)
+## G. Implementation
 
 Problem: before this PR a mod could only play its own WAVs outside the native mixer and publish world objects; no
 retail content could be replaced or added, custom maps had no emitters / zones / sets, and nothing could post a
@@ -1381,7 +1381,7 @@ All done (2026-10-04, branch `audio/moddability-2`): L1–L5 and L7 in section M
   - the oracle tests (evaluator, MixMap, DSP, grain, splice) unchanged;
   - R2: the exported `maps` table equals the old code tables for all 10 maps.
 - **Choke-point cost:** with no subscribers / rules, the bench's per-pass timings match within noise and no
-  allocation happens in the hook (skill optimization §3b review).
+  allocation happens in the hook (reviewed).
 - **Per feature, one mod-driven test** (headless, data-gated where needed):
   - sample replace → the voice reads the mod PCM;
   - bank replace / add → class binding and the patch plays;

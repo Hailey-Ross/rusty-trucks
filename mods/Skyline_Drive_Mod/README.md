@@ -1,4 +1,4 @@
-# Skyline DRIVE — Model Collision Repair 4.3.1
+# Skyline DRIVE: Model Collision Repair 4.3.1
 
 ## No separate collision assets
 

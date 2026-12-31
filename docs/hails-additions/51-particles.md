@@ -4,7 +4,7 @@
 
 The retail particle system is a port of Sk8::ParticleSystem (attrib class 492A). It does not use the `.lef` (Lion)
 files: the executable has no loader for them, so they stay leftover data. This section covers the exporter and the
-engine-independent simulation. Drawing, triggers and replacing `water_splash.rs` come later (steps 3 to 5).
+engine-independent simulation. Drawing and the wheel, slide and water triggers are in the sections below.
 
 ### Problem
 
@@ -119,7 +119,7 @@ override a row or a constant by id. The mod-facing API (Lua and content layer) c
     `constants.fallback_surface` = 3. This is retail per b1110 Q2 "Surface id per wheel" ([code] in 8279A2D0), and it
     is now a data value (core `Constants`, `ConstantsRow`, and the exporter's `CONSTANTS`).
   - The land slot has no speed or slip gate in the spec. Those gates (1.0, != 0.0) belong to the slide and rear-roll
-    slots, which come later.
+    slots (next section).
 - `ParticleManager::simulate` (the +6904 freeze) is false while the instant replay plays. When the menu pause stops the
   fixed tick, the manager does not step, but effects are still drawn.
 

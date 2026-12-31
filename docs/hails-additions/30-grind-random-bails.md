@@ -3,7 +3,7 @@
 Update 2026-10-13: the flat-rail corners at the PCU Library no longer bail (the user, in play); the "still bail" notes
 below are the state of the 2026-10-08 passes.
 
-Branch `fix/grind-random-bails` (from `main` b3c9679). Status: **the handrail bend bail is fixed by porting
+Status: **the handrail bend bail is fixed by porting
 retail's per-volume world-query box (third pass, below).** The first two passes found the cause chain and
 ruled out candidates 2 and 3; the third pass found the rule that differs from retail: the box every world
 triangle is tested against before the pair query. The 90 degree corners (`0x656`, `0x694`) bail by design: two rails

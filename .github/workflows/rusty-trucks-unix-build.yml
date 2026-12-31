@@ -69,7 +69,7 @@ jobs:
           name=skate3rust-${{ inputs.target }}
           d=out/$name
           mkdir -p "$d/bin" "$d/licenses"
-          git archive HEAD -- tools ':!tools/claude-skills' ':!tools/dev-bench' ':!tools/recomp-trace' ':!tools/skate-launcher' \
+          git archive HEAD -- tools ':!tools/dev-bench' ':!tools/recomp-trace' ':!tools/skate-launcher' \
             SETUP.sh PLAY.sh README.md recomplauncher.json recomplauncher-setup.sh \
             docs/images/skating-crab.png mods/Skyline_Drive_Mod mods/BetterCarsExample | tar -x -C "$d"
           cp target/release/skate3rust "$d/bin/"

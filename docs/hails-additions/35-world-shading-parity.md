@@ -1,6 +1,6 @@
 # World shading parity: the retail 4-tap lightmap fetch and the fence render state
 
-Branch `fix/fence-alpha` (off `main`). Follow-up to [32](32-transparent-fences.md) (upstream #58, merged
+Follow-up to [32](32-transparent-fences.md) (upstream #58, merged
 2026-10-09).
 
 **Scope grew during the work.** This started as the remaining retail-parity items for the see-through fences

@@ -1,6 +1,6 @@
 # 26h: Living world: Traffic
 
-Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)). Branch `world/living-world`.
+Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)).
 
 ## Change: milestone V0, vehicle data
 
@@ -435,8 +435,7 @@ latch byte (`player/input_phase/publication.rs:262`, `riding/grounded/state/outp
 yet. The car grab splines are authored on the disc (`b34`, `b35`: RW4 GRABDATA `0x00EB001F` in the
 vehicle model-part `.rx2` files of `livingworld.big`; the parser was run over the disc: 17 car models, one rear-edge
 Bezier spline each, 12 to 24 control points, direction (0, 0, -1), z -1.93 to -3.12 m in the model frame; grab
-record type 1): `tools/asset_pipeline/grab_data.py` parses them (not yet called by the vehicle exporter). Not wired: no state-104 handler,
-no hand-flag producer, no car grab splines yet.
+record type 1): `tools/asset_pipeline/grab_data.py` parses them (called by the vehicle exporter). The state-104 handler and the car grab splines came in the later steps below.
 
 **Verification.** skate-core `the_tow_spring_follows_the_speed_curve_and_is_capped`,
 `the_sub_mode_tracks_the_grab_range`, `the_skitch_query_latches_the_first_spline_within_reach`; pipeline
@@ -593,7 +592,7 @@ entries failed before (all 102 re-run with GRABDATA: all parse).
 `a_car_pulling_away_tows_and_the_grab_point_is_compared_in_the_previous_pose`,
 `a_board_facing_the_other_way_swaps_the_endpoints`; Python grab_data tests (disabled-entry header case added).
 
-**Open.** Not wired: the state-104 handler (pre-step gate, sub-mode, along chain, forces, publication) and the car
+**Open at this step (wired later, see "Skitching: state 104").** The state-104 handler (pre-step gate, sub-mode, along chain, forces, publication) and the car
 provider. The grab providers are now known from `82857FB0` (b49, in progress): scene `+4084` (mode bit 0x04) is the
 type-2 world-object provider (or the DMO manager on the alternate path), `+4088` (bit 0x02) the vehicle provider
 (vtable `0x82322514`: `82C36068` single, `82C35B98` box, `82C35840` radius), so cars answer only mode 255 queries.
@@ -648,7 +647,7 @@ cap, candidate ids are u32 (+192). skate-game `ground_runtime::skitch` (`query_s
 update calls it instead of the invalidate while bit 22 is set, `GroundSettings.skitch` reads the reach and latch time
 from `physics_state_skitching` (retail values as defaults), the grab owner exposes its validated records.
 
-**Engine choices.** The latch is computed but NOT written yet (`skitch::LATCH_ENABLED = false`): it would make the
+**Engine choices.** The latch was computed but not written at this step (always on since 2026-10-15, "Skitching step 4e"): it would have made the
 selector request state 104, which the registry still refuses (the transition returns an error). NOT RETAIL YET:
 type-2 world objects are not latched (their box `82D2CF68` is not decoded), the spline point is the closest point of
 the endpoint chord, `+2668` stays 0 and `82D91298(state+28, 2)` is not called.
@@ -676,7 +675,7 @@ the vault values, `wrap`, `yaw`).
 (`HeadingAdjustVsSpeed`) is used for it (unverified).
 
 **Verification.** skate-core `facing_the_target_needs_no_yaw`, `a_target_to_the_side_turns_at_most_the_rate_cap`,
-`release_impulses_pull_in_never_outward_and_push_off`. Not wired: state 104's handler is next.
+`release_impulses_pull_in_never_outward_and_push_off`.
 
 ## Skitching step 4c: the hold step and the release (2026-10-09)
 
@@ -695,7 +694,7 @@ block.
 
 **Verification.** skate-core `the_posed_hand_eases_toward_the_target_in_capped_steps`,
 `the_stick_ratchets_the_target_and_rest_clears_the_bit`, `release_queues_one_impulse_then_ends_after_three_frames`.
-Not wired: state 104's handler (registry, dispatch, enter / exit, forces, publication) is next.
+State 104's handler came next (below).
 
 **Open.** The meaning of 2476 bit 22 in the tail (the grab input, read as such), why reset skips 872, the vector at
 1168 in the tail.
@@ -960,7 +959,7 @@ segment's `word_56` (`82E14158` copies the 64-byte record to road+8; b76): bit 0
 changes, bit 0x01 (some 1-lane roads, value 3) allows pull-over and adds a kerb lane slot; road +136 is the summed
 occupancy length per lane (`82E14FC0` / `82E15110`). `SegmentInput` / `Segment` now carry it as `manoeuvres` (from
 `skate-data` `word_56`). DownTown: 22 one-lane roads with 3, 3 one-lane and 21 two-lane roads with 2, so lane changes
-happen on two-lane roads and pull-overs on those one-lane roads. Not wired yet: the occupancy length sums, then the
+happen on two-lane roads and pull-overs on those one-lane roads. Wired in the next steps: the occupancy length sums, then the
 state machine (ChangingLane, PullingOver, StayingParked, PullingOut; edges per b74) and the follower / transform.
 
 **Found on the way (todo `traffic-accel-fields-mislabelled`).** The follower loads `Hash_328B9F46` as its max

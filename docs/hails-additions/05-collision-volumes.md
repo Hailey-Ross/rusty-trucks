@@ -91,7 +91,7 @@ center), and one of Maloof's two boxes lies 14 m from its arrival point from
 DownTown (`tele_dwtn_to_mmcp_dest_locator_01`). The other Maloof box
 (2.8 × 3.4 × 2.0 m) is 17 m from a street challenge start.
 
-## Notes for upstream
+## Notes
 
 - `cargo test -p skate-data` currently fails to compile three examples
   (`apt_data`, `hud_data`, `scoring_flow_data`) that reference game-only

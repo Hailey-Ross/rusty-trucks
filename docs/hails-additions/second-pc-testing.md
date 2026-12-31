@@ -5,15 +5,14 @@ Two ways to run `hails-additions` on a second PC (a laptop on the TV):
 | | A. Release ZIP | B. Source checkout + Steam launcher |
 |---|---|---|
 | Needs | nothing but the download | Git, Rust, Visual Studio Build Tools, LLVM, Python 3.13 |
-| New builds | in game: Extras > Updates | `git pull`; the launcher rebuilds on the next start |
+| New builds | download the ZIP again (step 1) | `git pull`; the launcher rebuilds on the next start |
 | Trace-all sessions (`rust-traceall`) | no | yes |
 | Ready after a push | about 12 minutes (GitHub builds the release) | at once |
 
 Both send their session logs to the main PC the same way ([Sending sessions back](#sending-sessions-back)).
 
 Commands below are complete: set the variables in the first block of a section once per PowerShell window, then
-paste the rest. Steps marked **(you)** ask for a password or click through UAC: run them yourself in a terminal; a
-Claude Code session cannot type into those prompts.
+paste the rest. Steps marked **(you)** ask for a password or click through UAC: run them yourself in a terminal.
 
 ## A. Release ZIP
 
@@ -39,7 +38,7 @@ $disc = "$HOME\Downloads\Skate 3.iso"   # your Skate 3 ISO, or an extracted disc
    This only works while both run the same build.
 3. Optional, same settings as the main PC: copy `%LOCALAPPDATA%\Skate3RustEngine` across (game closed).
 
-New builds: in game, Guide / F1 / Esc > **EXTRAS** > **Updates**, choose **Branch**, enter `hails-additions`. If the
+New builds: close the game and run step 1 again; it copies the new build over the old one and keeps `data`. If the
 menu then says **GAME FILES OUT OF DATE**: Extras > **Refresh Game Files**.
 
 ## B. Source checkout + Steam launcher
@@ -94,8 +93,8 @@ gh auth setup-git        # lets git push with that login
 git clone https://github.com/Hailey-Ross/rusty-trucks.git $repo
 cd $repo
 git switch -c hails-additions --track origin/hails-additions
-git config user.name "Hails"
-git config user.email "26784904+Hailey-Ross@users.noreply.github.com"
+git config user.name "<your name>"
+git config user.email "<your email>"
 # Later: git pull, and push with
 # git push origin refs/heads/hails-additions:refs/heads/hails-additions
 ```
@@ -181,7 +180,7 @@ Only the main PC's network has to be Private. The second PC's network can stay P
 ### Second PC (once)
 
 ```powershell
-$main = 'HAILEY-DESKTOP'   # the main PC's name (Settings > System > About on it) or its IP address
+$main = '<MAIN-PC>'   # the main PC's name (Settings > System > About on it) or its IP address
 ```
 
 Where the scripts are: on a source checkout (B) they are already in `$repo\tools\second-pc` and run from there; they
@@ -197,7 +196,7 @@ $tools = $game              # for A
 
 1. Check the share **(you: password prompt)**. Expect `SHARE_TEST ok`:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File "$tools\test-share.ps1" -Server $main -Computer HAILEY-DESKTOP
+   powershell -ExecutionPolicy Bypass -File "$tools\test-share.ps1" -Server $main -Computer <MAIN-PC>
    ```
    Use `test-share.ps1` or a real send to check: a plain `Test-Path \\<main PC>\SkateSessions` or `net view` can say
    "does not exist" on a working share until a login has opened it. If it fails: both PCs on the same home network?
@@ -355,7 +354,7 @@ powershell -ExecutionPolicy Bypass -File tools\second-pc\share-patches.ps1 -Fold
   -Source .local\wt-living, .local\wt-hails -Notes "What to test\nSecond line"
 ```
 
-Name every worktree with new work (user 2026-10-19: "everything should be updated that has new changes"): the
+Name every worktree with new work: the
 living-world work and `wt-hails` (the launcher, these scripts, release notes).
 
 `-Source` takes one or more worktrees (default `.local\wt-living`). Each one's local work is taken against its pushed
@@ -367,7 +366,7 @@ and `tools\` (a copy of the second PC's script until it is on `hails-additions`)
 Compile gate (2026-11-07, after a patch that did not compile reached the laptop): before anything is written to the
 share, the patch is applied to the base in a reused check worktree (`.local\wt-patchcheck`: base plus only the patch
 files) and `cargo check` runs for skate-core and skate-data (lib and tests) and the `skate3rust` binary (plain and
-`--profile test`), at Idle priority with 4 jobs, into `K:\VS-Code Output\skate3rust\patchcheck` (`-CheckTarget`). A
+`--profile test`), at Idle priority with 4 jobs, into the folder given with `-CheckTarget`. A
 failure stops the send and prints the errors; a pass writes `checked=cargo check ok <time> ...` into `patch.txt`, which
 the second PC can look for. `-SkipCheck` sends without it (`checked=SKIPPED`), only when asked. The launcher's
 `tool-build` and `tool-refresh` exit with code 1 when the build or the refresh fails, so a script stops there instead
@@ -394,7 +393,7 @@ Once the work is pushed, `hails-additions` itself has it; `GET-PATCHES.bat -Remo
 The main PC puts its Skate 3 DLC packages in the share, so the laptop can test the DLC maps, teleporters, the Challenge
 Map's DLC folders and the Create pack's replay editor without its own copy.
 
-**What is there** (2026-10-21): `\\HAILEY-DESKTOP\SkateSessions\_dlc`, 9 files, 962 MB, in the same folder layout as on
+**What is there** (2026-10-21): `\\<MAIN-PC>\SkateSessions\_dlc`, 9 files, 962 MB, in the same folder layout as on
 the main PC (`<pack name>\454108E6\00000002\<package>`): After Dark, Black Box Distribution Skate Park, Create Park
 Upgrade, Create Share Pack, Danny's Hawaiian Dream, Maloof Money Cup 2010 NYC, San Van Party Pack, Time is money, and the
 Title Update file. Sign in to the share with the `skatelogs` account as for
@@ -403,7 +402,7 @@ sessions.
 **On the laptop, once:**
 1. Copy the whole `_dlc` folder to a local folder, for example `C:\Skate3\dlc` (setup reads the packages several
    times; a local copy is much faster than the network).
-2. Get the latest `hails-additions` (B: `git pull`, then build; A: Esc > EXTRAS > Updates).
+2. Get the latest `hails-additions` (B: `git pull`, then build; A: step 1 of section A again).
 3. Point the game at the folder:
    - **B, Steam launcher:** Tools > **Import DLC** > No (choose a folder) > `C:\Skate3\dlc`, or without the dialogs:
      `powershell -ExecutionPolicy Bypass -File tools\steam-launcher\launcher.ps1 tool-dlc -Version hails-additions
@@ -427,21 +426,10 @@ The packages are your own purchases: they stay in the share and on your PCs, nev
 
 The main PC made the full setup export faster in several passes the same day (doc 08
 [Export speed pass](08-setup-performance.md#export-speed-pass-2026-10-24-user-asks-305)): one core budget (75% of
-the CPUs), map jobs from the start, the living world, the HUD / menu movies and the character customiser in their own
-processes (the customiser right after the character stage), the post-map exports beside the maps. On the 28-thread
+the CPUs), map jobs from the start, the living world, the HUD / menu movies and the character customizer in their own
+processes (the customizer right after the character stage), the post-map exports beside the maps. On the 28-thread
 desktop: 228 s to about 85 s, with the same output. The laptop checks the same on slower hardware: how much faster,
-that the output is still the same, and how many customiser workers suit it.
-
-**Skills to install** (published copies in `tools/claude-skills/`, see its README; restart Claude Code after):
-
-```bash
-mkdir -p .claude/skills
-cp -r tools/claude-skills/setup-bench tools/claude-skills/optimisation tools/claude-skills/regression-check tools/claude-skills/build-and-run tools/claude-skills/asset-setup .claude/skills/
-```
-
-`setup-bench` is the method (its tool `tools/setup_bench.py`); `optimisation` and `regression-check` are the rules
-(same output, measure first); `build-and-run` builds the exe and the native RefPack DLL; `asset-setup` if the disc
-source needs fixing.
+that the output is still the same, and how many customizer workers suit it.
 
 **Prepare** (Git Bash; one setup at a time, no game or other build running; about 19 GB per run, each install is
 deleted right after it is hashed, so about 25 GB free on a local drive is enough):
@@ -449,7 +437,7 @@ deleted right after it is hashed, so about 25 GB free on a local drive is enough
    and `target\native\refpack.dll` are current. Without the DLL the setup runs RefPack in pure Python (about 10x
    slower) and the timing is not what users get.
 2. `<bench>` = a new folder on that local drive. Snapshots of the two pipelines:
-   `git archive 30f19a4e | tar -x -C <bench>/before` (hails-additions before the customiser and post-map passes)
+   `git archive 30f19a4e | tar -x -C <bench>/before` (hails-additions before the customizer and post-map passes)
    and `git archive origin/hails-additions | tar -x -C <bench>/after`; copy `target/native/refpack.dll` into
    `<bench>/before/target/native/` and `<bench>/after/target/native/`.
 3. Copy `bin/skate3rust.exe` with every `bin/bevy_dylib-*.dll` and `bin/std-*.dll` into `<bench>` (every run uses
@@ -459,25 +447,25 @@ deleted right after it is hashed, so about 25 GB free on a local drive is enough
 
 ```bash
 export SKATE_REPORT_CHILD=1   # a failing headless game run never opens a crash report window
-T=<bench>/after/tools/claude-skills/setup-bench/tools/setup_bench.py
+T=<bench>/after/tools/dev-bench/setup_bench.py
 cd <bench>/before && py -3.13 $T --checkout <bench>/before --base <bench>/before1 --game-exe <bench>/skate3rust.exe --source <disc>/default.xex --label before1
 ```
 
-Order: `before1`, `after1`, `before2`, `after2` (`after2` with `--no-hash`). Then the customiser worker count on the
+Order: `before1`, `after1`, `before2`, `after2` (`after2` with `--no-hash`). Then the customizer worker count on the
 `after` snapshot, two runs each with `--no-hash`: `SKATE_SETUP_CUSTOMISER_WORKERS=<n>` for n = the default (the
 setup log's library / roster lines show nothing about it: it is a quarter of 75% of the CPUs, 1 to 8), twice the
 default, and 2 if the default is 1. The desktop's result for 5 vs 8 was within its noise (doc 08 "Customiser worker
 count").
 
-**Compare** (skill setup-bench step 5): normalise the customiser set id
+**Compare**: normalize the customizer set id
 (`sed -E 's#customisation/sets/[^/]+/#customisation/sets/ID/#'`), sort; the path lists of `before1`, `before2`,
 `after1` must be equal, and every file that differs between `before1` and `after1` must also differ between `before1`
 and `before2` (the desktop: 41 such files, all run-to-run: maps, park layouts, props, the set id, HUD / menu manifests,
-the customiser's `*-complete.json` and `timings.json`). An extra file is a finding: name it.
+the customizer's `*-complete.json` and `timings.json`). An extra file is a finding: name it.
 
 **Note for each run** (from `<label>-timing.log`): total seconds; whether it has the line "Preparing the character
-customiser alongside the other stages" (it needs 2 GiB + 3 GiB x (map workers + 2) of free memory; without it the
-customiser runs the older way, beside or after the maps: then say how much memory was free); the times of
+customizer alongside the other stages" (it needs 2 GiB + 3 GiB x (map workers + 2) of free memory; without it the
+customizer runs the older way, beside or after the maps: then say how much memory was free); the times of
 "Converting N maps with W workers", "Converted N/N maps", "Character library: prepared in", "Character roster:
 prepared in" and DONE; any `Traceback`, "Customiser worker N failed" or crash report.
 
@@ -487,25 +475,25 @@ result and anything odd. The main PC watches the share for it. Then delete `<ben
 
 ## Machine-aware budget test (2026-10-24)
 
-The laptop's setup speed test showed its customiser running on alone for about 28 s with 3 workers after the maps
+The laptop's setup speed test showed its customizer running on alone for about 28 s with 3 workers after the maps
 ended (6 workers were 11% faster), while on the desktop more workers only slowed the maps. Now the setup measures
-the CPU load when it starts and the customiser's workers grow into the maps' cores once the maps end (doc 08
+the CPU load when it starts and the customizer's workers grow into the maps' cores once the maps end (doc 08
 "Machine-aware budget"). The desktop is unchanged (78 s, its maps end last); this test shows the laptop's gain.
 
-Same setup as the setup speed test above (skills, `<bench>`, the exe and `refpack.dll`, `SKATE_REPORT_CHILD=1`), with
+Same setup as the setup speed test above (`<bench>`, the exe and `refpack.dll`, `SKATE_REPORT_CHILD=1`), with
 two snapshots: `git archive 964fb5bc` (before; the version the laptop measured) as `<bench>/before` and
 `git archive origin/hails-additions` as `<bench>/after`. Run `before1`, `after1`, `before2`, `after2` (the last
 three may use `--no-hash` except `after1`). Do NOT set `SKATE_SETUP_CUSTOMISER_WORKERS`: it fixes the worker count
 and switches the growth off. If `py -3.13` has no numpy, `setup_bench.py` now reruns itself in the setup venv.
 
 Note for each run: total, "CPU budget" line (after only), when the 10th map converted, "Character library" and
-"Character roster" lines, and whether "Preparing the character customiser alongside the other stages" appeared.
+"Character roster" lines, and whether "Preparing the character customizer alongside the other stages" appeared.
 Identity as before (`before1` vs `after1`; `sets/<id>/roster-complete.json` is expected to differ: it records the
-customiser fingerprint). Send the `*-timing.log`, `*-hashes.tsv` and `setup-bench.notes.log` to
+customizer fingerprint). Send the `*-timing.log`, `*-hashes.tsv` and `setup-bench.notes.log` to
 `<share>\<LAPTOP NAME>\budget-bench-<yyyymmdd-hhmm>\`, then delete the scratch folder.
 
 Result (laptop, 2026-10-24 16:00): 964fb5bc 153.2 s mean, after 143.6 s (-6%), same files. The steps before the maps
-(no customiser code yet) took about 8.0 s instead of 5.8 s in the setup speed test that morning, so the laptop ran
+(no customizer code yet) took about 8.0 s instead of 5.8 s in the setup speed test that morning, so the laptop ran
 about 35% slower that afternoon; comparing 964fb5bc with the morning's 5b16a77b numbers is therefore not fair.
 The next test compares all three versions in one session.
 
@@ -530,22 +518,15 @@ screensaver renders on the second screen when the laptop sits idle. Switch it of
 
 ## Engine frame-time test (2026-10-24)
 
-The optimisation pass over the evening's engine work (the loading screen's mod lines and corner wheel, seated peds
+The optimization pass over the evening's engine work (the loading screen's mod lines and corner wheel, seated peds
 reacting to a skater, the camera slow-motion gate) measures the game itself, not the setup: the same muted run with
 the build from before that work and the build after it, alternating, on the laptop as on the desktop. The setup
 scripts did not change since the same-session version test, so there is no setup run this time.
 
 **Wake the laptop first.** The ASUS screensaver takes the second screen over when the laptop sits idle and renders
-there, which spoils every timing. Before anything else, in a background shell:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File <checkout>\tools\claude-skills\optimisation-pass\tools\keep-awake.ps1 -Minutes 120
-```
-
-It nudges the mouse by 1 px (and back, with SendInput) at once and every 30 s and keeps the display on, so the screensaver ends and
-does not come back. Check that its output has `KEEP_AWAKE woke idle_ms=` below 1000 and that no screensaver is showing on
-either screen (if one still is, switch it off in its settings for the test and note that). Leave it running until the
-last run ends. Plugged in, one Windows power mode throughout (note which), nothing else running.
+there, which spoils every timing. Before anything else, keep
+the display awake for the whole test (for example with PowerToys Awake) and check that no screensaver is showing on
+either screen. Plugged in, one Windows power mode throughout (note which), nothing else running.
 
 **Build the two versions** (one build at a time; `<bench>` = a new folder on a local drive, about 1 GB):
 1. `git fetch` and `git switch --detach 2c00e994` (hails-additions before the evening's engine work), then
@@ -554,30 +535,22 @@ last run ends. Plugged in, one Windows power mode throughout (note which), nothi
 2. `git switch hails-additions`, `git pull`, `scripts/Build.ps1` (eb77643a or newer). Copy the same files into
    `<bench>\after\`.
 
-**Run** six times, alternating, each about 2.5 min (`<install>` = the folder with `assets\` and `maps\`, the one the
-launcher plays from):
-
-```powershell
-$t = "<checkout>\tools\claude-skills\optimisation-pass\tools\frame-time-run.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File $t -Bin <bench>\before -Install <install> -SwitchTo DownTown
-```
-
-Order: before, after, before, after, before, after (`-Bin <bench>\after` for the after runs). Each run starts in
+**Run** six times, alternating (before, after, before, after, before, after), each about 2.5 min. The runs used a script
+that is no longer in the repository; to repeat a map switch measurement, use
+`tools\dev-bench\map-switch-run.ps1 -Checkout <checkout> -From University -To DownTown -After 25`. Each run starts in
 University, switches to DownTown at 25 s behind the loading screen and stops 70 s after it started tracing; it prints
 one line (frames, median / p90 / p99 / max frame time), the switch lines, the hitch lines and an error count.
 
 **Send back** to `<share>\<LAPTOP NAME>\frame-bench-<yyyymmdd-hhmm>\`: for each run its `frames.tsv`,
 `system_timing.log` (both in `<bench>\<before|after>\logs\trace-all-<n>\`, renamed `<label>-frames.tsv` /
 `<label>-system_timing.log`) and `frame-bench.notes.log`: the machine, the power mode, the six printed lines, any
-error or panic line, whether the screensaver stayed away. Then delete `<bench>` and stop `keep-awake.ps1` if it still
-runs.
+error or panic line, whether the screensaver stayed away. Then delete `<bench>`.
 
 Result (laptop, 2026-10-24 23:07; Ryzen 9 8945HS, power mode Turbo): before 2c00e994 median 4.22 / 4.62 / 4.67 ms,
 p99 8.81 / 9.11 / 9.20, max 118.9 / 117.8 / 115.7; after eb77643a median 4.83 / 4.58 / 4.73 ms, p99 9.34 / 9.00 / 9.16,
 max 109.4 / 110.4 / 112.5. Within noise (the 4.22 run is the outlier); every switch committed, no errors. Builds:
 2c00e994 from a6ef8401 5m 40s, eb77643a after it 3m 04s. The ASUS screensaver (`Zephyrus_Duo_Screensaver.scr`) had
-been running since 13:35, so through all of that afternoon's setup benches; it was ended before these runs. The first
-`keep-awake.ps1` used `mouse_event`, which did not reset the laptop's idle timer; it now uses SendInput.
+been running since 13:35, so through all of that afternoon's setup benches; it was ended before these runs.
 
 ## Unattended test runs: keep the player still (2026-11-08)
 

@@ -1,8 +1,10 @@
 # 28. Release builds from a fork
 
 **Update 2026-12-31:** Rusty Trucks is its own project now. Without `SKATE3RUST_REPOSITORY`, `Build-Release.ps1` and
-`tools/release_meta.py` name `Hailey-Ross/rusty-trucks`; a fork still sets the variable to its own repository. The text
-below describes the first version.
+`tools/release_meta.py` name `Hailey-Ross/rusty-trucks`; a fork still sets the variable to its own repository. The in-game
+updater (`tools/updater.py`) was removed in November; the Skate launcher installs updates
+([44a](44a-launcher-spec.md#8-patch-updates-2026-11-13)). `hails-additions` is now published as the full, latest
+release. The text below is the history of the first version, so its file names and test commands no longer all exist.
 
 ## Problem
 
@@ -19,7 +21,7 @@ for updates on upstream.
 ## Change
 
 - `release.yml` sets `SKATE3RUST_REPOSITORY: ${{ github.repository }}` for every job. On upstream this is
-  `SK8-ENGINE/skate-3-rust-engine`, so upstream behaviour is unchanged.
+  `SK8-ENGINE/skate-3-rust-engine`, so upstream behavior is unchanged.
 - `Build-Release.ps1` reads `SKATE3RUST_REPOSITORY` (default upstream, validated as `owner/repo`), writes it into
   `release.json`, and bakes it into the updater as a generated module
   (`target/updater-build/generated/release_repository.py`, added through PyInstaller `--paths`).
@@ -46,5 +48,4 @@ for updates on upstream.
 
 ## Open questions
 
-- Upstream may prefer the repository-aware updater as a small separate PR; the fork-only publish step stays
-  fork-only.
+- None.

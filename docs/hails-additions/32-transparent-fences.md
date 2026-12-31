@@ -1,8 +1,6 @@
 # See-through fences and grates: retail `environment.transparent` shading
 
-Branch `fix/transparent-materials` (off `main` `b3c96793`). First written on
-`fix/fence-alpha` (off `hails-additions`); this branch is the port to `main` for
-its own upstream PR (bundle O in [PULL-REQUESTS.md](PULL-REQUESTS.md)).
+See also [35](35-world-shading-parity.md), the follow-up.
 
 ## Problem
 
@@ -115,7 +113,7 @@ Tests:
 
 ## Verification
 
-Not run yet on this branch: the build was stopped before the tests ran (2026-10-08). The first version (on `fix/fence-alpha`, off `hails-additions`) passed 2/2 `transparent_environment` tests and the 46 retail shader validation tests; the Python converter tests pass here (6/6). The PR stays a draft until the tests above pass on this branch and the fences are checked in game.
+Not run yet on this branch: the build was stopped before the tests ran (2026-10-08). The first version (on `fix/fence-alpha`, off `hails-additions`) passed 2/2 `transparent_environment` tests and the 46 retail shader validation tests; the Python converter tests pass here (6/6).
 
 ## Open questions
 

@@ -1,6 +1,6 @@
 # 41. Launcher: the camcorder's LCD panel
 
-Status: in #52 with the rest of the fork launcher (`tools/steam-launcher`, `world/replay`).
+Status: in the Skate launcher (`tools/skate-launcher`).
 
 ## Problem
 

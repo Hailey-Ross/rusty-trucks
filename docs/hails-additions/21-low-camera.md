@@ -1,6 +1,6 @@
 # 21: Low camera: the retail "Camera Angle" setting (upstream issue #3)
 
-Branch: `feature/low-camera` (from `main` 4488651). Upstream issue: SK8-ENGINE/skate-3-rust-engine#3, requested by
+Upstream issue: SK8-ENGINE/skate-3-rust-engine#3, requested by
 @HittaJP ("In the original Skate 3 there is a 'Low' camera angle setting ... It seems like the camera angle is the
 'High' option from Skate 3 with no way to change it.").
 

@@ -48,7 +48,7 @@ the OS setting is sufficient; no code paths need changing.
 - **Tested end to end (2026-10-02, the user):** the real UAC prompt with long
   paths disabled, and the frozen `skate3setup.exe` relaunch.
 
-## Notes for upstream
+## Notes
 
 - An alternative is to shorten paths (for example a shorter roster work
   directory name) or use `\\?\` prefixes in the roster code; enabling the OS

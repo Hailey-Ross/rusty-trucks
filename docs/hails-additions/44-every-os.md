@@ -1,6 +1,6 @@
 # 44. Every OS: Windows, Linux and macOS
 
-Status: in progress on `world/challenges` (PR #68), started 2026-11-10.
+Status: in `hails-additions`; not play-tested on Linux and macOS yet. Started 2026-11-10.
 
 ## Goal
 
@@ -185,7 +185,8 @@ Hardest per-OS problems found:
   game itself on every OS.
 - The shaped see-through window and the fold-and-hide around a game are hard on Wayland and in Steam Deck game mode:
   a plain window is the fallback there.
-- Self-update and prebuilt versions: only a Windows release zip is published today; Linux and macOS need their own.
+- Self-update and prebuilt versions: solved, every OS has its own package
+  ([44a](44a-launcher-spec.md#8-patch-updates-2026-11-13)).
 - The backend shells out to PowerShell helpers (send, share, recomp share, `setup-dev-assets.ps1`): these move into
   Rust or get a shell twin.
 - The Skate 3 recomp is a Windows build: grayed out on Linux and macOS (RPCS3 runs on all three).
@@ -194,5 +195,4 @@ Hardest per-OS problems found:
 
 - Fork builds 2026-11-10 at `436c69e7`: Windows, Linux and macOS all pass (game build, engine / mod / setup tests). Still to
   do: a real play run on a Linux and a macOS machine.
-- Upstream: #7 and stev0760's work are their authors'; this PR carries them merged so the rest of #68 can build on
-  them.
+- Upstream: #7 and stev0760's work are their authors'; they are merged here with their authorship kept.

@@ -1,6 +1,8 @@
 # 43. Career mode
 
-Status: in progress on branch `world/challenges` (with doc 42), milestone M1 "career skeleton" step 1 of 13.
+Status: in the game (with doc 42): the career core, save, progression graphs, reward screens, milestones, team, the mod
+entry `sdk.career`, the first challenge of a new career, cutscenes and the retail Create-a-Skater. Each section lists what
+is still open.
 
 ## Problem
 
@@ -100,7 +102,7 @@ With the Challenges opt-in, the game loads `private/progression.json` and `setti
 one imports `settings/challenges.json` once, statuses only), runs `Career::start`, and takes each finished challenge
 run from `challenges.rs` (`ChallengeResult` message): pay order, fired actions, graphs. Presentation requests (then answered at
 once; now only ShowYesNo, see above); every request and effect is logged as `SKATE_CAREER ...`; the file saves on
-a short-lived thread after each change. Compiles; its tests and a verify run are still to do.
+a short-lived thread after each change.
 
 ## Change: the reward presentation (`career/presentation.rs`)
 
@@ -206,7 +208,7 @@ it (b873 §4 table). GetUnlocksInCategory takes the tab index or id; its three c
 flag (false offline) [inferred from the movie's UNLOCKDATA_DESC / ICON / ONLINE indices].
 
 Reward tabs (progression_reward_tabs, read at runtime from the installed collections by
-`skate-data/career_summary.rs` `reward_tabs`; mods change them through collection overrides): title, list flag
+`skate-data/src/career_summary.rs` `reward_tabs`; mods change them through collection overrides): title, list flag
 (Bool 0xC83BB50EC9A5A801), order (Int16 0x804F77ACECCF24CB) and unlock kinds (array 0x17E926A1AA38ACC4). Stock
 [data]: characters 1, challenges 12, gear 6 / 5, locations 0, skate park 7 / 9. Reward rows now also export their
 description text id (0xEC2ED691DF1C9F4C) in `progression.json` (`skate-data` `Loaded.reward_text`).
@@ -284,7 +286,7 @@ message. Tests on hand-built bytecode
   [Reward presentation](#change-the-reward-presentation-careerpresentationrs)), so the index moves then.
   Between photo_univ_05 done and its graph arming the milestones, the index reads the full count (retail too).
 - Skate Profile: the summary rows (class progression_summary_group) are read at runtime from the installed
-  collections (`skate-data/career_summary.rs`; no setup change). `allmilestones` / `allchallenges` are the overall
+  collections (`skate-data/src/career_summary.rs`; no setup change). `allmilestones` / `allchallenges` are the overall
   bars and the parents of the list rows. `career/profile.rs` builds the 8-slot milestone rows (locked while above the
   goal) and the 6-slot challenge rows (members counted per group). The menu stage layers mods (`sdk.menus.profile`)
   on top of this page. The challenge bar now goes to the movie as [title, icon, total, current] (the movie's order;
@@ -423,7 +425,7 @@ defaults, load replay, start). Challenge results that arrive meanwhile wait and 
   start, adds 15,000 board sales and logs `CAREER_TEST` lines (milestone facts before / after, career events).
 - Mod data: a mod ships `progression/*.json` in the export's schema with rows by id (add a challenge to a group,
   change an action's conditions or graph, add rewards or graphs, change reward amounts). Objects merge key by key,
-  other values replace, `null` removes (`skate-data/progression.rs` `merge`). The running mods' overlays apply in mod
+  other values replace, `null` removes (`skate-data/src/progression.rs` `merge`). The running mods' overlays apply in mod
   id order over the setup export and follow the mod set (synced with the audio overlays in `modding/mod.rs`); an
   overlay that breaks the data is logged and left out. When a mod stops its overlay goes and the data rebuilds; save
   entries that only existed through it (armed / fired actions, queued or running graphs, tiers) are dropped.

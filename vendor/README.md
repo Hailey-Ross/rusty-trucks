@@ -7,7 +7,7 @@ new resource slots instead of first-fit allocation. It prefers already resident
 textures, then fuller slabs, while keeping existing allocation/refcount/free logic
 and capacity limits. This adds work during material allocation, not each frame.
 The game's explicit Vulkan shader probe tests reuse and retirement using real GPU
-texture identities. See `docs/cpu-followup-optimizations.md` for scope and limits.
+texture identities.
 
 ## Conservative occlusion depth pyramid
 

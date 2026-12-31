@@ -1,6 +1,6 @@
 # Sky shader validation test
 
-Branch: `gameplay/water`. Status: **done**; test-only change, no game behavior changes.
+Status: **done**; test-only change, no game behavior changes.
 
 ## Problem
 

@@ -1,8 +1,7 @@
 # 27. Dynamic props (movable DMOs) from upstream PR #15
 
-Status: cherry-picked onto `world/dynamic-props` (from `world/living-world` 5127ae6), builds and tests green on
-Windows in both link configurations; not yet checked in game. Planned to ride with the living world (upstream
-#52) as its dynamic-object part; the retail DMO system is planned in a research note (the DMO plan).
+Status: in the game. This doc starts with the import of #15 and goes on with the ports of retail's own prop shader, solver,
+streaming, sounds and Object Dropper.
 
 ## Credit
 
@@ -1766,9 +1765,9 @@ the retail behavior was read from the TU3 code with skate3recomp (rexglue, Xenia
   materials' ALTERNATE band and window records (the poster's flag 1 + material byte +0x39; our export's `alt`); a
   tier-2 side posts again as tier 1 scaled by the window record's +40; the secondary material posts against none
   above 0.1 km/h. The message's +40 byte is 1.
-- Held loops (part B, not yet ported): c_dynamic_rolling_objects / c_dynamic_sliding_objects (34-word packets,
+- Held loops (part B, ported below): c_dynamic_rolling_objects / c_dynamic_sliding_objects (34-word packets,
   patch word w9 = record 0x13C; banks Dynamics_Objects_Roll / Slide_A (patches up to 15) / Slide_B (18 and up)).
-  Pushed prop loops (part C, not yet ported): the moveable object sub_824E48D0 with per-prop streamed banks.
+  Pushed prop loops (part C, ported below): the moveable object sub_824E48D0 with per-prop streamed banks.
 
 ### Ours (part A, 2026-10-26: impacts)
 - Physics (`physics/prop_dynamics.rs`): `note_audio_contact` keeps each body's strongest |closing speed| and the

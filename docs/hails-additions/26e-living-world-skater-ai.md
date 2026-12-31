@@ -1,6 +1,6 @@
 # 26e: Living world: NPC skaters: AI and simulated tier
 
-Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)). Branch `world/living-world`.
+Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)).
 
 ## NPC skater steering: the AI board path (M5 port, 2026-10-08)
 
@@ -160,7 +160,7 @@ from the same setup collections (kept in `GamePhysics`). Only the local player s
 (`owns_props`); NPC skaters push props through `actor_prop_volumes` as before, so props still step once per tick.
 The world's query buffers are cleared on every query (no state carried between skaters).
 
-Not yet: spawning simulated NPC skaters from the population, their AI record and pad, drawing them from their
+Later steps, below: spawning simulated NPC skaters from the population, their AI record and pad, drawing them from their
 simulated pose, the distance switch between replay and simulated, skater-to-skater collision.
 
 **Files.** `crates/skate-game/src/physics.rs`, `crates/skate-game/src/physics/skater_context_tests.rs`.

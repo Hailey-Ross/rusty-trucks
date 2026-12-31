@@ -5,8 +5,7 @@ Evidence: the local peds research note (this work) and the local living world re
 speech). Tags in this doc: **(code)** from the retail code, **(data)** from the disc data, **(recomp)** observed in the
 recomp only. The retail code and data are the source of truth (user, 2026-10-04).
 
-**Delivery (user, 2026-10-04): NPC skaters and all ped work go upstream as ONE PR**, "Living world: NPC skaters and
-pedestrians". The milestones below are internal steps of that PR, not separate PRs. Parts marked **[shared]** are
+NPC skaters and all ped work were built together; the milestones below are its steps. Parts marked **[shared]** are
 designed once for both peds and NPC skaters (`npc-skaters-design.md` covers the skater side).
 
 Moddability rule (project rule, 2026-10-04): every value below comes from setup data as a default that a mod can

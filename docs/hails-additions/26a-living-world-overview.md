@@ -1,6 +1,6 @@
 # 26a: Living world: Overview, plan and modding
 
-Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)). Branch `world/living-world`.
+Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)).
 
 ## Problem
 
@@ -146,8 +146,7 @@ described, not copied.
 **Problem.** Laptop session 2026-10-19 18:04: the Skyline example car (`mods/Skyline_Drive_Mod`, `examples.skyline`,
 upstream since 2026-09-11) loaded at every start without the player turning it on, spawned at the player's spawn
 point, blocked peds walking by (`PED_BLOCKED ... (mod body)`, the car is a ped navigation obstacle) and cost 2 to 3 ms
-of each fixed step (`modding::fixed`). The user had not turned it on and asked to switch Skyline off both
-for our upstream PR and in hails-additions.
+of each fixed step (`modding::fixed`). It is now off by default.
 
 **Change.** Its `mod.json` sets `"enabled_by_default": false` (the field the dev test mods already use,
 `crates/skate-mods/src/schema.rs`), with the `mod.json` line of `SHA256SUMS.txt` updated (sums are over the LF form).

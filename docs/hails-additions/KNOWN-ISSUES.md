@@ -16,13 +16,13 @@ The current known issues of the `hails-additions` branch, kept in step with the 
 - **Linux and macOS:** not play-tested yet, the Skate launcher on them included; the setup window is Windows-only for
   now.
 - **Career:** a lesson's demo scene films from a different spot than Skate 3's.
-- **Own the lot:** the progress bar and finishing a whole lot are not in yet.
-- **Controller rumble:** only the deck brake and off-board landings rumble from riding so far.
-- **Team challenges:** the Pick Teammates page is not in yet, so the default teammates ride; the team intro scene
-  starts at once, while Skate 3 first plays its intro overview and waits for the riders to load.
+- **Own the lot:** the progress bar is not in yet, and finishing a whole lot is not play-tested yet.
+- **Controller rumble:** not play-tested yet; carving, pumping and speed wobble (switched off in Skate 3's own data)
+  are not ported.
+- **macOS updates can lag behind:** GitHub is short on Apple Silicon build machines, so some macOS builds get canceled before they start. The macOS package then stays on an older build (now the RecompLauncher update, without the settings folder change) until a later build gets a machine. Windows and Linux are not affected.
 
 ## Known missing features
 
-- **Not ported yet:** the short videos that open the replay editor and Hall of Meat the first time, the pros at their
-  spots, the Object Dropper editor.
+- **Not ported yet:** the short videos that open the replay editor and Hall of Meat the first time, the Object
+  Dropper's other popups.
 - **Multiplayer for the living world:** built ready for it, no networking yet.

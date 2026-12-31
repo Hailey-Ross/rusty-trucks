@@ -23,7 +23,7 @@ the shell scripts run in Git Bash, the `.ps1` scripts in Windows PowerShell 5.1,
 
 | Script | What it does |
 |---|---|
-| `pr-tests.sh [out-dir]` | Every suite of PR 52's tests table in order (skate-core, skate-game, skate-mods, the data-gated run with the installation's maps, setup and tools), then one summary: result lines, skipped tests (private inputs missing) and every failure. Finds cmake; `INSTALL`, `JOBS`, `PY`, `SKIP_IGNORED=1` in its header. |
+| `pr-tests.sh [out-dir]` | Every test suite in order (skate-core, skate-game, skate-mods, the data-gated run with the installation's maps, setup and tools), then one summary: result lines, skipped tests (private inputs missing) and every failure. Finds cmake; `INSTALL`, `JOBS`, `PY`, `SKIP_IGNORED=1` in its header. |
 
 ## Frame time and play
 
@@ -64,7 +64,7 @@ the shell scripts run in Git Bash, the `.ps1` scripts in Windows PowerShell 5.1,
 
 | Script | What it does |
 |---|---|
-| `fountain-capture.sh <map> <teleport> <out.png>` | One muted `--verify` capture with `mods/fountain-cam` (Better Water on, a fixed camera; edit its `SPOT`). |
+| `fountain-capture.sh <map> <teleport> <out.png>` | One muted `--verify` capture with `tools/dev-bench/mods/fountain-cam` (Better Water on, a fixed camera; edit its `SPOT`). |
 | `falls-capture.sh <out.png> <on\|off> "<player>" "<eye>" "<look>"` | The same for any spot, writing its camera mod per run. |
 | `crop-stats.py <png> x0 y0 x1 y1` | Color statistics of a rectangle in a capture. |
 

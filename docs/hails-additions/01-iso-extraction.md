@@ -49,7 +49,7 @@ subdirectory of an existing temporary/work directory, so this holds.
   byte total identical to the image listing, nothing written to the working
   directory.
 
-## Notes for upstream
+## Notes
 
 - Upstream PR #9 (Linux/macOS port) contains the same fix, credited there to
   PR #7 ("BSD getopt compatibility"). If #9 is merged first, this change is

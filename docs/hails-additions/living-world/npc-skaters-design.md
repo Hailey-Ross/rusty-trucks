@@ -6,7 +6,7 @@ recomp; the code is the source of truth). Credit: the TU3 (title update 3) stati
 as the reference for how the retail code is used; no game code or data is copied, the disc data is read at setup like every other
 asset.
 
-**One PR (user, 2026-10-04): NPC skaters and all ped work ship upstream as one combined PR.** The phases below are
+NPC skaters and all ped work were built together. The phases below are
 internal milestones of that PR. Parts marked **[shared]** are designed once for both NPC skaters and peds (and
 later traffic); the ped design (`peds-design.md`) uses the same names.
 

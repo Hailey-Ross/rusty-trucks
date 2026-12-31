@@ -79,7 +79,7 @@ Findings:
 - Bevy sizes its task pools from `std::thread::available_parallelism` (bevy_app 0.18.1 `task_pool_plugin.rs:161`):
   IO 25% (max 4), async compute 25% (max 4), compute the rest. On Windows that count ignores the process affinity mask,
   so a process limited to 8 CPUs ran 28 pool threads plus the main and render threads.
-- Change (uncommitted, `crates/skate-game/src/cpu_threads.rs`, used in `app.rs`): the pools are sized to the CPUs in
+- Change (`crates/skate-game/src/cpu_threads.rs`, used in `app.rs`): the pools are sized to the CPUs in
   the process affinity mask (`GetProcessAffinityMask`); `SKATE_POOL_THREADS=<n>` overrides it; the start-up log prints
   `TASK_POOLS threads=<n> logical=<m>`. On the full desktop the count stays 28 with the same split, so nothing changes
   there. Linux's `available_parallelism` already honors the affinity mask and cgroup limits.
@@ -322,7 +322,7 @@ The user, 2026-12-24:
 
 `tools/asset_pipeline/native_textures.py` turns a disc RX2 DXT1 / DXT5 texture into BC1 / BC3 levels the GPU reads
 directly: untiled, little-endian, every mip level on the disc, packed mip tails included (addressing after Xenia and the
-ReXGlue SDK texture layout code). Not wired into setup or the engine yet. Unit tests: `test_native_textures.py` (6,
+ReXGlue SDK texture layout code). Wired in by the later steps below. Unit tests: `test_native_textures.py` (6,
 synthetic). Checked on all four maps (scripts and results in `.local/research/b1141-native-dxt/`):
 
 | Map | 2D DXT textures | Base pixels identical to today | Mip PSNR vs box downsample, min / median |

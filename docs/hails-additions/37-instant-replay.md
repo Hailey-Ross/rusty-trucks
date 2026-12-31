@@ -1,6 +1,6 @@
 # Instant replay: record every actor, 90 s window
 
-Branch `world/replay` (from `world/living-world`). Plan and milestones: the replay todo (M1 record everything, M2
+Plan and milestones: the replay todo (M1 record everything, M2
 editor, M3 effects, M4 export). This doc covers what has landed.
 
 ## M1 step 1: every drawn actor is recorded and played back
@@ -990,7 +990,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   Template 71 = `replay2/replay_editor3.swf` (with CCF0007), 72 = `replay2/replay_editor2.swf`. The movie's own constants (read 2026-10-29 from our export `replay2/replay_editor3.json`, the frame-1 setMember
   pushes): kEffectsMode 4, kRefreshEffectsMenu 5, kUpdateEffectValues 6, kUpdateMode 23, kRefreshTint 24, kReplayMode_Camera
   0, _Speed 1, _Shake 2, _Tint 6: every reading by elimination above holds. Open: whether B reverts edits.
-- DLC package reader (2026-10-20): `tools/owned_game/stfs.py` reads the user's STFS (Xbox 360 package format) packages (header, file table,
+- DLC package reader (2026-10-20): `tools/asset_pipeline/stfs.py` reads the user's STFS (Xbox 360 package format) packages (header, file table,
   consecutive files past the interleaved hash tables); tested on the Create Park Upgrade package: the 95,990,656-byte
   `creator_00000000.big` copies out and parses (1262 entries, `creator0.ver` = `695423:sk8build`). It carries
   `data/fe/source/screens/replay2/replay_editor3.*`, `replay_help2.*` and the creator language pair

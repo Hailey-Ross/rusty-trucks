@@ -1,6 +1,6 @@
 # Living world: vehicle data and the road network v2 (milestone V0, 2026-10-05)
 
-Branch `world/living-world`. Design: [`vehicles-design.md`](vehicles-design.md) section 3.1 / V0.
+Design: [`vehicles-design.md`](vehicles-design.md) section 3.1 / V0.
 Tags: [code] read from the TU3 (title update 3) code (addresses are evidence only), [data] read from the disc (checked on every
 shipped record / object), [trace] recomp only. Nothing here is copied into the repo: the setup reads it all from the
 user's disc.

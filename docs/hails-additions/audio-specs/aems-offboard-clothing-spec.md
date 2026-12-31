@@ -235,7 +235,7 @@ splash); free skate on foot: 2 = 9202, 3 = 8972, 6 = 1789, 7 = 2593, 8 = 1933, 9
 11 = 14602, 12 = 11896 (in0 does not change them). Clothing (`0x40010060`): raw 0, pitch 1 (a volume
 output), 3, 6, levels 2, 4, 5. Contacts (`0x40010010`): level 10, pitch 11, raw 0.
 
-## 7. Retail comparison (per-voice GAIN p50, `tools/retail_voices.py --csv`, sessions 163809 / 164620)
+## 7. Retail comparison (per-voice GAIN p50, `tools/recomp-trace/retail_voices.py --csv`, sessions 163809 / 164620)
 The report.md per-container "audible" medians mix simultaneous starts (e.g. step layer 82 shows
 0.21–0.26 there); the per-voice joins are the reliable measure. Ours = `tests/offboard_levels.rs`.
 

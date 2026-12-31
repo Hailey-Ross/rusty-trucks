@@ -45,4 +45,4 @@ The Windows path through `--task` skips setup.py's long-paths UAC prompt (`enabl
 - **Linux package.** The guide prefers one AppImage; a tarball is the fallback it accepts. Setup there needs the system's Python with numpy and Pillow.
 - **Title ID for every region.** `454108E6` is read from our DLC code; whether every region's disc carries it is not checked.
 - **Vulkan version.** The `1.0` in `system` is the lowest version the renderer library accepts (wgpu-hal 27, `adapter.rs`); the launcher only checks that a Vulkan driver is there.
-- **Settings in the launcher.** Our settings files are JSON inside the changing installation folder, so `config` / `settings` wait for the same fixed folder as saves. Candidates then: window mode, resolution and frame rate from `settings/graphics.json`.
+- **Settings in the launcher.** The fixed folder exists now (`data/settings`), so `config` / `settings` can be added. Candidates: window mode, resolution and frame rate from `settings/graphics.json`.

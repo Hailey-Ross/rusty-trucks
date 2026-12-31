@@ -1,6 +1,6 @@
 # 26c: Living world: NPC skaters: replay tier and animation
 
-Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)). Branch `world/living-world`.
+Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md)).
 
 ## Change (milestone 3: NPC skaters, replay tier)
 

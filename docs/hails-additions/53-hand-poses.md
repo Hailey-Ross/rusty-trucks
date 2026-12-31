@@ -1,6 +1,6 @@
 # 53. Hand poses (finger banks)
 
-Status 2026-12-29, world/challenges: the banks are read and blended (`crates/skate-data/src/hand_banks.rs`); the
+Status 2026-12-29: the banks are read and blended (`crates/skate-data/src/hand_banks.rs`); the
 player, the replay-puppet NPC skaters and the pedestrians pose their fingers each frame; physics NPC skaters and
 online skaters do not yet. Research `.local/research/b1178-hand-banks.md` (banks, loader, engine touch points),
 `b1179-hand-pose-selection.md` (run-time selection) and `b1183-ped-hand-poses.md` (pedestrians).
@@ -67,9 +67,7 @@ way after the body bones (`NpcSim::animation`), not blended with the previous ti
 animation / NPC / custom model). Not checked: an NPC skater close-up, a side-by-side with retail hands. Online skaters
 still use the bind pose; pedestrians: below.
 
-**NOT RETAIL YET.** Nothing samples the channels at run time yet; retail's own blend of the pose table is not checked (ours is a normalized linear mix); our character export
-folds the Arm rx2 finger bones into the hand bone (`tools/asset_pipeline/character_glb.py`, `retail_character.py`),
-and `animation.rs` `bind` rejects skin joints the 36-bone rig lacks, so fingers stay rigid until both change.
+**NOT RETAIL YET.** Retail's own blend of the pose table is not checked (ours is a normalized linear mix).
 
 ### Pedestrians
 

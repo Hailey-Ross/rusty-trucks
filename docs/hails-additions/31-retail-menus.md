@@ -1,9 +1,8 @@
-# 31: Retail menus: menu data, hook registry, mod API (milestone 1) and settings value model (milestone 2)
+# 31: Retail menus
 
-Branch: `ui/retail-menus` (from `main` b3c96793). Own upstream PR when ready (not part of the audio or living-world
-PRs). This milestone adds data, hooks and the mod API only; nothing is drawn yet and the current overlay menus
-(`graphics_menu.rs`, `modding/menu.rs`) are unchanged.
-
+The retail front-end menus run on Skate 3's own menu movies. This doc grew milestone by milestone: the first sections
+(milestones 1 and 2) are the menu data, hook registry, mod API and settings values; drawing, navigation and the single
+screens follow below.
 ## Problem
 
 The engine's pause and settings menus are hand-built (`graphics_menu.rs` sections MAPS / SKATER / GRAPHICS /
@@ -740,7 +739,7 @@ no-op).
 - Input repeat timing (`.repeat` actions in input.cfg) is not statically findable; a guarded recomp hook is
   proposed in a local research note.
 
-## Milestone 6: pause menu navigation and the CoreMenu object (2026-10-10, in progress)
+## Milestone 6: pause menu navigation and the CoreMenu object (2026-10-10)
 
 ### Evidence
 - [code] Loaded movie roots do not play: load completion sub_82E7EF28 gives the root clip flag 0x80, not the
@@ -975,7 +974,7 @@ them to the top screen's C++ handler and then its movie.
   rows to skate.Profile ("View your career profile"); the movie's UpdateInput after the handler changes nothing
   else.
 
-## Game Settings screen (2026-10-10, in progress)
+## Game Settings screen (2026-10-10)
 
 ### Problem
 The crossbar's Game Settings row opened our overlay menu; retail pushes FE screen 45, whose init opens template 90
@@ -1256,16 +1255,12 @@ then port each row's effect. Rows that save but have no effect yet are listed be
   - NOT RETAIL (2026-10-17, off for now): Vibration defaults to Off (retail +163 = 1) until
     the rumble that starts with the game and keeps going after it closes is fixed (todo `rumble-starts-and-sticks`);
     with no setting found it is off too. Switching it on in Game Settings works and is saved.
-  - NOT PORTED: retail's gameplay rumble events (the posters `sub_82BB8CF0`, 0.5 / 0.5 / rate 1.2, local player only,
-    and `sub_8259E3D0`, per-item channels from `sub_8259DFB0`; which events they belong to is not proven; a recomp
-    trace hook on `sub_82694D38` logging caller, channel and the three floats would settle it).
+  - Retail's gameplay rumble events were ported later: doc 23 [Gameplay rumble sources](23-input-controllers.md#gameplay-rumble-sources).
   - Tests: `cargo test -p skate-core rumble`, `cargo test -p skate-game rumble` (60 Hz at any frame rate, the
     switch-on test rumble, off blocks starts, mod channels separate and stopped with their mod). Not felt on a pad.
-- No effect yet, so grayed (2026-10-13, see "Settings without an effect are grayed" below): Minimap +158
-  (`sub_82665278`: hidden with the HUD off, forced on / off in some game states; we draw no minimap), Subtitles +157
-  (six readers gate subtitles on it or a forced flag; no subtitle text in the engine), Cameraman Mode +165 (decoded
-  2026-10-13, see "Cameraman Mode" below; not ported), HOM mode +184 (readers found, effect undecoded), Units,
-  Transparency (no reader of the copied byte found), the Skate Feed toggles.
+- No effect yet, so grayed (see "Settings without an effect are grayed" below): Cameraman Mode +165 (decoded 2026-10-13, see
+  "Cameraman Mode" below; not ported), Transparency (no reader of the copied byte found) and four Skate Feed toggles.
+  Minimap, Subtitles, HOM mode and Units work now.
 - Still grayed (no retail rule decoded): SFX Pack (hidden with one pack), Auto sign-in (an online popup; decoded
   2026-10-13: Left / Right flip byte +194, default 1, a popup only when switched off; left out by choice).
   Video Calibration now opens its screen (below).
@@ -1563,7 +1558,7 @@ attaches the `g_ollie` arrow to the gesture icon; fails without the `link_import
   worktree).
 
 ### Open questions
-- The 3D demo behind the screen: not ported; the world shows instead (FE 14 has no blur). A local research
+- The 3D demo behind the screen: ported later, see the Trick Guide 3D demo section below. The first local research
   note (not verified yet): init loads
   `world/models/DIST_TrickGuide_Textures.rx2` + `DIST_TrickGuide.rx2` (miscload.big, a backdrop set) and
   `rendering/csm_trickguide` unless `sub_82743FC0` (online state 11); close vt+24 0x82618CA8 unloads; the update posts
@@ -2376,7 +2371,7 @@ window shown at 10 s with the splash gone; `STARTUP_LOADING done in 5170 ms`, no
 - Next milestones (settings model done, above): APT player gaps, host side (Game / CoreMenu objects, fe
   sounds, input repeat), then swapping in the retail menus with the current features as hooks.
 
-## Challenge Map: movie export and hooks for every map node (2026-10-18, in progress)
+## Challenge Map: movie export and hooks for every map node (2026-10-18)
 
 Goal: implement the retail challenge map teleports (DownTown, University and so on); like the rest of
 the retail menus, unusable menu items are grayed out for now, and every menu item gets its hooks even if nothing
@@ -2396,12 +2391,12 @@ Done so far:
 - Hooks: `skate_core::menus::EntryKind` has one kind per vault class (`map_listing` ... `code_unlocks`), and
   `MenuData::map_nodes` holds the tree (entry, parent, label, sort order). Every node is an entry from the start, so
   each has its hooks (handlers, visible / enabled rules, interceptors) with the hook id `<class>:<key>`
-  (`fe_locations:dist_downtown_aletown`). Greying is the existing rule: no handler, grayed; a tab or folder is
+  (`fe_locations:dist_downtown_aletown`). Graying is the existing rule: no handler, grayed; a tab or folder is
   enabled when something inside it is. `Hide` edits drop a node with everything under it. Test
   `challenge_map_nodes_have_hooks_and_stay_greyed_until_handled`.
 
-Next: the tree loader from the collections + teleports.json, the FEChallengeMap host object, the off-board teleport
-handler (`fe_locations`), the pause menu row switching to the screen when the movie is installed.
+The tree loader, the FEChallengeMap host object, the teleport handler and the pause menu row are done (below and
+`challenge_map_host.rs`).
 
 Progress (2026-10-18, evening): the vault tree loads into the menus (`skate_data::challenge_map`, Downtown's 14
 locations; retail's location filter Lua as data), every location with a teleport matrix gets a `teleport:<key>`
@@ -2410,9 +2405,9 @@ teleports land off the board (`travel_ex`, `challenge_map::plan`: same map insta
 transition, refused in multiplayer). The pause menu's Challenge Map opens FE 17 with the retail movie whenever the
 installed set has it (the PC overlay's MAPS stays the fallback for older sets). The movie loads since the instance
 guard went to 16384 (it pre-allocates 11 picker rows, ~2838 clips; research b260). GetStuffMenuItems list 3 is the
-header flag (`!(child vt+0x28)`), not the greying: the movie adds a `true` row as a picker header (bytecode of
+header flag (`!(child vt+0x28)`), not the graying: the movie adds a `true` row as a picker header (bytecode of
 UpdateStuffMenuItems: `Not; If` jumps to `AddItem` when false, else `AddSpecificItem(text, mHeaderItem)`), and the
-picker skips headers when it places its highlight; sending the greying there made Downtown a header and A landed on
+picker skips headers when it places its highlight; sending the graying there made Downtown a header and A landed on
 the grayed Industrial row. Grayed rows come from `Game.OnMenuGetItemEnabled` only. Test
 `retail_challenge_map_screen_opens_and_picks_a_location` (data-gated) opens Downtown and picks its first location
 through the movie's picker. B returns to the folder's row and each tab keeps its row (research b261: pop
@@ -2636,7 +2631,7 @@ looked at in the running game (keyboard look, popup over the keyboard).
 ## Credits (FE 25): WIP, row grayed (2026-10-22)
 
 - **Retail [code / data, research b489, template and screen record verified]:** template 30 `Credits` (`extras/credits.swf`, only in fedynamic.big), screen `0bdb6ab1cb803a1b` (suspends gameplay, no blur, no movie input). The lines come from `data\credits\credits.txt` in miscload.big (Latin-1, `<font> <size> <spacing> "<text>"`, `#ID_` ids localized, `\n` / `^` splits); the movie asks for them through `FECredits` (GetNumCredits, GetFontSize, GetLineSpacing, GetLineOffset, GetLine, ExitCredits), scrolls them itself and calls ExitCredits after the last; B pops the screen.
-- **Done (uncommitted parts committed 2026-10-22):** skate-core `credits` (parser, Latin-1 / UTF-8 decode, the six answers, mod sections; tests), `extras_host::CreditsHost` / `CreditsMods`, the stage's FE 25 open / close / Back / Rolling / ExitCredits, `sdk.menus.credits(key, lines)` (skate-mods `MenuCredits`, cleared on mod disable), the exporter's narrow fedynamic cache for the movie and `credits.txt` in the set; menu movie set version 13.
+- **Done:** skate-core `credits` (parser, Latin-1 / UTF-8 decode, the six answers, mod sections; tests), `extras_host::CreditsHost` / `CreditsMods`, the stage's FE 25 open / close / Back / Rolling / ExitCredits, `sdk.menus.credits(key, lines)` (skate-mods `MenuCredits`, cleared on mod disable), the exporter's narrow fedynamic cache for the movie and `credits.txt` in the set; menu movie set version 13.
 - **Not working yet:** the screen opens and loads 979 lines, but no line draws (the movie's `createTextField` lines; next: dump the tree / draws after SetState(1)), and the Back label shows its raw tag `<B:B_hud>`: inline button tags in APT text are not laid out (research b491: parser 82CA14D0 turns each tag into `||`, drawn by 82808708 as a white icon, pen advance 48 x scale - 2; 194 strings use them). The Extras Credits row stays grayed until both work.
 ## New Park (FE 58)
 

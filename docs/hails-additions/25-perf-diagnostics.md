@@ -1,6 +1,6 @@
 # 25. Performance: frame-time diagnostics and faster setup
 
-Branch `feature/perf-diagnostics` (from `main` 4488651). One upstream PR, two parts:
+Two parts:
 
 1. **Frame-time diagnostics** (todo `frame-timing`): a frame-time counter that shows stutter, a per-frame log
    behind `SKATE_FRAME_LOG`, a graphics-menu row to turn the counter on, and a read-only `sdk.snapshot.frame`
@@ -65,7 +65,7 @@ the lows and the hitch count are what describe stutter; a mean cannot.
   wall_unix_s  frame  frame_ms  fixed_steps  fixed_ms  main_ms  hitch  median_ms
   ```
   `wall_unix_s` (UTC) lines rows up with `logs\game-*.stderr.log` and the audio state log; `hitch` is `HITCH` or
-  empty. Reading tool (fork-local): `tools/dev-bench/frame_log_summary.py`.
+  empty. Reading tool: `tools/dev-bench/frame_log_summary.py`.
 - `graphics_menu.rs`: row 28 "Frame-time counter On/Off" in GRAPHICS (after the audio controls), saved as
   `frame_stats` in `settings/graphics.json`, **off by default** (old files load as off).
   On `hails-additions` (merge of 2026-10-04) the row id is 27 (`FRAME_STATS_ROW`): ids 16 to 18 are the
@@ -534,7 +534,7 @@ unchanged.
   - Map change mesh / texture slices 64 -> 16 MB a frame (`SKATE_MAP_UPLOAD_MB`).
   - The old world's physics, skater and camera are dropped on a `map-retire` thread instead of the commit frame.
     `MAP_PUBLISH_TIMING` also prints `retire_ms`.
-- **Result** (same run, `.local/poc-tests/map-switch-run.ps1`): worst frame 191 -> ~91-101 ms (the commit frame,
+- **Result** (same run, `tools/dev-bench/map-switch-run.ps1`): worst frame 191 -> ~91-101 ms (the commit frame,
   main thread: retiring the old map 22 ms, HUD reset ~20 ms, menu stage ~20 ms, the new world's first systems),
   one ~47 ms frame (the first physics tick on the new map), otherwise under 30 ms; `prepare_assets<GpuImage>` gone
   from the top systems, the layer writer at most 12-16 ms a frame. The University textures look the same in the
@@ -546,7 +546,7 @@ unchanged.
 
 ## Optimization pass: the 2026-10-24 evening work (USER-ASKS 327)
 
-Skill `optimization-pass` over the loading screen leftovers (doc 31: `sdk.loading` lines and holds, the autosave
+An optimization pass over the loading screen leftovers (doc 31: `sdk.loading` lines and holds, the autosave
 corner wheel, FE fade at 60 ticks a second), seated peds reacting to a skater (doc 26f "Seated peds avoid an
 approaching skater") and the camera slow-motion subject gate (doc 21 "Camera slow motion").
 
@@ -582,7 +582,7 @@ approaching skater") and the camera slow-motion subject gate (doc 21 "Camera slo
 
 - **Problem:** every commit rebuilt the whole game: 2m 27s on the laptop for a docs-only commit, about 2m 10s on the
   desktop. `crates/skate-game/build.rs` watches git's `HEAD`, `index` and `refs` so the build stamp
-  (`SKATE_BUILD_ID`, `SKATE_RELEASE_REVISION`: crash reports, the updater) always names the exact commit, and a build
+  (`SKATE_BUILD_ID`: crash reports, the updater) always names the exact commit, and a build
   script that runs again recompiles its whole package. The game is one binary crate, so that is all of it. Even a
   `git add` or a `git status` that refreshes the index started a full rebuild.
 - **Change:** `SKATE_BUILD_STAMP=inputs` (opt-in; the Steam launcher's builds set it). The build script then watches

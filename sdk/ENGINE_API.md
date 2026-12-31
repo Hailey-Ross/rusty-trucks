@@ -182,9 +182,9 @@ and are cleared when their mod stops or the world changes.
 
 ## Challenges (`sdk.challenges`, capability `challenges` 1)
 
-The retail challenges (own the spot so far) as the engine runs them. They only
-run while the player has the **Challenges** opt-in on (Graphics overlay,
-Opt-Ins, or `SKATE_CHALLENGES=1`); `sdk.challenges.on()` says whether it is.
+The retail challenges as the engine runs them. They only
+run while the player has the **Career and Challenges** opt-in on (Guide / F1 / Esc >
+Opt-Ins, on by default, or `SKATE_CHALLENGES=1`); `sdk.challenges.on()` says whether it is.
 
     sdk.challenges.list()     -- this map's challenges: {id, family, map, title_id, title,
                               --   position, enabled, owned_points, killed_points,
@@ -508,7 +508,7 @@ EXTRAS toggle "Better Water" sets `enabled`). With
 
 | Key | Default | Retail |
 |---|---|---|
-| `enabled` | false (pause menu EXTRAS "Better Water") | false |
+| `enabled` | false (Guide / F1 / Esc > Opt-Ins "Better Water") | false |
 | `ripple_scale` | 4 | 1 |
 | `reflection_blur` (cube mips) | 3 | 0 |
 | `reflection_tint` | {0.82, 1, 1.04} | {1, 1, 1} |
