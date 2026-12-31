@@ -1978,7 +1978,7 @@ The drawn GLB: nodes named `LeftFront_wheel`, `RightFront_wheel`, `LeftRear_whee
 
 **Verification.** Tests `a_mod_car_has_its_own_size_collision_and_edges`, `a_resized_car_drops_the_base_edges_and_a_recolored_one_keeps_them`, `mod_files_stay_inside_the_mods_folder`, `patches_parse_validate_and_reject_unknown_fields`. Not run in game yet.
 
-**Example mod.** `mods/BetterCarsExample` (id `examples.bettercars`) is bundled with every download and off by default. It replaces the `sedans` traffic with a new sedan (19,384 triangles, 8 materials, a 104-triangle collision body) in 26 colors and glossy, satin or matte paint; `main.lua` explains how to add a car. Packed by `scripts/Build-Release.ps1` and `rusty-trucks-unix-build.yml`; test `better_cars_example_loads_with_its_files`.
+**Example mod.** `mods/BetterCarsExample` (id `examples.bettercars`) is bundled with every download and off by default. It brings four new cars, each with 8 materials, a closed collision body and its own edges to hold and grind: a sedan (19,384 triangles) and a wagon (19,916) share the `sedans` traffic, a hatchback (19,918) replaces the `hatchbacks` and an SUV (20,497) the `suvs`. All come in 26 colors and glossy, satin or matte paint; `main.lua` explains how to add a car. Packed by `scripts/Build-Release.ps1` and `rusty-trucks-unix-build.yml`; test `better_cars_example_loads_with_its_files`.
 
 The first car of the mod in DownTown traffic, 2026-12-30, before shading was baked into its paint:
 
