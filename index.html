@@ -3,9 +3,58 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
 <title>Rusty Trucks</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#1c1b19;color:#f2c230;font:700 1.5rem/1.4 sans-serif;text-align:center}a{color:inherit}</style>
+<meta name="description" content="Skate 3, rebuilt for the PC. Play it with your own copy of the game.">
+<meta property="og:title" content="Rusty Trucks">
+<meta property="og:description" content="Skate 3, rebuilt for the PC. Play it with your own copy of the game.">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/sedgwick.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="art/tape.webp" as="image">
+<link rel="stylesheet" href="style.css">
 </head>
-<body><p>Rusty Trucks<br>The site is on its way. Until then: <a href="https://github.com/Hailey-Ross/rusty-trucks">the project on GitHub</a></p></body>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="top over"><nav class="wrap" aria-label="Main">
+<a class="home" href="index.html">Rusty Trucks</a>
+<a href="start.html">Get started</a><a href="disc.html">Copy your disc</a><a href="https://github.com/Hailey-Ross/rusty-trucks/releases/tag/hails-additions">What's new</a><a href="https://github.com/Hailey-Ross/rusty-trucks">Star on GitHub</a>
+</nav></header>
+<main id="main">
+
+<div class="hero"><h1><picture><source media="(max-width: 700px)" srcset="art/hero-tall.webp" width="1000" height="1250"><img src="art/hero.webp" width="1858" height="846" alt="Rusty Trucks, a graffiti piece on the wall of a skate spot"></picture></h1>
+<div class="wrap hero-row">
+<div class="lead"><h2>Skate 3, rebuilt for your PC</h2>
+<p>Same city, same tricks, new engine. Bring your own copy of the game and go skate, with your mods, your cars and your board.</p>
+<div class="btns"><a class="btn" href="https://github.com/Hailey-Ross/rusty-trucks/releases/download/hails-additions/skate-launcher.zip">Download the launcher</a><a class="btn alt" href="start.html">Get started</a></div></div>
+<figure class="poster r"><img src="shots/sedan-sun-c.webp" width="1000" height="626" alt="New cars in downtown traffic in Rusty Trucks"><img class="st" src="art/s-wax.webp" alt="" loading="lazy" style="right:-1.6rem;top:-2.4rem;transform:rotate(9deg)"><figcaption>New cars in downtown traffic, from the example mod that comes with the game.</figcaption></figure>
+</div></div>
+
+<section class="buff" aria-labelledby="go"><div class="wrap"><h2 class="tag" id="go"><img src="art/tag-rolling.webp" width="646" height="182" alt="Get rolling"></h2>
+<ol class="steps">
+<li><h3>Copy your disc</h3><p>Put your Skate 3 disc on a USB stick with your Xbox 360, then bring it to your PC. <a href="disc.html">Here's how</a>.</p></li>
+<li><h3>Get the launcher</h3><p>Unzip it, double-click the installer and show it where your game is.</p></li>
+<li><h3>Press play</h3><p>The first start gets the game ready, which takes a while. After that it keeps itself up to date.</p></li>
+</ol></div></section>
+
+<section aria-labelledby="in"><div class="wrap"><h2 class="tag" id="in"><img src="art/tag-inside.webp" width="689" height="169" alt="What's in it"></h2>
+<div class="posters">
+<figure class="poster p7 l"><img src="shots/downtown.webp" width="1000" height="563" alt="The whole city" loading="lazy"><img class="st" src="art/s-city.webp" alt="" loading="lazy" style="right:-1.6rem;top:-2.2rem;transform:rotate(7deg)"><figcaption><b>The whole city</b>University, Downtown, Industrial and the parks, plus the DLC you own. People walk around, cars drive by, and other skaters ride their own lines.</figcaption></figure>
+<figure class="poster p5 r"><img src="shots/race.webp" width="1000" height="563" alt="Challenges and career" loading="lazy"><figcaption><b>Challenges and career</b>Races, contests, own the spot, Hall of Meat and Skate School. More of it works with every update.</figcaption></figure>
+<figure class="poster p5 r"><img src="shots/skater.webp" width="1000" height="563" alt="Your skater" loading="lazy"><img class="st" src="art/s-cone.webp" alt="" loading="lazy" style="right:-1.4rem;top:-2.6rem;transform:rotate(10deg)"><figcaption><b>Your skater</b>Clothes, hair, tattoos, stance and style, in the same editor you know.</figcaption></figure>
+<figure class="poster p7 l"><img src="shots/replay.webp" width="1000" height="563" alt="Instant replay" loading="lazy"><figcaption><b>Instant replay</b>Watch your last 90 seconds with sound, edit it with your own cameras, and save it as a video.</figcaption></figure>
+</div></div></section>
+
+<section aria-labelledby="mods"><div class="wrap"><h2 class="tag" id="mods"><img src="art/tag-yours.webp" width="707" height="299" alt="Make it yours"></h2></div><div class="wrap mods"><div class="lead">
+<p>Rusty Trucks is built for mods from the ground up. The game comes with examples you can switch on, open and change:</p>
+<ul><li>new cars in city traffic</li><li>your own skateboard, down to the bearings</li><li>your own music in the soundtrack</li></ul>
+<p style="margin:0">They're off until you turn them on. <a href="https://github.com/Hailey-Ross/rusty-trucks/tree/hails-additions/mods">Look inside the example mods</a>.</p></div>
+<figure class="poster l"><img src="shots/sedan-c.webp" width="1000" height="626" alt="The example mod's sedan in downtown traffic" loading="lazy"><figcaption>The new sedan. A hatchback, a wagon and an SUV come with it.</figcaption></figure>
+</div></section>
+
+</main>
+<footer><div class="wrap">
+<p>Rusty Trucks is a fan project and not affiliated with EA. It comes with no game files: you play it with your own copy of Skate 3. Lettering set in <a href="fonts/SedgwickAveDisplay-OFL.txt">Sedgwick Ave Display</a> and <a href="fonts/Barlow-OFL.txt">Barlow</a>.</p>
+</div></footer>
+</body>
 </html>
