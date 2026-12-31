@@ -71,6 +71,11 @@ Each document stands alone. File paths are relative to the repository root.
 | 55 | [Bloom](55-bloom.md) | Rendering | On `world/challenges`, in progress (2026-12-30): the disc bloom and flare rows exported, the retail bloom passes before the tone pass (not seen in game yet) |
 | 56 | [Faces](56-faces.md) | Setup + engine | On `world/challenges`, in progress (2026-12-30): the character export keeps the face joints, the retail face banks and the clips' face keys pose the player and the NPC skaters (not built or seen in game yet; needs a data refresh) |
 | 57 | [Dirt after bails](57-dirt-after-bails.md) | Setup + engine | On `world/challenges`, in progress (2026-12-30): clothes, skin and face get dirty in a bail and fade clean over almost three minutes; needs Refresh Game Files |
+| 58 | [Custom boards](58-custom-boards.md) | Modding | On `world/challenges`, in progress (2026-12-31): `sdk.board` lets a mod change the player's skateboard: models, pictures, moving pictures, tints, metal, truck tightness and wheel hardness |
+| 59 | [Custom props](59-custom-props.md) | Modding | On `world/challenges`, in progress (2026-12-31): `sdk.dropper` puts a mod's own ramps and props in the Object Dropper's list; not seen in game yet |
+| 60 | [Setup from a USB stick](60-usb-install-source.md) | Setup | On `world/challenges`, in progress (2026-12-31): the disc installed by an Xbox 360 to a USB stick works as the game source, no extra tool; a package from a real console is not tested yet |
+| 61 | [Every mod is for one game](61-game-specific-mods.md) | Modding | On `world/challenges` (2026-12-31): `mod.json` must name its game; mods for another game stay off, mods without one are invalid |
+| 62 | [Discord status](62-discord-status.md) | Game | On `world/challenges` (2026-12-31): the player's Discord profile shows the game, what they are doing and the map; a switch in the overlay, and a mod can set the text |
 | - | [Pull requests](PULL-REQUESTS.md) | Planning | Every change bundle with its upstream pull request, commits, dependencies and status |
 | - | [Release notes](RELEASE-NOTES.md) | Release | Empty on this branch; the text is kept on `hails-additions` |
 

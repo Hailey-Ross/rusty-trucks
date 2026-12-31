@@ -17,6 +17,7 @@ mod participation;
 mod ped_areas;
 mod camera_stream;
 pub(crate) use participation::{player_suspended, peer_suspended};
+pub(crate) use world_props::remove_props_of;
 mod session;
 mod volumes;
 mod career;
@@ -25,6 +26,8 @@ mod challenges;
 mod music;
 mod minimap;
 mod faces;
+mod board;
+mod dropper;
 mod world_audio;
 pub(crate) mod world_tuning;
 mod triggers;
@@ -1251,6 +1254,9 @@ fn apply_one(
             player_physics::impulse(world,&body,impulse,point,angular)?;
         }
         Command::UiCanvas { key, options } => canvas::set(world, &mut mods.canvases, id, key, options)?,
+        Command::DropperAdd { id: prop, options } => dropper::add(world, mods, id, &prop, *options)?,
+        Command::DropperRemove { id: prop } => crate::custom_props::remove(world, id, &prop),
+        Command::BoardSet { options } => board::set(world, mods, id, options.map(|o| *o))?,
         Command::FaceSet { target, id: npc, poses } => faces::set(world, id, &target, npc, poses.as_deref()),
         Command::UiChaseAlerts { enabled } => {
             if let Some(mut alerts) = world.get_resource_mut::<crate::living_world::ped_alerts::PedAlerts>() {
@@ -1398,6 +1404,7 @@ fn apply_one(
             crate::screen_looks::post(world.get_resource_mut::<ScreenLooks>().as_deref_mut(), look);
         }
         Command::WorldCloseToPeds { areas } => ped_areas::set(world, id, &areas.unwrap_or_default())?,
+        Command::DiscordStatus { details, state } => crate::discord::set_for_mod(world, id, details, state),
         Command::WorldPauseSimulation { on } => {
             if world.get_resource_mut::<crate::pause_man::ThePauseMan>().is_some_and(|mut p| p.hold_for_mod(id, on)) {
                 info!("MODS {id} {} the world step", if on { "pauses" } else { "releases" });
@@ -2393,7 +2400,7 @@ mod snapshot_reader_tests {
             let dir = std::env::temp_dir().join(format!("skate-snapshot-need-{}-{n}", std::process::id()));
             let package = dir.join("mods/m");
             std::fs::create_dir_all(&package).unwrap();
-            std::fs::write(package.join("mod.json"), r#"{"id":"m","api":2,"name":"M","version":"1.0.0","author":"t","description":"t","entry":"main.lua"}"#).unwrap();
+            std::fs::write(package.join("mod.json"), r#"{"id":"m","api":2,"game":"skate3","name":"M","version":"1.0.0","author":"t","description":"t","entry":"main.lua"}"#).unwrap();
             std::fs::write(package.join("main.lua"), script).unwrap();
             let mut mods = Mods::new(skate_mods::Manager::new(dir.join("mods"), dir.join("settings")));
             mods.manager.scan(true);

@@ -2819,9 +2819,9 @@ fn update(
                 Effect::Hud(mode) => {
                     use skate_core::fe_stack::HudMode;
                     *fe_hud = match mode {
-                        HudMode::On | HudMode::Keep => crate::fe_backdrop::FeHud { hud: true, online: true },
-                        HudMode::Off => crate::fe_backdrop::FeHud { hud: false, online: false },
-                        HudMode::OnlineOnly => crate::fe_backdrop::FeHud { hud: false, online: true },
+                        HudMode::On | HudMode::Keep => crate::fe_backdrop::FeHud { hud: true, online: true, ..*fe_hud },
+                        HudMode::Off => crate::fe_backdrop::FeHud { hud: false, online: false, ..*fe_hud },
+                        HudMode::OnlineOnly => crate::fe_backdrop::FeHud { hud: false, online: true, ..*fe_hud },
                     };
                 }
                 // vt+48 -> sub_825E4408: on a change, the chyron movie's _global.Chyron_SetVisible("true" / "false").

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/skating-crab.png" alt="Rust crab riding a skateboard" width="480">
+  <img src="docs/images/logo.png" alt="The Rusty Trucks skateboard" width="480">
 </p>
 
 # Skate 3 Rust Engine

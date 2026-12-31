@@ -1,6 +1,7 @@
 {
   "id": "examples.physics-sandbox",
   "api": 2,
+  "game": "skate3",
   "name": "Physics Sandbox",
   "version": "0.1.1",
   "author": "Skate3clone",

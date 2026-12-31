@@ -2965,6 +2965,8 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
     `the_teammate_natives_list_the_joined_members_and_the_picks_reach_the_start`,
     `a_goofy_vs_regular_row_shows_its_riders_without_the_pick_entry`,
     `retail_pick_teammates_page_moves_past_a_picked_member`.
+  - The movie reads the list from a script object of its own, `TeammateSelect`. `crossbar_host.rs` `objects` must offer
+    every object a menu movie calls: a missing one fails silently and leaves the page empty.
   - The Challenge Map's own Pick Teammates (82648C28 kind 2, state 22) uses the same page: doc 31 "Challenge options page".
   - Mods: `sdk.career.set_team_picks` (doc 43 "Team picks from a mod"). Not seen in game.
 - Race team names (2026-12-23) [code, race_shared setup_code @303-341]: single player only, team 1 =

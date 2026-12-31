@@ -1,6 +1,7 @@
 {
   "id": "dev-challenge-test",
   "api": 2,
+  "game": "skate3",
   "name": "Mod Challenge Test (dev)",
   "version": "0.1.0",
   "author": "Hails",

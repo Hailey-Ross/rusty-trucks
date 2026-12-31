@@ -7,6 +7,10 @@ struct SkinStamp {
     row_x: vec4<f32>,
     row_y: vec4<f32>,
     dirt: vec4<f32>,
+    board: vec4<f32>,
+    board_grip: vec4<f32>,
+    board_graphic: vec4<f32>,
+    board_edge: vec4<f32>,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var stamp_texture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var stamp_sampler: sampler;
@@ -33,6 +37,24 @@ struct SkinStamp {
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var retail_mask_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var<uniform> retail: CharacterParams;
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var dirt_texture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(109) var board_grip_texture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var board_graphic_texture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(111) var board_edge_texture: texture_2d<f32>;
+
+// The deck's texture layout (docs/hails-additions/58-custom-boards.md#deck-layout). Swap this one if the grip and the
+// graphic picture come out on each other's side.
+const GRIP_IS_UPPER_HALF: bool = true;
+const UPPER_HALF: vec4<f32> = vec4<f32>(0.008, 0.012, 0.898, 0.486);
+const LOWER_HALF: vec4<f32> = vec4<f32>(0.006, 0.512, 0.883, 0.993);
+const EDGE_STRIP: vec4<f32> = vec4<f32>(0.921, 0.012, 0.973, 0.979);
+const EDGE_BEGINS_AT_U: f32 = 0.91;
+
+// `uv` in `area` (min.xy, max.zw) to the shown `cell` of the picture, half a texel inside it so frames do not bleed.
+fn board_uv(uv: vec2<f32>, area: vec4<f32>, cell: vec4<f32>, size: vec2<u32>) -> vec2<f32> {
+    let p = saturate((uv - area.xy) / (area.zw - area.xy));
+    let inset = 0.5 / vec2<f32>(size);
+    return clamp(cell.xy + p * cell.zw, cell.xy + inset, cell.xy + cell.zw - inset);
+}
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -121,6 +143,29 @@ fn fragment(
 #endif
 
 #ifndef PREPASS_PIPELINE
+    if stamp.board.w < 0.0 {
+        pbr_input.N = retail_n;
+    }
+    if stamp.board.x + stamp.board.y + stamp.board.z > 0.0 {
+        let grip_area = select(LOWER_HALF, UPPER_HALF, GRIP_IS_UPPER_HALF);
+        let graphic_area = select(UPPER_HALF, LOWER_HALF, GRIP_IS_UPPER_HALF);
+        let grip = textureSample(board_grip_texture, pbr_bindings::base_color_sampler,
+            board_uv(in.uv, grip_area, stamp.board_grip, textureDimensions(board_grip_texture)));
+        let graphic = textureSample(board_graphic_texture, pbr_bindings::base_color_sampler,
+            board_uv(in.uv, graphic_area, stamp.board_graphic, textureDimensions(board_graphic_texture)));
+        let edge = textureSample(board_edge_texture, pbr_bindings::base_color_sampler,
+            board_uv(in.uv, EDGE_STRIP, stamp.board_edge, textureDimensions(board_edge_texture)));
+        let on_edge = in.uv.x > EDGE_BEGINS_AT_U;
+        let on_grip = (in.uv.y < 0.5) == GRIP_IS_UPPER_HALF;
+        let picture = select(select(graphic, grip, on_grip), edge, on_edge);
+        let used = select(select(stamp.board.y, stamp.board.x, on_grip), stamp.board.z, on_edge);
+        let retail_shaded = retail.light.w > 0.0 && retail.tint.w > 0.0;
+        let painted = select(picture.rgb * pbr_bindings::material.base_color.rgb,
+            character_albedo(picture.rgb) * retail.tint.rgb, retail_shaded);
+        let below = pbr_input.material.base_color;
+        pbr_input.material.base_color = vec4<f32>(mix(below.rgb, painted, picture.a * used), below.a);
+    }
+
     // decal2 (cloth, skin) / decal (face), after the stamp: lerp to the unsquared dirt by its alpha x i_params.
     let dirt = textureSample(dirt_texture, pbr_bindings::base_color_sampler, in.uv);
     let soiled = mix(pbr_input.material.base_color.rgb, dirt.rgb, dirt.a * stamp.dirt.x);
@@ -157,11 +202,15 @@ fn fragment(
     var out: FragmentOutput;
     if retail.light.w > 0.0 && retail.tint.w > 0.0 {
         let mask = textureSample(retail_mask, retail_mask_sampler, in.uv).r;
+        let own_model = stamp.board.w > 1.5;
+        let shine = select(select(select(retail_albedo.a, mask, retail.options.y > 0.0), stamp.board.w, stamp.board.w > 0.0),
+            1.0 - pbr_input.material.perceptual_roughness, own_model);
         out.color = shade_character(retail, retail_n, pbr_input.world_position,
             pbr_input.material.base_color.rgb,
             character_albedo(retail_albedo.rgb),
-            select(retail_albedo.a, mask, retail.options.y > 0.0),
+            shine,
             pbr_input.material.base_color.a);
+        out.color = vec4<f32>(out.color.rgb + select(vec3<f32>(0.0), pbr_input.material.emissive.rgb, own_model), out.color.a);
     } else if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = apply_pbr_lighting(pbr_input);
     } else {

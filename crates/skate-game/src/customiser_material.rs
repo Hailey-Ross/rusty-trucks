@@ -45,6 +45,24 @@ pub(crate) struct SkinStamp {
     pub dirt: Vec4,
     #[texture(108)]
     pub dirt_texture: Option<Handle<Image>>,
+    /// A mod's board (`board_look`): x, y, z = the grip, graphic and edge picture is on; w above 0 = the shine in place of
+    /// the picture's alpha, 2 = the shine from the model's own roughness and its glow added, below 0 = the normal map in the
+    /// engine's shading.
+    #[uniform(102)]
+    pub board: Vec4,
+    /// The shown rectangle of each area's picture: offset.xy, size.zw.
+    #[uniform(102)]
+    pub board_grip: Vec4,
+    #[uniform(102)]
+    pub board_graphic: Vec4,
+    #[uniform(102)]
+    pub board_edge: Vec4,
+    #[texture(109)]
+    pub board_grip_texture: Option<Handle<Image>>,
+    #[texture(110)]
+    pub board_graphic_texture: Option<Handle<Image>>,
+    #[texture(111)]
+    pub board_edge_texture: Option<Handle<Image>>,
 }
 
 /// The retail stamp placement (rotation, scale k, u, v) as the shader's two rows: M = T(u, v) T(-0.5, -0.5) R(rot)

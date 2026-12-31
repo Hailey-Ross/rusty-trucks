@@ -395,12 +395,22 @@ fn draw(
             description += &format!("\n{line}");
         }
         if let Action::Setting(_,key) = &entries[selected].1 { description += &format!("\n{}",package.manifest.settings[key].description); }
+    } else if let Some(name) = mods.manager.without_game.first() {
+        let more = match mods.manager.without_game.len() { 1 => String::new(), n => format!(" So do {} more.", n - 1) };
+        description += &format!("\n{name} is out of date: it does not say which game it is for, so it cannot run.{more} Look for a newer version.");
     } else if !mods.manager.diagnostics.is_empty() {
         description += "\nSome mod files could not load. Restore missing files, then refresh. Details are in the session log.";
     } else if let Some(line) = audio.as_deref().and_then(|a| a.summary()) {
         description += &format!("\n{line}");
     } else if mods.manager.packages.is_empty() {
         description += "\nNo mods installed yet. Open the mods folder to add a mod, then refresh.";
+    }
+    if selected_package.is_none() && let Some((name, game)) = mods.manager.other_games.first() {
+        let game = skate_mods::game_name(game).unwrap_or(game);
+        description += &match mods.manager.other_games.len() {
+            1 => format!("\n{name} is for {game} and stays off here."),
+            n => format!("\n{name} is for {game} and stays off here, as do {} more mods for other games.", n - 1),
+        };
     }
     if let (Some(owner),Some(key))=(&menu.id,&menu.custom) {
         if let Some(d)=mods.custom_menus.get(&(owner.clone(),key.clone())) {

@@ -476,6 +476,8 @@ fn show(
 
 #[derive(Component)]
 struct SessionTimer;
+#[derive(Component)]
+struct SessionTimerText;
 
 /// The session timer's font: this share of the window's height (UI pixels already carry the DPI scale), at least the
 /// minimum.
@@ -499,7 +501,7 @@ fn show_session_timer(
     timing: Res<FrameTiming>,
     menu: Option<Res<crate::graphics_menu::Menu>>,
     mut node: Query<&mut Node, With<SessionTimer>>,
-    mut text: Query<(&mut Text, &mut TextFont), With<SessionTimer>>,
+    mut text: Query<(&mut Text, &mut TextFont), With<SessionTimerText>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut shown: Local<u64>,
     mut logged: Local<u64>,
@@ -631,12 +633,16 @@ fn spawn_overlay(mut commands: Commands) {
     commands.spawn((
         Name::new("Session timer"),
         SessionTimer,
-        Text::new("0:00:00"),
-        TextFont { font_size: SESSION_TIMER_MIN_FONT, ..default() },
-        TextColor(Color::WHITE),
-        Node { padding: UiRect::axes(px(10), px(4)), ..default() },
+        // The padding belongs to the box, not the text: a padded text node comes out wider than its glyphs.
+        Node { padding: UiRect::axes(px(10), px(4)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
         ChildOf(stack),
+        children![(
+            SessionTimerText,
+            Text::new("0:00:00"),
+            TextFont { font_size: SESSION_TIMER_MIN_FONT, ..default() },
+            TextColor(Color::WHITE),
+        )],
     ));
     // Same box style as the counter, in red, hidden until the asset check publishes something to refresh.
     commands

@@ -255,9 +255,11 @@ pub(crate) fn build(
     app.add_plugins(crate::trigger_volumes::TriggerVolumesPlugin);
     app.add_plugins(crate::career_stats_host::CareerStatsPlugin);
     app.add_plugins(crate::dirt::DirtPlugin);
+    app.add_plugins(crate::board_look::BoardLookPlugin);
     app.add_plugins(crate::retail_menus::RetailMenusPlugin);
     app.add_plugins(crate::modding::ModdingPlugin);
     app.add_plugins(crate::object_dropper::ObjectDropperPlugin);
+    crate::discord::install(&mut app);
     crate::teleport_menu::install(&mut app);
     crate::teleporters::install(&mut app);
     crate::challenge_graph_runtime::install(&mut app);

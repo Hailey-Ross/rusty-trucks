@@ -105,6 +105,7 @@ pub(crate) fn set(world: &mut World, owner: &str, domain: &str, patch: Option<Va
 
 /// A mod stopped, failed or reloaded: its patches go and the domains it touched are rebuilt.
 pub(crate) fn clear_owner(world: &mut World, owner: &str) {
+    crate::discord::release(world, Some(owner));
     if let Some(mut p) = world.get_resource_mut::<crate::pause_man::ThePauseMan>() {
         p.hold_for_mod(owner, false);
     }
@@ -113,6 +114,8 @@ pub(crate) fn clear_owner(world: &mut World, owner: &str) {
         let p = &mut *p;
         p.manager.remove_owner(&format!("mod:{owner}"), &mut p.handlers);
     }
+    super::board::clear_owner(world, owner);
+    crate::custom_props::clear_owner(world, owner);
     let Some(mut t) = world.remove_resource::<WorldTuning>() else { return };
     let touched: Vec<String> = t.entries.iter().filter(|(o, _, _)| o == owner).map(|(_, d, _)| d.clone()).collect();
     t.entries.retain(|(o, _, _)| o != owner);
@@ -124,6 +127,7 @@ pub(crate) fn clear_owner(world: &mut World, owner: &str) {
 
 /// Every mod went: every domain back to the shipped values (and the player's own choices).
 pub(crate) fn clear_all(world: &mut World) {
+    crate::discord::release(world, None);
     if let Some(mut p) = world.get_resource_mut::<crate::pause_man::ThePauseMan>() {
         p.mods.clear();
     }

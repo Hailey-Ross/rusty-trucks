@@ -878,6 +878,20 @@ records in the replay and is picked up like any other. `drop_object` / `remove_o
 Mods: `sdk.world.drop_object(key, name, {position, yaw, velocity, spin})` (the `world_spawn_prop` command with a
 `catalog` name), with the same per-mod keys, limits and cleanup on disable as `spawn_prop`.
 
+**Rails (2026-12-31).** A dropped prop only ground when the map had rails for the same template: the package's own
+`grind_splines` stayed in the library's store, and the grind query asks the live one by template (`PropDynamics::rails_of`).
+The drop's spec now carries the library's rails (`RuntimeProp::rails`), and a body's own rails come before the map's for
+its template. Copies of map props (`sdk.world.spawn_prop`) take theirs along the same way, with the source's scale. Map props are
+unchanged. Tests: `a_copy_brings_its_rails_to_another_store`, `copied_rails_carry_the_scale_of_the_source`.
+
+**Fixed props (2026-12-31).** `RuntimeProp::fixed` makes a prop that never moves by itself (ours, for mods' ramps and rails): it
+stays asleep with no inverse mass, is not pushed, grabbed, carried or righted, and only a placement (`teleport`) moves it.
+Skaters meet its triangles as before. Loose props meet the same triangles through the map's contact path, with its contact
+reduction (`fixed_triangles`), so a crate lies on a ramp's slope instead of on its bounding box. A ped's body A meets the
+triangle it is deepest in and is the only side that gives way. Peds and cars still plan their way around the box. Without
+fixed props both passes get an empty list. Tests: `a_fixed_prop_is_not_moved_grabbed_or_righted`,
+`loose_props_land_on_a_fixed_ramps_slope`, `a_ped_gives_way_to_a_fixed_ramps_triangles_only`.
+
 **Editor.** `object_dropper::Editor` holds the screen state retail keeps at screen +0x44 (free cam, catalog,
 manipulate) and the button handling of its handlers (research b1171, [code] 825CBB18 / 825CAC18 / 825CA178): Start or B
 leave from free cam, X opens the catalog and X / B close it, RB / RT held lock the axis / rotate (modes 13 / 14), B

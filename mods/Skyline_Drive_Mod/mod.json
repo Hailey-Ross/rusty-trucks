@@ -1,6 +1,7 @@
 {
   "id": "examples.skyline",
   "api": 2,
+  "game": "skate3",
   "name": "Skyline DRIVE \u2014 Solid Bridge",
   "version": "4.5.0",
   "author": "Skate3clone",

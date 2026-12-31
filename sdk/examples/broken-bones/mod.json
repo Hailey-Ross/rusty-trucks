@@ -3,6 +3,7 @@
   "name": "Broken Bones",
   "version": "1.0.0",
   "api": 2,
+  "game": "skate3",
   "author": "Skate3clone",
   "description": "Impact-based limb injuries using native contacts, joint topology and reversible constraint overrides. All damage rules run in Lua.",
   "entry": "main.lua",

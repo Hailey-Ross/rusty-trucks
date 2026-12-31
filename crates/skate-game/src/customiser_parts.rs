@@ -690,7 +690,7 @@ pub(crate) fn update(
     root: Query<Entity, With<crate::world::PlayerRoot>>,
     parents: Query<&ChildOf>,
     mut scenes: Query<(Entity, Option<&PartRoot>, &mut Visibility), (With<SceneRoot>, Without<crate::custom_models::CustomModelRoot>)>,
-    mut mesh_materials: Query<(Entity, Option<&mut MeshMaterial3d<SkaterMaterial>>), With<Mesh3d>>,
+    mut mesh_materials: Query<(Entity, Option<&mut MeshMaterial3d<SkaterMaterial>>), (With<Mesh3d>, Without<crate::board_look::BoardPiece>)>,
     mut morphs: Query<(Entity, &mut MorphWeights)>,
     mut animation: ResMut<crate::animation::AnimationStatus>,
     custom_models: Res<crate::custom_models::CustomModels>,

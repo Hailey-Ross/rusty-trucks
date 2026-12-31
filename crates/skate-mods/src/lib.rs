@@ -1,5 +1,7 @@
 //! Lua mod packages (API 2): low-level physics/graphics hooks, no Vehicle class.
 mod archive;
+pub mod board;
+pub mod dropper;
 pub mod audio;
 pub mod audio_content;
 pub mod audio_merge;
@@ -24,7 +26,7 @@ pub use archive::{read_bounded, validate_package, validate_package_content, vali
 pub use assets::convex_points_file;
 pub use model::model_shape_file;
 pub use query::{with_host, DynamicsHost, RaycastFilter, RaycastOptions};
-pub use schema::{Manifest, Setting, SettingValue};
+pub use schema::{game_name, Manifest, Setting, SettingValue, GAMES, SKATE3};
 pub use vm::{
     CaptureOptions, ChallengeBox, ChallengeDefinition, ChallengeLivingWorld, ChallengeMapRules, ChallengeOptions, ChallengePlace, Command, MusicCaptionOptions, TeleportOptions, TeleporterExit, TeleporterOptions, TriggerBoxOptions, TriggerShapeOptions,
     TriggerTrackOptions, VolumeOptions, MinimapIconOptions, RumbleCurve, RumbleSourceOptions,
@@ -113,6 +115,11 @@ const SCAN_INTERVAL: Duration = Duration::from_millis(500);
 pub struct Manager {
     pub packages: BTreeMap<String, Package>,
     pub diagnostics: Vec<String>,
+    /// Installed mods for another game: (name, game id). Nothing else of them is read, so they cannot touch this one.
+    pub other_games: Vec<(String, String)>,
+    /// Installed mods that name no game: made before the rule, invalid until their `mod.json` says it.
+    pub without_game: Vec<String>,
+    game: &'static str,
     root: PathBuf,
     preferences: PathBuf,
     pub commands: Vec<(String, Command)>,
@@ -137,6 +144,9 @@ impl Manager {
         Self {
             packages: BTreeMap::new(),
             diagnostics: vec![],
+            other_games: vec![],
+            without_game: vec![],
+            game: SKATE3,
             root,
             preferences,
             commands: vec![],
@@ -148,6 +158,17 @@ impl Manager {
             archives: archive::Cache::default(),
             fingerprints: archive::Fingerprints::default(),
         }
+    }
+
+    /// The mods of another game than Skate 3 (an id of [`GAMES`]). Its choices are saved in a folder of its own, so the
+    /// same mod id can exist for two games.
+    pub fn for_game(root: PathBuf, preferences: PathBuf, game: &'static str) -> Self {
+        let preferences = if game == SKATE3 { preferences } else { preferences.join(game) };
+        Self { game, ..Self::new(root, preferences) }
+    }
+
+    pub fn game(&self) -> &'static str {
+        self.game
     }
 
     /// Whether an unforced [`Self::scan`] would read the folder within `ahead` from now (the host keeps the snapshot
@@ -163,6 +184,8 @@ impl Manager {
         self.last_scan = Instant::now();
         if force {self.archives.invalidate();}
         self.diagnostics.clear();
+        self.other_games.clear();
+        self.without_game.clear();
         let mut found = BTreeMap::<String, (PathBuf, Manifest, (u64, Vec<String>))>::new();
         let mut duplicates = std::collections::BTreeSet::new();
         let dirs = match std::fs::read_dir(&self.root) {
@@ -205,14 +228,27 @@ impl Manager {
             };
             let result = (|| {
                 let bytes = read_bounded(&path, "mod.json", 64 * 1024)?;
+                let target: schema::Target = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                let Some(game) = target.game else {
+                    self.without_game.push(target.name);
+                    return Err(format!("invalid mod: mod.json does not say which game it is for; add \"game\": {:?}", self.game));
+                };
+                if game_name(&game).is_none() {
+                    return Err(schema::unknown_game(&game));
+                }
+                if game != self.game {
+                    self.other_games.push((target.name, game));
+                    return Ok(None);
+                }
                 let manifest: Manifest =
                     serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
                 manifest.validate()?;
                 let (hash, changed) = self.fingerprints.get_with_changes(&path,force)?;
-                Ok::<_, String>((manifest, (hash, changed)))
+                Ok::<_, String>(Some((manifest, (hash, changed))))
             })();
             match result {
-                Ok((manifest, hash)) => {
+                Ok(None) => {}
+                Ok(Some((manifest, hash))) => {
                     let id = manifest.id.clone();
                     if found.contains_key(&id) {
                         duplicates.insert(id.clone());

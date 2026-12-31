@@ -872,7 +872,7 @@ pub(crate) fn gameplay_hud_hidden(
     menus: Option<&crate::retail_menus::RetailMenus>,
     movie_playing: bool,
 ) -> bool {
-    fe_hud.is_some_and(|f| !f.hud) || overlay.is_some_and(|m| m.overlay_visible()) || hud_off(menus) || movie_playing
+    fe_hud.is_some_and(|f| !f.hud || f.catalog) || overlay.is_some_and(|m| m.overlay_visible()) || hud_off(menus) || movie_playing
 }
 fn render_hud(
     mut commands: Commands,

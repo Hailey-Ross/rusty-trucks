@@ -10,6 +10,7 @@ game; none of them contain game code or data. Default work folders are under `.l
 
 | Folder | What it is for |
 |---|---|
+| [`mod-kit/`](mod-kit/README.md) | **For people who make mods**: a starter mod, board art from any picture, moving pictures from a GIF. |
 | [`audio-file-inspect/`](audio-file-inspect/README.md) | Readers for the audio formats: ABKC banks and MOIR projects, SPLC banks, `.ems` emitter files, `.grain` data; decode bank samples. |
 | [`audio-e2e/`](audio-e2e/README.md) | Scripted scenarios for the headless audio render and analysis of the renders (diffs, levels, voices, bus share). |
 | [`audio-bench/`](audio-bench/README.md) | Audio performance: hashed e2e bench runs, timing summaries, emitter bank memory. |

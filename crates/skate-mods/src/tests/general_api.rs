@@ -183,7 +183,7 @@ fn generalized_wrappers_route_typed_bodies_and_ignore_stale_receipts() {
  }"#,
     )
     .unwrap();
-    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.general","api":2,"name":"test","version":"1","author":"test","description":"test","entry":"main.lua"})).unwrap();
+    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.general","api":2,"game":"skate3","name":"test","version":"1","author":"test","description":"test","entry":"main.lua"})).unwrap();
     let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &json!({})).unwrap();
     let commands = vm.call("on_load", json!({}), &json!({})).unwrap();
     assert!(commands.iter().all(Command::validate));
@@ -328,7 +328,7 @@ fn opt_in_mods_start_disabled_without_a_preference() {
         std::fs::write(d.join("main.lua"), "return {}").unwrap();
         std::fs::write(
             d.join("mod.json"),
-            format!(r#"{{"id":"{id}","api":2,"name":"t","version":"1.0.0","author":"t","description":"t","entry":"main.lua"{extra}}}"#),
+            format!(r#"{{"id":"{id}","api":2,"game":"skate3","name":"t","version":"1.0.0","author":"t","description":"t","entry":"main.lua"{extra}}}"#),
         )
         .unwrap();
     }
@@ -345,6 +345,70 @@ fn opt_in_mods_start_disabled_without_a_preference() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Doc 61: a mod runs only in the game it names; the others are listed, never read further.
+#[test]
+fn mods_stay_in_their_own_game() {
+    let base = std::env::temp_dir().join(format!("skate-mod-games-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, prefs) = (base.join("mods"), base.join("prefs"));
+    let put = |dir: &str, json: &str| {
+        let d = root.join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("main.lua"), "assert(sdk.game == 'skate3' or sdk.game == 'skate2'); return {}").unwrap();
+        std::fs::write(d.join("mod.json"), json).unwrap();
+    };
+    let json = |id: &str, name: &str, extra: &str| {
+        format!(r#"{{"id":"{id}","api":2,"name":"{name}","version":"1.0.0","author":"t","description":"t","entry":"main.lua"{extra}}}"#)
+    };
+    put("old", &json("tests.old", "Old", r#","game":"skate3""#));
+    put("before", &json("tests.before", "Before", ""));
+    put("three", &json("tests.same", "Same", r#","game":"skate3""#));
+    // The same id for another game is no duplicate, and a future API or field is no error here.
+    put("two", &json("tests.same", "Same 2", r#","game":"skate2""#));
+    put("next", r#"{"name":"Next","game":"skate2","api":9,"new_field":true}"#);
+    put("typo", &json("tests.typo", "Typo", r#","game":"skate 3""#));
+
+    let mut m = crate::Manager::new(root.clone(), prefs.clone());
+    m.scan(true);
+    assert_eq!(m.packages.keys().collect::<Vec<_>>(), ["tests.old", "tests.same"], "{:?}", m.diagnostics);
+    assert!(m.packages.values().all(|p| p.running() && p.manifest.name != "Same 2"));
+    let mut others = m.other_games.clone();
+    others.sort();
+    assert_eq!(others, [("Next".to_owned(), "skate2".to_owned()), ("Same 2".to_owned(), "skate2".to_owned())]);
+    assert_eq!(m.without_game, ["Before"]);
+    assert_eq!(m.diagnostics.len(), 2, "{:?}", m.diagnostics);
+    assert!(m.diagnostics.iter().any(|d| d.contains("does not say which game")) && m.diagnostics.iter().any(|d| d.contains("unknown game")));
+
+    // Turning a mod off in one game leaves the other game's mod of the same id alone.
+    m.enable("tests.same", false).unwrap();
+    let mut two = crate::Manager::for_game(root.clone(), prefs.clone(), "skate2");
+    two.scan(true);
+    assert!(two.packages["tests.same"].running() && two.packages["tests.same"].manifest.name == "Same 2", "{:?}", two.diagnostics);
+    assert!(!two.packages.contains_key("tests.old"));
+    two.enable("tests.same", false).unwrap();
+    assert!(prefs.join("skate2/tests.same.json").is_file());
+
+    // A running mod that is changed to another game is stopped.
+    put("old", &json("tests.old", "Old", r#","game":"skate""#));
+    m.scan(true);
+    assert!(!m.packages.contains_key("tests.old"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Every mod in the repository, and the mod kit's starter, names its game.
+#[test]
+fn bundled_mods_name_their_game() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut folders: Vec<_> = std::fs::read_dir(repo.join("mods")).unwrap().map(|e| e.unwrap().path()).collect();
+    folders.extend(std::fs::read_dir(repo.join("sdk/examples")).unwrap().map(|e| e.unwrap().path()));
+    folders.push(repo.join("tools/mod-kit/starter"));
+    for f in folders {
+        let Ok(b) = std::fs::read(f.join("mod.json")) else { continue };
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["game"], crate::SKATE3, "{}", f.display());
+    }
+}
+
 /// Doc 16 L7: editing a running mod's `audio.json` or a file it names reloads only the audio
 /// content (the game hot-swaps it): the script keeps running and the changed files are handed
 /// over once; editing anything else (the script) reloads the mod as before.
@@ -356,7 +420,7 @@ fn audio_only_edits_keep_the_script_running() {
     let (root, prefs) = (base.join("mods"), base.join("prefs"));
     let d = root.join("tests.audio");
     std::fs::create_dir_all(d.join("audio")).unwrap();
-    std::fs::write(d.join("mod.json"), r#"{"id":"tests.audio","api":2,"name":"t","version":"1.0.0","author":"t","description":"t","entry":"main.lua"}"#).unwrap();
+    std::fs::write(d.join("mod.json"), r#"{"id":"tests.audio","api":2,"game":"skate3","name":"t","version":"1.0.0","author":"t","description":"t","entry":"main.lua"}"#).unwrap();
     std::fs::write(d.join("main.lua"), "return { on_load = function() sdk.log('loaded') end }").unwrap();
     std::fs::write(d.join("audio/a.wav"), b"one").unwrap();
     std::fs::write(d.join("audio/other.txt"), b"x").unwrap();
@@ -433,7 +497,7 @@ fn input_reads_controller_identity_and_accepts_action_keys() {
  }"#,
     )
     .unwrap();
-    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.input","api":2,"name":"test","version":"1","author":"test","description":"test","entry":"main.lua"})).unwrap();
+    let manifest:Manifest=serde_json::from_value(json!({"id":"tests.input","api":2,"game":"skate3","name":"test","version":"1","author":"test","description":"test","entry":"main.lua"})).unwrap();
     let mut vm = Vm::new(&root, &manifest, &BTreeMap::new(), &json!({})).unwrap();
     let commands = vm.call("on_load", json!({}), &json!({})).unwrap();
     let overrides: Vec<_> = commands.iter().filter_map(|c| match c {
@@ -474,6 +538,72 @@ fn shipped_dev_mods_are_off_by_default() {
         }
     }
     assert!(checked > 0);
+}
+
+/// The settings a player starts with, as the host passes them.
+fn defaults(manifest: &crate::Manifest) -> std::collections::BTreeMap<String, serde_json::Value> {
+    manifest.settings.iter().map(|(key, setting)| (key.clone(), setting.default.clone())).collect()
+}
+
+/// The mod kit's starter: the files people begin with load and run as they are.
+#[test]
+fn mod_kit_starter_loads_and_runs() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/mod-kit/starter");
+    let (manifest, _) = crate::validate_package_content(&root).unwrap();
+    let mut vm = crate::vm::Vm::new(&root, &manifest, &defaults(&manifest), &json!({})).unwrap();
+    assert_eq!(vm.call("on_load", json!({}), &json!({})).unwrap().len(), 1);
+    assert_eq!(vm.call("on_settings", json!({"key": "greeting", "value": "Hi"}), &json!({})).unwrap().len(), 1);
+}
+
+/// The bundled board example: off by default, its options pass and every file they name is in the folder.
+#[test]
+fn custom_boards_example_loads_with_its_files() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/CustomBoardsExample");
+    let (manifest, _) = crate::validate_package_content(&root).unwrap();
+    assert!(!manifest.enabled_by_default);
+    let mut vm = crate::vm::Vm::new(&root, &manifest, &defaults(&manifest), &json!({})).unwrap();
+    let commands = vm.call("on_load", json!({}), &json!({})).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert!(commands[0].validate());
+    let crate::vm::Command::BoardSet { options: Some(board) } = &commands[0] else { panic!("no board") };
+    let deck = board.deck.as_ref().unwrap();
+    let graphic = deck.graphic.as_ref().unwrap();
+    let models = [&board.deck, &board.trucks, &board.wheels].map(|p| p.as_ref().unwrap().model.clone().unwrap());
+    for file in models.iter().chain([&graphic.picture]) {
+        assert!(root.join(file).is_file(), "{file}");
+    }
+    let (width, height) = crate::board::png_size(&std::fs::read(root.join(&graphic.picture)).unwrap()).unwrap();
+    graphic.check_size("graphic", width, height).unwrap();
+    // Every choice of every setting shows a board whose files are there.
+    for (key, setting) in &manifest.settings {
+        for value in &setting.choices {
+            let commands = vm.call("on_settings", json!({"key": key, "value": value}), &json!({})).unwrap();
+            let crate::vm::Command::BoardSet { options: Some(board) } = &commands[0] else { panic!("no board") };
+            let parts = [&board.deck, &board.trucks, &board.wheels].map(|p| p.as_ref().unwrap());
+            let underneath = &parts[0].graphic.as_ref().unwrap().picture;
+            for file in parts.iter().flat_map(|p| [&p.model, &p.picture]).flatten().chain([underneath]) {
+                assert!(root.join(file).is_file(), "{key} {value:?}: {file}");
+            }
+        }
+    }
+}
+
+/// The bundled ramp example: off by default, every ramp passes and its files are in the folder.
+#[test]
+fn custom_props_example_loads_with_its_files() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/CustomPropsExample");
+    let (manifest, _) = crate::validate_package_content(&root).unwrap();
+    assert!(!manifest.enabled_by_default);
+    let mut vm = crate::vm::Vm::new(&root, &manifest, &defaults(&manifest), &json!({})).unwrap();
+    let commands = vm.call("on_load", json!({}), &json!({})).unwrap();
+    assert!(!commands.is_empty());
+    for command in &commands {
+        let crate::vm::Command::DropperAdd { id, options } = command else { panic!("not a ramp") };
+        options.check(id).unwrap();
+        for file in [Some(&options.model), options.collision.as_ref()].into_iter().flatten() {
+            assert!(root.join(file).is_file(), "{id}: {file}");
+        }
+    }
 }
 
 /// The bundled car example: off by default, its cars pass validation and every file they name is in the folder.

@@ -68,14 +68,14 @@ try {
     $importerBinaries = Join-Path $ProjectRoot 'target/importer-runtime'
     & "$PSScriptRoot/Prepare-CharacterImporter.ps1" -Destination $importerBinaries
     & $packagePython -m PyInstaller --noconfirm --clean --onefile --name skate3setup `
-        --icon "$ProjectRoot/docs/images/skating-crab.ico" --paths $ProjectRoot `
+        --icon "$ProjectRoot/docs/images/logo.ico" --paths $ProjectRoot `
         --hidden-import numpy --hidden-import PIL.Image --hidden-import tkinter `
         --add-binary "$ProjectRoot/target/native/refpack.dll;tools/asset_pipeline" `
         --add-binary "$importerBinaries/FBX2glTF.exe;tools/mixamo_to_skate/tools" `
         --add-binary "$importerBinaries/*.dll;tools/mixamo_to_skate/tools" `
         --exclude-module bpy --exclude-module mathutils `
         --copy-metadata numpy --copy-metadata Pillow --copy-metadata PyInstaller `
-        --add-data "$sourceStage/tools;tools" --add-data "$ProjectRoot/docs/images/skating-crab.ico;docs/images" `
+        --add-data "$sourceStage/tools;tools" --add-data "$ProjectRoot/docs/images/logo.ico;docs/images" `
         --distpath "$stage/support" --workpath target/setup-build/work --specpath target/setup-build tools/setup.py
     if ($LASTEXITCODE -ne 0) { throw 'Setup packaging failed' }
     & $packagePython tools/mixamo_to_skate/check_package.py --setup "$stage/support/skate3setup.exe"
@@ -105,7 +105,7 @@ try {
         'docs/performance-tracing.md', 'docs/custom-models.md',
         'docs/mixamo-to-skate.md', 'docs/character-customisation.md'
     ) "$stage/docs"
-    Copy-IfExists @('docs/images/skating-crab.png') "$stage/docs/images"
+    Copy-IfExists @('docs/images/logo.png') "$stage/docs/images"
     New-Item -ItemType Directory -Path "$stage/licenses" -Force | Out-Null
     Copy-Item -LiteralPath tools/mixamo_to_skate/licenses/FBX2glTF.txt -Destination "$stage/licenses/FBX2glTF.txt"
     Copy-Item -LiteralPath tools/vendor/utt/LICENSE -Destination "$stage/licenses/UTT.txt"
@@ -133,7 +133,7 @@ try {
     Copy-Item -LiteralPath "$stage/release.json" -Destination (Join-Path $ProjectRoot 'target/release.json')
     # Seed fresh downloads with the example mods (both off by default). Mods stay outside release.json:
     # launcher updates (full or patch) never own or overwrite a user's mod packages.
-    $bundledModFiles = @(foreach ($mod in 'Skyline_Drive_Mod', 'BetterCarsExample') {
+    $bundledModFiles = @(foreach ($mod in 'Skyline_Drive_Mod', 'BetterCarsExample', 'CustomBoardsExample', 'CustomPropsExample') {
         $tracked = @(& git ls-files -- "mods/$mod/")
         if ($LASTEXITCODE -ne 0 -or $tracked.Count -eq 0) { throw "Tracked example mod $mod missing" }
         $tracked

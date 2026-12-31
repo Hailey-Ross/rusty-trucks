@@ -138,6 +138,7 @@ impl Plugin for RetailExposurePlugin {
                 ExtractResourcePlugin::<crate::colour_matrix::ColourGrade>::default(),
                 ExtractComponentPlugin::<RetailTone>::default(),
                 ExtractComponentPlugin::<crate::retail_render::ToneOnly>::default(),
+                ExtractComponentPlugin::<crate::retail_render::SeeThrough>::default(),
             ))
             .add_systems(Startup, (load, crate::colour_matrix::load_records, crate::retail_bloom::load))
             .add_systems(PostUpdate, (crate::screen_looks::step, crate::colour_matrix::update_grade, crate::retail_bloom::update_live).chain())
@@ -242,6 +243,8 @@ struct Pipeline {
     tone_layout: BindGroupLayoutDescriptor,
     compute: CachedComputePipelineId,
     tone: CachedRenderPipelineId,
+    /// The same with the undrawn part left see-through.
+    see_through: CachedRenderPipelineId,
     settings: Buffer,
     state: Buffer,
     /// The color grade (`ColourGrade`, 10 vec4) and a 1x1 depth texture used when the view's depth cannot be sampled.
@@ -297,7 +300,7 @@ fn initialize(
         entry_point: Some("meter".into()),
         ..default()
     });
-    let tone = cache.queue_render_pipeline(RenderPipelineDescriptor {
+    let [tone, see_through] = [Vec::new(), vec!["SEE_THROUGH".into()]].map(|shader_defs| cache.queue_render_pipeline(RenderPipelineDescriptor {
         label: Some("retail exposed tone".into()),
         layout: vec![tone_layout.clone()],
         vertex: fullscreen.to_vertex_state(),
@@ -306,6 +309,7 @@ fn initialize(
                 bevy::asset::AssetPath::from(bevy::asset::embedded_path!("retail_tone.wgsl"))
                     .with_source("embedded"),
             ),
+            shader_defs,
             targets: vec![Some(ColorTargetState {
                 format: ViewTarget::TEXTURE_FORMAT_HDR,
                 blend: None,
@@ -314,7 +318,7 @@ fn initialize(
             ..default()
         }),
         ..default()
-    });
+    }));
     let settings = device.create_buffer(&BufferDescriptor {
         label: Some("retail exposure settings"),
         size: 48,
@@ -348,6 +352,7 @@ fn initialize(
         tone_layout,
         compute,
         tone,
+        see_through,
         settings,
         state,
         grade,
@@ -402,20 +407,20 @@ pub(crate) struct ExposureLabel;
 struct ExposureNode;
 
 impl ViewNode for ExposureNode {
-    type ViewQuery = (&'static ViewTarget, &'static RetailTone, Option<&'static ViewDepthTexture>, Has<crate::retail_render::ToneOnly>);
+    type ViewQuery = (&'static ViewTarget, &'static RetailTone, Option<&'static ViewDepthTexture>, Has<crate::retail_render::ToneOnly>, Has<crate::retail_render::SeeThrough>);
 
     fn run<'w>(
         &self,
         _: &mut RenderGraphContext,
         context: &mut RenderContext,
-        (view, _, depth, tone_only): QueryItem<Self::ViewQuery>,
+        (view, _, depth, tone_only, see_through): QueryItem<Self::ViewQuery>,
         world: &'w World,
     ) -> Result<(), NodeRunError> {
         let p = world.resource::<Pipeline>();
         let cache = world.resource::<PipelineCache>();
         let (Some(compute), Some(tone)) = (
             cache.get_compute_pipeline(p.compute),
-            cache.get_render_pipeline(p.tone),
+            cache.get_render_pipeline(if see_through { p.see_through } else { p.tone }),
         ) else {
             return Ok(());
         };

@@ -3493,6 +3493,29 @@ NOT RETAIL YET:
 - The byte that forces the value to 0 (input suppressed) is not wired.
 - The movie waits while the HUD is hidden; retail's rule for that is not checked.
 
+## Object Dropper backdrop and preview
+
+What the catalog ("New Object") looks like in retail, from the game's code and a PS3 recording of the menu.
+
+- **Rows:** the list control (`menu_picker`) asks `Game.OnMenuGetItemEnabled` for every row; a false gives the grayed
+  `disabled` look and takes the highlight away. `object_dropper_host.rs` answers true and takes `OnMenuHilight` /
+  `OnMenuSelect`. Unanswered, the settings host said false and the whole list was gray without a cursor row.
+- **Backdrop [code, constants checked in the image]:** entering the catalog state (825CC4F8) turns on the FE blur of the
+  pause menu (825D8E68: strength 0.8 per tick up to 8, tint 15 per tick) with the lower tint floor (30, 30, 30) instead of
+  (90, 85, 81). The recording fits 30. It is on in the category and the item list and off in free cam and with an object in
+  hand. Ours: `FeBackdrop::catalog`, over the record of FE 53, so a mod's backdrop options for that screen still win.
+- **Preview [code 828877A0]:** the highlighted object's middle stands on the view axis at its box's diagonal over
+  tan(22.5 degrees), turning 0.01 radians per update (one turn in about ten seconds in the recording). The angle goes on
+  from object to object. Only the item list shows one. A locked object is darkened with the world, behind the padlock.
+- **Ours:** `dropper_preview.rs` draws it with its own camera into a see-through picture between the world and the menus,
+  with the world's tone curve and without metering. Catalog props, mod props and park pieces all show.
+  The tone pass keeps what was not drawn see-through (`SeeThrough`, from the view's depth and alpha), so the darkened world
+  stays visible around the object.
+- **Gameplay HUD:** hidden while the catalog is open, as in the recording (`FeHud::catalog`).
+- **Tuning keys:** `preview_turn`, `preview_angle`, `catalog_tint`.
+- **Not ported / not checked:** the preview's shadow on the darkened ground, and the light edge around skaters behind the
+  menu (seen in the recording, its shader is not read).
+
 ## Object Dropper quick menu
 
 **Problem.** Back in the Object Dropper did nothing: no options, copy, paste, undo or redo, and the disc's

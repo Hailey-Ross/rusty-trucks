@@ -288,7 +288,7 @@ mod fingerprint_tests {
   let archive=parent.join("test.zip");
   let mut zip=zip::ZipWriter::new(fs::File::create(&archive).unwrap());
   zip.start_file("mod.json",zip::write::SimpleFileOptions::default()).unwrap();
-  zip.write_all(br#"{"id":"zip-lifetime","api":2,"name":"ZIP lifetime","version":"1.0.0","author":"test","description":"test","entry":"main.lua"}"#).unwrap();
+  zip.write_all(br#"{"id":"zip-lifetime","api":2,"game":"skate3","name":"ZIP lifetime","version":"1.0.0","author":"test","description":"test","entry":"main.lua"}"#).unwrap();
   zip.start_file("main.lua",zip::write::SimpleFileOptions::default()).unwrap();
   zip.write_all(b"return {}").unwrap();
   zip.finish().unwrap();

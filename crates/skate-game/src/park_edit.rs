@@ -847,6 +847,25 @@ fn show_terrain<'a>(world: &mut World, edit: &mut ParkEdit, mut templates: impl 
     }
 }
 
+/// `template`'s bare model in the park's look, for the catalog's preview.
+pub(crate) fn spawn_model(world: &mut World, template: &str) -> Option<Entity> {
+    with(world, |world, edit| {
+        show_terrain(world, edit, std::iter::once(template));
+        let parts = edit.parts.get(template)?.clone();
+        let draw = edit.drawn(&Look { template: template.to_owned(), tint: [1.0; 3], ..Default::default() });
+        let mut made = Tinted::new();
+        let root = world.spawn((AddedPiece, Transform::default(), Visibility::default())).id();
+        for part in parts.iter() {
+            let material = tinted(world, &mut made, &part.material, draw);
+            let mut child = world.spawn((part.mesh.clone(), MeshMaterial3d(material), Transform::default(), ChildOf(root)));
+            if let Some(aabb) = part.aabb {
+                child.insert(aabb);
+            }
+        }
+        Some(root)
+    })?
+}
+
 /// An added piece's root; it goes with its map ([`forget_added`]).
 #[derive(Component)]
 struct AddedPiece;

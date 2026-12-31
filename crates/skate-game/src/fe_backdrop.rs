@@ -74,11 +74,16 @@ pub(crate) struct FeBackdrop {
     params: FeBlurParams,
     /// Mod overrides (mod id, screen id, options), oldest first so the newest wins.
     mods: Vec<(String, String, BackdropOptions)>,
+    /// The Object Dropper's catalog is open: the tint it darkens the world to (8288DB00).
+    pub(crate) catalog: Option<i32>,
     /// The PC overlay (`graphics_menu`) is showing: it blurs the world like the recomp's settings overlay.
     overlay: bool,
     /// The overlay's eased blur strength (retail units, see `OVERLAY_STRENGTH`).
     overlay_strength: f32,
 }
+
+/// FE 53 ObjectDropper (disc index 51).
+const OBJECT_DROPPER_SCREEN: &str = "8f17062dac4439cc";
 
 /// The recomp's settings-overlay blur: a gaussian of sigma 9 px at 1080p (`skate3_menu_blur_sigma`). This pass's
 /// sigma is half its radius and the radius is `strength * height / 720`, so 9 px at 1080p is strength 12.
@@ -146,8 +151,11 @@ impl FeBackdrop {
     fn resolve(&self, key: &str) -> (bool, FeBlurParams) {
         // Ours: FE 46's on-screen keyboard is a menu popup, so the game blurs behind it like behind the menus (retail
         // showed the system keyboard over the game; user 2026-10-22 chose the Skate 3 popup look). Mods can turn it off.
-        let mut on = self.screens.iter().find(|s| s.id == key).is_some_and(|s| s.blur || s.id == TEXT_ENTRY_SCREEN);
-        let mut p = FeBlurParams::RETAIL;
+        let on = self.screens.iter().find(|s| s.id == key).is_some_and(|s| s.blur || s.id == TEXT_ENTRY_SCREEN);
+        self.resolve_from(key, on, FeBlurParams::RETAIL)
+    }
+
+    fn resolve_from(&self, key: &str, mut on: bool, mut p: FeBlurParams) -> (bool, FeBlurParams) {
         for (_, _, o) in self.mods.iter().filter(|(_, s, _)| s == key) {
             on = o.blur.unwrap_or(on);
             p.strength = o.strength.unwrap_or(p.strength);
@@ -173,11 +181,13 @@ impl FeBackdrop {
 pub(crate) struct FeHud {
     pub hud: bool,
     pub online: bool,
+    /// The Object Dropper's catalog covers the gameplay HUD.
+    pub catalog: bool,
 }
 
 impl Default for FeHud {
     fn default() -> Self {
-        Self { hud: true, online: true }
+        Self { hud: true, online: true, catalog: false }
     }
 }
 
@@ -250,7 +260,13 @@ fn advance(time: Res<Time<Real>>, mut backdrop: ResMut<FeBackdrop>, mut draw: Re
             b.blur.set_enabled(on);
         }
         // Empty stack: off, fading out with the last screen's ramp.
-        None => b.blur.set_enabled(false),
+        None => match b.catalog {
+            Some(tint) => {
+                b.params = b.resolve_from(OBJECT_DROPPER_SCREEN, true, FeBlurParams { tint: [tint; 3], ..FeBlurParams::RETAIL }).1;
+                b.blur.set_enabled(true);
+            }
+            None => b.blur.set_enabled(false),
+        },
     }
     b.blur.advance(time.delta_secs(), &b.params);
     let target = if b.overlay { OVERLAY_STRENGTH } else { 0.0 };

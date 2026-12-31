@@ -103,6 +103,8 @@ pub(crate) struct ParkSaves {
     unknown: Vec<SavedObject>,
     /// Body ids of the dropped objects as last loaded or saved.
     objects: Vec<u32>,
+    /// `unknown` got objects no save has yet.
+    unsaved_unknown: bool,
     /// The destination [`load`] travels to: that fresh map load is not a New Park.
     opening: Option<String>,
     tag: Option<(crate::save_tag::Writing, u8)>,
@@ -296,6 +298,7 @@ pub(crate) fn save(world: &mut World, name: Option<&str>, overwrite: bool) -> Re
     saves.name = saves.parks.get(&id).map(|p| p.name.clone()).unwrap_or_default();
     saves.loaded = Some(id.clone());
     saves.objects = ids;
+    saves.unsaved_unknown = false;
     let event = saves.parks.get(&id).map(|p| serde_json::json!({"name": "park_saved", "id": id, "park_name": p.name, "layout": p.layout}));
     saves.events.extend(event);
     park_edit::mark_saved(world);
@@ -332,7 +335,10 @@ pub(crate) fn take_events(world: &mut World) -> Vec<serde_json::Value> {
 pub(crate) fn dirty(world: &World) -> bool {
     let Some(map) = world.get_resource::<CurrentMap>().filter(|m| m.layout.is_some()) else { return false };
     let Some(saves) = world.get_resource::<ParkSaves>().filter(|s| s.generation == Some(map.generation)) else { return false };
-    park_edit::unsaved(world) || placed_ids(world) != saves.objects
+    let (mut placed, mut saved) = (placed_ids(world), saves.objects.clone());
+    placed.sort_unstable();
+    saved.sort_unstable();
+    park_edit::unsaved(world) || saves.unsaved_unknown || placed != saved
 }
 
 /// The saved parks, for a menu or a mod.
@@ -412,6 +418,7 @@ pub(crate) fn arrive(world: &mut World) {
     // 82511D60: a new park has no name.
     saves.name.clear();
     saves.unknown.clear();
+    saves.unsaved_unknown = false;
     saves.objects.clear();
     let Some(id) = layout.as_ref().and_then(|l| saves.current.get(l)).cloned() else { return };
     let park = saves.parks.get(&id).filter(|p| Some(&p.layout) == layout.as_ref()).cloned();
@@ -429,30 +436,89 @@ pub(crate) fn arrive(world: &mut World) {
 }
 
 fn restore_objects(world: &mut World, objects: Vec<SavedObject>) {
+    let (ids, unknown) = place_saved(world, objects);
+    let mut saves = world.resource_mut::<ParkSaves>();
+    (saves.objects, saves.unknown) = (ids, unknown);
+}
+
+/// The body ids of the objects now placed, and those that could not be.
+fn place_saved(world: &mut World, objects: Vec<SavedObject>) -> (Vec<u32>, Vec<SavedObject>) {
     use skate_core::math::{Basis3, Vector3};
     let tuning = tuning(world);
+    let mut taken = super::used(world, |_| true).objects;
     let (mut placed, mut unknown) = (Vec::new(), Vec::new());
+    let mut skipped = BTreeMap::<(String, String), usize>::new();
     for object in objects {
         let [x, y, z] = object.position;
+        let slots = crate::custom_props::slots(world, &object.name);
         let result = if !object.valid() {
             Err("no valid place".into())
-        } else if !tuning.fits(placed.len(), 1) {
+        } else if !tuning.fits(taken, slots) {
             Err("too many objects".into())
         } else {
             super::place_prop(world, &object.name, Vector3::new(x, y, z), Basis3 { columns: object.basis })
         };
         match result {
-            Ok((id, entity)) => placed.push((id, object.name, entity)),
+            Ok((id, entity)) => {
+                taken += slots;
+                placed.push((id, object.name, entity));
+            }
             Err(error) => {
-                warn!("SKATE_PARK_SAVE object {} skipped and kept: {error}", object.name);
+                *skipped.entry((object.name.clone(), error)).or_default() += 1;
                 unknown.push(object);
             }
         }
     }
     let ids = placed.iter().map(|o| o.0).collect();
     world.get_resource_or_init::<Dropped>().objects.extend(placed);
+    for ((name, error), count) in skipped {
+        warn!("SKATE_PARK_SAVE object {name} x{count} left out and kept in the save: {error}");
+    }
+    (ids, unknown)
+}
+
+/// The saves, while the park they are laid out on is the current map.
+fn here(world: &mut World) -> Option<Mut<'_, ParkSaves>> {
+    let generation = world.get_resource::<CurrentMap>().filter(|m| m.layout.is_some())?.generation;
+    if world.get_resource::<MapTransition>().is_some_and(MapTransition::busy) {
+        return None;
+    }
+    world.get_resource_mut::<ParkSaves>().filter(|s| s.generation == Some(generation))
+}
+
+/// Objects whose mod ended: the park keeps where they stood.
+pub(crate) fn keep_unknown(world: &mut World, objects: Vec<Placed>) {
+    if objects.is_empty() {
+        return;
+    }
+    let Some(mut saves) = here(world) else { return };
+    for object in objects {
+        match saves.objects.iter().position(|id| *id == object.id) {
+            Some(at) => {
+                saves.objects.remove(at);
+            }
+            None => saves.unsaved_unknown = true,
+        }
+        saves.unknown.push(object.into());
+    }
+}
+
+/// Object `old` was made again as `new`.
+pub(crate) fn replaced(world: &mut World, old: u32, new: u32) {
+    if let Some(id) = here(world).and_then(|s| s.into_inner().objects.iter_mut().find(|id| **id == old)) {
+        *id = new;
+    }
+}
+
+/// A mod brought prop `name`: the park's objects of it are placed.
+pub(crate) fn place_unknown(world: &mut World, name: &str) {
+    let Some(mut saves) = here(world).filter(|s| s.unknown.iter().any(|o| o.name == name)) else { return };
+    let (back, rest) = std::mem::take(&mut saves.unknown).into_iter().partition(|o| o.name == name);
+    saves.unknown = rest;
+    let (ids, left) = place_saved(world, back);
     let mut saves = world.resource_mut::<ParkSaves>();
-    (saves.objects, saves.unknown) = (ids, unknown);
+    saves.objects.extend(ids);
+    saves.unknown.extend(left);
 }
 
 fn arrived(world: &World) -> bool {
@@ -588,6 +654,7 @@ fn let_go(world: &mut World) {
     let Some(mut saves) = world.get_resource_mut::<ParkSaves>() else { return };
     saves.loaded = None;
     saves.objects = ids;
+    saves.unsaved_unknown = false;
     park_edit::mark_saved(world);
 }
 
@@ -1040,6 +1107,37 @@ mod tests {
         (saves.generation, saves.loaded) = (Some(0), Some("park-1".into()));
         assert_eq!(save(&mut world, None, false), Ok("park-1".into()));
         assert_eq!(ParkSaves::open(dir.clone()).parks["park-1"].objects, bad.objects);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_mods_objects_stay_in_the_save() {
+        let dir = folder("mod-objects");
+        let mut world = lot(&dir);
+        let at = |id: u32, name: &str| Placed { id, name: name.into(), position: [id as f32, 0.0, 0.0],
+            basis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], tint: None };
+        world.insert_resource(Dropped { objects: vec![(5, "bin".into(), None), (6, "me:ramp".into(), None)] });
+        world.resource_mut::<ParkSaves>().objects = vec![6, 5];
+        assert!(!dirty(&world), "the order does not matter");
+        world.resource_mut::<Dropped>().objects.pop();
+        keep_unknown(&mut world, vec![at(6, "me:ramp")]);
+        assert!(!dirty(&world), "the save has it already");
+        assert_eq!(world.resource::<ParkSaves>().unknown, [SavedObject::from(at(6, "me:ramp"))]);
+        // No physics here: it can not be placed again and stays kept.
+        place_unknown(&mut world, "me:ramp");
+        place_unknown(&mut world, "me:other");
+        assert_eq!(world.resource::<ParkSaves>().unknown.len(), 1);
+        keep_unknown(&mut world, vec![at(7, "me:ramp")]);
+        assert!(dirty(&world), "one the save lacks");
+        let id = save(&mut world, Some("Mods"), false).unwrap();
+        assert!(!dirty(&world));
+        let names: Vec<_> = ParkSaves::open(dir.clone()).parks[&id].objects.iter().map(|o| (o.name.clone(), o.position[0])).collect();
+        assert_eq!(names, [("me:ramp".to_owned(), 6.0), ("me:ramp".to_owned(), 7.0)]);
+        replaced(&mut world, 5, 9);
+        assert_eq!(world.resource::<ParkSaves>().objects, [9]);
+        world.resource_mut::<CurrentMap>().generation = 3;
+        keep_unknown(&mut world, vec![at(8, "me:ramp")]);
+        assert_eq!(world.resource::<ParkSaves>().unknown.len(), 2, "another map's objects are not the park's");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

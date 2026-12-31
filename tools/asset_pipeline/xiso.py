@@ -17,7 +17,8 @@ DIRECTORY = 0x10
 
 class Xiso:
     def __init__(self, path):
-        self.path = Path(path)
+        # A path, or an object that opens as a disc image (svod.SvodPackage).
+        self.path = path if hasattr(path, 'open') else Path(path)
         with self.path.open('rb') as stream:
             for base in PARTITIONS:
                 stream.seek(base + 32 * SECTOR)
@@ -42,7 +43,7 @@ class Xiso:
             if left == 0xFFFF and right == 0xFFFF:
                 continue
             name = data[offset + 14:offset + 14 + count].decode('latin-1')
-            found[name.lower()] = (start, length, attributes)
+            found[name.lower()] = (start, length, attributes, name)
             pending += [child for child in (left, right) if child not in (0, 0xFFFF)]
         return found
 
@@ -57,10 +58,28 @@ class Xiso:
                 entry = self._entries(stream, sector, size).get(part.lower())
                 if entry is None:
                     return None
-                sector, size, attributes = entry
+                sector, size, attributes, _ = entry
                 if bool(attributes & DIRECTORY) != (index < len(parts) - 1):
                     return None
         return sector, size
+
+    def files(self):
+        """(disc path, first sector, size) of every file on the disc."""
+        found, pending, seen = [], [('', *self.root)], set()
+        with self.path.open('rb') as stream:
+            while pending:
+                folder, sector, size = pending.pop()
+                if size == 0 or sector in seen:
+                    continue
+                seen.add(sector)
+                for start, length, attributes, name in self._entries(stream, sector, size).values():
+                    if name in ('', '.', '..') or any(c in name for c in '/\\:'):
+                        raise ValueError(f'{self.path}: bad file name on the disc')
+                    if attributes & DIRECTORY:
+                        pending.append((folder + name + '/', start, length))
+                    else:
+                        found.append((folder + name, start, length))
+        return sorted(found, key=lambda item: item[1])
 
     def extract(self, names, destination):
         """Copies each disc path in `names` to destination/<path>; a path the disc lacks is skipped. Returns the paths

@@ -1,6 +1,7 @@
 {
   "id": "dev-npc-watch-spot",
   "api": 2,
+  "game": "skate3",
   "name": "NPC Watch Spot (dev)",
   "version": "0.1.0",
   "author": "Hails",

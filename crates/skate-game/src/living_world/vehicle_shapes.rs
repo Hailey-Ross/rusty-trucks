@@ -112,6 +112,15 @@ pub(crate) fn read_mod_file(path: &str) -> Result<Vec<u8>, String> {
 }
 
 fn collision_from_glb(bytes: &[u8]) -> Result<CarCollision, String> {
+    let triangles = glb_triangles(bytes, COLLISION_TRIANGLES_MAX)?;
+    if triangles.len() > COLLISION_TRIANGLES_MAX {
+        return Err(format!("more than {COLLISION_TRIANGLES_MAX} triangles"));
+    }
+    CarCollision::from_triangles(triangles).ok_or_else(|| "no triangles".into())
+}
+
+/// A GLB's triangles in its own space; reading stops once there are more than `limit`.
+pub(crate) fn glb_triangles(bytes: &[u8], limit: usize) -> Result<Vec<[[f32; 3]; 3]>, String> {
     let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
     let blob = gltf.blob.as_deref();
     let mut triangles = Vec::new();
@@ -129,13 +138,13 @@ fn collision_from_glb(bytes: &[u8]) -> Result<CarCollision, String> {
                 let corner = |i: u32| points.get(i as usize).copied().filter(|p| p.iter().all(|x| x.is_finite())).ok_or("bad vertex");
                 triangles.push([corner(t[0])?, corner(t[1])?, corner(t[2])?]);
             }
-            if triangles.len() > COLLISION_TRIANGLES_MAX {
-                return Err(format!("more than {COLLISION_TRIANGLES_MAX} triangles"));
+            if triangles.len() > limit {
+                return Ok(triangles);
             }
         }
         nodes.extend(node.children().map(|c| (c, world)).collect::<Vec<_>>());
     }
-    CarCollision::from_triangles(triangles).ok_or_else(|| "no triangles".into())
+    Ok(triangles)
 }
 
 fn mesh_bounds(triangles: &[[[f32; 3]; 3]]) -> [[f32; 3]; 2] {
@@ -163,7 +172,7 @@ fn grab_spline(edge: &[[f32; 3]]) -> CarGrabSpline {
     CarGrabSpline { points, direction: [0.0, 0.0, -1.0], flags: 0x3E4 }
 }
 
-fn rail(key: &str, index: usize, line: &[[f32; 3]]) -> PropRail {
+pub(crate) fn rail(key: &str, index: usize, line: &[[f32; 3]]) -> PropRail {
     let id = key.bytes().chain([index as u8]).fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
     let segments = line
         .windows(2)

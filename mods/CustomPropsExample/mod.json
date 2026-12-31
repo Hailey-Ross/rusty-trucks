@@ -1,0 +1,11 @@
+{
+  "id": "examples.customprops",
+  "api": 2,
+  "game": "skate3",
+  "name": "CustomPropsExample",
+  "version": "1.0.0",
+  "author": "Hails",
+  "description": "An example mod: new ramps for the Object Dropper. Open the dropper and look for Custom props. Off by default. Read main.lua to see how to add your own.",
+  "entry": "main.lua",
+  "enabled_by_default": false
+}

@@ -1,6 +1,7 @@
 {
   "id": "project-wipeout-challenge",
   "api": 2,
+  "game": "skate3",
   "name": "Wipeout Challenge",
   "version": "3.1.0",
   "author": "opencode",
