@@ -24,6 +24,7 @@ pub enum ActionCondition {
     InLocomotion,
     DisableDismount,
     TimeToLand(NumericCondition),
+    Skate2(super::motion_skate2::ActionGraphCondition),
 }
 impl ActionCondition {
     pub fn parse(a: &Attributes<'_>) -> Result<Option<Self>, String> {
@@ -40,7 +41,7 @@ impl ActionCondition {
                 target: None,
                 numeric: super::condition_nodes::numeric(a),
             },
-            "IsGrabbingObject" | "IsHandPlanting" | "IsFootPlanting" => {
+            "IsGrabbingObject" | "IsHandPlanting" | "IsFootPlanting" | "PhysicsWantsRunout" => {
                 Self::Physical(GameplayCondition::parse(a)?)
             }
             "IsDroppingIn" => Self::DroppingIn,
@@ -48,7 +49,7 @@ impl ActionCondition {
             "IsInLocomotion" => Self::InLocomotion,
             "DisableDismount" => Self::DisableDismount,
             "TimeToLand" => Self::TimeToLand(super::condition_nodes::numeric(a)),
-            _ => return Ok(None),
+            _ => return Ok(super::motion_skate2::ActionGraphCondition::parse(a).map(Self::Skate2)),
         }))
     }
     pub fn evaluate(&self, host: &ActionHost, frame: &Frame) -> Result<bool, String> {
@@ -83,6 +84,7 @@ impl ActionCondition {
             Self::InLocomotion => false,
             Self::DisableDismount => super::motion_dismount::Condition
                 .evaluate(host.condition_inputs.push_brake.as_ref())?,
+            Self::Skate2(condition) => condition.evaluate(host)?,
             Self::TimeToLand(numeric) => {
                 let p = host.gameplay_conditions.as_ref()
                     .ok_or("ActionGraph TimeToLand requires actual physical condition outputs")?;

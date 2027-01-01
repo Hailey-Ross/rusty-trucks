@@ -92,6 +92,8 @@ try {
     $assetPipelines = $assetPipelinesJson | ConvertFrom-Json
     $characterCustomiser = (& $packagePython -m tools.asset_pipeline.customiser_setup --fingerprint).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify character customiser resources' }
+    $olderGames = (& $packagePython -m tools.older_games.setup --fingerprint).Trim()
+    if ($LASTEXITCODE -ne 0) { throw 'Could not identify the older games'' converters' }
     $pipelineEquivalencePath = Join-Path $sourceStage 'tools/asset_pipeline/pipeline-equivalence.json'
     $pipelineEquivalence = if (Test-Path -LiteralPath $pipelineEquivalencePath) {
         Get-Content -LiteralPath $pipelineEquivalencePath -Raw -Encoding utf8 | ConvertFrom-Json
@@ -128,7 +130,7 @@ try {
     @{
         schema = 1; repository = $repository; target = 'windows-x64'
         build = $build; tag = $tag; revision = (& git rev-parse HEAD).Trim(); files = $files
-        asset_pipelines = $assetPipelines; character_customiser = $characterCustomiser
+        asset_pipelines = $assetPipelines; character_customiser = $characterCustomiser; older_games = $olderGames
         pipeline_equivalence = $pipelineEquivalence
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$stage/release.json" -Encoding utf8
     Copy-Item -LiteralPath "$stage/release.json" -Destination (Join-Path $ProjectRoot 'target/release.json')

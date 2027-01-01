@@ -24,7 +24,7 @@ use bevy::{
         storage::GpuShaderStorageBuffer,
         render_resource::{
             AsBindGroup, AsBindGroupError, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent,
-            BlendFactor, BlendOperation, BlendState, BufferBindingType, BufferInitDescriptor, BufferUsages, ColorWrites, Extent3d, Face, OwnedBindingResource,
+            BlendFactor, BlendOperation, BlendState, BufferBindingType, BufferInitDescriptor, BufferUsages, ColorWrites, DepthBiasState, Extent3d, Face, OwnedBindingResource,
             PipelineCache, PreparedBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureViewDescriptor,
             TextureViewDimension, UnpreparedBindGroup, encase,
         },
@@ -80,6 +80,17 @@ pub(crate) const ANIMATED_FLAG_FAMILY: u32 = 21;
 
 /// `mode.y` bit of `incandescent.videoscreen` materials: diffuse from the live feed while it runs: docs/hails-additions/35-world-shading-parity.md#videoscreen-live-feed
 pub(crate) const VIDEO_SCREEN_FLAG: u32 = 1 << 10;
+/// `mode.y` bits of a Skate 2 material and its program variants (Skate 2's own world programs): docs/hails-additions/65-other-skate-games.md#skate-2-world-shading
+const SKATE2_FLAG: u32 = 1 << 14;
+const SKATE2_TRANSPARENT: u32 = 1 << 11;
+const SKATE2_DECAL_ZBIAS: u32 = 1 << 12;
+const SKATE2_BACKLIT_ZBIAS: u32 = 1 << 13;
+const SKATE2_TERRAIN: u32 = 1 << 15;
+const SKATE2_BUILDING: u32 = 1 << 16;
+
+/// Family 22: Skate 2's `godray.spotlight` light beams, added to the frame.
+const GODRAY_FAMILY: u32 = 22;
+
 pub(crate) const VIDEO_SCREEN_SHADER: &str = "incandescent.videoscreen";
 
 /// Shared per-frame state: shadow floor, animation clock and authored ocean PCA.
@@ -146,24 +157,24 @@ impl WorldParams {
 }
 
 /// Where each texture channel of one material lives, as `MaterialSlots` in the
-/// shader: eight `u32`, 32 bytes.
+/// shader: nine `u32`, 36 bytes.
 ///
 /// Each channel packs `clamp << 31 | class << 16 | layer`. `ABSENT` is all ones,
 /// whose class reads back above `PAGE_CLASSES` and so lands in the shader's
 /// default branch; callers still gate on the presence bits in `mode.y`.
 #[derive(Clone, Copy, Debug)]
-struct MaterialSlots([u32; 8]);
+struct MaterialSlots([u32; 9]);
 
 const ABSENT: u32 = 0xffff_ffff;
 
 impl Default for MaterialSlots {
     fn default() -> Self {
-        Self([ABSENT; 8])
+        Self([ABSENT; 9])
     }
 }
 
 impl MaterialSlots {
-    const SIZE: usize = 32;
+    const SIZE: usize = 36;
 
     fn encode(&self, out: &mut Vec<u8>) {
         for slot in self.0 {
@@ -224,7 +235,7 @@ impl Default for WorldShadowSettings {
     }
 }
 
-/// Shared frame state, matching `FrameState` in the bindings module: 368 bytes.
+/// Shared frame state, matching `FrameState` in the bindings module: 464 bytes.
 ///
 /// `shadow.w` gates every dynamic-shadow read in the world shader. Shadows are
 /// out of scope for v1 (RFC 1 D5), so it stays zero and the shader never touches
@@ -260,6 +271,9 @@ pub(crate) struct FrameStateData {
     /// The props' world shadow term (`dynamicobject_defaultPS`, research b1022): x the floor (`g_CSMSelfBias.w`),
     /// y the window around the camera in meters, w 1 when on (data present).
     pub prop_world_shadow: Vec4,
+    /// An area's fog (area_grading.rs): the ramp (w 1 = used in place of the materials' own) and the color. Zero on
+    /// maps without a grading.
+    pub area_fog: [Vec4; 2],
 }
 
 impl Default for FrameStateData {
@@ -279,6 +293,7 @@ impl Default for FrameStateData {
             traffic_lights: [Vec4::ZERO; 2],
             video_feed: Vec4::ZERO,
             prop_world_shadow: Vec4::ZERO,
+            area_fog: [Vec4::ZERO; 2],
         }
     }
 }
@@ -510,7 +525,7 @@ impl ViewDotLightParams {
 }
 
 impl FrameStateData {
-    const SIZE: usize = 27 * 16;
+    const SIZE: usize = 29 * 16;
 
     /// Turns the world's dynamic-shadow reads on with `floor` as the lightest
     /// value a dynamic shadow can leave on the baked world (see
@@ -530,6 +545,7 @@ impl FrameStateData {
             .chain(self.traffic_lights)
             .chain(std::iter::once(self.video_feed))
             .chain(std::iter::once(self.prop_world_shadow))
+            .chain(self.area_fog)
     }
 
     /// The buffer bytes, little-endian f32 lanes, in a fixed array: no allocation per frame (b250).
@@ -554,6 +570,7 @@ impl FrameStateData {
             .chain(self.traffic_lights)
             .chain(std::iter::once(self.video_feed))
             .chain(std::iter::once(self.prop_world_shadow))
+            .chain(self.area_fog)
         {
             for component in row.to_array() {
                 out.extend_from_slice(&component.to_le_bytes());
@@ -614,6 +631,10 @@ pub(crate) enum RenderClass {
     /// on like the fences, but writing alpha too and without an alpha test
     /// (blend state 24 instead of 27).
     BlendedDepthWriteRgba,
+    /// Skate 2's `decalzbias` / `zbiasincandescentbacklit`: blended, drawn nearer the camera than what it lies on.
+    BlendedOverlay,
+    /// Skate 2's `godrayspotlight`: ONE / ONE, no culling.
+    Additive,
 }
 
 impl RenderClass {
@@ -634,7 +655,7 @@ impl RenderClass {
     pub(crate) fn two_sided(self) -> bool {
         matches!(
             self,
-            Self::OpaqueTwoSided | Self::CutoutTwoSided | Self::BlendedTwoSided
+            Self::OpaqueTwoSided | Self::CutoutTwoSided | Self::BlendedTwoSided | Self::Additive
         )
     }
 
@@ -655,7 +676,9 @@ impl RenderClass {
             Self::Blended
             | Self::BlendedTwoSided
             | Self::BlendedDepthWrite
-            | Self::BlendedDepthWriteRgba => AlphaMode::Blend,
+            | Self::BlendedDepthWriteRgba
+            | Self::BlendedOverlay
+            | Self::Additive => AlphaMode::Blend,
         }
     }
 
@@ -671,7 +694,7 @@ impl RenderClass {
         self == Self::BlendedDepthWrite
     }
 
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Opaque,
         Self::OpaqueTwoSided,
         Self::Cutout,
@@ -680,6 +703,8 @@ impl RenderClass {
         Self::BlendedTwoSided,
         Self::BlendedDepthWrite,
         Self::BlendedDepthWriteRgba,
+        Self::BlendedOverlay,
+        Self::Additive,
     ];
 }
 
@@ -946,6 +971,8 @@ pub(crate) struct WorldMaterialKey {
     discards: bool,
     retail_depth_write: bool,
     masks_alpha: bool,
+    overlay: bool,
+    additive: bool,
 }
 
 impl From<&WorldMaterial> for WorldMaterialKey {
@@ -955,6 +982,8 @@ impl From<&WorldMaterial> for WorldMaterialKey {
             discards: material.class.discards(),
             retail_depth_write: material.class.retail_depth_write(),
             masks_alpha: material.class.masks_alpha(),
+            overlay: material.class == RenderClass::BlendedOverlay,
+            additive: material.class == RenderClass::Additive,
         }
     }
 }
@@ -1047,6 +1076,19 @@ impl Material for WorldMaterial {
                 }
             }
         }
+        if key.bind_group_data.overlay
+            && let Some(depth) = &mut descriptor.depth_stencil
+        {
+            depth.bias = DepthBiasState { constant: 4096, slope_scale: 1., clamp: 0. };
+        }
+        if key.bind_group_data.additive {
+            let add = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add };
+            if let Some(fragment) = &mut descriptor.fragment {
+                for target in fragment.targets.iter_mut().flatten() {
+                    target.blend = Some(BlendState { color: add, alpha: add });
+                }
+            }
+        }
         if key.bind_group_data.masks_alpha {
             if let Some(fragment) = &mut descriptor.fragment {
                 for target in fragment.targets.iter_mut().flatten() {
@@ -1120,6 +1162,10 @@ impl Definition {
         } else if stored_family == 0 && shader == VIDEO_SCREEN_SHADER {
             // videoscreen_defaultPS is byte-identical to baseincandescent_defaultPS.
             12
+        } else if stored_family == 0 && shader == GODRAY_SHADER {
+            GODRAY_FAMILY
+        } else if stored_family == 0 && shader == GLARE_SHADER {
+            GLARE_FAMILY
         } else if stored_family == 0 && shader == "incandescent.transparent" {
             INCANDESCENT_TRANSPARENT_FAMILY
         } else if stored_family == 0 && shader == "animated.flag" {
@@ -1159,6 +1205,11 @@ impl Definition {
         if !r.0.is_empty() {
             return None;
         }
+        let family = if skate2_lighting(&parameters) {
+            skate2_family(&shader, &bindings).unwrap_or(family)
+        } else {
+            family
+        };
         Some(Self {
             shader,
             family,
@@ -1166,6 +1217,10 @@ impl Definition {
             bindings,
             parameters,
         })
+    }
+
+    fn skate2(&self) -> bool {
+        skate2_lighting(&self.parameters) || self.shader == GODRAY_SHADER || self.shader == GLARE_SHADER
     }
 
     /// A definition-free material: diffuse and lightmap out of the portable
@@ -1195,6 +1250,8 @@ impl Definition {
             // fog scale when an older install lacks them (Request::new).
             || (50..=52).contains(&self.family)
             || self.family == TRANSPARENT_ENVIRONMENT_FAMILY
+            || self.family == GODRAY_FAMILY
+            || self.family == GLARE_FAMILY
             || self.family == ADVERTISEMENT_FAMILY
             || self.family == INCANDESCENT_TRANSPARENT_FAMILY
             || self.family == TRAFFIC_LIGHT_ONE_FAMILY
@@ -1990,7 +2047,7 @@ struct Request {
     params: WorldParams,
     class: RenderClass,
     /// diffuse, lightmap, normal, detail, macro, decal, specular, environment
-    channels: [Option<Channel>; 8],
+    channels: [Option<Channel>; 9],
 }
 
 #[derive(Clone, Copy)]
@@ -1999,6 +2056,60 @@ struct Channel {
     id: u32,
     usage: Usage,
     cube: bool,
+}
+
+const GODRAY_SHADER: &str = "godray.spotlight";
+/// Skate 2's lamp glare: sprites that face the camera, added to the picture.
+const GLARE_SHADER: &str = "glare.default";
+const GLARE_FAMILY: u32 = 23;
+
+/// Only Skate 2 packages bind a brightness page (`layerpage_`) with a color page (`chromo_`).
+fn skate2_lighting(parameters: &BTreeMap<String, Vec<String>>) -> bool {
+    let first = |name: &str| parameters.get(name).and_then(|v| v.first()).map_or("", String::as_str);
+    first("lightmap").starts_with("layerpage_") && first("chromaticity").starts_with("chromo_")
+}
+
+/// The family of a Skate 2 shader that differs from Skate 3's: docs/hails-additions/65-other-skate-games.md#skate-2-world-shading
+fn skate2_family(shader: &str, bindings: &BTreeMap<String, Binding>) -> Option<u32> {
+    let bound = |role| bindings.contains_key(role);
+    Some(match shader {
+        "incandescent.backlit" | "incandescent.backlitzbias" | "incandescent.incandescentzbias" | VIDEO_SCREEN_SHADER => 12,
+        "environment.transparent" | "decal.default" => 1,
+        "terrain.default" if bound("diffuse2") && bound("specular2") => 1,
+        "terrain.decal" if bound("diffuse2") => 3,
+        "building.default" if bound("diffuse2") => 1,
+        _ => return None,
+    })
+}
+
+/// The `mode.y` variant bits of a Skate 2 material, 0 for any other game's.
+fn skate2_flags(definition: &Definition) -> u32 {
+    if !definition.skate2() {
+        return 0;
+    }
+    SKATE2_FLAG
+        | match (definition.family, definition.shader.as_str()) {
+            (1, "environment.transparent") => SKATE2_TRANSPARENT,
+            (1, "decal.default") => SKATE2_DECAL_ZBIAS,
+            (12, "incandescent.backlitzbias") => SKATE2_BACKLIT_ZBIAS,
+            (1, "terrain.default") | (3, "terrain.decal") => SKATE2_TERRAIN,
+            (1, "building.default") => SKATE2_BUILDING,
+            _ => 0,
+        }
+}
+
+/// `family` of a Skate 2 material: its class's `m_params` in Skate 2's settings.
+fn skate2_params(flags: u32, family: u32, shader: &str) -> Vec4 {
+    match (family, shader) {
+        // x: lightmap share, y: brightness.
+        (12, "incandescent.backlit" | "incandescent.backlitzbias" | "incandescent.backlituvscroll") => Vec4::new(0.75, 1., 0., 0.),
+        (12, VIDEO_SCREEN_SHADER) => Vec4::new(0., 1., 0., 0.),
+        (12, _) => Vec4::new(0., 10., 0., 0.),
+        // The slope blend's powers and offsets.
+        _ if flags & SKATE2_TERRAIN != 0 => Vec4::new(8., 0.04, 8., -0.1),
+        // Trees: light scale and floor, tint; w: the proxy multiplier.
+        _ => Vec4::new(0.6547124, 0.2, 1., 0.4),
+    }
 }
 
 /// Retail `m_params.y` of the VLT `material_advertisement` row: the billboards'
@@ -2028,6 +2139,12 @@ fn material_multiplier(family: u32, tuning: &MaterialTuning, shader: &str) -> f3
 fn class_and_cutoff(blended: bool, cutout: bool, two_sided: bool, family: u32) -> (RenderClass, f32) {
     if family == TRANSPARENT_ENVIRONMENT_FAMILY {
         return (RenderClass::BlendedDepthWrite, TRANSPARENT_ALPHA_REF);
+    }
+    if family == GODRAY_FAMILY {
+        return (RenderClass::Additive, -1.);
+    }
+    if family == GLARE_FAMILY {
+        return (RenderClass::Additive, 1. / 255.);
     }
     if family == INCANDESCENT_TRANSPARENT_FAMILY {
         return (RenderClass::BlendedDepthWriteRgba, -1.);
@@ -2085,8 +2202,10 @@ impl Request {
         let diffuse = fetch("diffuse", material.textures[0], false);
         let lightmap = fetch("lightmap", material.textures[1], true);
         let normal = fetch("normal", material.textures[2], false);
+        let skate2 = skate2_flags(definition);
+        let terrain = skate2 & SKATE2_TERRAIN != 0;
         let detail = fetch(
-            if matches!(definition.family, 31 | 33) {
+            if matches!(definition.family, 31 | 33) || terrain {
                 "normal2"
             } else {
                 "detail"
@@ -2095,7 +2214,9 @@ impl Request {
             false,
         );
         let macro_map = fetch("macrooverlay", 0, false);
-        let decal = fetch("decal", 0, definition.family == 3);
+        let decal = fetch(if terrain && definition.family == 1 { "specular2" } else { "decal" }, 0, definition.family == 3);
+        let building = skate2 & SKATE2_BUILDING != 0;
+        let diffuse2 = if terrain || building { fetch("diffuse2", 0, false) } else { None };
         let specular = fetch("specular", 0, false);
         let environment = definition
             .bindings
@@ -2109,9 +2230,13 @@ impl Request {
 
         let macro_scale = definition.scalar("macroOverlayUVScale").unwrap_or(0.);
         let macro_opacity = definition.scalar("macroOverlayOpacity").unwrap_or(0.);
-        let detail_scale = definition.scalar("detailNormalUVScale").unwrap_or(0.);
+        let detail_scale = if terrain {
+            definition.scalar("diffuse2UVScale").unwrap_or(1.)
+        } else {
+            definition.scalar("detailNormalUVScale").unwrap_or(0.)
+        };
         let flags = u32::from(normal.is_some())
-            | (u32::from(detail.is_some() && detail_scale > 0.) << 1)
+            | (u32::from(detail.is_some() && detail_scale > 0. && !terrain) << 1)
             | (u32::from(
                 macro_map.is_some()
                     && macro_scale > 0.
@@ -2122,7 +2247,8 @@ impl Request {
             | (u32::from(lightmap.is_some()) << 5)
             | (u32::from(environment.is_some()) << 6)
             | (u32::from(detail.is_some()) << 7)
-            | if definition.shader == VIDEO_SCREEN_SHADER { VIDEO_SCREEN_FLAG } else { 0 };
+            | if definition.shader == VIDEO_SCREEN_SHADER { VIDEO_SCREEN_FLAG } else { 0 }
+            | skate2;
 
         let blended = material.alpha_mode == 2
             || definition.family == 32
@@ -2133,6 +2259,18 @@ impl Request {
         let cutout = material.alpha_mode == 1;
         let (class, cutoff) =
             class_and_cutoff(blended, cutout, definition.flags & 4 != 0, definition.family);
+        let (class, cutoff) = if skate2 & SKATE2_TRANSPARENT != 0 {
+            (RenderClass::BlendedDepthWrite, TRANSPARENT_ALPHA_REF)
+        } else if skate2 & (SKATE2_DECAL_ZBIAS | SKATE2_BACKLIT_ZBIAS) != 0 {
+            (RenderClass::BlendedOverlay, TRANSPARENT_ALPHA_REF)
+        } else if building {
+            // Its alpha is glass, not a cutout.
+            (RenderClass::Opaque, -1.)
+        } else if definition.shader == "incandescent.incandescentzbias" && skate2 != 0 {
+            (RenderClass::BlendedOverlay, -1.)
+        } else {
+            (class, cutoff)
+        };
 
         // The shader's authored `m_params` rows from setup data. For
         // `dynamicobject.*` that is c14 (x unused by the pixel shader, y the
@@ -2170,9 +2308,19 @@ impl Request {
                     macro_scale,
                     macro_opacity,
                     detail_scale,
-                    material_multiplier(definition.family, tuning, &definition.shader),
+                    if skate2 != 0 { 1. } else { material_multiplier(definition.family, tuning, &definition.shader) },
                 ),
-                family: Vec4::new(0.3435, 0.02, 1., 0.45),
+                family: if definition.family == GLARE_FAMILY {
+                    Vec4::new(definition.scalar("glareScale").unwrap_or(1.), 0., 0., 0.)
+                } else if building {
+                    // Floors per texture and their height, m; the other shading reads neither.
+                    let first = |name| definition.scalar(name).unwrap_or(1.);
+                    skate2_params(skate2, definition.family, &definition.shader).with_x(first("floorCount")).with_y(first("floorHeightMeters"))
+                } else if skate2 != 0 {
+                    skate2_params(skate2, definition.family, &definition.shader)
+                } else {
+                    Vec4::new(0.3435, 0.02, 1., 0.45)
+                },
                 // Authored by the map's sky package; the defaults evaluate to no
                 // fog at all, so a map without one is unchanged.
                 fog_ramp: sky.fog_ramp,
@@ -2196,6 +2344,7 @@ impl Request {
                 decal,
                 specular,
                 environment,
+                diffuse2,
             ],
         }
     }
@@ -3278,26 +3427,26 @@ mod tests {
     #[test]
     fn fountains_borrow_the_largest_still_water_without_touching_retail_flags() {
         let channel = |id| Some(Channel { id, usage: Usage::CLAMP, cube: false });
-        let request = |family: u32, area: f32, channels: [Option<Channel>; 8]| {
+        let request = |family: u32, area: f32, channels: [Option<Channel>; 9]| {
             let mut params = WorldParams::default();
             params.mode = Vec4::new(family as f32, 0b1_0101 as f32, -1., 2.5);
             params.decal.y = area;
             params.water = [Vec4::splat(family as f32); 4];
             Some(Request { params, class: RenderClass::new(false, false, false), channels })
         };
-        let still = |d, n, n2| [channel(d), None, channel(n), channel(n2), None, None, None, None];
-        let flowing = [channel(30), channel(31), channel(32), None, None, None, None, None];
+        let still = |d, n, n2| [channel(d), None, channel(n), channel(n2), None, None, None, None, None];
+        let flowing = [channel(30), channel(31), channel(32), None, None, None, None, None, None];
         let mut requests = vec![
             request(33, 100., still(1, 2, 3)),
             request(33, 5000., still(4, 5, 6)),
             request(30, 50., flowing),
             // A flowing material that authored a detail map keeps it.
-            request(30, 50., [channel(30), None, channel(32), channel(40), None, None, None, None]),
+            request(30, 50., [channel(30), None, channel(32), channel(40), None, None, None, None, None]),
             None,
         ];
         bind_fountain_donor(&mut requests);
         let fountain = requests[2].as_ref().unwrap();
-        assert_eq!(fountain.channels.map(|c| c.map(|c| c.id)), [Some(30), Some(31), Some(32), Some(6), Some(5), Some(4), None, None]);
+        assert_eq!(fountain.channels.map(|c| c.map(|c| c.id)), [Some(30), Some(31), Some(32), Some(6), Some(5), Some(4), None, None, None]);
         assert!(fountain.channels[3..6].iter().flatten().all(|c| c.usage == Usage::REPEAT));
         assert_eq!(fountain.params.fountain, [Vec4::splat(33.); 4]);
         assert_eq!(fountain.params.mode.y, 0b1_0101 as f32, "presence flags stay as authored");
@@ -3342,7 +3491,7 @@ mod tests {
             })
             .collect();
         let request = |ids: &[u32]| {
-            let mut channels = [None; 8];
+            let mut channels = [None; 9];
             for (slot, &id) in ids.iter().enumerate() {
                 channels[slot] = Some(Channel { id, usage: Usage::REPEAT, cube: false });
             }
@@ -3424,7 +3573,7 @@ mod tests {
         assert_eq!(plan.classes, vec![PageClass::rgba8(8, 8), bc1(4), bc1(1)]);
 
         let request = |ids: &[u32]| {
-            let mut channels = [None; 8];
+            let mut channels = [None; 9];
             for (slot, &id) in ids.iter().enumerate() {
                 channels[slot] = Some(Channel { id, usage: Usage::REPEAT, cube: false });
             }
@@ -3474,10 +3623,28 @@ mod tests {
             fountain_ripple: next(),
             view_dot_light: next(),
             traffic_lights: std::array::from_fn(|_| next()),
+            area_fog: std::array::from_fn(|_| next()),
             ..FrameStateData::default()
         };
         assert_eq!(state.encode().as_slice(), state.encode_vec().as_slice());
         assert_eq!(FrameStateData::default().encode().as_slice(), FrameStateData::default().encode_vec().as_slice());
+        // The area fog is the last two rows, zero without a grading, and the shader's struct has as many rows.
+        assert!(FrameStateData::default().encode()[27 * 16..].iter().all(|b| *b == 0));
+        assert_eq!(state.encode()[27 * 16..28 * 16], state.area_fog[0].to_array().map(f32::to_le_bytes).concat()[..]);
+        let wgsl = include_str!("retail_material_bindings.wgsl");
+        let fields = wgsl.split("struct FrameState {").nth(1).unwrap().split('}').next().unwrap();
+        let rows: usize = fields
+            .split("array<vec4<f32>,")
+            .enumerate()
+            .map(|(i, part)| match i {
+                0 => part.matches("vec4<f32>").count(),
+                _ => {
+                    let (n, rest) = part.split_once('>').unwrap();
+                    n.trim().parse::<usize>().unwrap() + rest.matches("vec4<f32>").count()
+                }
+            })
+            .sum();
+        assert_eq!(rows * 16, FrameStateData::SIZE);
         // Water time: retail real-time rate, no restart within a session.
         assert_eq!(water_time(0.0, 1.0), 0.0);
         assert_eq!(water_time(2.0, 1.0), 2.0);
@@ -3568,7 +3735,7 @@ mod tests {
         assert!(RenderClass::OpaqueTwoSided.two_sided());
         assert!(RenderClass::CutoutTwoSided.two_sided());
         assert!(!RenderClass::Cutout.two_sided());
-        assert_eq!(RenderClass::ALL.len(), 8);
+        assert_eq!(RenderClass::ALL.len(), 10);
         assert!(RenderClass::BlendedDepthWrite.retail_depth_write());
         assert!(!RenderClass::BlendedDepthWrite.two_sided());
         assert!(RenderClass::ALL.iter().filter(|c| c.retail_depth_write()).count() == 2);
@@ -3678,6 +3845,38 @@ mod tests {
             ]),
             pca_available: false,
         }
+    }
+
+    #[test]
+    fn skate2_materials_need_both_skate2_pages() {
+        let pages: &[(&str, &str)] = &[("lightmap", "layerpage_0x1"), ("chromaticity", "chromo_0x2")];
+        let parse = |shader: &str, bindings: &[&str], params: &[(&str, &str)]| {
+            Definition::parse(&definition_bytes(shader, 0, bindings, params)).unwrap()
+        };
+        let slope = ["diffuse", "diffuse2", "specular2"];
+        for (shader, bindings, family, bits) in [
+            ("environment.transparent", &slope[..1], 1, SKATE2_TRANSPARENT),
+            ("decal.default", &slope[..1], 1, SKATE2_DECAL_ZBIAS),
+            ("incandescent.backlitzbias", &slope[..1], 12, SKATE2_BACKLIT_ZBIAS),
+            ("incandescent.incandescentzbias", &slope[..1], 12, 0),
+            ("terrain.default", &slope[..], 1, SKATE2_TERRAIN),
+            ("terrain.decal", &slope[..2], 3, SKATE2_TERRAIN),
+            ("building.default", &slope[..2], 1, SKATE2_BUILDING),
+        ] {
+            let definition = parse(shader, bindings, pages);
+            assert_eq!((definition.family, skate2_flags(&definition)), (family, SKATE2_FLAG | bits), "{shader}");
+        }
+        // A converter that stored Skate 3's fence family gets Skate 2's all the same.
+        let fence = Definition::parse(&definition_bytes("environment.transparent", TRANSPARENT_ENVIRONMENT_FAMILY, &slope[..1], pages)).unwrap();
+        assert_eq!(fence.family, 1);
+        // Without its slope maps terrain keeps the fallback, and a Skate 3 page never takes these rules.
+        assert_eq!(parse("terrain.default", &slope[..1], pages).family, 0);
+        let skate3 = parse("environment.transparent", &slope[..1], &[("lightmap", "lightpage_0x1")]);
+        assert_eq!((skate3.family, skate2_flags(&skate3)), (TRANSPARENT_ENVIRONMENT_FAMILY, 0));
+        assert_eq!(parse("godray.spotlight", &slope[..1], &[]).family, GODRAY_FAMILY);
+        let glare = parse("glare.default", &slope[..1], &[("glareScale", "3.0")]);
+        assert_eq!((glare.family, glare.scalar("glareScale")), (GLARE_FAMILY, Some(3.)));
+        assert_eq!(class_and_cutoff(false, false, false, GLARE_FAMILY), (RenderClass::Additive, 1. / 255.));
     }
 
     #[test]

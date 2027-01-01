@@ -451,7 +451,7 @@ sdk.world = { version = 1 }
 function sdk.world.set_tuning(domain, patch) submit{kind="world_set_tuning",domain=domain,patch=patch} end
 -- Read a domain as the game uses it now: the value arrives as sdk.commands.result(key).value.
 function sdk.world.tuning(key, domain) sdk.engine.inspect(key, "world_tuning:" .. domain) end
--- Four more set_tuning domains:
+-- Five more set_tuning domains:
 -- "hud_meters" (sdk.capabilities.hud_meters >= 1): trick_analyzer, manual_meter (true / false), the pause menu's
 -- On-Screen Help meters. A field left out is not touched; the player can still switch them. When the mod stops, a
 -- meter goes back to what it was unless it no longer holds the mod's value. doc 31, Trick analyzer.
@@ -474,6 +474,14 @@ function sdk.world.tuning(key, domain) sdk.engine.inspect(key, "world_tuning:" .
 -- {1/90, 1/180, 1/90}, shadow_levels (three, rising, 0.01..1000: {1, 4, 16}), fade_colors (five {r, g, b}, 0..1: black,
 -- white, red, green, blue), fade_scale 0..1 (0.01). doc 43, Cutscene values for mods.
 --   sdk.world.set_tuning("cutscenes", {fade_colors = {{0.1, 0, 0.2}, {1, 1, 1}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}})
+-- "area_grading" (sdk.capabilities.area_grading >= 1), the color, exposure, fog and bloom by area of a Skate 2 map (nothing
+-- on a map without them): enabled (true),
+-- strength 0..1 (1, the color cube's share of the picture), cube = one of the map's color cubes by name, in every area
+-- (sdk.world.tuning(key, "area_grading") lists them as `cubes`), hold = "meter" (the exposure follows the picture within the
+-- area's range) or "max" (it stays at the area's highest), and the seconds a new area takes, each 0..600:
+-- cube_seconds (1.8), exposure_seconds (0), fog_seconds (5), bloom_threshold_seconds (0.25), bloom_seconds (2). What a mod
+-- sets in "bloom" wins over the areas. doc 65, Color by area.
+--   sdk.world.set_tuning("area_grading", {cube = "cc_70s", strength = 0.5})
 -- The face of one NPC skater (`id` of its living_world events; at most 64 at once per mod) or of the player and every NPC
 -- skater, as sdk.player.set_face.
 function sdk.world.set_npc_face(id, poses) submit{kind="face_set",target="npc",id=id,poses=poses} end

@@ -20,7 +20,8 @@ pub(crate) struct WipeoutState {
     pub state: State,
     settings: settings::Settings,
     drives: drives::Settings,
-    profiles: [Profile; 5],
+    /// None without `physics_wipeout_control` (Skate 2): every bail is steered by `control_air`.
+    profiles: Option<[Profile; 5]>,
     contact: ContactResponse,
     prediction: prediction::Prediction,
 }
@@ -34,14 +35,18 @@ impl WipeoutState {
             "swan_dive",
             "torpedo",
         ];
-        let profiles = names.map(|name| settings::load_profile(data, name));
-        let [a, b, c, d, e] = profiles;
+        let profiles = if data.has_class("physics_wipeout_control") {
+            let [a, b, c, d, e] = names.map(|name| settings::load_profile(data, name));
+            Some([a?, b?, c?, d?, e?])
+        } else {
+            None
+        };
         Ok(Self {
             ragdoll: ragdoll::RagdollSetup::load(data, assets, primary_bank_sha)?,
             state: State::default(),
             settings: settings::Settings::load(data)?,
             drives: drive_settings::load(data, assets, primary_bank_sha)?,
-            profiles: [a?, b?, c?, d?, e?],
+            profiles,
             contact: ContactResponse::new(),
             prediction: prediction::Prediction::new(),
         })

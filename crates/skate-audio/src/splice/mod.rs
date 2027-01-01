@@ -178,8 +178,19 @@ pub struct LoadedBank {
 /// Mixer bank ids the Splice banks use (above any evaluator bank id).
 pub const MIXER_BANK_BASE: usize = 1 << 20;
 
+/// Where a sound asked for by bank and id plays from instead: one of `count` sounds of `bank` from `first` on,
+/// none when `count` is 0.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Redirect {
+    pub bank: String,
+    pub first: u32,
+    pub count: u32,
+}
+
 #[derive(Default)]
 pub struct SplicePlayer {
+    /// By (bank, id) as the components ask. Skate 3's ids in an install of another game (setup writes them).
+    pub redirects: std::collections::HashMap<(String, u32), Redirect>,
     pub banks: Vec<LoadedBank>,
     sounds: Vec<Option<Sound>>,
     pub rng: CrtRand,
@@ -255,6 +266,18 @@ impl SplicePlayer {
 
     pub fn bank_index(&self, name: &str) -> Option<usize> {
         self.banks.iter().position(|b| b.name == name)
+    }
+
+    /// The bank index and id a request plays, after [`SplicePlayer::redirects`].
+    pub fn resolve(&mut self, name: &str, id: u32) -> Option<(usize, u32)> {
+        if !self.redirects.is_empty() {
+            if let Some(r) = self.redirects.get(&(name.to_owned(), id)) {
+                let (first, count) = (r.first, r.count);
+                let index = self.banks.iter().position(|b| b.name == r.bank && count > 0)?;
+                return Some((index, first + if count > 1 { self.rng.next() % count } else { 0 }));
+            }
+        }
+        Some((self.bank_index(name)?, id))
     }
 
     /// `sub_82975700` + `sub_82975A60`: start sound `id` of a bank with the owner's first block.

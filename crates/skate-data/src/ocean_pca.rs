@@ -24,7 +24,10 @@ pub struct OceanPca {
 }
 
 pub fn extract(image: &XexImage) -> Result<OceanPca, String> {
-    let candidates = locate(image);
+    let mut candidates = locate(image);
+    if candidates.is_empty() {
+        candidates = search(image);
+    }
     let means_address = match candidates.as_slice() {
         [one] => *one,
         [] => return Err("Ocean PCA table not found in the executable".into()),
@@ -122,8 +125,29 @@ fn locate(image: &XexImage) -> Vec<u32> {
         let pair = formed[k.saturating_sub(64)..(k + 64).min(formed.len())]
             .iter()
             .any(|&(j, other)| other == address.wrapping_add(WEIGHTS_OFFSET) && i.abs_diff(j) <= PAIR_WINDOW);
-        if pair && !found.contains(&address) && plausible(image, address) {
+        if pair && address % 4 == 0 && !found.contains(&address) && plausible(image, address) {
             found.push(address);
+        }
+    }
+    found
+}
+
+/// Skate 2 reaches its table another way: find it by its shape, 30 mean rows that each hold two flat components (near
+/// 127) and one upright (near 250), followed by weights.
+fn search(image: &XexImage) -> Vec<u32> {
+    let values: Vec<f32> = image.image.chunks_exact(4).map(|b| f32::from_be_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let row = |r: &[f32]| {
+        r.iter().filter(|v| (100.0..155.0).contains(*v)).count() == 2 && r.iter().filter(|v| (200.0..=255.0).contains(*v)).count() == 1
+    };
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i + MEANS + WEIGHTS <= values.len() {
+        let address = image.base_address + (i * 4) as u32;
+        if values[i..i + MEANS].chunks_exact(3).all(row) && plausible(image, address) {
+            found.push(address);
+            i += MEANS;
+        } else {
+            i += 1;
         }
     }
     found
@@ -134,4 +158,26 @@ pub fn json_from_xex(xex: &[u8]) -> Result<String, String> {
     let image = XexImage::parse(xex)?;
     let pca = extract(&image)?;
     Ok(pca.to_json(&crate::sha256::digest(&image.image)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_no_code_reaches_directly_is_found_by_its_shape() {
+        let mut values = vec![127.5f32, 250.0, 127.5, 9.0, 0.0];
+        let start = values.len();
+        for _ in 0..FRAMES {
+            values.extend([127.5, 251.0, 126.0]);
+        }
+        values.extend((0..WEIGHTS).map(|i| i as f32 / 10.0 - 30.0));
+        values.extend([0.0; 8]);
+        let bytes = values.iter().flat_map(|v| v.to_be_bytes()).collect();
+        let image = XexImage { base_address: 0x8200_0000, image: bytes };
+        let table = extract(&image).unwrap();
+        assert_eq!(table.means_address, 0x8200_0000 + start as u32 * 4);
+        assert_eq!(table.frames.len(), FRAMES);
+        assert_eq!(table.frames[0][0], [127.5 / 255., 126.0 / 255., 251.0 / 255., 0.]);
+    }
 }

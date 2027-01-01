@@ -170,6 +170,8 @@ pub const SCALAR_ATTRIBUTES: &[ScalarAttribute] = &[
     entry("OneFootIntent", 0x82bdc450),
     entry("PushSpeed", 0x82bdc478),
     entry("FootPlanting", 0x82bdc4a0),
+    // Skate 2 only: its run on foot.
+    entry("OB_Com", 0),
 ];
 
 /// First exact five-word match,824714D0. Unknown names fall through the native

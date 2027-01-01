@@ -167,10 +167,12 @@ impl Plugin for ModdingPlugin {
             warn!("Cannot create mods folder {}: {e}", root.display());
         }
         info!("Mod packages folder: {}", root.display());
+        let assets = app.world().resource::<crate::config::Config>().asset_root.clone();
+        let game = crate::asset_check::older_game(&assets).unwrap_or(skate_mods::SKATE3);
         let settings = std::env::var_os("SKATE3_MOD_SETTINGS")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| crate::user_settings::file(&app.world().resource::<crate::config::Config>().asset_root, "mods"));
-        app.insert_resource(Mods::new(Manager::new(root, settings)))
+            .unwrap_or_else(|| crate::user_settings::file(&assets, "mods"));
+        app.insert_resource(Mods::new(Manager::for_game(root, settings, game)))
         .init_resource::<ModMenu>();
         menu::install(app);
         audio::install(app);

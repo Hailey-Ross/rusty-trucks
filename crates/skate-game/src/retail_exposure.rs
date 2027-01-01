@@ -40,6 +40,10 @@ struct Settings {
     meter: Vec4,
     /// The exposure a cutscene take sets (doc 43 "Exposure and picture roll").
     taken: Option<f32>,
+    /// An area's row in place of the map's (area_grading.rs).
+    area: Option<Vec4>,
+    /// `SKATE_FIXED_EXPOSURE`: the area's row is not used.
+    fixed: bool,
     /// How far the picture is rolled, the color grade's row 7 y.
     roll: f32,
 }
@@ -48,7 +52,7 @@ impl Settings {
     /// The uniform's rows. A take's exposure is both ends of the range, so the state holds it exactly and metering goes
     /// on from it afterward.
     fn rows(&self) -> [Vec4; 3] {
-        let mut tuning = self.tuning;
+        let mut tuning = self.area.filter(|_| !self.fixed).unwrap_or(self.tuning);
         if let Some(e) = self.taken {
             (tuning.y, tuning.z) = (e, e);
         }
@@ -101,6 +105,8 @@ impl Default for Settings {
             timing: Vec4::ZERO,
             meter: ExposureMeter::default().packed(),
             taken: None,
+            area: None,
+            fixed: false,
             roll: 0.,
         }
     }
@@ -132,27 +138,31 @@ impl Plugin for RetailExposurePlugin {
             .init_resource::<crate::retail_bloom::BloomLive>()
             .init_resource::<crate::colour_matrix::ColourGrade>()
             .init_resource::<crate::colour_matrix::ColourRecords>()
+            .init_resource::<crate::area_grading::AreaGradingSettings>()
+            .init_resource::<crate::area_grading::AreaGrading>()
+            .init_resource::<crate::area_grading::AreaLive>()
             .add_plugins((
                 ExtractResourcePlugin::<Settings>::default(),
                 ExtractResourcePlugin::<crate::retail_bloom::BloomLive>::default(),
                 ExtractResourcePlugin::<crate::colour_matrix::ColourGrade>::default(),
+                ExtractResourcePlugin::<crate::area_grading::AreaLive>::default(),
                 ExtractComponentPlugin::<RetailTone>::default(),
                 ExtractComponentPlugin::<crate::retail_render::ToneOnly>::default(),
                 ExtractComponentPlugin::<crate::retail_render::SeeThrough>::default(),
             ))
-            .add_systems(Startup, (load, crate::colour_matrix::load_records, crate::retail_bloom::load))
+            .add_systems(Startup, (load, crate::colour_matrix::load_records, crate::retail_bloom::load, crate::area_grading::load))
             .add_systems(PostUpdate, (crate::screen_looks::step, crate::colour_matrix::update_grade, crate::retail_bloom::update_live).chain())
             .add_systems(
                 PreUpdate,
-                (load, crate::retail_bloom::load)
+                (load, crate::retail_bloom::load, crate::area_grading::load)
                     .after(crate::map_transition::MapTransitionSet)
                     .run_if(world_changed),
             )
-            .add_systems(Update, advance);
+            .add_systems(Update, (crate::area_grading::follow, advance).chain());
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
-                .add_systems(RenderStartup, (initialize, crate::retail_bloom::initialize))
-                .add_systems(Render, upload.in_set(RenderSystems::PrepareResources))
+                .add_systems(RenderStartup, (initialize, crate::retail_bloom::initialize, crate::area_grading::initialize))
+                .add_systems(Render, (upload, crate::area_grading::upload).in_set(RenderSystems::PrepareResources))
                 .add_systems(Render, prune_bindings.in_set(RenderSystems::PrepareBindGroups))
                 .add_render_graph_node::<ViewNodeRunner<ExposureNode>>(Core3d, ExposureLabel)
                 .add_render_graph_edges(
@@ -180,6 +190,7 @@ fn load(
     }
     if std::env::var_os("SKATE_FIXED_EXPOSURE").is_some_and(|v| v == "1") {
         info!("RETAIL_EXPOSURE: fixed 2.5 comparison mode");
+        settings.fixed = true;
         return;
     }
     let profile = config
@@ -222,7 +233,9 @@ fn advance(
     mut settings: ResMut<Settings>,
     camera: Option<Res<crate::camera::CameraRuntime>>,
     picture: Res<crate::nis_camera::NisPicture>,
+    area: Option<Res<crate::area_grading::AreaLive>>,
 ) {
+    settings.area = area.and_then(|a| a.exposure);
     (settings.taken, settings.roll) = (picture.exposure, picture.roll);
     settings.timing.x = time.delta_secs().clamp(0., 0.05);
     settings.meter = meter.packed();
@@ -245,6 +258,9 @@ struct Pipeline {
     tone: CachedRenderPipelineId,
     /// The same with the undrawn part left see-through.
     see_through: CachedRenderPipelineId,
+    /// Both with an area's color cubes.
+    cube_tone: CachedRenderPipelineId,
+    cube_see_through: CachedRenderPipelineId,
     settings: Buffer,
     state: Buffer,
     /// The color grade (`ColourGrade`, 10 vec4) and a 1x1 depth texture used when the view's depth cannot be sampled.
@@ -300,16 +316,17 @@ fn initialize(
         entry_point: Some("meter".into()),
         ..default()
     });
-    let [tone, see_through] = [Vec::new(), vec!["SEE_THROUGH".into()]].map(|shader_defs| cache.queue_render_pipeline(RenderPipelineDescriptor {
+    let cube_layout = crate::area_grading::cube_layout();
+    let [tone, see_through, cube_tone, cube_see_through] = [(false, false), (true, false), (false, true), (true, true)].map(|(see, cube)| cache.queue_render_pipeline(RenderPipelineDescriptor {
         label: Some("retail exposed tone".into()),
-        layout: vec![tone_layout.clone()],
+        layout: if cube { vec![tone_layout.clone(), cube_layout.clone()] } else { vec![tone_layout.clone()] },
         vertex: fullscreen.to_vertex_state(),
         fragment: Some(FragmentState {
             shader: assets.load(
                 bevy::asset::AssetPath::from(bevy::asset::embedded_path!("retail_tone.wgsl"))
                     .with_source("embedded"),
             ),
-            shader_defs,
+            shader_defs: tone_defs(see, cube),
             targets: vec![Some(ColorTargetState {
                 format: ViewTarget::TEXTURE_FORMAT_HDR,
                 blend: None,
@@ -353,6 +370,8 @@ fn initialize(
         compute,
         tone,
         see_through,
+        cube_tone,
+        cube_see_through,
         settings,
         state,
         grade,
@@ -364,6 +383,22 @@ fn initialize(
         }),
         bindings: default(),
     });
+}
+
+fn tone_defs(see_through: bool, cube: bool) -> Vec<bevy::shader::ShaderDefVal> {
+    let mut defs = Vec::new();
+    if see_through {
+        defs.push("SEE_THROUGH".into());
+    }
+    if cube {
+        defs.push("AREA_CUBE".into());
+    }
+    defs
+}
+
+/// Whether a view takes the area's color cubes. Not the videoscreen feed: it is shown in the world, which takes them.
+fn takes_cubes(tone_only: bool, see_through: bool) -> bool {
+    !tone_only || see_through
 }
 
 fn bytes<const N: usize>(values: [Vec4; N]) -> Vec<u8> {
@@ -424,6 +459,12 @@ impl ViewNode for ExposureNode {
         ) else {
             return Ok(());
         };
+        // Until the cube pipeline is ready the picture goes without the cubes.
+        let cubes = world
+            .get_resource::<crate::area_grading::CubeGpu>()
+            .and_then(|g| g.group())
+            .filter(|_| takes_cubes(tone_only, see_through))
+            .zip(cache.get_render_pipeline(if see_through { p.cube_see_through } else { p.cube_tone }));
         // The view depth for the grade's near / far mix; the fallback when it is multisampled or not sampleable.
         let depth = depth
             .filter(|d| d.texture.sample_count() == 1 && d.texture.usage().contains(TextureUsages::TEXTURE_BINDING))
@@ -498,9 +539,12 @@ impl ViewNode for ExposureNode {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        pass.set_render_pipeline(tone);
+        pass.set_render_pipeline(cubes.map_or(tone, |(_, pipeline)| pipeline));
         let span = diagnostics.pass_span(&mut pass, "retail_exposed_tone");
         pass.set_bind_group(0, output, &[]);
+        if let Some((group, _)) = cubes {
+            pass.set_bind_group(1, group, &[]);
+        }
         pass.draw(0..3, 0..1);
         span.end(&mut pass);
         Ok(())
@@ -572,6 +616,28 @@ mod tests {
         app.update();
         let s = app.world().resource::<Settings>();
         assert_eq!((s.rows(), s.roll), (authored.rows(), 0.));
+    }
+
+    #[test]
+    fn an_areas_exposure_replaces_the_maps_under_a_take_and_the_fixed_mode() {
+        let map = Settings { tuning: Vec4::new(0.4, 0.8, 2.0, 0.1), ..Default::default() };
+        let area = Settings { area: Some(Vec4::new(0.25, 1.8, 1.8, 0.15)), ..map.clone() };
+        assert_eq!(map.rows()[0], map.tuning, "no area: the map's own");
+        assert_eq!(area.rows()[0], Vec4::new(0.25, 1.8, 1.8, 0.15));
+        assert_eq!(area.rows()[1..], map.rows()[1..]);
+        let taken = Settings { taken: Some(0.5), ..area.clone() };
+        assert_eq!(taken.rows()[0], Vec4::new(0.25, 0.5, 0.5, 0.15));
+        let fixed = Settings { fixed: true, tuning: Settings::default().tuning, ..area };
+        assert_eq!(fixed.rows(), Settings::default().rows());
+    }
+
+    #[test]
+    fn a_map_without_a_grading_keeps_the_plain_tone_pipeline() {
+        assert!(tone_defs(false, false).is_empty());
+        let def = bevy::shader::ShaderDefVal::from;
+        assert_eq!(tone_defs(true, false), vec![def("SEE_THROUGH")]);
+        assert_eq!(tone_defs(true, true), vec![def("SEE_THROUGH"), def("AREA_CUBE")]);
+        assert!(takes_cubes(false, false) && takes_cubes(true, true) && !takes_cubes(true, false));
     }
 
     #[test]

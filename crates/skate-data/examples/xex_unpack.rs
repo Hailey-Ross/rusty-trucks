@@ -1,4 +1,4 @@
-//! Unpacks a retail XEX2 to its mapped base image and locates the ocean PCA table.
+//! Unpacks a retail XEX2 to its mapped base image, locates the ocean PCA table and prints Skate 2's Trick Guide tables.
 //! Usage: cargo run -p skate-data --example xex_unpack -- <default.xex> [<image.bin>]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -19,6 +19,10 @@ fn main() {
             started.elapsed().as_secs_f64()
         ),
         Err(e) => println!("ocean PCA: {e}"),
+    }
+    match skate_data::menu_tables::skate2_trick_guide(&xex) {
+        Ok(tables) => println!("tricks {}", serde_json::to_string(&tables).unwrap()),
+        Err(e) => println!("Skate 2 Trick Guide: {e}"),
     }
     if let Some(out) = args.get(1) {
         std::fs::write(out, &image.image).expect("write image");

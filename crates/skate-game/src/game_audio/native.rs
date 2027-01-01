@@ -559,7 +559,11 @@ impl Native {
         // The Splice banks (pops, landings, touchdowns), decoded up front so a sample's first
         // trigger sounds like every later one.
         let mut first = false;
-        for (i, stem) in super::player_audio::SPLICE_BANKS.iter().enumerate() {
+        let redirects = library.splice_redirects();
+        let elsewhere: std::collections::BTreeSet<&str> = redirects.values().map(|r| r.bank.as_str()).collect();
+        let own = super::player_audio::SPLICE_BANKS;
+        let stems = own.iter().copied().chain(elsewhere.into_iter().filter(|bank| !own.contains(bank)));
+        for (i, stem) in stems.enumerate() {
             crate::startup_loading::detail(|| format!("board contact sounds {stem}"));
             match library.splice_bank(stem) {
                 Some((bank, pcm)) => {
@@ -569,8 +573,12 @@ impl Native {
                         first |= i == 0;
                     }
                 }
+                None if redirects.keys().any(|(bank, _)| bank == stem) => {}
                 None => error!("Game audio: {stem} has no patch tree in this install: its sounds are silent (run setup to refresh the audio)"),
             }
+        }
+        if let Ok(mut runtime) = self.shared.lock() {
+            runtime.splice.redirects = redirects;
         }
         // SFXObj_Wheels' spin-down recordings, decoded now (first trigger = later triggers).
         crate::startup_loading::detail(|| "wheel spin recordings".to_owned());
@@ -581,7 +589,7 @@ impl Native {
         }
         if let Some(p) = &mut self.player {
             p.contacts_on = first;
-            p.set_footstep_materials(library.footstep_materials());
+            p.set_footstep_materials(library.footstep_materials(), library.step_ids());
             p.footsteps_on = first;
             p.contact_tuning = library.contacts_tuning();
             p.wheels_on = wheels;

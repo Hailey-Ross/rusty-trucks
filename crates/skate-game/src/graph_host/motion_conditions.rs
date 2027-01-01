@@ -89,6 +89,7 @@ pub enum MotionCondition {
     /// Stock gameplay predicates whose concrete values are published by the
     /// grind/handplant/skitch physical owners.
     StockGameplay(super::motion_stock_conditions::Condition),
+    Skate2(super::motion_skate2::Condition),
 }
 impl MotionCondition {
     pub fn parse(a: &Attributes<'_>) -> Result<Option<Self>, String> {
@@ -193,7 +194,10 @@ impl MotionCondition {
             name if super::motion_stock_conditions::Condition::recognizes(name) => {
                 Self::StockGameplay(super::motion_stock_conditions::Condition::parse(a))
             }
-            _ => return Ok(super::condition_nodes::parse(a)?.map(Self::Shared)),
+            _ => return Ok(match super::motion_skate2::Condition::parse(a)? {
+                Some(condition) => Some(Self::Skate2(condition)),
+                None => super::condition_nodes::parse(a)?.map(Self::Shared),
+            }),
         }))
     }
     pub fn evaluate(&self, host: &MotionHost, frame: &Frame) -> Result<bool, String> {
@@ -266,6 +270,7 @@ impl MotionCondition {
                 .ok_or("IsStandingOnMovingObject requires the physical state publication")?
                 .moving_object,
             Self::StockGameplay(condition) => condition.evaluate(host)?,
+            Self::Skate2(condition) => condition.evaluate(host)?,
             Self::PushOff(condition) => condition.evaluate(),
             Self::Wipeout(condition) => condition.evaluate(host.wipeout_physical)?,
             Self::Landing(condition) => condition.evaluate(

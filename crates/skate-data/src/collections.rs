@@ -127,6 +127,12 @@ impl Collections {
         }
     }
 
+    /// Whether the game's data has any row of `class`. The older games lack some.
+    pub fn has_class(&self, class: &str) -> bool {
+        let id = crate::attrib_hash::numeric_name(class);
+        self.collections.iter().any(|c| crate::attrib_hash::numeric_name(&c.class_name) == id)
+    }
+
     pub fn field(&self, class: &str, key: &str, name: &str) -> Result<&Field, String> {
         // Converted vaults can retain numeric identities when debug names were
         // unavailable. Both spellings identify the same native AttribSys entry.

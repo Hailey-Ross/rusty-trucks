@@ -131,7 +131,11 @@ fn spawn_static<T: Bundle + Clone>(
         per_class[class as usize] += leaves.len();
         for leaf in leaves {
             let mesh = merge(map, &table, &triangles, &leaf);
-            let aabb = mesh.1;
+            let mut aabb = mesh.1;
+            if class == RenderClass::Additive {
+                // Skate 2's glare sprites stand up around their flat squares, up to 4 m wide.
+                aabb.half_extents += bevy::math::Vec3A::splat(3.);
+            }
             commands.spawn((
                 Name::new(format!("world {class:?} slab {slab}")),
                 Mesh3d(meshes.add(mesh.0)),
@@ -221,7 +225,7 @@ pub(crate) fn spawn(
     eprintln!(
         "SKATE_RENDER_READY draws={} triangles={} slabs={} materials={} \
          opaque={} opaque_two_sided={} cutout={} cutout_two_sided={} \
-         blended={} blended_two_sided={} blended_depth_write={} blended_depth_write_rgba={}",
+         blended={} blended_two_sided={} blended_depth_write={} blended_depth_write_rgba={} overlay={} additive={}",
         stats.draws,
         stats.triangles,
         stats.slabs,
@@ -234,6 +238,8 @@ pub(crate) fn spawn(
         per_class[RenderClass::BlendedTwoSided as usize],
         per_class[RenderClass::BlendedDepthWrite as usize],
         per_class[RenderClass::BlendedDepthWriteRgba as usize],
+        per_class[RenderClass::BlendedOverlay as usize],
+        per_class[RenderClass::Additive as usize],
     );
     stats
 }

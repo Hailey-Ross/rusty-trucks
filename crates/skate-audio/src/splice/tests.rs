@@ -144,3 +144,24 @@ fn the_first_trigger_of_a_sample_renders_like_the_next() {
     assert!(takes[0].iter().any(|&x| x != 0.0));
     assert_eq!(takes[0], takes[1]);
 }
+
+#[test]
+fn a_redirected_sound_plays_from_the_other_bank() {
+    let mut mixer = Mixer::new();
+    let mut p = SplicePlayer::new();
+    for name in ["asked", "other"] {
+        p.load_bank(name, SpliceBank { records: Vec::new(), containers: Vec::new(), samples: 0 }, Vec::new(), &mut mixer);
+    }
+    assert_eq!(p.resolve("asked", 7), Some((0, 7)));
+    assert_eq!(p.resolve("absent", 7), None);
+    p.redirects.insert(("asked".into(), 7), Redirect { bank: "other".into(), first: 3, count: 4 });
+    p.redirects.insert(("absent".into(), 1), Redirect { bank: "other".into(), first: 2, count: 1 });
+    p.redirects.insert(("asked".into(), 10), Redirect { bank: "other".into(), first: 0, count: 0 });
+    p.redirects.insert(("asked".into(), 9), Redirect { bank: "absent".into(), first: 0, count: 1 });
+    let heard: std::collections::BTreeSet<_> = (0..200).map(|_| p.resolve("asked", 7).unwrap()).collect();
+    assert_eq!(heard, [(1, 3), (1, 4), (1, 5), (1, 6)].into());
+    assert_eq!(p.resolve("absent", 1), Some((1, 2)));
+    assert_eq!(p.resolve("asked", 9), None, "its bank is not in the install");
+    assert_eq!(p.resolve("asked", 10), None, "a silent sound");
+    assert_eq!(p.resolve("asked", 8), Some((0, 8)));
+}

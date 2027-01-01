@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const DOMAINS: [&str; 23] = ["living_world", "props", "carry", "shadows", "backdrop", "respawn", "exposure", "ghost", "decals", "video_screens", "prop_sounds", "vehicles", "roads", "challenges", "rumble", "rails", "car_props", "bloom", "cloth", "hud_meters", "oob_static", "dirt", "cutscenes"];
+pub const DOMAINS: [&str; 24] = ["living_world", "props", "carry", "shadows", "backdrop", "respawn", "exposure", "ghost", "decals", "video_screens", "prop_sounds", "vehicles", "roads", "challenges", "rumble", "rails", "car_props", "bloom", "cloth", "hud_meters", "oob_static", "dirt", "cutscenes", "area_grading"];
+
+/// `area_grading.hold` values.
+pub const AREA_EXPOSURE_HOLDS: [&str; 2] = ["max", "meter"];
 
 /// Longest skater fade-in after a placement a mod may set (s).
 pub const MAX_GHOST_FADE_IN_SECONDS: f32 = 60.0;
@@ -1037,6 +1040,25 @@ pub struct BloomPatch {
     pub radial_blur: Option<f32>,
 }
 
+/// Skate 2's color by area (docs/hails-additions/65-other-skate-games.md#color-by-area).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaGradingPatch {
+    pub enabled: Option<bool>,
+    /// The color cube's share of the picture, 0..=1 (1).
+    pub strength: Option<f32>,
+    /// A color cube of the map by name, used in every area.
+    pub cube: Option<String>,
+    /// One of [`AREA_EXPOSURE_HOLDS`] ("meter").
+    pub hold: Option<String>,
+    /// Seconds into a new area's values, each 0..=600 (1.8, 0, 5, 0.25, 2).
+    pub cube_seconds: Option<f32>,
+    pub exposure_seconds: Option<f32>,
+    pub fog_seconds: Option<f32>,
+    pub bloom_threshold_seconds: Option<f32>,
+    pub bloom_seconds: Option<f32>,
+}
+
 /// The out-of-bounds static (docs/hails-additions/42-challenges.md#out-of-bounds-static-2026-12-20); unset fields keep
 /// retail's value.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1703,6 +1725,12 @@ impl Merge for BloomPatch {
     }
 }
 
+impl Merge for AreaGradingPatch {
+    fn merge(&mut self, b: &Self) {
+        merge_opts!(self, b; enabled, strength, cube, hold, cube_seconds, exposure_seconds, fog_seconds, bloom_threshold_seconds, bloom_seconds);
+    }
+}
+
 impl Merge for OobStaticPatch {
     fn merge(&mut self, b: &Self) {
         merge_opts!(self, b; enabled, texture_size, threshold, steps_per_second, phase_steps, tilings, gain, offset);
@@ -1989,6 +2017,18 @@ impl BloomPatch {
     }
 }
 
+impl AreaGradingPatch {
+    pub fn validate(&self) -> bool {
+        self.strength.is_none_or(|v| (0.0..=1.0).contains(&v))
+            && self.cube.as_ref().is_none_or(|n| !n.is_empty() && n.len() <= 64)
+            && self.hold.as_ref().is_none_or(|h| AREA_EXPOSURE_HOLDS.contains(&h.as_str()))
+            && [self.cube_seconds, self.exposure_seconds, self.fog_seconds, self.bloom_threshold_seconds, self.bloom_seconds]
+                .into_iter()
+                .flatten()
+                .all(|v| (0.0..=600.0).contains(&v))
+    }
+}
+
 impl OobStaticPatch {
     pub fn validate(&self) -> bool {
         self.texture_size.is_none_or(|v| (1..=512).contains(&v))
@@ -2096,6 +2136,7 @@ pub enum Patch {
     OobStatic(OobStaticPatch),
     Dirt(DirtPatch),
     Cutscenes(CutscenesPatch),
+    AreaGrading(AreaGradingPatch),
 }
 
 /// Parse and validate a patch for `domain` (`None` = unknown domain, unknown field or bad value).
@@ -2114,6 +2155,7 @@ pub fn parse(domain: &str, patch: &Value) -> Option<Patch> {
         "oob_static" => Patch::OobStatic(serde_json::from_value(patch.clone()).ok()?),
         "dirt" => Patch::Dirt(serde_json::from_value(patch.clone()).ok()?),
         "cutscenes" => Patch::Cutscenes(serde_json::from_value(patch.clone()).ok()?),
+        "area_grading" => Patch::AreaGrading(serde_json::from_value(patch.clone()).ok()?),
         "ghost" => Patch::Ghost(serde_json::from_value(patch.clone()).ok()?),
         "decals" => Patch::Decals(serde_json::from_value(patch.clone()).ok()?),
         "video_screens" => Patch::VideoScreens(serde_json::from_value(patch.clone()).ok()?),
@@ -2140,6 +2182,7 @@ pub fn parse(domain: &str, patch: &Value) -> Option<Patch> {
         Patch::OobStatic(p) => p.validate(),
         Patch::Dirt(p) => p.validate(),
         Patch::Cutscenes(p) => p.validate(),
+        Patch::AreaGrading(p) => p.validate(),
         Patch::Ghost(p) => p.validate(),
         Patch::Decals(p) => p.validate(),
         Patch::VideoScreens(p) => p.validate(),
@@ -2167,6 +2210,14 @@ pub fn valid_inspect(system: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn area_grading_patches_parse_and_stay_in_range() {
+        assert!(valid_patch("area_grading", &json!({"enabled": true, "strength": 0.5, "cube": "cc_70s", "hold": "meter", "cube_seconds": 0.0, "fog_seconds": 10.0})));
+        for bad in [json!({"strength": 1.5}), json!({"cube": ""}), json!({"hold": "min"}), json!({"bloom_seconds": -1.0}), json!({"sky": 1.0})] {
+            assert!(!valid_patch("area_grading", &bad), "{bad}");
+        }
+    }
 
     #[test]
     fn patches_parse_validate_and_reject_unknown_fields() {

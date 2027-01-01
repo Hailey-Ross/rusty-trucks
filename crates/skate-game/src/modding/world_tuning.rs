@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use skate_core::math::Vector3;
 use skate_mods::world_tuning::{parse, CarryPatch, LivingWorldPatch, Merge, Patch, PropTuningPatch, PropsPatch, DOMAINS};
 
+use crate::area_grading::{AreaGrading, AreaGradingSettings, BlendTimes, Hold};
 use crate::cloth_runtime::ClothSettings;
 use crate::hud_analyser::{Analyzer, Meter, Rules};
 use crate::living_world::LivingWorldSettings;
@@ -237,8 +238,31 @@ fn rebuild(world: &mut World, t: &WorldTuning, domain: &str) {
                 gains: p.gains.map_or(base.gains, Vec3::from_array),
                 ghosts: p.ghosts.map_or(base.ghosts, |g| g.map(Vec4::from_array)),
                 c: p.radial_blur.unwrap_or(base.c),
+                level2_blur_gain: base.level2_blur_gain,
+                area_allowed: base.area_allowed && p.enabled != Some(false),
             };
             match world.get_resource_mut::<crate::retail_bloom::BloomSettings>() {
+                Some(mut r) => *r = s,
+                None => world.insert_resource(s),
+            }
+        }
+        "area_grading" => {
+            let p = t.merged(domain, |p| if let Patch::AreaGrading(p) = p { Some(p) } else { None });
+            let d = AreaGradingSettings::default();
+            let s = AreaGradingSettings {
+                enabled: p.enabled.unwrap_or(d.enabled),
+                strength: p.strength.unwrap_or(d.strength),
+                cube: p.cube,
+                times: BlendTimes {
+                    cube: p.cube_seconds.unwrap_or(d.times.cube),
+                    exposure: p.exposure_seconds.unwrap_or(d.times.exposure),
+                    fog: p.fog_seconds.unwrap_or(d.times.fog),
+                    bloom_threshold: p.bloom_threshold_seconds.unwrap_or(d.times.bloom_threshold),
+                    bloom: p.bloom_seconds.unwrap_or(d.times.bloom),
+                },
+                hold: p.hold.as_deref().and_then(Hold::parse).unwrap_or(d.hold),
+            };
+            match world.get_resource_mut::<AreaGradingSettings>() {
                 Some(mut r) => *r = s,
                 None => world.insert_resource(s),
             }
@@ -1104,6 +1128,12 @@ pub(crate) fn read(world: &World, domain: &str) -> Value {
         "bloom" => world.get_resource::<crate::retail_bloom::BloomSettings>().map_or(Value::Null, |s| json!({
             "enabled": s.enabled, "threshold": s.threshold, "saturation": s.saturation, "gains": s.gains.to_array(),
             "ghosts": s.ghosts.map(|g| g.to_array()), "radial_blur": s.c})),
+        "area_grading" => world.get_resource::<AreaGradingSettings>().map_or(Value::Null, |s| {
+            let cubes = world.get_resource::<AreaGrading>().map(|g| g.cube_names()).unwrap_or_default();
+            json!({"enabled": s.enabled, "strength": s.strength, "cube": s.cube, "hold": s.hold.name(), "cube_seconds": s.times.cube,
+                "exposure_seconds": s.times.exposure, "fog_seconds": s.times.fog,
+                "bloom_threshold_seconds": s.times.bloom_threshold, "bloom_seconds": s.times.bloom, "cubes": cubes})
+        }),
         "oob_static" => world.get_resource::<StaticLook>().map_or(Value::Null, |s| json!({
             "enabled": s.enabled, "texture_size": s.texture_size, "threshold": s.threshold, "steps_per_second": s.steps_per_second,
             "phase_steps": s.phase_steps, "tilings": s.tilings, "gain": s.gain, "offset": s.offset})),
@@ -1282,6 +1312,32 @@ mod tests {
         w.insert_resource(crate::retail_bloom::BloomBase(disc.clone()));
         set(&mut w, "dev.a", "bloom", None).unwrap();
         assert_eq!(*w.resource::<crate::retail_bloom::BloomSettings>(), disc, "mod disable restores the disc row");
+    }
+
+    #[test]
+    fn area_grading_patches_merge_and_reset_on_disable() {
+        let mut w = world();
+        w.init_resource::<AreaGradingSettings>();
+        let d = AreaGradingSettings::default();
+        set(&mut w, "dev.a", "area_grading", Some(json!({"cube": "cc_70s", "fog_seconds": 1.0}))).unwrap();
+        set(&mut w, "dev.b", "area_grading", Some(json!({"cube": "cc_park", "hold": "meter", "strength": 0.5}))).unwrap();
+        let s = w.resource::<AreaGradingSettings>().clone();
+        assert_eq!((s.cube.as_deref(), s.hold, s.strength), (Some("cc_70s"), Hold::Meter, 0.5), "first writer wins per field");
+        assert_eq!(s.times, BlendTimes { fog: 1.0, ..d.times });
+        assert_eq!(read(&w, "area_grading")["hold"], json!("meter"));
+        assert_eq!(read(&w, "area_grading")["cubes"], json!([]));
+        clear_owner(&mut w, "dev.a");
+        clear_owner(&mut w, "dev.b");
+        assert_eq!(*w.resource::<AreaGradingSettings>(), d, "mod disable restores the areas");
+    }
+
+    #[test]
+    fn a_mod_can_keep_an_areas_bloom_off() {
+        let mut w = world();
+        set(&mut w, "dev.a", "bloom", Some(json!({"enabled": false}))).unwrap();
+        assert!(!w.resource::<crate::retail_bloom::BloomSettings>().area_allowed);
+        clear_owner(&mut w, "dev.a");
+        assert!(w.resource::<crate::retail_bloom::BloomSettings>().area_allowed);
     }
 
     #[test]

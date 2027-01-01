@@ -162,6 +162,11 @@ def main():
         sys.argv=[str(script),*sys.argv[3:]]
         runpy.run_path(str(script),run_name='__main__')
         return 0
+    if '--game' in sys.argv:
+        # Skate 2 and skate. have their own converters and data folders (docs/hails-additions/65-other-skate-games.md).
+        from tools.older_games.setup import main as older_game
+        if enable_long_paths():return restart()
+        return older_game(sys.argv[1:])
     parser=argparse.ArgumentParser()
     parser.add_argument('--base',type=Path,required=True)
     parser.add_argument('--game-exe',type=Path,required=True)

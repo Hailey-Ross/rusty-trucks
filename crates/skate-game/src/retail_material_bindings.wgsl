@@ -18,7 +18,7 @@ struct WorldParams {
     fog_ramp: vec4<f32>, fog_color: vec4<f32>, shadow_color: vec4<f32>, sun_direction: vec4<f32>, decal: vec4<f32>, water: array<vec4<f32>, 4>,
     fountain: array<vec4<f32>, 4>,
 }
-struct FrameState { shadow: vec4<f32>, clock: vec4<f32>, pca: array<vec4<f32>, 7>, pca_slow: array<vec4<f32>, 7>, water_look: vec4<f32>, water_tint: vec4<f32>, ocean_swell: vec4<f32>, fountain: vec4<f32>, fountain_body: vec4<f32>, fountain_ripple: vec4<f32>, view_dot_light: vec4<f32>, traffic_lights: array<vec4<f32>, 2>, video_feed: vec4<f32>, prop_world_shadow: vec4<f32> }
+struct FrameState { shadow: vec4<f32>, clock: vec4<f32>, pca: array<vec4<f32>, 7>, pca_slow: array<vec4<f32>, 7>, water_look: vec4<f32>, water_tint: vec4<f32>, ocean_swell: vec4<f32>, fountain: vec4<f32>, fountain_body: vec4<f32>, fountain_ripple: vec4<f32>, view_dot_light: vec4<f32>, traffic_lights: array<vec4<f32>, 2>, video_feed: vec4<f32>, prop_world_shadow: vec4<f32>, area_fog_ramp: vec4<f32>, area_fog_color: vec4<f32> }
 
 /// Where each texture channel of one material lives.
 ///
@@ -34,6 +34,7 @@ struct MaterialSlots {
     decal_map: u32,
     specular_map: u32,
     environment: u32,
+    slope_diffuse: u32,
 }
 
 const ABSENT: u32 = 0xffffffffu;
@@ -215,6 +216,10 @@ fn frame_state() -> FrameState { return frame_state_buffer; }
 
 fn sample_diffuse(slot: u32, uv: vec2<f32>, g: Gradients) -> vec4<f32> {
     return sample_page(slots[slot].diffuse, uv, g);
+}
+
+fn sample_slope_diffuse(slot: u32, uv: vec2<f32>, g: Gradients) -> vec4<f32> {
+    return sample_page(slots[slot].slope_diffuse, uv, g);
 }
 
 fn sample_normal_map(slot: u32, uv: vec2<f32>, g: Gradients) -> vec4<f32> {

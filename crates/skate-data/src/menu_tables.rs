@@ -1176,6 +1176,25 @@ fn trick_categories(img: &Image) -> Result<(u32, Vec<String>), String> {
     Ok((table, keys))
 }
 
+/// Skate 2's list, found by its first key (Ollies and Flips, the same record in both games). Its end is not marked:
+/// keys that are no `scoring_trickcategory` record are for the reader to drop.
+fn trick_categories_by_key(img: &Image) -> Option<Vec<String>> {
+    const FIRST: [u8; 8] = [0x96, 0x73, 0x45, 0xff, 0xa6, 0x16, 0x90, 0x17];
+    let at = img.image.image.chunks_exact(8).position(|k| k == FIRST)?;
+    Some(img.image.image[at * 8..].chunks_exact(8).take(16).map(|k| k.iter().map(|b| format!("{b:02x}")).collect()).collect())
+}
+
+/// The Trick Guide's tables from a Skate 2 program.
+pub fn skate2_trick_guide(xex: &[u8]) -> Result<TrickGuideTables, String> {
+    let image = XexImage::parse(xex)?;
+    let img = &Image { image: &image };
+    Ok(TrickGuideTables {
+        categories: trick_categories_by_key(img).ok_or("trick guide category table not found")?,
+        gestures: name_table(img, "ollie_varial_kickflip").ok_or("trick guide gesture names not found")?.1,
+        buttons: name_table(img, "Stick_Left_Up").ok_or("trick guide button names not found")?.1,
+    })
+}
+
 fn trick_guide(img: &Image) -> Result<(u32, u32, u32, TrickGuideTables), String> {
     let (categories_at, categories) = trick_categories(img)?;
     // Gesture names end with "revert"; button names include "Stick_Left_Up" (both located by content).

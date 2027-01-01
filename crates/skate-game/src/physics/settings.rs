@@ -45,6 +45,8 @@ pub(crate) struct PhysicsSettings {
     pub input_magnitude_threshold: f32,
     /// Object-move (Move Object mode) stick curves, inputlistener 8259C4B0.
     pub object_move: skate_core::input::offboard_intentions::ObjectMoveCurves,
+    /// Skate 2 only.
+    pub stage_run: Option<skate_core::input::offboard_intentions::StageRunCurves>,
     /// Move Object command tuning (class 3EDA5B140604613D); the stock
     /// fallback only when the collection lacks it.
     pub move_object: skate_core::player::offboard::move_object::MoveObjectTuning,
@@ -170,6 +172,7 @@ impl PhysicsSettings {
             },
             input_magnitude_threshold: f("inputlistener", "StickMagnitudeMinToCountHeld")?,
             object_move: super::offboard::settings::load_object_move_curves(data)?,
+            stage_run: super::offboard::settings::load_stage_run_curves(data)?,
             move_object: super::offboard::settings::load_move_object_tuning(data).unwrap_or_else(|error| {
                 bevy::log::warn!("SKATE_MOVE_OBJECT: stock tuning missing ({error}); using built-in stock values");
                 Default::default()

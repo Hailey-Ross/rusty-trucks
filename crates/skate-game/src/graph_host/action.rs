@@ -36,6 +36,8 @@ pub struct ActionHost {
     pub animation_attributes: Vec<skate_core::animation::output::attributes::AnimationAttribute>,
     pub is_tricking: Option<bool>,
     pub dropping_in: Option<bool>,
+    /// Skate 2's ActionGraph reads the MotionGraph's dismount flag.
+    pub is_dismounting: Option<bool>,
     pub stance: Option<(bool, bool)>,
     tick: u64,
     pub errors: GraphDiagnostics,
@@ -141,6 +143,7 @@ impl ActionHost {
             animation_attributes: Vec::new(),
             is_tricking: None,
             dropping_in: None,
+            is_dismounting: None,
             state_parents: Vec::new(),
             remap,
             stance: None,

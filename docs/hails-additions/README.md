@@ -78,6 +78,7 @@ Each document stands alone. File paths are relative to the repository root.
 | 62 | [Discord status](62-discord-status.md) | Game | On `world/challenges` (2026-12-31): the player's Discord profile shows the game, what they are doing and the map; a switch in the overlay, and a mod can set the text |
 | 63 | [Launcher: a new screen that knows your games](63-launcher-games.md) | Launcher | On `world/challenges` (2026-12-31): the start screen shows one game at a time with a tab per console; skate., Skate 2 and Skate 3 are recognized on Xbox 360 and PlayStation 3, only Skate 3 for Xbox 360 plays |
 | 64 | [The mod kit](64-mod-kit.md) | Modding | On `world/challenges` (2026-12-31): a Rust app and commands for Windows, Linux and macOS that start a new mod, check a mod with the game's own rules and make board pictures. |
+| 65 | [Skate 2 and skate.](65-other-skate-games.md) | Engine + setup | On `world/challenges`, in progress (2026-12-31): the other Skate games from the player's own disc; Skate 2's city loads with its own shading and sky, not in setup yet |
 | - | [Pull requests](PULL-REQUESTS.md) | Planning | Every change bundle with its upstream pull request, commits, dependencies and status |
 | - | [Release notes](RELEASE-NOTES.md) | Release | Empty on this branch; the text is kept on `hails-additions` |
 

@@ -133,7 +133,7 @@ impl PlayerAudio {
     pub(crate) fn retune(&mut self, library: &super::Library) {
         self.tuning = library.player_tuning();
         self.contact_tuning = library.contacts_tuning();
-        self.set_footstep_materials(library.footstep_materials());
+        self.set_footstep_materials(library.footstep_materials(), library.step_ids());
     }
 
     pub(crate) fn new(tuning: PlayerTuning, components: bool) -> Self {
@@ -249,8 +249,9 @@ impl PlayerAudio {
     }
 
     /// The materials' footstep layers (`Library::footstep_materials`).
-    pub(crate) fn set_footstep_materials(&mut self, materials: Vec<skate_audio::player::footsteps::FootstepMaterial>) {
+    pub(crate) fn set_footstep_materials(&mut self, materials: Vec<skate_audio::player::footsteps::FootstepMaterial>, step_ids: Option<[[[i32; 7]; 2]; 2]>) {
         self.footstep_tuning.materials = materials;
+        self.footstep_tuning.step_ids = step_ids.unwrap_or(FootstepTuning::default().step_ids);
     }
 
     /// The listener as the position controllers see it: the camera (position, view, velocity from

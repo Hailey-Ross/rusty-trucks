@@ -25,6 +25,13 @@ fn installation(assets: &Path) -> Option<(PathBuf, serde_json::Value)> {
     (published == install_root).then_some((install_root, marker))
 }
 
+/// The older game an installation holds (`tools/older_games`), by the id mods use. None is Skate 3.
+pub(crate) fn older_game(assets: &Path) -> Option<&'static str> {
+    let marker = installation(assets)?.1;
+    let game = marker["game"].as_str()?;
+    skate_mods::GAMES.iter().map(|(id, _)| *id).find(|id| *id == game && *id != skate_mods::SKATE3)
+}
+
 /// Every output each group recorded at setup is still present at its size. The reason names the first few files
 /// that differ, so a log shows what changed (a hand re-export that skipped setup, a deleted file, ...).
 fn receipts(install_root: &Path, marker: &serde_json::Value) -> Vec<Finding> {
@@ -128,6 +135,9 @@ fn hud_features(assets: &Path) -> Vec<Finding> {
 /// waits for the loading screen; its thousands of reads would slow the start on an HDD). These are the features that
 /// stay off until Refresh Game Files; out-of-date menus are not here, the full check forces their refresh.
 pub(crate) fn quick_check(assets: &Path) -> Vec<Finding> {
+    if older_game(assets).is_some() {
+        return Vec::new();
+    }
     let mut out = hud_features(assets);
     out.extend(hand_props(assets));
     out
@@ -276,6 +286,10 @@ fn dlc(env: Option<PathBuf>, marker: &serde_json::Value, game_dir: Option<&Path>
 
 /// All checks for an asset root; one finding per group and reason.
 pub(crate) fn check(assets: &Path) -> Vec<Finding> {
+    // The checks below are for Skate 3's files, and their refresh would set up Skate 3.
+    if older_game(assets).is_some() {
+        return Vec::new();
+    }
     let mut out = installation(assets).map_or(Vec::new(), |(root, marker)| {
         let mut found = receipts(&root, &marker);
         // The game copy holds `data/installations/<id>`.
@@ -403,6 +417,12 @@ mod tests {
         // The log names the files.
         assert!(findings[0].reason.ends_with("(1 of 1: assets/private/c.bin (missing))"), "{}", findings[0].reason);
         assert!(findings[1].reason.ends_with("(1 of 1: assets/private/b.bin (2 bytes, recorded 3))"), "{}", findings[1].reason);
+        // Skate 2's folder has none of Skate 3's menus: nothing to refresh.
+        assert_eq!(older_game(&root.join("assets")), None);
+        assert!(!check(&root.join("assets")).is_empty());
+        std::fs::write(base.join("installation.json"), serde_json::json!({"version": 1, "game": "skate2", "directory": format!("installations/{id}")}).to_string()).unwrap();
+        assert_eq!(older_game(&root.join("assets")), Some("skate2"));
+        assert_eq!(check(&root.join("assets")), []);
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -22,6 +22,25 @@ pub(crate) fn load_object_move_curves(
     })
 }
 
+/// Skate 2's walking curves. Skate 3's disc has them too, but its graphs walk by `OB_BipedWorldX` / `OB_BipedWorldZ`.
+pub(crate) fn load_stage_run_curves(
+    data: &Collections,
+) -> Result<Option<skate_core::input::offboard_intentions::StageRunCurves>, String> {
+    if data.has_class("physics_wipeout_control") {
+        return Ok(None);
+    }
+    const CLASS: &str = "inputlistener";
+    let eight = |name| curves::load::<8>(data, CLASS, name).map(|c| c.0);
+    let sixteen = |name| curves::load::<16>(data, CLASS, name).map(|c| c.0);
+    Ok(Some(skate_core::input::offboard_intentions::StageRunCurves {
+        steer: [eight("Hash_CD28E026C7A45F98")?, eight("Hash_EBCA2E67F2C3AC51")?],
+        run_steer: [sixteen("Hash_CAC40CCB7D0E2C8C")?, sixteen("Hash_8BAB9BEF5C8DAA02")?],
+        magnitude: eight("Hash_2D55EB3B4B38E247")?,
+        run_magnitude: sixteen("Hash_9B941C683F390916")?,
+        held_seconds: data.float(CLASS, "default", "Hash_3099C9CC4360A049")?,
+    }))
+}
+
 /// Move Object tuning, attribute class `3EDA5B140604613D` key `default`
 /// (read by 82D444A0 / 82D45318). Image constants keep their defaults.
 pub(crate) fn load_move_object_tuning(

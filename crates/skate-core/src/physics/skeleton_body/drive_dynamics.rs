@@ -61,7 +61,9 @@ impl BoneDriveDynamics {
         if self.mode > 5 { return; }
         if self.mode != 5 { self.transition_active = false; }
         let animation = settings.animation[channel];
-        let dynamics = match self.mode {
+        // Without transition values (Skate 2) the bone goes straight back to its animation drives.
+        let mode = if self.mode == 5 && settings.transition_calls <= 0.0 { 0 } else { self.mode };
+        let dynamics = match mode {
             0 => RetailDriveDynamics {
                 linear: hard(animation.linear_displacement * FREQUENCY,
                     animation.linear_strength * FREQUENCY_SQUARED),
@@ -130,5 +132,30 @@ fn interpolate(settings: DriveInterpolation, strength: f32, progress: f32) -> Re
         spring_or_max_velocity: nonnegative(spring) * FREQUENCY,
         max_strength: nonnegative(force) * FREQUENCY_SQUARED,
         damping: nonnegative(damping), drive_type: RetailDriveType::HardDrive,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(transition_calls: f32) -> BoneDriveSettings {
+        let animation = AnimationDriveSettings { linear_strength: 2.0, linear_displacement: 3.0, angular_strength: 4.0, angular_displacement: 5.0 };
+        let ends = DriveInterpolation { spring: [1.0, 2.0], strength: [3.0, 4.0], damping: [0.5, 0.25] };
+        BoneDriveSettings { animation: [animation; 2], collision_soft_displacement: 1.0, collision_soft_strength: 1.0,
+            ragdoll_soft_displacement: 1.0, ragdoll_soft_strength: 1.0, transition_linear: ends, transition_angular: ends, transition_calls }
+    }
+
+    fn drive(mode: u32, calls: f32) -> String {
+        let mut bone = BoneDriveDynamics { mode, ..Default::default() };
+        bone.enable(0, 1.0, settings(calls));
+        format!("{:?}", bone.channels[0])
+    }
+
+    #[test]
+    fn a_game_without_transition_values_goes_back_to_its_animation_drives() {
+        assert_eq!(drive(5, 0.0), drive(0, 0.0));
+        assert_ne!(drive(5, 10.0), drive(0, 10.0), "Skate 3 still blends");
+        assert!(!drive(5, 0.0).contains("NaN"));
     }
 }

@@ -603,6 +603,11 @@ impl GrindContactJson {
 
 #[derive(Debug, Default, Deserialize)]
 struct PlayerTuningJson {
+    /// Bank and id as the components ask for a Splice sound, then the bank, first id and count it plays from.
+    #[serde(default)]
+    splice_redirects: Vec<(String, u32, String, u32, u32)>,
+    /// `FootstepTuning::step_ids` of a game with its own footstep sounds.
+    step_ids: Option<[[[i32; 7]; 2]; 2]>,
     #[serde(default)]
     surface_table: Vec<Vec<i32>>,
     #[serde(default)]
@@ -762,6 +767,18 @@ impl CollisionJson {
             three(ids("tap_second_soft"), c.tap_ids_soft[1]),
             three(ids("tap_other_soft"), c.tap_ids_soft[2]),
         ];
+        let gains = |k: &str, to: &mut [f32]| {
+            if let Some(a) = self.posters.get(k).and_then(serde_json::Value::as_array).filter(|a| a.len() == to.len()) {
+                for (to, v) in to.iter_mut().zip(a) {
+                    *to = v.as_f64().map_or(*to, |v| v as f32);
+                }
+            }
+        };
+        gains("pop_gain", &mut c.pop_gain);
+        gains("pop_hollow_gain", &mut c.pop_gain_hollow);
+        for (tier, set) in c.touch_gain.iter_mut().enumerate() {
+            gains(&format!("touch_{tier}_gain"), set);
+        }
         // The push foot's plant / lift ids by material kind, their eEQChain bus; the body poster's
         // cooldown and pad thresholds (exported since 2026-10-03; the retail defaults otherwise).
         let five = |v: Option<Vec<u32>>, d: [u32; 5]| v.filter(|v| v.len() == 5).map_or(d, |v| [v[0], v[1], v[2], v[3], v[4]]);
@@ -1516,6 +1533,19 @@ impl Library {
                 skate_audio::player::footsteps::FootstepMaterial::from_collision(m.kind, &ids, m.footsteps, m.step_gain.unwrap_or(32767), m.step_landing_gain.unwrap_or(32767))
             })
             .collect()
+    }
+
+    pub(crate) fn step_ids(&self) -> Option<[[[i32; 7]; 2]; 2]> {
+        self.manifest.player_tuning.step_ids
+    }
+
+    /// [`skate_audio::splice::SplicePlayer::redirects`] of this install.
+    pub(crate) fn splice_redirects(&self) -> std::collections::HashMap<(String, u32), skate_audio::splice::Redirect> {
+        let rows = self.manifest.player_tuning.splice_redirects.iter();
+        rows.map(|(bank, id, to, first, count)| {
+            ((bank.clone(), *id), skate_audio::splice::Redirect { bank: to.clone(), first: *first, count: *count })
+        })
+        .collect()
     }
 
     /// The Contacts posters' vault values (collision posters, foot taps, scuffs).

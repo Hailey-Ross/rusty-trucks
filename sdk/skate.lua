@@ -1268,12 +1268,12 @@ sdk.world = {}
 -- bottom (+X, -X, +Y, -Y, +Z, -Z). A GLB material uses it by its custom property `environment`.
 
 ---Set (a table) or restore (`nil`) this mod's patch of a world tuning domain.
----@param domain 'living_world'|'props'|'carry'|'shadows'|'backdrop'|'respawn'|'exposure'|'ghost'|'decals'|'video_screens'|'prop_sounds'|'vehicles'|'roads'|'challenges'|'rumble'|'rails'|'car_props'|'bloom'|'oob_static'|'cloth'|'hud_meters'|'dirt'|'cutscenes'
+---@param domain 'living_world'|'props'|'carry'|'shadows'|'backdrop'|'respawn'|'exposure'|'ghost'|'decals'|'video_screens'|'prop_sounds'|'vehicles'|'roads'|'challenges'|'rumble'|'rails'|'car_props'|'bloom'|'oob_static'|'cloth'|'hud_meters'|'dirt'|'cutscenes'|'area_grading'
 ---@param patch table|nil
 function sdk.world.set_tuning(domain, patch) end
 ---Request a domain as the game uses it now; read it as `sdk.commands.result(key).value`.
 ---@param key string command result key
----@param domain 'living_world'|'props'|'carry'|'shadows'|'backdrop'|'respawn'|'exposure'|'ghost'|'decals'|'video_screens'|'prop_sounds'|'vehicles'|'roads'|'challenges'|'rumble'|'rails'|'car_props'|'bloom'|'oob_static'|'cloth'|'hud_meters'|'dirt'|'cutscenes'
+---@param domain 'living_world'|'props'|'carry'|'shadows'|'backdrop'|'respawn'|'exposure'|'ghost'|'decals'|'video_screens'|'prop_sounds'|'vehicles'|'roads'|'challenges'|'rumble'|'rails'|'car_props'|'bloom'|'oob_static'|'cloth'|'hud_meters'|'dirt'|'cutscenes'|'area_grading'
 function sdk.world.tuning(key, domain) end
 ---One NPC skater's face, as `sdk.player.set_face` (capability `faces` = 1; at most 64 NPC skaters per mod).
 ---@param id integer the `id` of its living_world events
