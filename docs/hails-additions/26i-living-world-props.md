@@ -870,9 +870,9 @@ No behavior change.
 
 ## Carry: the skater's turn eases in over the first half second (2026-10-18)
 
-Problem (user, asks 15 / 16): prop grab controls "not like retail". Research b240 to b245 checked
+Problem: the prop grab controls did not feel like retail. Research b240 to b245 checked
 every part of the held update against the retail code. The stick frame (the latched grab edge), the right stick's yaw
-about the prop's center, the braking to a stop and the held friction pair already match retail; the user confirmed in
+about the prop's center, the braking to a stop and the held friction pair already match retail; confirmed in
 game that the left stick slides the prop the way it is pushed (2026-10-18: "it slides right. it follows the direction
 of the stick").
 

@@ -827,8 +827,64 @@ pub struct VehiclesPatch {
     /// Model record (a new name, or an existing one to replace) -> its own size, collision, edges and colors.
     #[serde(default)]
     pub shapes: BTreeMap<String, VehicleShapePatch>,
+    /// Material name (the `attrib_material` extra of a GLB material) -> how it takes light.
+    #[serde(default)]
+    pub materials: BTreeMap<String, VehicleMaterialPatch>,
+    /// Reflection picture id (the `environment` extra of a GLB material) -> a PNG of six square faces stacked (+x -x +y -y
+    /// +z -z); `""` = no reflections.
+    #[serde(default)]
+    pub environments: BTreeMap<String, String>,
     /// Scale on both tint colors (retail 1).
     pub paint_gain: Option<f32>,
+}
+
+/// How a car's body or glass takes light. Absent fields keep the base material's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VehicleMaterialPatch {
+    /// The material it starts as (`character.livingworld_vehicles` or `character.livingworld_vehicles_glass`); absent: the material of its own name.
+    pub base: Option<String>,
+    /// Sunlight on the paint, r g b.
+    pub sunlight: Option<[f32; 3]>,
+    /// Light in the shade.
+    pub shade: Option<f32>,
+    /// The sun's glint, r g b, and how tight it is (retail 5 = wide, 60 = a small spot).
+    pub glint: Option<[f32; 3]>,
+    pub glint_sharpness: Option<f32>,
+    /// How much reflections keep to surfaces seen from the side (retail 5; lower = more on surfaces seen head-on).
+    pub reflection_edge: Option<f32>,
+}
+
+impl VehicleMaterialPatch {
+    fn validate(&self) -> bool {
+        let within = |v: f32, max: f32| v.is_finite() && (0.0..=max).contains(&v);
+        self.base.as_ref().is_none_or(|b| !b.is_empty() && b.len() <= 128)
+            && self.sunlight.iter().chain(&self.glint).flatten().all(|v| within(*v, 64.0))
+            && self.shade.is_none_or(|v| within(v, 8.0))
+            && self.glint_sharpness.is_none_or(|v| within(v, 1024.0) && v >= 1.0)
+            && self.reflection_edge.is_none_or(|v| within(v, 32.0))
+    }
+    /// The base material's rows with this patch's numbers.
+    pub fn rows(&self, base: &[[f32; 4]]) -> Vec<[f32; 4]> {
+        let mut rows = base.to_vec();
+        rows.resize(rows.len().max(6), [0.0; 4]);
+        if let Some(c) = self.sunlight {
+            rows[1][..3].copy_from_slice(&c);
+        }
+        if let Some(v) = self.reflection_edge {
+            rows[1][3] = v;
+        }
+        if let Some(c) = self.glint {
+            rows[2][..3].copy_from_slice(&c);
+        }
+        if let Some(v) = self.glint_sharpness {
+            rows[2][3] = v;
+        }
+        if let Some(v) = self.shade {
+            rows[5][3] = v;
+        }
+        rows
+    }
 }
 
 /// A car model's shape, meters, model space (front +Z, left +X, road at y 0). Absent = the base record's; with `bounds`
@@ -876,6 +932,8 @@ impl VehiclesPatch {
             && self.spawn_tables.iter().all(|(k, v)| named(k) && v.len() <= 256 && v.iter().all(named))
             && self.models.iter().chain(&self.glbs).all(|(k, v)| named(k) && named(v))
             && self.shapes.iter().all(|(k, s)| named(k) && s.validate())
+            && self.materials.iter().all(|(k, m)| named(k) && m.validate())
+            && self.environments.iter().all(|(k, v)| named(k) && v.len() <= 128)
     }
 }
 
@@ -1320,7 +1378,7 @@ impl Merge for PedObstaclesPatch {
 }
 impl Merge for VehiclesPatch {
     fn merge(&mut self, b: &Self) {
-        for (mine, later) in [(&mut self.entities, &b.entities), (&mut self.models, &b.models), (&mut self.glbs, &b.glbs)] {
+        for (mine, later) in [(&mut self.entities, &b.entities), (&mut self.models, &b.models), (&mut self.glbs, &b.glbs), (&mut self.environments, &b.environments)] {
             for (k, v) in later {
                 mine.entry(k.clone()).or_insert_with(|| v.clone());
             }
@@ -1330,6 +1388,9 @@ impl Merge for VehiclesPatch {
         }
         for (k, v) in &b.shapes {
             self.shapes.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        for (k, v) in &b.materials {
+            self.materials.entry(k.clone()).or_insert_with(|| v.clone());
         }
         merge_opts!(self, b; paint_gain);
     }
@@ -2117,6 +2178,13 @@ mod tests {
         assert!(valid_patch("vehicles", &json!({"entities": {"my_cab": "taxi01"}, "spawn_tables": {"taxis": ["my_cab"], "sports": []}, "models": {"my_cab": "vehicle_taxi01"}, "glbs": {"vehicle_taxi01": "mods/x/cab.glb"}, "paint_gain": 1.5})));
         assert!(!valid_patch("vehicles", &json!({"entities": {"a": "a"}})));
         assert!(!valid_patch("vehicles", &json!({"paint_gain": -1.0})));
+        assert!(valid_patch("vehicles", &json!({"materials": {"my.paint": {"base": "character.livingworld_vehicles", "glint": [3, 3, 2], "glint_sharpness": 60}}})));
+        assert!(!valid_patch("vehicles", &json!({"materials": {"my.paint": {"glint_sharpness": 0}}})));
+        assert!(!valid_patch("vehicles", &json!({"materials": {"my.paint": {"shine": 1}}})));
+        assert!(valid_patch("vehicles", &json!({"environments": {"my.sky": "mods://x/sky.png", "plain": ""}})));
+        assert!(!valid_patch("vehicles", &json!({"environments": {"": "mods://x/sky.png"}})));
+        let rows = VehicleMaterialPatch { glint: Some([3.0, 2.0, 1.0]), shade: Some(0.5), ..Default::default() }.rows(&[[0.05, 1.0, 12.0, 3.0], [1.5, 1.4, 1.2, 5.0], [8.0, 7.0, 5.0, 5.0]]);
+        assert_eq!((rows[1], rows[2], rows[5]), ([1.5, 1.4, 1.2, 5.0], [3.0, 2.0, 1.0, 5.0], [0.0, 0.0, 0.0, 0.5]));
         assert!(valid_patch("vehicles", &json!({"shapes": {"my_sedan": {"base": "vehicle_sedan01", "wheel_radius": 0.34, "collision": "mods://cars/c.glb", "grab_edge": [[0.7, 1, -2.2], [-0.7, 1, -2.2]], "colors": [[0.1, 0.1, 0.1]]}}})));
         assert!(!valid_patch("vehicles", &json!({"shapes": {"a": {"base": "b", "collision": "C:/x.glb"}}})));
         assert!(!valid_patch("vehicles", &json!({"shapes": {"a": {"base": "b", "grab_edge": [[0, 0, 0]]}}})));

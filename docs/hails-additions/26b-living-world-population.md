@@ -230,7 +230,7 @@ when beyond), the census gate on the focus skater (`+52` vfunc 4, `+1904` bit 0x
 QoL feature). Decisions: one option "NPC draw distance" in the graphics settings, Retail (default) / 1.5x /
 2x / 3x, for peds, NPC skaters and cars together, keeping the density (caps scale with the covered area, so 2x
 range = up to 4x NPCs). Retail has no such option; this is an engine QoL setting, not a retail claim.
-User request, 2026-10-07: a step so no peds spawn; decision (user): a "None" step on this option, first in the
+Added 2026-10-07: a "None" step on this option, first in the
 list, which turns off NPC skaters, peds and cars together (`DrawDistance::NONE` = 0; `LivingWorldSettings::
 user_npcs_off` sets every kind's `enabled` false, so live NPCs despawn with reason Disabled; ranges stay retail;
 kept across mod resets like the draw distance; saved with the other graphics settings). Test: the draw distance

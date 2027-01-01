@@ -530,6 +530,7 @@ impl Stage {
             .chain(movie.class_links.iter().map(|(character, name)| (*character, name)))
             .filter_map(|(character, name)| Some((character, *self.state.classes.get(name)?)))
             .collect();
+        movie.keep_bounds = true;
         movie.initialize_into(&mut self.vm, into)?;
         let root = movie.root;
         // Retail load completion (82E7EF28) flags a root 0x80, not playing 0x40, so it holds frame 0 until play(): docs/hails-additions/31-retail-menus.md#loaded-root-clips-hold
@@ -1483,6 +1484,8 @@ unhandled: {:?}", game.calls, stage.unhandled());
             let from = std::time::Instant::now();
             let draws = stage.draw(|key, movie| set.scene(key, movie)).unwrap();
             eprintln!("DIAG {name}: state {state:?} update {update:?} draw {:?} ({} layers)", from.elapsed(), draws.len());
+            let kept: usize = stage.state.levels.iter().map(|l| l.movie.check_kept_bounds(&stage.vm)).sum();
+            assert!(kept > 0, "{name}: nothing kept");
         }
         let unanswered: Vec<&String> = game.calls.iter().filter(|c| c.starts_with("SkatePark.") || c.starts_with("Game.OnMenu")).collect();
         assert!(unanswered.is_empty(), "ObjectDropper calls nobody answered: {unanswered:?}");

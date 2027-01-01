@@ -382,7 +382,7 @@ Tool: `py -3.13 tools/recomp-trace/veh_trace.py <trace> [--vehicle ADDR]` (saved
 ## 6c. Skitching + AI skaters (combined session `all_20261002_153038`, ~8.5 min, audio+npc+world+traffic)
 **Skitch (measured, screenshots 490 s holding the yellow cab, 509.5 s let go):** vehicle 47CAEDA0.
 - The car's flags byte **+4403 becomes 0xC0 for the whole skitch** (484.15 → 508.46 s; seen nowhere else:
-  91 of 12,740 VEHSTATE samples). User: no special skitch sounds, "the vehicle just changed its logic".
+  91 of 12,740 VEHSTATE samples). No special skitch sounds were heard; only the vehicle's logic changed.
 - While 0xC0: the +3408 field locks at **0.20**, the car accelerates 5.5 → **16.8 m/s (≈60 km/h)** over ~4 s and
   holds 13–16.8 m/s for ~24 s / ~270 m: faster than normal traffic (median 5.8, p90 14.9 m/s).
 - When 0xC0 clears (skater lets go): +3408 → −7.25 and the car **brakes to a stop**: 16.8 → 0.9 m/s in
@@ -430,8 +430,8 @@ after 3–11 s, mean 8–14 m/s, 28–281 m per skitch. Release: the car does NO
 active per minute; they spawn/despawn around the player). Contact mix, player: rolling 60.5 %, air
 27.4 %, manual 5.3 %, slide 2.8 %, grind 0.2 %; AI: rolling 70.5 %, air 15.2 %, manual 6.0 %, slide 2.7 %,
 grind 0.6 %. Speed |v| moving: player median 8.05 / p90 13.3 m/s; AI median 8.2 / p90 11.8 m/s.
-**Gap:** SKATEB's position is the deck contact point only (239 of 6,375 AI samples), so "skate the same
-features as the player" (user) can't be measured yet → next hook change: log the first touching part's
+**Gap:** SKATEB's position is the deck contact point only (239 of 6,375 AI samples), so skating the same
+features as the player can't be measured yet → next hook change: log the first touching part's
 contact point (wheels/trucks/deck) or the board matrix, then measure AI-to-player distance and shared
 features.
 **Fixed (2026-10-02):** SKATEB now logs the first touching part's contact point + part index; PCU check:

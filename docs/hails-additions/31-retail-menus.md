@@ -2396,7 +2396,7 @@ Done so far:
 - Hooks: `skate_core::menus::EntryKind` has one kind per vault class (`map_listing` ... `code_unlocks`), and
   `MenuData::map_nodes` holds the tree (entry, parent, label, sort order). Every node is an entry from the start, so
   each has its hooks (handlers, visible / enabled rules, interceptors) with the hook id `<class>:<key>`
-  (`fe_locations:dist_downtown_aletown`). Greying is the existing rule: no handler, grayed; a tab or folder is
+  (`fe_locations:dist_downtown_aletown`). Graying is the existing rule: no handler, grayed; a tab or folder is
   enabled when something inside it is. `Hide` edits drop a node with everything under it. Test
   `challenge_map_nodes_have_hooks_and_stay_greyed_until_handled`.
 
@@ -2410,9 +2410,9 @@ teleports land off the board (`travel_ex`, `challenge_map::plan`: same map insta
 transition, refused in multiplayer). The pause menu's Challenge Map opens FE 17 with the retail movie whenever the
 installed set has it (the PC overlay's MAPS stays the fallback for older sets). The movie loads since the instance
 guard went to 16384 (it pre-allocates 11 picker rows, ~2838 clips; research b260). GetStuffMenuItems list 3 is the
-header flag (`!(child vt+0x28)`), not the greying: the movie adds a `true` row as a picker header (bytecode of
+header flag (`!(child vt+0x28)`), not the graying: the movie adds a `true` row as a picker header (bytecode of
 UpdateStuffMenuItems: `Not; If` jumps to `AddItem` when false, else `AddSpecificItem(text, mHeaderItem)`), and the
-picker skips headers when it places its highlight; sending the greying there made Downtown a header and A landed on
+picker skips headers when it places its highlight; sending the graying there made Downtown a header and A landed on
 the grayed Industrial row. Grayed rows come from `Game.OnMenuGetItemEnabled` only. Test
 `retail_challenge_map_screen_opens_and_picks_a_location` (data-gated) opens Downtown and picks its first location
 through the movie's picker. B returns to the folder's row and each tab keeps its row (research b261: pop
@@ -3515,6 +3515,28 @@ What the catalog ("New Object") looks like in retail, from the game's code and a
 - **Tuning keys:** `preview_turn`, `preview_angle`, `catalog_tint`.
 - **Not ported / not checked:** the preview's shadow on the darkened ground, and the light edge around skaters behind the
   menu (seen in the recording, its shader is not read).
+
+## Clip bounds are kept until something changes
+A text field that sizes itself updates the `_width` / `_height` of every clip around it (`apt_movie.rs` `resize_parents`). That
+searched every clip of the movie for each parent and measured whole subtrees again at each level: 84 of the 88 ms of a step in the
+Object Dropper's list (2026-12-31, 22 rows).
+
+- `Movie::parents` remembers which clip each clip was made in, so a parent is looked up, not searched.
+- `Movie::measured` keeps the bounds of every sprite walked. `stale(id)` drops a clip and all clips around it; it is called where bounds can
+  change: a seek, attachMovie, createTextField, removeMovieClip, an adopted empty clip, new text, and `_width` / `autoSize` writes on a text field.
+- Only the front-end stage keeps bounds (`keep_bounds`): the HUD hosts do not report an `autoSize` write in every letter case.
+
+| Step | Before | After |
+|---|---|---|
+| Next item | 88 ms | 5 ms |
+| Next group | 29 ms | 1.5 ms |
+| Open a group | 115 ms | 14 ms |
+
+In the game (12-31, eight ramps in the list): the worst frame while stepping went from 81 to 130 ms down to 23 to 24 ms.
+
+The table is a release build, menu script time only. Every parent and every size was compared with the old search and a fresh measurement in the 333 menu, HUD
+and challenge tests: no difference. `retail_object_dropper_lights_the_row_under_the_cursor` checks the kept sizes after each step (needs the
+player's menu files).
 
 ## Object Dropper quick menu
 

@@ -419,8 +419,7 @@ file whose time moved; see "Setup speed pass: speech decode and refresh check" b
 
 **Change.** setup.py keeps only the version check before the window (0.75 s measured on the user's installation);
 the file check runs once, inside `install()` on the worker thread, and `damaged(report=...)` shows
-"Checking your installed game files: <group> (n of N)..." in the window while the progress bar runs (user, 2026-10-15:
-"make it show a progress screen while it rechecks every game file it had installed"). The groups that get prepared
+"Checking your installed game files: <group> (n of N)..." in the window while the progress bar runs (2026-10-15). The groups that get prepared
 are unchanged; the label now says setup checks the installed files first.
 
 **Files.** `tools/setup.py`, `tools/asset_pipeline/install.py`, `tools/asset_pipeline/group_receipts.py`,
@@ -467,7 +466,7 @@ Steps are reported from any thread with [`stage`] (a step: "Loading physics") an
 
 **Setup windows in the project's look (ask 611).** The setup window (`tools/setup.py`) and the updater (`tools/updater.py`) use one tkinter theme, `tools/ui_theme.py`: the splash's palette (near-black background, the gray caps title, bright body text, the maple ply gold for the action button and the progress bar, amber for warnings), Segoe UI, the `clam` ttk base so the colors apply on Windows. Titles read like the splash ("UPDATING GAME FILES", "SET UP SKATE 3 RUST ENGINE", "UPDATES"); the updater's two em dashes in its title and lead went. The updater imports the theme from beside itself first (a script run and PyInstaller's analysis of `tools/updater.py`, whose package has no `--paths` root) and falls back to `tools.ui_theme`. Checked: screenshot of the first-install window; Python tests `test_update*` (22), `test_setup*` (24), `test_versions` (9) pass.
 
-**Open.** Partial staging cleanup after a cancelled refresh (`remove_stale_installations` on the next run, b172 unverified); a packaged `support/skate3setup.exe` older than this change does not know the two flags (it fails at argument parsing), so a development copy with a stale packaged helper needs it rebuilt.
+**Open.** Partial staging cleanup after a canceled refresh (`remove_stale_installations` on the next run, b172 unverified); a packaged `support/skate3setup.exe` older than this change does not know the two flags (it fails at argument parsing), so a development copy with a stale packaged helper needs it rebuilt.
 
 ## Code reference: startup_loading.rs
 

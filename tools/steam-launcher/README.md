@@ -12,15 +12,15 @@ What it does:
   (HOME = back, the T / W rocker moves, SET selects, START/STOP plays, POWER closes). It swings open from its hinge when
   it starts and shut when it closes, and wears fresh skate-session scrawl and scuffs every start
   (`SkateLauncher.exe --wear-test <out.txt> <out.png>` checks one start's wear stays off the UI). It hides while a game runs, so the game gets the front and Steam's gamepad layout, and comes
-  back with the session's result when the game closes. Every screen is the camera's own LCD menu: a list with the
-  selected option's info beside it (its full name, READY or why it is not available, what it does and, for the play
-  options, what it records: FILES / GAME LOG rows from launcher.ps1 `entries` columns 8 and 9). A worn skate sticker,
+  back with the session's result when the game closes. It starts on your game, with a tab for each
+  console (left / right change the game, LB / RB or Tab the console, START/STOP plays, A opens the menu); every menu is a
+  list with the selected option's details beside it ([doc 63](../../docs/hails-additions/63-launcher-games.md)). A worn skate sticker,
   picked once per user, sits on the camera (`camcorder-sticker.txt`; PNGs in `stickers\` in the state folder replace
   the built-in set). Details: [doc 41](../../docs/hails-additions/41-launcher-camcorder-viewfinder.md#change).
   `SkateLauncher.exe --snapshot <out.png> [main|versions|tools|setup|play|play-traceall|waiting|fetching|checking|job|build|failed][@<0..1>][#<seed>] [<w>x<h>]` draws one screen at 1920x1080
   into a PNG and exits (checking the look without opening the window; `@0.5` = halfway through the power-on, `#7` = the
   sticker from seed 7). `SkateLauncher.exe --bench <out.txt> [<w>x<h>]` writes the time per frame through the power-on.
-  The window opens centred on the main monitor. `SkateLauncher.exe --same-monitor` (or Tools > "Open on", saved as
+  The window opens centered on the main monitor. `SkateLauncher.exe --same-monitor` (or Tools > "Open on", saved as
   `open-on-launching-monitor.txt` in the state folder) opens it on the monitor of the window it was started from
   (Steam, Explorer), or under the mouse when there is none.
 - **Builds:** while a version builds, the window shows cargo's own step count as a progress bar, the crate being

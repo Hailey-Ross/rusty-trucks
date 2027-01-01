@@ -5,7 +5,7 @@ Evidence: the local peds research note (this work) and the local living world re
 speech). Tags in this doc: **(code)** from the retail code, **(data)** from the disc data, **(recomp)** observed in the
 recomp only. The retail code and data are the source of truth (user, 2026-10-04).
 
-**Delivery (user, 2026-10-04): NPC skaters and all ped work go upstream as ONE PR**, "Living world: NPC skaters and
+**Delivery (2026-10-04): NPC skaters and all ped work go upstream as ONE PR**, "Living world: NPC skaters and
 pedestrians". The milestones below are internal steps of that PR, not separate PRs. Parts marked **[shared]** are
 designed once for both peds and NPC skaters (`npc-skaters-design.md` covers the skater side).
 
@@ -17,7 +17,7 @@ override; every system has an engine-facing and a mod-facing entry point; mod di
   same census, radii, density, looks, walking on sidewalks and crosswalks, the same reactions to the skater (bump
   stumble / knock-down, warn, chase + takedown, tazer, flee, cheering, slam / trick reactions, greetings,
   conversations, phone calls, sitting and props), the same speech and sounds (already ported, waiting for publishers).
-- Also in scope (user, 2026-10-04): **zombie mode** (the "zombie" cheat: `ZombieFollow`, zombie anim set / takedown /
+- Also in scope: **zombie mode** (the "zombie" cheat: `ZombieFollow`, zombie anim set / takedown /
   chase records, no census cap, NPC skaters off) and the **pros / marquee actors standing around free skate** (the
   `marquee` / `marquee_photographer` / `_horn` / `_board` animation sets, `IP_` and `PHOT_` clips).
 - Non-goals for this PR: security guards / no-skate zones (Skate 2 only, `npc-livingworld-re` §5), challenge crowds
@@ -195,7 +195,7 @@ Order of value: M0-M2 give visible walking peds with footsteps; M3-M5 make them 
 
 ## 8. Questions for the user: answered 2026-10-04
 1. ~~Time of day?~~ Fixed (user). No time-based census.
-2. ~~Zombie mode?~~ The "zombie" cheat (id 5): peds chase and attack you, yellow screen, free skate only (user).
+2. ~~Zombie mode?~~ The "zombie" cheat (id 5): peds chase and attack you, yellow screen, free skate only.
    **In scope.** Code: `IsZombieMode` = cheat query `*(0x830CFD94)+212` vfunc 156; it also lifts the census cap and
    turns ambient NPC skaters off (`peds-re.md` Answers).
 3. ~~Online peds?~~ **No ambient peds or traffic spawn in an online game (code):** the census spawn pass needs the

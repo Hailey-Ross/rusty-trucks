@@ -1189,8 +1189,8 @@ skate-game `hand_prop_proxy_group_by_mass`, data-gated `a_thrown_can_reaches_the
   it is reached and ends with the clips (log `PED_PLUGIN_MOTION ped=#N Sit ended mid-clip, standing up`). Applies to
   every plugin motion with a held cycle (data-driven by `plugin_motion` steps; nothing new for mods to set).
   Test: skate-core `a_sit_ended_during_stand2sit_stands_up_once_seated`.
-  Play test (user, 2026-10-13, session `hails-additions/logs/game-20261013-170436`): "I moved a bench as a ped
-  started sitting and she properly stood up once she finished sitting."
+  Play test (2026-10-13, session `hails-additions/logs/game-20261013-170436`): a bench moved as a ped started
+  sitting; the ped stood up properly once done sitting.
 
 ## Zombie mode: zombies chase the skater (2026-10-13)
 
@@ -1231,7 +1231,7 @@ Nothing in our engine posted the `zombiemode` mood event, so the result could ne
   (console cadence).
 - Multiplayer: one post per observer in `player_list` (retail has one local skater).
 
-### Second pass after the user watched the muted test (user: "I was watching the muted test, now make it match retail code")
+### Second pass, matching the retail code
 With the broadcast alone only 2 or 3 of 31 peds chased and none followed: every ped got the chase want at any distance,
 most hit `CancelChase` (the player's group used the `global` record, max 5 chasers) and suppressed their mood for 5.5 s,
 over and over. Two more retail rules were missing:
@@ -1266,8 +1266,8 @@ over and over. Two more retail rules were missing:
   records and the vision test: 17 on ZombieFollow, chasers rising 1 -> 7 as they come within 5 m, cancels only right
   after a takedown ends the chase group (retail: a group with an end reason takes no new chasers). No panics.
 
-### Sitting and gathering rates (user: "peds seem to be too interested in sitting over just walking around. Peds also
-seem to congregate too often")
+### Sitting and gathering rates
+Peds seemed to sit and gather too often instead of walking around.
 Research b103 (re-checked the data and our file:lines): every knob
 checked matches retail. Stock `plugin_odds` for `waypoint_sit` are 0.7 to 0.8 for most ped types (adult_male 0.8, bum
 0.3) [data]; the offer radius is the prop class field `E2101F2B` (sit 10 m) [data], read at skate-game
@@ -2220,8 +2220,8 @@ From the stuck-ped research for the laptop session 2026-10-17 (b175, b176):
 
 ## Peds fell over too easily at slow speeds: the reaction reads the torso only (2026-10-18)
 
-- **Problem:** laptop session 2026-10-18 22:01 (trace-all, notes `game-20261018-220128.notes.log`), the user: "much
-  better but they are a tiny bit too easy to knock over at slow speeds" (on the board and on foot). Six knock-downs
+- **Problem:** laptop session 2026-10-18 22:01 (trace-all, notes `game-20261018-220128.notes.log`): much
+  better, but still a bit too easy to knock over at slow speeds (on the board and on foot). Six knock-downs
   at part speeds of 0.65 to 2.59 m/s.
 - **Root cause:** the 3.0 m/s linear gate was never crossed in those knock-downs; the angular gate (|w| > 3.0 rad/s)
   was. Their `PED_BODY_CONTACT` lines show part_spin 6.4 to 11.4 (the three slow contacts without a knock-down: 1.4

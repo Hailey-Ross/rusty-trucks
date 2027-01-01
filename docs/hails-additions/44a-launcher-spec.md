@@ -258,6 +258,9 @@ fold/hide around a fullscreen game on Wayland / Steam Deck; (3) self-update of a
 
 ## 6. Camcorder look (repaint in egui)
 
+The rows about the LCD (scene, status row, lists, info panel, job card, splash, footer) describe the first version. The
+screen was replaced on 2026-12-31: [doc 63](63-launcher-games.md). The body, keys, swing and wear still apply.
+
 Unit space 1240 x 760, scaled uniformly and centered (Render C:1251-1265). Panel `PanelR` (20,20,1172,720) radius 34,
 screen `ScreenR` (172,52,990,557) (C:1161). Colors: Plastic 54,56,62; PlasticHi 100,103,112; PlasticDark 24,25,29;
 Print 200,202,208; RecRed 230,40,32 (C:1162-1163); LCD ink 244,246,250, dim 168,178,196, amber hi 255,198,88 / lo

@@ -1354,8 +1354,8 @@ follow-up.
 
 **Verification.** Session 10 (2026-10-16, this change, 241 s, 5 tows, 16 speech lines started): no hitch over 100 ms
 (session 9 on the build before: 20, 15 of them at a first play); the worst two (68, 52 ms) were render frames with
-no audio system over 1 ms. User: "there we some minor hitches but nothing as bad as before." and "no notice of ped
-lines but they really didn't talk much while i was playing".
+no audio system over 1 ms. In play: some minor hitches, far fewer than before; no ped
+lines noticed.
 
 ## Skitching: both bumpers keep the one pressed first (2026-10-16)
 
@@ -1391,14 +1391,14 @@ the re-oriented held copy (ends swapped, +112 negated, reverse bit toggled), the
 
 **Open.** Whether the geometry's points are the raw control points or a smoothed list (b148: medium, control points).
 
-## Skitching: the latch point is the edge's centreline crossing (2026-10-16)
+## Skitching: the latch point is the edge's centerline crossing (2026-10-16)
 
 **Problem** [code]. The latch (`82D39D98`) timed each candidate edge from the point of its chord closest to the skater's
 center of mass (`ground_runtime/skitch.rs`).
 
 **Retail** [code, research b149, verified the formula in the pseudocode]. Both edge ends (swapped so the second has
 the larger box-local x) go into the query box's frame; the point is where the edge crosses the box's local x = 0 plane,
-the skater's centreline: t = l1.x / (l1.x - l2.x), unclamped, no fallback (a parallel edge gives NaN, and the time's
+the skater's centerline: t = l1.x / (l1.x - l2.x), unclamped, no fallback (a parallel edge gives NaN, and the time's
 fsel turns it into 0). The query's segment test (`82ADD910`) is against a sphere of radius |extents| at the box
 center (`82ADD6A8`), which ours already does.
 
@@ -1970,6 +1970,19 @@ proof1.tsv TRAFLIGHT2, controller 0: the first line (one tick in, 0.483 left) th
 
 **Change (ours, not retail).** `shapes` in the `vehicles` tuning domain: model record -> `{base, bounds, wheel_radius, collision, grab_edge, grind_edges, colors, finishes}`. `finishes` lists paint finishes from 0 (matte: no reflection picture, a quarter of the highlight) to 1 (glossy, the retail shader unchanged); each car draws one from its spawn seed, and only the paint changes, not chrome, lights or glass. The disc's cars are all glossy. `base` is an existing record; everything left out stays the base's. With `bounds` or `collision` given, the base's collision and edges are dropped, because they sit on the base's body. `collision` is a triangle GLB inside the mods folder (4,096 triangles at most; unreadable: a warning and the base's or a box from `bounds`). A new record name works with `models = {my_car = "my_sedan"}` and `glbs = {my_sedan = "mods://..."}`. A car keeps the shape it spawned with. Model space: front +Z, left +X, road at y 0.
 
+**How paint takes light (ours, not retail).** `materials` in the same domain: a name -> `{base, sunlight, shade, glint, glint_sharpness,
+reflection_edge}`. A GLB material uses it when its `attrib_material` extra is that name; everything left out is the base material's. The numbers go
+into the retail shader's rows (`m_params` row 1 rgb / w, row 2 rgb / w, row 5 w), worked out when a car is drawn, so the order in which mods and car
+data load does not matter. A changed number shows on cars that come next.
+
+The paint texture's alpha, squared, scales the glint and the reflections. The game's sedans have about 0.2 to 0.3 there and the taxi 0.04; the
+example cars have 0.6, so with the game's wide glint (sharpness 5) their hoods went white in the sun. Their `bettercars.paint` uses a
+sharpness of 80, less sunlight and more light in the shade, and keeps most reflections to surfaces seen from the side.
+
+**What paint reflects (ours, not retail).** `environments` in the same domain: a name -> `mods://<folder>/<picture>.png`, six square faces
+stacked top to bottom (+X, -X, +Y, -Y, +Z, -Z). A GLB material uses it when its `environment` extra is that name. The example cars share
+`bettercars.sky`, a drawn daylight sky. A bright sky washes the color out of hoods and roofs, so its values stay in the lower half.
+
 The drawn GLB: nodes named `LeftFront_wheel`, `RightFront_wheel`, `LeftRear_wheel_1`, `RightRear_wheel_1` (and `_2`) spin around X. Materials whose name starts with `vehicle_chassis` / `vehicle_glass` use the retail car shaders (paint texels: green near 0, blue = the car's color, red = the second color; extras `environment` and `attrib_material`); every other material is drawn as glTF PBR.
 
 `sdk.world.traffic_cars(key)` asks for the cars on the road: id, type, model, position, forward, velocity and bounds.
@@ -2000,7 +2013,7 @@ on the disc's scale: its sedans use 0.95 for white, 0.64 for silver, 0.08 to 0.1
 **Problem.** A mod could change which cars spawn but not where they drive: the road network came only from the map's `roads.bin`.
 
 **Change (ours; retail's roads are map data only).** A `roads` world tuning domain (`sdk.world.set_tuning("roads", {roads = {name = {...}}})`, capability `world_tuning`; first writer wins per road name; the map's roads only when the mod stops):
-- A road is a center line (`points`, 2 to 256) from node `from` to node `to`, `lanes` each way (1 to 4, default 1), `lane_width` (2 to 8 m, 3.5), `speed_limit` (1 to 60 m/s, 11) and `two_way` (true). A two-way road is two segments over the same node ends with the lanes right of the line in each direction; a one-way road centres its lanes on the line. Straight pieces between the points; lane changes allowed (manoeuvre bit 0x02).
+- A road is a center line (`points`, 2 to 256) from node `from` to node `to`, `lanes` each way (1 to 4, default 1), `lane_width` (2 to 8 m, 3.5), `speed_limit` (1 to 60 m/s, 11) and `two_way` (true). A two-way road is two segments over the same node ends with the lanes right of the line in each direction; a one-way road centers its lanes on the line. Straight pieces between the points; lane changes allowed (manoeuvre bit 0x02).
 - Nodes are named; roads sharing a node name meet there. Up to four road ends per node (the network's `ENDS`). Where roads arrive and leave, an unsignalled junction joins every arriving lane to each other leaving road, lane for lane (the last lane where the leaving road has fewer), never straight back the way it came; a node with one road end is a dead end, where cars leave as at a map edge.
 - Ids: segments and nodes hash the mod's names (FNV-1a over `mod_road:<kind>:<name>`), apart from the disc's.
 - In game: `PopulationState` keeps the map's road input (`roads_stock`) and rebuilds the network with the mods' roads (`set_road_patch`, also after every world load); a road the network refuses is logged and left out. A rebuild bumps `roads_revision`; `drive_traffic` then retires the cars (their cursors index the old network) and the census spawns new ones. `sdk.engine.inspect(key, "world_tuning:roads")` gives the segment and junction counts.

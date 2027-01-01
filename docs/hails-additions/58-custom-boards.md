@@ -92,7 +92,7 @@ Black griptape, cut Cracked glass, teal in the cuts.
 |---|---|
 | Standard bearings, griptape cut Cracked glass | Glowing Slime bearings, green griptape cut Barbed wire |
 
-`tools/mod-kit` turns a picture into deck art and a GIF into a moving picture, and starts a new mod.
+The [mod kit](64-mod-kit.md) turns a picture into deck art and a GIF into a moving picture, and starts a new mod.
 
 ## How it works
 - The player's part stays as it is, hidden. A second mesh with its own material is drawn beside it, on the same joints, so the

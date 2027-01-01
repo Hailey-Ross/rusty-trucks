@@ -98,7 +98,11 @@ pub(crate) fn unknown_game(id: &str) -> String {
 impl Manifest {
     pub fn validate(&self) -> Result<(), String> {
         if !valid_id(&self.id) || self.api != 2 {
-            return Err("Invalid ID or unsupported API (expected 2)".into());
+            return Err(if self.api == 2 {
+                format!("mod.json: id {:?} may use only a to z, 0 to 9 and . _ - (at most 64)", self.id)
+            } else {
+                format!("mod.json: api is {}, but this game needs 2", self.api)
+            });
         }
         if game_name(&self.game).is_none() {
             return Err(unknown_game(&self.game));
@@ -108,26 +112,26 @@ impl Manifest {
             || self.author.len() > 120
             || self.description.len() > 2048
         {
-            return Err("Invalid metadata length".into());
+            return Err("mod.json: name must be 1 to 120 letters, author at most 120 and description at most 2048".into());
         }
         if self.version.split('.').count() != 3
             || self.version.split('.').any(|p| p.parse::<u32>().is_err())
         {
-            return Err("version must be MAJOR.MINOR.PATCH".into());
+            return Err(format!("mod.json: version {:?} must look like 1.0.0", self.version));
         }
         if self.entry.is_empty()
             || self.entry.contains("..")
             || self.entry.contains('\\')
             || self.entry.contains(':')
         {
-            return Err("invalid entry path".into());
+            return Err(format!("mod.json: entry {:?} must be a file in the mod's folder, such as main.lua", self.entry));
         }
         if self.settings.len() > 24 {
-            return Err("At most 24 settings".into());
+            return Err("mod.json: at most 24 settings".into());
         }
         for (key, s) in &self.settings {
             if !valid_id(key) || s.label.len() > 120 || s.description.len() > 512 {
-                return Err(format!("Invalid setting {key}"));
+                return Err(format!("mod.json: setting {key:?}: its name may use only a to z, 0 to 9 and . _ -, its label at most 120 letters and its description 512"));
             }
             if s.kind == "number"
                 && !(s
@@ -137,7 +141,7 @@ impl Manifest {
                     && s.step.is_some_and(|v| v.is_finite() && v > 0.))
             {
                 return Err(format!(
-                    "{key}: numbers need finite min, max and positive step"
+                    "mod.json: setting {key}: a number needs min, max and a step above 0"
                 ));
             }
             if s.kind == "choice"
@@ -145,10 +149,10 @@ impl Manifest {
                     || s.choices.len() > 32
                     || s.choices.iter().any(|c| c.len() > 128))
             {
-                return Err(format!("{key}: invalid choices"));
+                return Err(format!("mod.json: setting {key}: choices must be 1 to 32 texts of at most 128 letters"));
             }
             if !s.accepts(&s.default) {
-                return Err(format!("{key}: invalid type/default"));
+                return Err(format!("mod.json: setting {key}: type must be boolean, number, string or choice, and default must fit it"));
             }
         }
         Ok(())

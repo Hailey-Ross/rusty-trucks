@@ -1,9 +1,12 @@
 //! The camcorder LCD panel look, ported from SkateLauncher.cs (LcdPanel, LcdCanvas and their helpers; doc 41, 44a 6)
 //! function by function with its coordinates, colors, fonts and timings: a 1240 x 760 unit space for the panel, and
-//! the LCD laid out in a 340-wide space over the dusk skate-spot scene.
+//! the LCD (playback.rs).
 use std::sync::Arc;
 
 use eframe::egui::{self, epaint, pos2, vec2, Color32, FontFamily, FontId, Pos2, Rect, Shape, Stroke};
+
+#[path = "playback.rs"]
+pub mod playback;
 
 pub const DEV: egui::Vec2 = vec2(1240.0, 760.0);
 const PANEL_R: Rect = Rect { min: pos2(20.0, 20.0), max: pos2(1192.0, 740.0) };
@@ -13,14 +16,6 @@ const PLASTIC: Color32 = Color32::from_rgb(54, 56, 62);
 const PLASTIC_HI: Color32 = Color32::from_rgb(100, 103, 112);
 const PLASTIC_DARK: Color32 = Color32::from_rgb(24, 25, 29);
 const PRINT: Color32 = Color32::from_rgb(200, 202, 208);
-const REC_RED: Color32 = Color32::from_rgb(230, 40, 32);
-const LCD_INK: Color32 = Color32::from_rgb(244, 246, 250);
-const LCD_DIM: Color32 = Color32::from_rgb(168, 178, 196);
-const LCD_AMBER_HI: Color32 = Color32::from_rgb(255, 198, 88);
-const LCD_AMBER_LO: Color32 = Color32::from_rgb(238, 124, 12);
-const LCD_AMBER: Color32 = Color32::from_rgb(255, 172, 44);
-const LCD_GREEN: Color32 = Color32::from_rgb(124, 220, 96);
-const LCD_RED: Color32 = Color32::from_rgb(255, 98, 86);
 
 /// .NET's System.Random (the subtractive generator), so seeded layouts (the skyline, the wear) match the C# window.
 pub struct NetRandom {
@@ -97,6 +92,12 @@ pub fn install_fonts(ctx: &egui::Context) {
         list.extend(defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
         defs.families.insert(FontFamily::Name(name.into()), list);
     }
+    for (name, bytes) in playback::fonts() {
+        defs.font_data.insert(name.to_owned(), Arc::new(egui::FontData::from_static(bytes)));
+        let mut list = vec![name.to_owned()];
+        list.extend(defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
+        defs.families.insert(FontFamily::Name(name.into()), list);
+    }
     ctx.set_fonts(defs);
 }
 
@@ -152,13 +153,15 @@ pub struct View<'a> {
     pub info: &'a str,
     pub hint: &'a str,
     pub records: &'a [String],
-    pub version: &'a str,
-    pub version_status: &'a str,
-    pub last: &'a str,
-    pub send: &'a str,
+    /// The game and console the page belongs to, top right.
+    pub context: &'a str,
+    /// Rows read "name: value", with the value at the right end.
+    pub values: bool,
+    /// LB and RB change the console on this page.
+    pub consoles: bool,
+    pub picker: Option<&'a playback::Picker>,
+    pub footage: Option<playback::Footage>,
     pub job: Option<JobView<'a>>,
-    pub recording: bool,
-    pub tape: f32,
     pub splash: Option<&'a str>,
     /// The start check: seconds since it began, and Some(armed) while B can skip its self-update fetch.
     pub splash_secs: f32,
@@ -205,18 +208,8 @@ pub struct Hits {
     pub empty_click: bool,
 }
 
-fn rgba(a: u8, c: Color32) -> Color32 {
-    let [r, g, b, _] = c.to_srgba_unmultiplied();
-    Color32::from_rgba_unmultiplied(r, g, b, a)
-}
 fn argb(a: u8, r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
-}
-fn mix(a: Color32, b: Color32, k: f32) -> Color32 {
-    // Color32 holds premultiplied channels: mix the unmultiplied ones, or the alpha is applied twice.
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k) as u8;
-    let (a, b) = (a.to_srgba_unmultiplied(), b.to_srgba_unmultiplied());
-    Color32::from_rgba_unmultiplied(m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2]), a[3])
 }
 fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -341,53 +334,6 @@ impl Ctx<'_> {
         let x = match h { Align::Near => rr.left() + pad, Align::Center => rr.center().x, Align::Far => rr.right() - pad };
         let y = match v { Align::Near => rr.top() + (line_h - size * 1.2).max(0.0) * 0.35, Align::Center => rr.center().y - galley.size().y / 2.0, Align::Far => rr.bottom() - galley.size().y };
         self.painter.with_clip_rect(rr.expand(self.xf.s(1.0))).galley(pos2(x, y), galley, c);
-    }
-    /// `MeasureString` width.
-    fn measure(&self, s: &str, f: Font) -> f32 {
-        let galley = self.painter.layout_no_wrap(s.to_owned(), FontId::new(self.xf.s(f.size), FontFamily::Name(f.family.into())), Color32::WHITE);
-        // GDI MeasureString: the advance plus 1/6 em of padding on each side.
-        galley.size().x / self.xf.sy + f.size / 3.0
-    }
-    /// `MeasureString` height with wrapping at `w`.
-    fn measure_h(&self, s: &str, f: Font, w: f32) -> f32 {
-        let galley = self.painter.layout(s.to_owned(), FontId::new(self.xf.s(f.size), FontFamily::Name(f.family.into())), Color32::WHITE, (self.xf.s(w) - self.xf.s(f.size / 3.0)).max(1.0));
-        galley.rows.len() as f32 * f.height()
-    }
-    fn shadow_text(&self, s: &str, f: Font, c: Color32, x: f32, y: f32) {
-        let r = Rect::from_min_size(pos2(x + 0.6, y + 0.7), vec2(400.0, f.height()));
-        self.write(s, f, argb(170, 0, 0, 0), r, Align::Near, Align::Near, false);
-        self.write(s, f, c, Rect::from_min_size(pos2(x, y), vec2(400.0, f.height())), Align::Near, Align::Near, false);
-    }
-    /// `Glass`: a translucent panel with a fine light edge.
-    fn glass(&self, r: Rect, rad: f32) {
-        let pts = round_pts(r, rad);
-        self.fill_vgrad(&pts, r.top() - 1.0, r.bottom() + 1.0, argb(196, 44, 54, 80), argb(222, 10, 13, 22));
-        self.stroke_poly(&pts, 0.6, argb(76, 255, 255, 255));
-        self.line(pos2(r.left() + rad, r.top() + 1.0), pos2(r.right() - rad, r.top() + 1.0), 0.6, argb(46, 255, 255, 255));
-    }
-    /// `Gloss`: a glossy bar with a sheen over its top half.
-    fn gloss(&self, r: Rect, rad: f32, top: Color32, bottom: Color32) {
-        let pts = round_pts(r, rad);
-        self.fill_vgrad(&pts, r.top() - 0.5, r.bottom() + 0.5, top, bottom);
-        let sheen = Rect::from_min_size(pos2(r.left() + 0.8, r.top() + 0.5), vec2(r.width() - 1.6, r.height() * 0.48));
-        if sheen.width() > 1.0 && sheen.height() > 0.5 {
-            self.fill_vgrad(&round_pts(sheen, rad * 0.8), sheen.top() - 0.5, sheen.bottom() + 0.5, argb(120, 255, 255, 255), argb(18, 255, 255, 255));
-        }
-    }
-}
-
-/// The LCD fonts, sized from the layout height (LcdCanvas).
-struct Osd {
-    big: Font,
-    row: Font,
-    small: Font,
-    tiny: Font,
-    logo: Font,
-}
-
-impl Osd {
-    fn new(h: f32) -> Osd {
-        Osd { big: Font::new("segsb", h / 13.5), row: Font::new("segsb", h / 17.5), small: Font::new("seg", h / 21.0), tiny: Font::new("segsb", h / 29.0), logo: Font::new("segl", h / 5.2) }
     }
 }
 
@@ -679,7 +625,7 @@ pub fn paint(ui: &mut egui::Ui, view: &View, t: f32, open: f32, level: f32, wear
     c.fill_ellipse(Rect::from_min_size(pos2(1144.0, 30.0), vec2(12.0, 12.0)), Color32::from_rgb(14, 14, 16));
     c.fill_poly(&round_pts(grow(SCREEN_R, 13.0), 10.0), Color32::from_rgb(8, 8, 10));
     if level > 0.0 {
-        lcd_canvas(&c, view, t, &mut items);
+        playback::paint(&c, view, t, &mut items);
         if level < 1.0 { c.fill_rect(SCREEN_R, argb((255.0 * (1.0 - level)) as u8, 6, 7, 9)); }
     } else {
         c.fill_rect(SCREEN_R, Color32::from_rgb(16, 17, 20));
@@ -778,377 +724,13 @@ fn tape_glyph(c: &Ctx, kind: usize, r: Rect) {
     }
 }
 
-/// `LcdCanvas`: the screen's content in a 340-wide layout space over the scene.
-fn lcd_canvas(panel: &Ctx, view: &View, t: f32, items: &mut Vec<(Rect, usize)>) {
-    let w = 340.0f32;
-    let h = (340.0 * SCREEN_R.height() / SCREEN_R.width()).round();
-    let k = SCREEN_R.width() / w;
-    let xf = Xf { ox: panel.xf.ox + SCREEN_R.left() * panel.xf.sx, oy: panel.xf.oy + SCREEN_R.top() * panel.xf.sy, sx: panel.xf.sx * k, sy: panel.xf.sy * (SCREEN_R.height() / h), swing: panel.xf.swing, hinge: panel.xf.hinge };
-    let clip = panel.xf.r(SCREEN_R);
-    let painter = panel.painter.with_clip_rect(clip);
-    let o = Ctx { painter: &painter, xf };
-    o.fill_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h)), Color32::from_rgb(6, 8, 14));
-    let osd = Osd::new(h);
-    if view.splash.is_none() {
-        scene(&o, w, h);
-    }
-    let foot = osd.small.height() + 4.0;
-    let lane = 15.0;
-    let top = osd.row.height() + 7.0;
-    let bottom = h - foot - lane - 2.0;
-    if let Some(stage) = view.splash {
-        lcd_splash(&o, &osd, w, h, t, stage, view.splash_secs);
-    } else {
-        lcd_status(&o, &osd, w, view);
-        if let Some(job) = &view.job {
-            lcd_job(&o, &osd, w, top, bottom, t, job);
-        } else {
-            let mut local = Vec::new();
-            lcd_page(&o, &osd, view, w, top, bottom, t, &mut local);
-            for (r, i) in local {
-                let u = Rect::from_min_size(pos2(SCREEN_R.left() + r.left() * SCREEN_R.width() / w, SCREEN_R.top() + r.top() * SCREEN_R.height() / h), vec2(r.width() * SCREEN_R.width() / w, r.height() * SCREEN_R.height() / h));
-                items.push((u, i));
-            }
-        }
-    }
-    lcd_board(&o, t, h - foot - 2.0, w);
-    lcd_foot(&o, &osd, view, w, h);
-}
-
-/// `Scene`: a skate spot at dusk (sun, skyline, stairs with a handrail, a ledge), dimmed under the menus.
-fn scene(o: &Ctx, w: f32, h: f32) {
-    let hz = h * 0.62;
-    o.card(Rect::from_min_size(pos2(0.0, 0.0), vec2(w, hz)), 0.0, Color32::from_rgb(34, 46, 104), Color32::from_rgb(222, 128, 78), Color32::TRANSPARENT, 0.0);
-    o.fill_ellipse(Rect::from_min_size(pos2(w * 0.68, hz - h * 0.17), vec2(h * 0.16, h * 0.16)), argb(200, 252, 210, 136));
-    let mut rnd = NetRandom::new(5);
-    let mut x = 0.0;
-    while x < w {
-        let bw = w * (0.024 + rnd.next_double() as f32 * 0.045);
-        let bh = h * (0.05 + rnd.next_double() as f32 * 0.18);
-        o.fill_rect(Rect::from_min_size(pos2(x, hz - bh), vec2(bw, bh)), Color32::from_rgb(44, 34, 56));
-        x += bw + 1.0;
-    }
-    o.card(Rect::from_min_size(pos2(0.0, hz), vec2(w, h - hz)), 0.0, Color32::from_rgb(82, 68, 70), Color32::from_rgb(30, 26, 30), Color32::TRANSPARENT, 0.0);
-    let (sx0, sy0, step_w, step_h) = (w * 0.6, h * 0.7, w * 0.08, h * 0.06);
-    let mut stairs = vec![pos2(sx0, h), pos2(sx0, sy0)];
-    for i in 0..5 {
-        stairs.push(pos2(sx0 + (i + 1) as f32 * step_w, sy0 + i as f32 * step_h));
-        stairs.push(pos2(sx0 + (i + 1) as f32 * step_w, sy0 + (i + 1) as f32 * step_h));
-    }
-    stairs.push(pos2(w, sy0 + 5.0 * step_h));
-    stairs.push(pos2(w, h));
-    // Not convex: fill it as rectangles step by step.
-    for i in 0..5 {
-        let x0 = sx0 + i as f32 * step_w;
-        o.fill_rect(Rect::from_min_max(pos2(x0, sy0 + i as f32 * step_h), pos2(x0 + step_w, h)), Color32::from_rgb(54, 48, 54));
-    }
-    o.fill_rect(Rect::from_min_max(pos2(sx0 + 5.0 * step_w, sy0 + 5.0 * step_h), pos2(w, h)), Color32::from_rgb(54, 48, 54));
-    let lw = (h / 190.0).max(1.0);
-    for i in 0..5 {
-        o.line(pos2(sx0 + i as f32 * step_w, sy0 + i as f32 * step_h), pos2(sx0 + (i + 1) as f32 * step_w, sy0 + i as f32 * step_h), lw, argb(130, 222, 156, 112));
-    }
-    o.fill_rect(Rect::from_min_size(pos2(w * 0.05, h * 0.74), vec2(w * 0.3, h * 0.07)), Color32::from_rgb(74, 68, 70));
-    o.line(pos2(w * 0.05, h * 0.74), pos2(w * 0.35, h * 0.74), lw, argb(150, 222, 156, 112));
-    let rail = argb(170, 176, 178, 190);
-    let y_at = |px: f32| sy0 - h * 0.09 + (px - sx0 - step_w * 0.5) * step_h / step_w;
-    o.line(pos2(sx0 + step_w * 0.5, sy0 - h * 0.09), pos2(w, y_at(w)), lw * 1.4, rail);
-    for i in 0..4 {
-        let px = sx0 + step_w * (0.5 + i as f32 * 1.2);
-        o.line(pos2(px, y_at(px)), pos2(px, sy0 + i as f32 * 1.2 * step_h), lw * 1.4, rail);
-    }
-    o.fill_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h)), argb(86, 0, 0, 0));
-    // The vignette outside the big ellipse: darkened corners.
-    let ring: Vec<Pos2> = (0..48).map(|i| { let a = i as f32 / 48.0 * std::f32::consts::TAU; pos2(w * 0.5 + w * 0.7 * a.cos(), h * 0.5 + h * 0.75 * a.sin()) }).collect();
-    let mut mesh = egui::Mesh::default();
-    for (i, p) in ring.iter().enumerate() {
-        let outer = pos2(w * 0.5 + (p.x - w * 0.5) * 2.0, h * 0.5 + (p.y - h * 0.5) * 2.0);
-        mesh.colored_vertex(o.xf.pt(*p), argb(70, 0, 0, 0));
-        mesh.colored_vertex(o.xf.pt(outer), argb(70, 0, 0, 0));
-        let n = ring.len() as u32;
-        let (a, b) = (2 * i as u32, 2 * ((i as u32 + 1) % n));
-        mesh.add_triangle(a, a + 1, b);
-        mesh.add_triangle(a + 1, b + 1, b);
-    }
-    o.painter.add(Shape::mesh(mesh));
-}
-
-fn pill(o: &Ctx, osd: &Osd, s: &str, c: Color32, x: f32, y: f32) {
-    let r = Rect::from_min_size(pos2(x, y), vec2(o.measure(s, osd.tiny) + 3.0, osd.tiny.height() + 2.0));
-    let pts = round_pts(r, r.height() / 2.0);
-    o.fill_poly(&pts, rgba(46, c));
-    o.stroke_poly(&pts, 0.7, rgba(200, c));
-    o.write(s, osd.tiny, c, r, Align::Center, Align::Center, false);
-}
-
-/// `LcdStatus`: STBY / REC with its dot, the HDV badge, the tape counter, the battery.
-fn lcd_status(o: &Ctx, osd: &Osd, w: f32, view: &View) {
-    let (mut x, y, fh) = (5.0, 3.0, osd.row.height());
-    let ms = (view.tape.fract() * 1000.0) as u32;
-    if view.recording {
-        let d = fh * 0.46;
-        let dy = y + (fh - d) / 2.0;
-        if (jiff::Timestamp::now().subsec_millisecond()) < 650 {
-            o.fill_ellipse(Rect::from_min_size(pos2(x - d * 0.35, dy - d * 0.35), vec2(d * 1.7, d * 1.7)), rgba(80, REC_RED));
-            o.fill_ellipse(Rect::from_min_size(pos2(x, dy), vec2(d, d)), REC_RED);
-        }
-        x += d + 3.0;
-    }
-    let mode = if view.recording { "REC" } else { "STBY" };
-    o.shadow_text(mode, osd.row, if view.recording { LCD_RED } else { LCD_INK }, x, y);
-    x += o.measure(mode, osd.row) + 3.0;
-    let hs = o.measure("HDV 1080i", osd.tiny);
-    let hb = Rect::from_min_size(pos2(x, y + (fh - osd.tiny.height() - 1.0) / 2.0), vec2(hs + 2.0, osd.tiny.height() + 1.0));
-    let pts = round_pts(hb, 1.5);
-    o.fill_poly(&pts, argb(70, 0, 0, 0));
-    o.stroke_poly(&pts, 0.7, argb(210, 255, 255, 255));
-    o.write("HDV 1080i", osd.tiny, LCD_INK, hb, Align::Center, Align::Center, false);
-    x += hb.width() + 6.0;
-    let tape = view.tape as u32;
-    o.shadow_text(&format!("{}:{:02}:{:02}:{:02}", tape / 3600, tape / 60 % 60, tape % 60, ms * 30 / 1000), osd.row, LCD_INK, x, y);
-    let mins = "120 min";
-    let msw = o.measure(mins, osd.small);
-    let (bw, bh) = (fh * 1.2, fh * 0.52);
-    let (bx, by) = (w - 5.0 - msw - bw - 3.0, y + (fh - bh) / 2.0);
-    let body = Rect::from_min_size(pos2(bx, by), vec2(bw, bh));
-    let pts = round_pts(body, 1.5);
-    o.fill_poly(&pts, argb(90, 0, 0, 0));
-    o.stroke_poly(&pts, 0.8, argb(220, 255, 255, 255));
-    o.fill_rect(Rect::from_min_size(pos2(bx + bw, by + bh * 0.3), vec2(1.4, bh * 0.4)), argb(220, 255, 255, 255));
-    let seg = (bw - 2.4) / 4.0;
-    for i in 0..4 {
-        o.gloss(Rect::from_min_size(pos2(bx + 1.2 + i as f32 * seg + 0.3, by + 1.2), vec2(seg - 0.6, bh - 2.4)), 0.6, Color32::from_rgb(170, 240, 110), Color32::from_rgb(66, 168, 40));
-    }
-    o.shadow_text(mins, osd.small, LCD_INK, w - 5.0 - msw, y + (fh - osd.small.height()) / 2.0);
-}
-
 thread_local! {
     /// The prompts drawn this paint, in window points (SkateLauncher.cs promptHits).
     static PROMPTS: std::cell::RefCell<Vec<(Rect, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn badge(o: &Ctx, osd: &Osd, x: &mut f32, y: f32, key: &str, c: Color32, label: &str) {
-    let x0 = *x;
-    let d = osd.small.height() * 0.9;
-    let r = if key.chars().count() == 1 { Rect::from_min_size(pos2(*x, y + (osd.small.height() - d) / 2.0), vec2(d, d)) } else { Rect::from_min_size(pos2(*x, y + (osd.small.height() - d) / 2.0), vec2(o.measure(key, osd.tiny) + 3.0, d)) };
-    o.gloss(r, d / 2.0, mix(c, Color32::WHITE, 0.25), mix(c, Color32::BLACK, 0.2));
-    o.write(key, osd.tiny, Color32::WHITE, r, Align::Center, Align::Center, false);
-    *x = r.right() + 2.0;
-    o.shadow_text(label, osd.small, LCD_INK, *x, y);
-    *x += o.measure(label, osd.small) + 5.0;
-    let area = o.xf.r(Rect::from_min_max(pos2(x0, y), pos2(*x, y + osd.small.height())));
-    PROMPTS.with(|p| p.borrow_mut().push((area, key.to_owned())));
-}
-
-/// `LcdFoot`: the keys on the left, the date and time on the right.
-fn lcd_foot(o: &Ctx, osd: &Osd, view: &View, w: f32, h: f32) {
-    let y = h - osd.small.height() - 3.0;
-    let mut x = 5.0;
-    let a = Color32::from_rgb(92, 186, 72);
-    let b = Color32::from_rgb(220, 70, 60);
-    let cancel = view.job.as_ref().is_some_and(|j| (j.waiting.is_some() && j.ended.is_none()) || j.fetch_wait.is_some());
-    if let Some(s) = view.close_in {
-        o.shadow_text(&format!("Closing in {s} s"), osd.small, LCD_INK, x, y);
-    } else if cancel {
-        badge(o, osd, &mut x, y, "B", b, if view.cancel_armed { "Again to cancel" } else { "Cancel" });
-    } else if view.splash.is_some() {
-        if let Some(armed) = view.splash_skip { badge(o, osd, &mut x, y, "B", b, if armed { "Again to skip" } else { "Skip the check" }); }
-    } else if view.job.is_none() {
-        badge(o, osd, &mut x, y, "A", a, "Select");
-        if view.main { badge(o, osd, &mut x, y, "START/STOP", REC_RED, "Play"); } else { badge(o, osd, &mut x, y, "B", b, "Back"); }
-    }
-    let stamp = jiff::Zoned::now().strftime("%b %-d %Y   %-I:%M %p").to_string().to_uppercase();
-    o.shadow_text(&stamp, osd.small, LCD_INK, w - 5.0 - o.measure(&stamp, osd.small), y);
-}
-
-/// `Board`: the side-view skateboard, 180 units long, its top-left at (x, y), `len` long, tilted by `tilt` degrees.
-fn board(o: &Ctx, x: f32, y: f32, len: f32, tilt: f32) {
-    let l = 180.0;
-    let k = len / 180.0;
-    let (px, py) = (x + len / 2.0, y + len * 17.0 / 180.0);
-    let (sn, cs) = tilt.to_radians().sin_cos();
-    let tr = |bx: f32, by: f32| { let (wx, wy) = (x + bx * k - px, y + by * k - py); pos2(px + wx * cs - wy * sn, py + wx * sn + wy * cs) };
-    let top: [(f32, f32); 12] = [(1.0, 3.0), (5.0, 3.6), (11.0, 5.6), (18.0, 8.6), (25.0, 11.0), (31.0, 12.0), (l - 33.0, 12.0), (l - 26.0, 10.8), (l - 18.0, 7.8), (l - 10.0, 4.4), (l - 4.0, 2.4), (l - 1.0, 2.0)];
-    // The deck is not convex: draw it as quads between the upper and lower lines, segment by segment.
-    let band = |upper: f32, lower: f32, c: Color32| {
-        for i in 0..11 {
-            let q = [tr(top[i].0, top[i].1 + upper), tr(top[i + 1].0, top[i + 1].1 + upper), tr(top[i + 1].0, top[i + 1].1 + lower), tr(top[i].0, top[i].1 + lower)];
-            o.fill_poly(&q, c);
-        }
-    };
-    o.fill_ellipse(Rect::from_min_size(tr(10.0, 32.5), vec2((l - 20.0) * k, 5.0 * k)), argb(110, 0, 0, 0));
-    band(0.0, 5.0, Color32::from_rgb(214, 176, 124));
-    band(2.6, 3.4, Color32::from_rgb(150, 104, 62));
-    band(0.0, 1.4, Color32::from_rgb(34, 34, 38));
-    for ax in [40.0, l - 42.0] {
-        o.fill_poly(&[tr(ax - 10.0, 17.0), tr(ax + 10.0, 17.0), tr(ax + 9.0, 19.5), tr(ax - 9.0, 19.5)], Color32::from_rgb(176, 181, 191));
-        o.fill_poly(&[tr(ax - 6.0, 19.5), tr(ax + 6.0, 19.5), tr(ax + 3.5, 26.0), tr(ax - 3.5, 26.0)], Color32::from_rgb(176, 181, 191));
-        for (c, r) in [(Color32::from_rgb(168, 162, 148), 7.5), (Color32::from_rgb(240, 235, 220), 6.9), (Color32::from_rgb(86, 146, 214), 3.9), (Color32::from_rgb(52, 54, 60), 1.7)] {
-            let ctr = tr(ax, 26.5);
-            o.fill_ellipse(Rect::from_center_size(ctr, vec2(2.0 * r * k, 2.0 * r * k)), c);
-        }
-    }
-}
-
-/// `LcdBoard`: the board rides a lane along the bottom and pops an ollie now and then (snapshot rhythm).
-fn lcd_board(o: &Ctx, t: f32, ground: f32, w: f32) {
-    let len = 44.0;
-    let (speed, offset, rhythm) = (150.0, 0.0, 6.5);
-    let x = -len + (t * speed * 0.25 + offset) % (w + len);
-    let cycle = t % rhythm;
-    let (mut jump, mut tilt) = (0.0, 0.0);
-    if cycle < 0.8 {
-        let q = cycle / 0.8;
-        jump = (std::f32::consts::PI * q).sin() * 15.0;
-        tilt = if q < 0.25 { -18.0 * q / 0.25 } else { -18.0 * (1.0 - (q - 0.25) / 0.75) };
-    }
-    o.line(pos2(5.0, ground + 0.5), pos2(w - 5.0, ground + 0.5), 0.6, argb(46, 255, 255, 255));
-    o.fill_ellipse(Rect::from_min_size(pos2(x + len * 0.1 + jump * 0.3, ground - 1.2), vec2(len * 0.8 - jump * 0.6, 2.6)), argb((110.0 * (1.0 - jump / 24.0)).max(0.0) as u8, 0, 0, 0));
-    let y = ground - len * 34.0 / 180.0 - jump;
-    board(o, x, y, len, tilt);
-}
-
-/// `ShortName`: a button's short label.
-pub fn short_name(name: &str) -> String {
-    let (current, name) = match name.strip_prefix("> ") { Some(n) => ("> ", n), None => ("", name) };
-    let short = match name {
-        "Update and build the selected version" => Some("Update and build"),
-        "Clear builds and build caches" => Some("Clear builds"),
-        "Send the logs now" => Some("Send logs"),
-        "Recomp: get the newest build" => Some("Recomp: newest build"),
-        "Recomp: get the main PC save" => Some("Recomp: main PC save"),
-        _ => None,
-    };
-    if let Some(s) = short {
-        return format!("{current}{s}");
-    }
-    for lead in ["Play + ", "Play with the ", "Play with "] {
-        if let Some(rest) = name.strip_prefix(lead).filter(|r| !r.is_empty()) {
-            let mut ch = rest.chars();
-            let first = ch.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
-            return format!("{current}{first}{}", ch.as_str());
-        }
-    }
-    let name = match name.find(" (") { Some(i) if name.ends_with(')') => &name[..i], _ => name };
-    format!("{current}{name}")
-}
-
 /// `LcdPage`: the title tab, the list with the amber bar, the info beside it, or a text page's glass box.
 #[allow(clippy::too_many_arguments)]
-fn lcd_page(o: &Ctx, osd: &Osd, view: &View, w: f32, top: f32, bottom: f32, t: f32, hits: &mut Vec<(Rect, usize)>) {
-    let m = 5.0;
-    let title = if view.main { "HOME".to_owned() } else { view.title.trim_end_matches([':', ' ']).to_owned() };
-    let tab = Rect::from_min_size(pos2(m, top), vec2((w - 2.0 * m).min(o.measure(&title, osd.row) + 10.0), osd.row.height() + 3.0));
-    o.gloss(tab, tab.height() / 2.0, argb(240, 88, 152, 242), argb(240, 26, 74, 168));
-    o.write(&title, osd.row, Color32::WHITE, tab, Align::Center, Align::Center, false);
-    let mut y = tab.bottom() + 3.0;
-    if let Some(body) = &view.body {
-        let br = Rect::from_min_size(pos2(m, y), vec2(w - 2.0 * m, if !view.items.is_empty() { (bottom - y) * 0.6 } else { bottom - y }));
-        o.glass(br, 5.0);
-        let mut text_h = br.height() - 6.0;
-        if view.mono.is_some() { text_h = text_h.min(o.measure_h(body, osd.small, br.width() - 10.0) + 2.0); }
-        o.write(body, osd.small, LCD_INK, Rect::from_min_size(pos2(br.left() + 5.0, br.top() + 3.0), vec2(br.width() - 10.0, text_h)), Align::Near, Align::Near, true);
-        if let Some(mono) = &view.mono {
-            let eb = Rect::from_min_max(pos2(br.left() + 4.0, br.top() + 4.0 + text_h), pos2(br.right() - 4.0, br.bottom() - 4.0));
-            if eb.height() > osd.small.height() {
-                let pts = round_pts(eb, 3.0);
-                o.fill_poly(&pts, argb(190, 70, 14, 18));
-                o.stroke_poly(&pts, 0.7, rgba(200, LCD_RED));
-                o.write(mono, osd.small, LCD_INK, Rect::from_min_size(pos2(eb.left() + 4.0, eb.top() + 2.0), vec2(eb.width() - 8.0, eb.height() - 4.0)), Align::Near, Align::Near, true);
-            }
-        }
-        y = br.bottom() + 3.0;
-    }
-    if view.items.is_empty() { return; }
-    let split = view.body.is_none();
-    let list_w = if split { (w * 0.42).floor() } else { w - 2.0 * m };
-    let row_h = osd.row.height() + 4.0;
-    let fit = (((bottom - y - 5.0) / row_h) as usize).max(1);
-    let n = view.items.len();
-    let first = (view.sel as i64 - fit as i64 / 2).min(n as i64 - fit as i64).max(0) as usize;
-    let shown = fit.min(n - first);
-    let bx = Rect::from_min_size(pos2(m, y), vec2(list_w, shown as f32 * row_h + 5.0));
-    o.glass(bx, 5.0);
-    for i in first..first + shown {
-        let (text, on) = view.items[i];
-        let sel = i == view.sel;
-        let r = Rect::from_min_size(pos2(bx.left() + 2.5, bx.top() + 2.5 + (i - first) as f32 * row_h), vec2(bx.width() - 5.0, row_h));
-        if sel { o.gloss(r, 3.0, LCD_AMBER_HI, LCD_AMBER_LO); }
-        let mut label = if split { short_name(text) } else { text.to_owned() };
-        let cur = label.starts_with("> ");
-        if cur { label = label[2..].to_owned(); }
-        let color = if sel { Color32::from_rgb(36, 22, 6) } else if on { LCD_INK } else { Color32::from_rgb(120, 128, 144) };
-        o.write(&label, osd.row, color, Rect::from_min_size(pos2(r.left() + 5.0, r.top()), vec2(r.width() - if cur { 14.0 } else { 7.0 }, r.height())), Align::Near, Align::Center, false);
-        if cur { o.fill_ellipse(Rect::from_min_size(pos2(r.right() - 8.0, r.top() + row_h / 2.0 - 2.0), vec2(4.0, 4.0)), if sel { Color32::from_rgb(36, 22, 6) } else { LCD_AMBER }); }
-        hits.push((r, i));
-    }
-    let ax = bx.right() - 9.0;
-    let pen = argb(200, 255, 255, 255);
-    if first > 0 { o.lines(&[pos2(ax, bx.top() + 3.0), pos2(ax + 3.0, bx.top() + 0.5), pos2(ax + 6.0, bx.top() + 3.0)], 1.0, pen); }
-    if first + shown < n { o.lines(&[pos2(ax, bx.bottom() - 3.0), pos2(ax + 3.0, bx.bottom() - 0.5), pos2(ax + 6.0, bx.bottom() - 3.0)], 1.0, pen); }
-    if split {
-        lcd_info(o, osd, view, Rect::from_min_size(pos2(bx.right() + 4.0, y), vec2(w - m - bx.right() - 4.0, bottom - y)), t);
-    }
-}
-
-/// `LcdInfo`: the selected row's details; on the main screen's Play row, the version and the play prompt.
-fn lcd_info(o: &Ctx, osd: &Osd, view: &View, r: Rect, t: f32) {
-    o.glass(r, 5.0);
-    let (x, w, mut y, bottom, sh) = (r.left() + 6.0, r.width() - 12.0, r.top() + 4.0, r.bottom() - 4.0, osd.small.height());
-    let Some((text, on)) = view.items.get(view.sel).copied() else { return };
-    if view.main && view.sel == 0 {
-        o.write("NOW SELECTED", osd.tiny, LCD_AMBER, Rect::from_min_size(pos2(x, y), vec2(w, osd.tiny.height() + 2.0)), Align::Near, Align::Near, false);
-        y += osd.tiny.height() + 1.0;
-        let vh = o.measure_h(view.version, osd.big, w).min(osd.big.height() * 2.2);
-        o.write(view.version, osd.big, LCD_INK, Rect::from_min_size(pos2(x, y), vec2(w, vh)), Align::Near, Align::Near, true);
-        y += vh + 1.0;
-        o.write(view.version_status, osd.small, LCD_INK, Rect::from_min_size(pos2(x, y), vec2(w, sh * 2.2)), Align::Near, Align::Near, true);
-        y += sh * 2.2;
-        let py = bottom - osd.small.height();
-        let send = if view.send.is_empty() || view.send == "off" { String::new() } else { format!("   Send: {}", view.send) };
-        o.write(&format!("Last session: {}{send}", view.last), osd.small, LCD_DIM, Rect::from_min_max(pos2(x, y), pos2(x + w, py - 4.0)), Align::Near, Align::Near, true);
-        o.line(pos2(x, py - 2.5), pos2(x + w, py - 2.5), 0.5, argb(40, 255, 255, 255));
-        let pulse = 0.55 + 0.45 * (t * 3.2).sin();
-        let d = osd.small.height() * 0.5;
-        let mut px = x;
-        o.fill_ellipse(Rect::from_min_size(pos2(px - d * 0.3, py + (osd.small.height() - d) / 2.0 - d * 0.3), vec2(d * 1.6, d * 1.6)), rgba((70.0 * pulse) as u8, REC_RED));
-        o.fill_ellipse(Rect::from_min_size(pos2(px, py + (osd.small.height() - d) / 2.0), vec2(d, d)), rgba((140.0 + 115.0 * pulse) as u8, REC_RED));
-        px += d + 3.0;
-        badge(o, osd, &mut px, py, "START/STOP", REC_RED, "to play");
-        return;
-    }
-    let name = text.strip_prefix("> ").unwrap_or(text);
-    let nh = o.measure_h(name, osd.row, w).min(osd.row.height() * 2.2);
-    o.write(name, osd.row, LCD_INK, Rect::from_min_size(pos2(x, y), vec2(w, nh)), Align::Near, Align::Near, true);
-    y += nh + 2.0;
-    pill(o, osd, if on { "READY" } else { "NOT AVAILABLE" }, if on { LCD_GREEN } else { LCD_RED }, x, y);
-    y += osd.tiny.height() + 5.0;
-    let info = if !view.info.is_empty() { view.info } else { view.hint };
-    if !info.is_empty() {
-        let ih = o.measure_h(info, osd.small, w).min(bottom - y);
-        o.write(info, osd.small, LCD_INK, Rect::from_min_size(pos2(x, y), vec2(w, ih)), Align::Near, Align::Near, true);
-        y += ih + 2.0;
-    }
-    let name_w = w * 0.38;
-    for rec in view.records {
-        if y + sh > bottom {
-            o.write("...", osd.small, LCD_DIM, Rect::from_min_size(pos2(x, y - 2.0), vec2(w, sh + 2.0)), Align::Near, Align::Near, false);
-            break;
-        }
-        let (a, b) = rec.split_once(": ").unwrap_or((rec, ""));
-        if let Some(head) = a.strip_prefix('#') {
-            let line = format!("{}{}", head.to_uppercase(), if b.is_empty() { String::new() } else { format!("  {b}") });
-            o.write(&line, osd.tiny, LCD_AMBER, Rect::from_min_size(pos2(x, y + 1.0), vec2(w, osd.tiny.height() + 2.0)), Align::Near, Align::Near, false);
-            y += osd.tiny.height() + 3.0;
-            continue;
-        }
-        let rh = o.measure_h(a, osd.small, name_w).max(o.measure_h(b, osd.small, w - name_w - 3.0)).min(sh.max(bottom - y));
-        o.line(pos2(x, y), pos2(x + w, y), 0.5, argb(40, 255, 255, 255));
-        o.write(a, osd.small, LCD_INK, Rect::from_min_size(pos2(x, y), vec2(name_w, rh)), Align::Near, Align::Near, true);
-        o.write(b, osd.small, LCD_DIM, Rect::from_min_size(pos2(x + name_w + 3.0, y), vec2(w - name_w - 3.0, rh)), Align::Near, Align::Near, true);
-        y += rh + 1.0;
-    }
-}
-
 fn clock(secs: f32) -> String {
     let s = secs as u32;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
@@ -1156,92 +738,6 @@ fn clock(secs: f32) -> String {
 
 /// `LcdJob`: the job's name and time, the progress bar, the counts, the first error or the newest lines.
 #[allow(clippy::too_many_arguments)]
-fn lcd_job(o: &Ctx, osd: &Osd, w: f32, top: f32, bottom: f32, t: f32, job: &JobView) {
-    let m = 5.0;
-    let card = Rect::from_min_size(pos2(m, top), vec2(w - 2.0 * m, bottom - top));
-    o.glass(card, 6.0);
-    let (x, ww, mut y, sh) = (card.left() + 6.0, card.width() - 12.0, card.top() + 4.0, osd.small.height());
-    let is_build = job.building.is_some() || job.ended.is_some();
-    let failed = job.ended == Some(false);
-    let k = match job.progress { Some((a, b)) if is_build && b > 0 => (a as f32 / b as f32).min(1.0), _ => -1.0 };
-    o.write(job.building.unwrap_or(job.title), osd.big, LCD_INK, Rect::from_min_size(pos2(x, y), vec2(ww * 0.78, osd.big.height() + 2.0)), Align::Near, Align::Near, false);
-    o.write(&clock(job.elapsed), osd.row, LCD_DIM, Rect::from_min_size(pos2(x, y + 1.0), vec2(ww, osd.big.height() + 2.0)), Align::Far, Align::Near, false);
-    y += osd.big.height() + 1.0;
-    if is_build {
-        o.write(&format!("at {}", job.commit), osd.small, LCD_DIM, Rect::from_min_size(pos2(x, y), vec2(ww, sh + 2.0)), Align::Near, Align::Near, false);
-        y += sh + 2.0;
-    }
-    let bar = Rect::from_min_size(pos2(x, y), vec2(ww, 6.0));
-    let pts = round_pts(bar, 3.0);
-    o.fill_poly(&pts, argb(150, 0, 0, 0));
-    o.stroke_poly(&pts, 0.6, argb(60, 255, 255, 255));
-    let (hi, lo) = if failed { (Color32::from_rgb(255, 130, 120), Color32::from_rgb(200, 40, 30)) } else { (LCD_AMBER_HI, LCD_AMBER_LO) };
-    if k >= 0.0 {
-        if k > 0.0 { o.gloss(Rect::from_min_size(bar.min, vec2((bar.width() * k).max(bar.height()), bar.height())), 3.0, hi, lo); }
-    } else {
-        let run = (t * 0.45) % 1.0;
-        let seg_x = bar.left() + run * bar.width() * 1.3 - bar.width() * 0.3;
-        let seg = Rect::from_min_size(pos2(seg_x, bar.top()), vec2(bar.width() * 0.3, bar.height())).intersect(bar);
-        if seg.width() > 1.0 { o.gloss(seg, 3.0, hi, lo); }
-    }
-    y += 10.0;
-    if is_build {
-        let mut count = match job.progress { Some((a, b)) if b > 0 => format!("{a} / {b} build steps"), _ => format!("{} crates compiled", job.compiled) };
-        if job.ended.is_none() { if let Some(wt) = job.waiting { count = format!("Waiting {}: {wt}", clock(job.wait_secs)); } else if job.progress.is_none() && job.compiled == 0 && !job.stage.is_empty() { count = job.stage.to_owned(); } }
-        if let Some(ok) = job.ended { count = if ok { format!("Built in {}", clock(job.built_secs.unwrap_or(job.elapsed))) } else { "Build failed".into() }; }
-        o.write(&count, osd.row, if failed { LCD_RED } else { LCD_INK }, Rect::from_min_size(pos2(x, y), vec2(ww * 0.7, osd.row.height() + 2.0)), Align::Near, Align::Near, false);
-        if job.warnings > 0 {
-            let wt = format!("{} {}", job.warnings, if job.warnings == 1 { "warning" } else { "warnings" });
-            pill(o, osd, &wt, LCD_AMBER, x + ww - o.measure(&wt, osd.tiny) - 3.0, y + 1.0);
-        }
-        y += osd.row.height() + 2.0;
-        let line = if job.ended.is_none() && job.waiting.is_some() { job.wait_who.unwrap_or("Cargo does not say who; it continues by itself once that build ends.").to_owned() } else if !job.now.is_empty() && job.ended.is_none() { format!("Now: {}", job.now) } else { String::new() };
-        if !line.is_empty() {
-            o.write(&line, osd.small, LCD_DIM, Rect::from_min_size(pos2(x, y), vec2(ww, sh * 2.2)), Align::Near, Align::Near, true);
-            y += sh * 2.2;
-        }
-        if !job.error.is_empty() {
-            let eb = Rect::from_min_max(pos2(x, y), pos2(x + ww, card.bottom() - 4.0));
-            let pts = round_pts(eb, 3.0);
-            o.fill_poly(&pts, argb(190, 70, 14, 18));
-            o.stroke_poly(&pts, 0.7, rgba(200, LCD_RED));
-            o.write(&format!("First error\n{}", job.error.join("\n")), osd.small, LCD_INK, Rect::from_min_size(pos2(eb.left() + 4.0, eb.top() + 2.0), vec2(eb.width() - 8.0, eb.height() - 4.0)), Align::Near, Align::Near, true);
-        }
-        return;
-    }
-    let lines: Vec<&str> = job.lines.iter().rev().map(|l| l.trim()).filter(|l| !l.is_empty()).take(12).collect();
-    let status = match job.fetch_wait { Some((what, secs)) => format!("Waiting {}: {what}", clock(secs)), None => lines.first().copied().unwrap_or("Starting...").to_owned() };
-    o.write(&status, osd.row, LCD_INK, Rect::from_min_size(pos2(x, y), vec2(ww, osd.row.height() + 2.0)), Align::Near, Align::Near, false);
-    y += osd.row.height() + 2.0;
-    if job.fetch_wait.is_some() {
-        o.write("git stops by itself if nothing arrives for 30 s; cancelling keeps the last fetched version.", osd.small, LCD_DIM, Rect::from_min_size(pos2(x, y), vec2(ww, sh * 2.2)), Align::Near, Align::Near, true);
-        y += sh * 2.2;
-    }
-    for (i, l) in lines.iter().enumerate().skip(1) {
-        if y + sh > card.bottom() - 3.0 { break; }
-        o.write(l, osd.small, rgba((255 - i as i32 * 22).max(90) as u8, LCD_DIM), Rect::from_min_size(pos2(x, y), vec2(ww, sh + 1.0)), Align::Near, Align::Near, false);
-        y += sh;
-    }
-}
-
-/// `LcdSplash`: the logo, the model, the start check's step with three pulsing dots.
-fn lcd_splash(o: &Ctx, osd: &Osd, w: f32, h: f32, t: f32, stage: &str, since: f32) {
-    if since >= 3.0 { o.shadow_text(&clock(since), osd.small, LCD_DIM, 5.0, 4.0); }
-    let lsw = o.measure("SKATE", osd.logo);
-    let lsh = osd.logo.height();
-    let (lx, ly) = ((w - lsw) / 2.0, h * 0.16);
-    o.write("SKATE", osd.logo, LCD_INK, Rect::from_min_size(pos2(lx, ly), vec2(lsw + 4.0, lsh)), Align::Near, Align::Near, false);
-    let hd = Rect::from_min_size(pos2(lx + lsw * 1.06, ly + lsh * 0.22), vec2(osd.row.height() * 1.4, osd.row.height()));
-    o.gloss(hd, 3.0, Color32::from_rgb(88, 152, 242), Color32::from_rgb(26, 74, 168));
-    o.write("HD", osd.row, Color32::WHITE, hd, Align::Center, Align::Center, false);
-    o.write("SK8-1000  HIGH DEFINITION", osd.tiny, LCD_DIM, Rect::from_min_size(pos2(0.0, ly + lsh * 0.95), vec2(w, osd.tiny.height() + 2.0)), Align::Center, Align::Near, false);
-    o.write(stage, osd.row, LCD_INK, Rect::from_min_size(pos2(0.0, h * 0.6), vec2(w, osd.row.height() + 2.0)), Align::Center, Align::Near, false);
-    for i in 0..3 {
-        let a = 0.35 + 0.65 * (t * 4.0 - i as f32 * 0.7).sin().max(0.0);
-        o.fill_ellipse(Rect::from_min_size(pos2(w / 2.0 - 8.0 + i as f32 * 7.0, h * 0.6 + osd.row.height() + 5.0), vec2(3.4, 3.4)), rgba((255.0 * a) as u8, LCD_AMBER));
-    }
-}
-
 #[cfg(test)]
 mod anim_tests {
     use super::*;
@@ -1287,13 +783,5 @@ mod tests {
         let mut z = NetRandom::new(0);
         assert_eq!((z.next(100), z.next(100)), (72, 81));
         assert_eq!(NetRandom::new(3).next(3), 0);
-    }
-
-    #[test]
-    fn short_names_drop_the_lead_and_the_note() {
-        assert_eq!(short_name("Play + trace all"), "Trace all");
-        assert_eq!(short_name("Play with the dev test mods"), "Dev test mods");
-        assert_eq!(short_name("Play: hails-additions (always the latest pushed branch)"), "Play: hails-additions");
-        assert_eq!(short_name("> Upstream main (for comparing)"), "> Upstream main");
     }
 }

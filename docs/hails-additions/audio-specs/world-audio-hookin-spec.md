@@ -586,7 +586,7 @@ stage).
 Not gaps: reactions, chases and speech events (MOODOUT, READ, the extracts); traffic driving and culling (VEHSTATE); the
 NPC skater's board data (GREC NPC rows, COLLPOST).
 
-## 8. Mod-facing surface (user, 2026-10-03: "make the audio engine moddable with the rest of the engine")
+## 8. Mod-facing surface
 
 The engine-facing surface (§3) is ECS components. The mod-facing surface is **API-2 commands** (`skate-mods`
 `Command`, JSON-validated like `audio_*`, Lua wrappers in `sdk/skate.lua`). The modding bridge
@@ -733,8 +733,8 @@ scripted bail runs; 50 / 11 / 18 events): steady gains activate 58 0.6288 / 59 0
 0.3048 / 59 0.6288; go-to 58 0.6288 / 36 0.4446 / 40 peak 0.2223 / 59 0.6288 = member gain × record gain × level ×
 14568 / 32767. Delays after the post 10 / 46; 13 / 77 / 144; 8 / 162 / 189 / 278 ms (members' `+20` delays).
 Port: `skate_audio::frontend`, `game_audio::frontend`, `crate::ui_audio`.
-**Go To Marker's "static" (2026-10-04, user: the marker sounds sound good, but no static noise plays with the
-transition back to a marker as it does in retail).** No separate sound in
+**Go To Marker's static (2026-10-04: the marker sounds are right, but the static noise retail plays with the
+transition back to a marker was missing).** No separate sound in
 retail: the hold sends `cMsgTeleportEffectAmount` (`0xFAF37902`, progress at `+16`, every tick plus 3 ticks of 1 after
 the jump) whose only game listener is the VisualDirector (`sub_827A96F8` registers, `sub_827A9C60` stores `+48`,
 `sub_827AAF10` draws) = the screen static, visual only; the relocation tick queues `Flow::Teleport` (`sub_825582D0`)

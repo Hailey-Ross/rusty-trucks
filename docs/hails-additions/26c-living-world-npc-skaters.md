@@ -198,7 +198,7 @@ alone (retail nests the running transition). Jitter between 60 Hz ticks is a sep
 
 ## NPC skaters jittery while skating, 2026-10-05
 
-**Problem.** User: "The skater npcs look decent but a little jittery when they skate."
+**Problem.** NPC skaters looked a little jittery while skating.
 
 **Cause.** Three presentation faults of the replay tier, none in the line data:
 1. The root was placed between ticks, but the clip time and the crossfade weight advanced in whole 60 Hz frames

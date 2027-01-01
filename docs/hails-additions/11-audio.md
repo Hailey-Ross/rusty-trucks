@@ -350,7 +350,7 @@ this keeps retail's bed-to-player balance. Before this the beds were 11 dB too l
 | BlackBoxPark | `22_interior_tunnel_amb` |
 | Test world | none |
 
-"Ambience good so far" (user, University); other maps not yet judged.
+The ambience is confirmed in play on University; other maps not yet judged.
 
 ### Logging (always on)
 
@@ -421,14 +421,14 @@ Each step came from the user's report of an in-play session plus the `AUDIO_*` l
    38 quick restarts were band changes → switch only a full band away, ≥ 1 s per band. Remaining doubling at
    low speed: on returning to the ramp the loop **restarted on the debounced old surface** (concrete) and
    switched to wood 0.25 s later → stop after 0.15 s off the ground and restart on the surface underneath.
-   User: "much better".
+   Confirmed better in play.
 6. **Board down:** every touch-down after stepping on played `land`, because the physical state leaves
    BipedGround a few ticks before the filtered category reaches Air → "began on foot" = on foot within 0.5 s;
    level by impact (0.18–0.45 m/s seen for gentle set-downs).
 7. **Deck family (found by the user):** the user picked out `Skate_Collisions` 1066–1092 as "noises heard a
    lot while skating". Measured: 0.13–0.37 s knocks, most energy at 400–2500 Hz (the deck), unlike the low
    thumps either side (1060–1065, 1093–1100; 70–90 % of energy under 400 Hz). Pop = sharpest
-   (1074–1078, 5–20 ms attack); land = 1088–1092; weight = 1097–1100. User: pop and landing "10000% better".
+   (1074-1078, 5-20 ms attack); land = 1088-1092; weight = 1097-1100. Pop and landing confirmed in play.
    Earlier rejected landings: 35–40 (harsh), 18–20.
 8. **Splash (found by the user):** a full decode of all 7,434 streams scored for splash shape found no
    long splash; candidates (`water_misc`, `Skate_Collisions` 741–762) were rejected ("not water related at
@@ -1179,7 +1179,7 @@ flips / treatment, the +150 Hz special shift, the turn input (animation), camera
 
 ### Listening tests 3–5, the native-audio stutter, the riderless board (2026-10-02, `SKATE_AEMS=1`)
 
-**Stutter (19:01 build).** User: tricks with `SKATE_AEMS=1` were "super stuttery … kinda impossible to do anything".
+**Stutter (19:01 build).** Tricks with `SKATE_AEMS=1` stuttered so much that the game was hardly playable.
 No build was running at the time.
 - *Measured first.* A headless replay of the user's state log (`state_20261002_190234.tsv` through the e2e
   harness, `E2E_TIMING=1`) puts the native player audio on the game thread at p50 26 µs, p99 140 µs and max 1.5 ms per
@@ -1281,8 +1281,8 @@ FlangeSub return. That return is not modeled yet and is the remaining audible di
 ### The buses: environment (reverb) network, eEQChain buses, owner one-shot buses; Class_Seams (2026-10-02, `skate_audio::bus`, `player::seams`)
 
 **Why.**
-- User: ambience and cars "don't sound like they're in the distance".
-- User: the board put-down's "effects the original engine uses aren't recreated".
+- Ambience and cars did not sound distant.
+- The board put-down lacked the original's effects.
 - Every voice used to mix dry into one bus.
 
 The specs come from our reading of the TU3 code in two research passes: `audio-specs/aems-env-bus-spec.md` and
@@ -1407,8 +1407,8 @@ post/release thrash, the remaining small game-thread hitches.
 
 ### Listening test 6 (20:06 build): seams on brick and in the University park (2026-10-02)
 
-User: DownTown (Aletown) brick "played too often or out of sync"; in the University's big park "an odd noise while
-riding … when going over seams … too much reverb added possibly". Logs `state_20261002_200832.tsv` /
+Reported in play: DownTown (Aletown) brick played too often or out of sync; in the University's big park an odd
+noise when riding over seams, possibly too much reverb. Logs `state_20261002_200832.tsv` /
 `_201324.tsv` (the clock restarts at each map load: cut by rows, `scenarios.py --cut rA-B`), rendered headless.
 
 **Surfaces.** The brick is tag 66 with seam pattern 13 (`mini_tile`: 0.08 m grid, angle 30°) and tag 5 / pattern 7;
@@ -2059,10 +2059,10 @@ by relay turn).
 
 (Numbered with the water report above: both come from the same round of listening.)
 
-**Problem.** The 21:34 build loads `Start_up_Play_ctl`. With it, the user said of both surfaces: "both sound better but
-still need work". Earlier reports, verbatim:
-- University concrete: "the same concrete still sounds too rough on our engine".
-- DownTown brick: "still firing too much or too often and sounds like your going faster than you are".
+**Problem.** The 21:34 build loads `Start_up_Play_ctl`. With it both surfaces sounded better
+in play but still needed work. Earlier reports:
+- University concrete: too rough.
+- DownTown brick: fires too often and sounds faster than the skater rides.
 
 Sessions (all clean, 0 malformed lines):
 - Aletown brick: ours `state_20261002_213757`, the recomp `all_20261002_214002`.
@@ -3095,8 +3095,8 @@ in ours. The remaining rate gap is +19 % (the foot-down proxy, not the game's ow
 - Needs an in-game listening check.
 
 **Addendum: the user's session 084712 (2026-10-03, build 04:20, all fixes on).** University,
-real-play state log `state_20261003_084712.tsv` (0 malformed, new columns). The user: "sounded SO MUCH BETTER, I WOULD
-CALL IT ALMOST OR EXACTLY RETAIL"; the footsteps while running / walking "sounded amazing too". Local tools:
+real-play state log `state_20261003_084712.tsv` (0 malformed, new columns). In play it was judged almost or
+exactly like retail, the footsteps while running / walking included. Local tools:
 `plants.py`, `regions.py`, `bails_cmp.py`.
 - *State55 plants: one per stroke, as in the recomp.* The lower rate is riding style (slow riding, walking between
   bails; confirmed by the user), not a missing plant.
@@ -3752,10 +3752,9 @@ After the listening check of build 04:20 the user asked to remove the interim cu
 still in use, ruled that the work is not done while they are. Decisions: splash: port it natively first;
 the riding bed: remove it, then check it against the recomp; installs without the data: require it (no fallback).
 
-**Listening (user, 2026-10-03, bin\ 10:06, session `state_20261003_101640`, 0 malformed):** "The sounds are SO GOOD.
-I think that is basically retail, if there is a difference i couldn't tell. Splashes sounded correct. Riding sounded
-right, jumping sounded right, falling sounded right. Cracks on bricks sounded correct at both higher speed and lower
-speed. Manual sounded amazing."
+**Listening (2026-10-03, bin\ 10:06, session `state_20261003_101640`, 0 malformed):** no difference from retail
+heard. Splashes, riding, jumping, falling, manuals and the cracks on bricks (at higher and lower speed) all sounded
+right.
 
 **1. The water splash, from retail's mechanism (not the carried-over sound).** `SFXObj_OffBoard`'s process ends with
 `sub_824EBB58`; its update with `sub_824EBE78`. Read from the TU3 recompilation (reference only):
@@ -4385,9 +4384,9 @@ bail clear, as the recomp's 094336 summary; voices / Σg² = `bails_cmp.py`, −
 - `cargo build --locked`: OK, with the 3 known warnings.
 - Headless only (own target folder); bin\ and data\ untouched.
 
-**Listening (user, 2026-10-03, bin\ 11:34 with the bail speed curve; session `state_20261003_113953`, 0 malformed):** "Sounds so much better!"
+**Listening (2026-10-03, bin\ 11:34 with the bail speed curve; session `state_20261003_113953`, 0 malformed):** clearly better.
 
-### The turn and brake slews on the console cadence (2026-10-03, user decision "on the decision lets go for like retail"; `grain::board::OwnerSlews`, `game_audio/grain_bed.rs`)
+### The turn and brake slews on the console cadence (2026-10-03, decided: like retail; `grain::board::OwnerSlews`, `game_audio/grain_bed.rs`)
 
 The user decided on the open item of "The turn intensity after release" above: "on the decision lets go for like
 retail".
@@ -4505,8 +4504,8 @@ bails and grinds are unchanged.
 
 ### Concrete ledges grinded as metal: the grind material is the tag − 1 (2026-10-03, `skate_events`, `e2e`)
 
-**Report (user, 2026-10-03, session `state_20261003_115334`, 0 malformed):** "the last area I was in, the concrete
-sounded like metal where I was grinding". The spot is on University, around board (258, 64, −257) / (198, 64, −207) /
+**Report (2026-10-03, session `state_20261003_115334`, 0 malformed):** grinding concrete sounded like metal in one
+area. The spot is on University, around board (258, 64, −257) / (198, 64, −207) /
 (145, 64, −168).
 
 **Cause.** Our grind material skipped the tag − 1 step.
@@ -4570,7 +4569,7 @@ Our replay of the session's tag-66 grinds (e2e, `E2E_FPS=60`):
 and the Skate_Collisions on / off sounds, no metal ring. Metal rails still ring. Some other concrete / stone grinds
 change surface too (tag 3: surface 0 → 1; tag 5 was metal, now concrete).
 
-**Listening (user, 2026-10-03, Skate launcher, bin\ with the turn / brake console cadence and the grind tag - 1 fix; session `state_20261003_135706`, 0 malformed; asked about the University concrete ledge, a metal rail, carving, braking, enclosed spots (reverb) and fast riding above 46 km/h):** "all of it sounded really good"
+**Listening (2026-10-03, Skate launcher, bin\ with the turn / brake console cadence and the grind tag - 1 fix; session `state_20261003_135706`, 0 malformed; asked about the University concrete ledge, a metal rail, carving, braking, enclosed spots (reverb) and fast riding above 46 km/h):** all of it sounded right
 
 ### Riding body-collision posts settled (2026-10-03, recomp session `audiox_ride_20261003_141046`, 0 malformed)
 

@@ -39,6 +39,11 @@ pub struct Pending {
 /// `Pending::event` of a registerClass constructor call (not a clip event bit; the stage runs
 /// the class function on the clip instead of an action stream).
 pub const CLASS_CONSTRUCTOR: u32 = 1 << 31;
+/// A clip's live bounds and how many levels below it were walked.
+type Measured = (Option<[f32; 4]>, usize);
+/// The deepest level a bounds walk reads.
+const BOUNDS_DEPTH: usize = 16;
+
 #[derive(Clone)]
 pub struct Movie {
     pub characters: BTreeMap<i32, Character>,
@@ -81,6 +86,12 @@ pub struct Movie {
     /// `_height` writes): replaces the placement's linear part when drawing (standard AS2; NOT RETAIL YET: the
     /// retail property handlers are not decoded).
     pub scaled: BTreeMap<usize, [f32; 3]>,
+    /// The clip each clip was made in (`_parent` can be overwritten by a script).
+    parents: BTreeMap<usize, usize>,
+    /// Keep measured clip bounds until something below them changes. Only for hosts whose `property_changed` reports every
+    /// `_width` and `autoSize` write in any letter case (the front-end stage).
+    pub keep_bounds: bool,
+    measured: std::collections::HashMap<usize, Measured>,
     states: BTreeMap<i32, Vec<DisplayList>>,
 }
 
@@ -140,6 +151,9 @@ impl Movie {
         }
         Ok(Self {
             characters: characters.into_iter().map(|c| (c.id, c)).collect(),
+            parents: BTreeMap::new(),
+            keep_bounds: false,
+            measured: Default::default(),
             instances: BTreeMap::new(),
             actions: serde_json::from_value(json["actions"].clone()).map_err(|e| e.to_string())?,
             pending: VecDeque::new(),
@@ -235,6 +249,7 @@ impl Movie {
         }
         if let Some(parent) = parent {
             vm.set(id, "_parent", Value::Object(parent))?;
+            self.parents.insert(id, parent);
         }
         vm.set(id, "_x", Value::Number(0.0))?;
         vm.set(id, "_y", Value::Number(0.0))?;
@@ -309,6 +324,7 @@ impl Movie {
         let is_text = self.characters.get(&character).is_some_and(|c| c.text.is_some());
         let key = key.to_ascii_lowercase();
         if is_text && (key == "_width" || key == "_height") {
+            self.stale(id);
             return Ok(());
         }
         let number = |vm: &Vm, k: &str| vm.get(id, k).number() as f32;
@@ -389,7 +405,7 @@ impl Movie {
         self.text_changed(vm, id)
     }
 
-    pub fn text_changed(&self, vm: &mut Vm, id: usize) -> Result<(), String> {
+    pub fn text_changed(&mut self, vm: &mut Vm, id: usize) -> Result<(), String> {
         let Some(instance) = self.instances.get(&id) else {
             return Ok(());
         };
@@ -428,6 +444,7 @@ impl Movie {
         let autosize = vm.get(id, "autoSize").text();
         let autosized = autosize == "left" || autosize == "right" || autosize == "center";
         vm.set(id, "_width", Value::Number(if autosized { width } else { bounds[2] - bounds[0] } as f64))?;
+        self.stale(id);
         if autosized {
             self.resize_parents(vm, id)?;
         }
@@ -436,19 +453,24 @@ impl Movie {
 
     /// A clip's bounds from its live children (the bounds walk 82E59C28; clip-depth children left out): an autosized
     /// text field counts with its measured width, anchored by its autoSize side.
-    fn live_bounds(&self, vm: &Vm, id: usize, depth: usize) -> Option<[f32; 4]> {
-        if depth > 16 {
-            return None;
+    /// `known`: a clip below `id` whose bounds the caller already has.
+    fn live_bounds(&self, vm: &Vm, id: usize, depth: usize, known: Option<(usize, Measured)>, kept: &mut std::collections::HashMap<usize, Measured>) -> Measured {
+        if depth > BOUNDS_DEPTH {
+            return (None, BOUNDS_DEPTH + 1);
         }
-        let instance = self.instances.get(&id)?;
-        let c = self.characters.get(&instance.character)?;
+        let fits = |m: &Measured| depth + m.1 <= BOUNDS_DEPTH;
+        if let Some((_, m)) = known.filter(|k| k.0 == id && fits(&k.1)) {
+            return m;
+        }
+        let Some(instance) = self.instances.get(&id) else { return (None, 0) };
+        let Some(c) = self.characters.get(&instance.character) else { return (None, 0) };
         if c.text.is_some() {
-            let b = c.bounds?;
+            let Some(b) = c.bounds else { return (None, 0) };
             let w = vm.get(id, "_width").number() as f32;
             if !w.is_finite() {
-                return Some(b);
+                return (Some(b), 0);
             }
-            return Some(match vm.get(id, "autoSize").text().as_str() {
+            let b = match vm.get(id, "autoSize").text().as_str() {
                 "left" => [b[0], b[1], b[0] + w, b[3]],
                 "right" => [b[2] - w, b[1], b[2], b[3]],
                 "center" => {
@@ -456,18 +478,27 @@ impl Movie {
                     [m - w / 2.0, b[1], m + w / 2.0, b[3]]
                 }
                 _ => b,
-            });
+            };
+            return (Some(b), 0);
         }
-        if let Some(b) = c.bounds {
-            return Some(b);
+        if c.bounds.is_some() {
+            return (c.bounds, 0);
+        }
+        if self.keep_bounds {
+            if let Some(m) = kept.get(&id).copied().filter(fits) {
+                return m;
+            }
         }
         let mut out: Option<[f32; 4]> = None;
+        let mut height = 0;
         for &child in instance.children.values() {
             let Some(p) = self.instances.get(&child).and_then(|i| i.placement.as_ref()) else { continue };
             if p.clip_depth >= 0 {
                 continue;
             }
-            let Some(b) = self.live_bounds(vm, child, depth + 1) else { continue };
+            let (b, below) = self.live_bounds(vm, child, depth + 1, known, kept);
+            height = height.max(below + 1);
+            let Some(b) = b else { continue };
             let m = p.matrix;
             for (x, y) in [(b[0], b[1]), (b[2], b[1]), (b[0], b[3]), (b[2], b[3])] {
                 let (tx, ty) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
@@ -477,19 +508,56 @@ impl Movie {
                 });
             }
         }
-        out.filter(|o| o.iter().all(|v| v.is_finite()))
+        let measured = (out.filter(|o| o.iter().all(|v| v.is_finite())), height);
+        if self.keep_bounds {
+            kept.insert(id, measured);
+        }
+        measured
+    }
+    /// Every kept measurement equals a fresh one; returns how many there are.
+    #[cfg(test)]
+    pub(crate) fn check_kept_bounds(&self, vm: &Vm) -> usize {
+        for (&id, kept) in &self.measured {
+            assert_eq!(*kept, self.live_bounds(vm, id, 0, None, &mut Default::default()), "clip {id}");
+        }
+        self.measured.len()
+    }
+    /// Something in clip `id` changed: it and every clip around it are measured again.
+    fn stale(&mut self, id: usize) {
+        if !self.keep_bounds {
+            return;
+        }
+        let mut clip = Some(id);
+        for _ in 0..64 {
+            let Some(id) = clip else { return };
+            self.measured.remove(&id);
+            clip = self.parents.get(&id).copied();
+        }
+        self.measured.clear();
     }
 
+    /// The clip that lists `child`.
+    fn holder(&self, child: usize) -> Option<usize> {
+        let parent = *self.parents.get(&child)?;
+        self.instances.get(&parent)?.children.values().any(|&c| c == child).then_some(parent)
+    }
     /// An autosized field changed width: the `_width` / `_height` of the sprites holding it follow (the table's
     /// header cells justify by their clip's `_width`; docs/hails-additions/42-challenges.md#results-table-header-widths).
-    fn resize_parents(&self, vm: &mut Vm, id: usize) -> Result<(), String> {
+    fn resize_parents(&mut self, vm: &mut Vm, id: usize) -> Result<(), String> {
         let mut child = id;
+        let mut known = None;
         for _ in 0..16 {
-            let Some((&parent, instance)) = self.instances.iter().find(|(_, i)| i.children.values().any(|&c| c == child)) else { break };
+            let holder = self.holder(child);
+            let Some(parent) = holder else { break };
+            let instance = &self.instances[&parent];
             if self.characters.get(&instance.character).is_none_or(|c| c.text.is_some() || c.bounds.is_some()) {
                 break;
             }
-            let Some(b) = self.live_bounds(vm, parent, 0) else { break };
+            let mut kept = std::mem::take(&mut self.measured);
+            let bounds = self.live_bounds(vm, parent, 0, known, &mut kept);
+            self.measured = kept;
+            let Some(b) = bounds.0 else { break };
+            known = Some((parent, bounds));
             let scale = |k: &str| Some(vm.get(parent, k).number() as f32).filter(|v| v.is_finite()).unwrap_or(100.0) / 100.0;
             let (sx, sy) = (scale("_xscale"), scale("_yscale"));
             vm.set(parent, "_width", Value::Number(((b[2] - b[0]) * sx) as f64))?;
@@ -542,6 +610,8 @@ impl Movie {
     fn remove(&mut self, vm: &mut Vm, id: usize) {
         self.attached.remove(&id);
         self.scaled.remove(&id);
+        self.measured.remove(&id);
+        self.parents.remove(&id);
         if let Some(instance) = self.instances.remove(&id) {
             // Retail sub_82E55DA8 dispatches unload before tearing down the children.
             if let Some(p) = &instance.placement {
@@ -657,6 +727,7 @@ impl Movie {
         let current = self.instances.get_mut(&id).unwrap();
         current.frame = frame;
         current.children = children;
+        self.stale(id);
         vm.set(id, "_currentframe", Value::Number((frame + 1) as f64))?;
         vm.set(id, "_totalframes", Value::Number(frame_count as f64))?;
         // Retail's tick (82E5B640): removed clips' unload while placing, the clip's own frame actions (82E81438), then
@@ -767,6 +838,7 @@ impl Movie {
         });
         self.instances.get_mut(&parent).unwrap().children.insert(key, child);
         self.attached.insert(child);
+        self.stale(parent);
         Ok(Some(child))
     }
 
@@ -814,6 +886,8 @@ impl Movie {
         let key = depth.saturating_add(SCRIPT_DEPTH);
         self.instances.get_mut(&parent).unwrap().children.insert(key, id);
         self.attached.insert(id);
+        self.parents.insert(id, parent);
+        self.stale(parent);
         // Its position is the script's (_x / _y), never a timeline's.
         self.script_moved.insert(id);
         for k in set {
@@ -842,6 +916,7 @@ impl Movie {
                     if let Some(instance) = self.instances.get_mut(&parent) {
                         instance.children.retain(|_, c| *c != id);
                     }
+                    self.stale(parent);
                 }
                 self.remove(vm, id);
             }
@@ -892,6 +967,7 @@ impl Movie {
                 self.instances.get_mut(&parent).unwrap().children.insert(key, child);
                 self.attached.insert(child);
                 self.script_moved.insert(child);
+                self.stale(parent);
                 return Ok(true);
             }
             "stop" => self.instances.get_mut(&id).unwrap().playing = false,

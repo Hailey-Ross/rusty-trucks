@@ -37,6 +37,20 @@ local COLORS = {
 -- Paint finishes: 1 is glossy, 0 is matte. Each car picks one, as it picks its color.
 local FINISHES = { 1, 1, 0.4, 0 }
 
+-- How the paint takes light. The body paint of all four cars carries this name (Blender custom property `attrib_material`).
+-- Less sun and more shade light keep the color; a small, sharp glint and softer reflections make it shine.
+local PAINT = {
+  ["bettercars.paint"] = {
+    base = "character.livingworld_vehicles",
+    sunlight = { 0.25, 0.24, 0.21 }, shade = 0.6, -- the game's cars: 1.5, 1.4, 1.2 and 0.3
+    glint = { 7, 6.5, 5.5 }, glint_sharpness = 80, reflection_edge = 2.5,
+  },
+}
+
+-- What the paint reflects: a soft daylight sky, six square pictures stacked (right, left, up, down, front, back).
+-- The body paint asks for it by name (custom property `environment`).
+local SKIES = { ["bettercars.sky"] = FOLDER .. "sky.png" }
+
 local CARS = {
   bettercars_sedan = {
     category = "sedans",        -- the kind of traffic it replaces
@@ -106,7 +120,7 @@ local CARS = {
 }
 
 local function traffic()
-  local patch = { entities = {}, spawn_tables = {}, models = {}, glbs = {}, shapes = {} }
+  local patch = { entities = {}, spawn_tables = {}, models = {}, glbs = {}, shapes = {}, materials = PAINT, environments = SKIES }
   for name, car in pairs(CARS) do
     patch.entities[name] = car.like
     patch.models[name] = name

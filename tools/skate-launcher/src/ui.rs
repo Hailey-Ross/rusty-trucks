@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use crate::camcorder::playback::{self, Footage, Picker, Tab};
+use crate::games::{Console, Game, State, Title};
+
 const LABELS: &[&str] = &["session", "ride", "grind", "bail", "push", "emit", "carve", "water", "marker"];
 
 #[derive(Clone, Default)]
@@ -40,6 +43,9 @@ enum Action {
     SameMonitor,
     ShareOn,
     ShareOff,
+    AddGame,
+    /// Back to the start screen with this game on it.
+    ShowGame(Console, usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -59,6 +65,11 @@ enum PageKind {
     SetupCheck,
     Wizard,
     Text,
+    /// The start screen: one game at a time.
+    Picker,
+    Games,
+    /// A game the engine cannot play yet.
+    Found,
 }
 
 #[derive(Clone, Default)]
@@ -131,10 +142,26 @@ struct Standby {
     size: (usize, usize),
 }
 
+/// One frame's presses.
+#[derive(Default)]
+struct Pressed {
+    rows: i32,
+    side: i32,
+    a: bool,
+    b: bool,
+    console: bool,
+    play: bool,
+}
+
 pub struct App {
     exe: PathBuf,
     state_dir: PathBuf,
     pages: Vec<Page>,
+    games: Vec<Game>,
+    /// What the start screen shows: a console and a place among its games.
+    console: Console,
+    at: usize,
+    footage: Vec<(Title, egui::TextureHandle, egui::TextureHandle)>,
     job: Option<Job>,
     status: Vec<(String, String)>,
     gilrs: Option<gilrs::Gilrs>,
@@ -276,7 +303,7 @@ impl StartCheck {
 
 /// The lists the window shows, read from the backend in the background so pages open at once (SkateLauncher.cs
 /// Prefetched / Listed: `entries` and `status` take most of a second each).
-const PREFETCHED: [&str; 4] = ["entries", "versions", "notes", "status"];
+const PREFETCHED: [&str; 5] = ["entries", "versions", "notes", "status", "games"];
 type Cache = Arc<Mutex<std::collections::HashMap<String, Vec<String>>>>;
 
 fn prefetch_into(exe: &PathBuf, cache: &Cache, wait: bool) {
@@ -404,7 +431,7 @@ fn feed(s: &mut JobState, line: &str) {
 impl App {
     pub fn new(exe: PathBuf, state_dir: PathBuf, direct: Vec<String>) -> App {
         let mut app = App {
-            exe, state_dir, pages: Vec::new(), job: None, status: Vec::new(), gilrs: gilrs::Gilrs::new().ok(),
+            exe, state_dir, pages: Vec::new(), games: Vec::new(), console: Console::Xbox360, at: 0, footage: Vec::new(), job: None, status: Vec::new(), gilrs: gilrs::Gilrs::new().ok(),
             last_nav: Instant::now(), hidden: false, wizard: Vec::new(), wizard_start: Vec::new(), direct_close: None, opened: Instant::now(), snapshot: None, snapshot_asked: false, hover: None, wear: None, snapshot_seed: 3, fit_pending: false, raise_checked: Instant::now(), anim: crate::camcorder::Anim::new(crate::wear::launch_seed()), powered_off: false, folding: false, waiting_for: None, games_checked: Instant::now(), games_running: false, pad_prev: 0, pad_since: Instant::now(), start: None, direct: Vec::new(), after_update: false, same_monitor: false, restarted: None, started: false, cache: Arc::new(Mutex::new(std::collections::HashMap::new())), relist_pending: false, snapshot_screen: String::new(), snapshot_tries: 0, wear_ms: 0.0, wear_rx: None, bench: None, standby: None, fixed_t: None, last_act: (0, false, Instant::now()),
         };
         app.direct = direct;
@@ -433,7 +460,8 @@ impl App {
             return;
         }
         self.refresh_status();
-        self.pages.push(self.main_page());
+        if let Some(g) = self.games.first() { self.console = g.console; }
+        self.pages.push(Page { kind: PageKind::Picker, title: "Skate launcher".into(), ..Default::default() });
         if self.status_of("setup_missing").is_some_and(|m| !m.is_empty()) {
             let p = self.setup_page();
             self.pages.push(p);
@@ -631,6 +659,11 @@ impl App {
                 s.fetching.store(true, std::sync::atomic::Ordering::SeqCst);
                 self.start = Some(StartCheck { since: Instant::now().checked_sub(Duration::from_secs(7)).unwrap_or_else(Instant::now), ..s });
             }
+            "menu" => self.open(PageKind::Main),
+            "games" => { let mut p = self.games_page(); p.sel = p.items.len() - 1; self.pages.push(p); }
+            "found" => { self.at = self.shelf().iter().position(|g| !g.playable()).unwrap_or(0); }
+            "ps3" => self.switch_console(),
+            "optins" => self.open(PageKind::OptIns),
             "versions" => { let p = self.versions_page(); self.pages.push(p); }
             "tools" => self.open(PageKind::Tools),
             "setup" => self.open(PageKind::Wizard),
@@ -666,6 +699,140 @@ impl App {
 
     fn refresh_status(&mut self) {
         self.status = self.listed("status").iter().filter_map(|l| l.split_once('\t').map(|(k, v)| (k.to_owned(), v.to_owned()))).collect();
+        self.games = self.listed("games").iter().filter_map(|l| Game::parse(l)).collect();
+        self.at = self.at.min(self.shelf().len().saturating_sub(1));
+    }
+
+    /// The games of the console on the start screen.
+    fn shelf(&self) -> Vec<&Game> {
+        self.games.iter().filter(|g| g.console == self.console).collect()
+    }
+
+    fn current(&self) -> Option<&Game> {
+        self.shelf().get(self.at).copied()
+    }
+
+    fn picker(&self) -> Picker {
+        let (title, note) = match self.current() {
+            Some(g) if g.state == State::Ready => (g.title.name(), format!("Ready to play   {}", playback::stamp())),
+            Some(g) if g.playable() => (g.title.name(), "Found on this PC. The first play gets it ready.".into()),
+            Some(g) => (g.title.name(), "Found on this PC. Rusty Trucks can't play it yet.".into()),
+            None if self.games.is_empty() => ("Skate 3", "Not set up yet. Press A to open the menu.".into()),
+            None => ("No games", format!("Press A to add a {} game.", self.console.name())),
+        };
+        let tab = |c: Console| Tab { name: c.name().into(), games: self.games.iter().filter(|g| g.console == c).count(), on: c == self.console };
+        Picker { title: title.into(), note, at: self.at, of: self.shelf().len(), tabs: vec![tab(Console::Xbox360), tab(Console::Ps3)] }
+    }
+
+    fn top(&self) -> PageKind {
+        self.pages.last().map_or(PageKind::Text, |p| p.kind)
+    }
+
+    /// Up / down and left / right: rows on a list; the console and the game on the start screen.
+    fn steer(&mut self, rows: i32, side: i32) {
+        if self.top() != PageKind::Picker { return self.nav(rows + side); }
+        if rows != 0 { self.switch_console(); }
+        let n = self.shelf().len() as i32;
+        if side != 0 && n > 0 { self.at = (self.at as i32 + side).rem_euclid(n) as usize; }
+    }
+
+    fn switch_console(&mut self) {
+        if !matches!(self.top(), PageKind::Picker | PageKind::Games) { return; }
+        self.console = if self.console == Console::Xbox360 { Console::Ps3 } else { Console::Xbox360 };
+        self.at = 0;
+        if self.top() == PageKind::Games { *self.pages.last_mut().expect("page") = self.games_page(); }
+    }
+
+    /// A on the start screen.
+    fn open_game(&mut self) {
+        let page = match self.current() {
+            Some(g) if !g.playable() => self.found_page(g),
+            None if !self.games.is_empty() => self.games_page(),
+            _ => self.main_page(),
+        };
+        self.pages.push(page);
+    }
+
+    /// START/STOP: plays the selected version; on a page about something else it is SET.
+    fn play_now(&mut self, ctx: &egui::Context) {
+        match self.top() {
+            PageKind::Picker if self.current().is_some_and(|g| !g.playable()) || (self.current().is_none() && !self.games.is_empty()) => return self.open_game(),
+            PageKind::Picker => { let p = self.main_page(); self.pages.push(p); }
+            PageKind::Main => {}
+            _ => return self.activate(ctx),
+        }
+        if let Some(p) = self.pages.last_mut() { p.sel = 0; }
+        match self.entries().iter().find(|e| e[4] == "rust").filter(|e| e[5] == "1" && e[3] != "1").map(|e| e[0].clone()) {
+            Some(entry) => self.begin(&entry, ""),
+            None => self.activate(ctx),
+        }
+    }
+
+    fn games_page(&self) -> Page {
+        let mut items: Vec<Item> = self.shelf().iter().enumerate().map(|(i, g)| Item {
+            text: format!("{}: {}", g.title.name(), if g.state == State::Ready { "ready" } else { "found" }), on: true,
+            info: if g.state == State::Ready { "Ready to play." } else if g.playable() { "The first play gets it ready." } else { "Rusty Trucks can't play it yet." }.into(),
+            records: vec![format!("Console: {}", g.console.name()), format!("Where: {}", g.path.display())],
+            action: Action::ShowGame(g.console, i), ..Default::default()
+        }).collect();
+        items.push(Item {
+            text: "Add a game".into(), on: true, action: Action::AddGame,
+            info: "Pick the disc image (.iso), or default.xex (Xbox 360) or EBOOT.BIN (PlayStation 3) in the folder of your extracted game. The launcher checks the file and tells you which game and console it is.\n\nNothing is copied or changed.".into(),
+            ..Default::default()
+        });
+        Page { kind: PageKind::Games, title: "Your games".into(), items, ..Default::default() }
+    }
+
+    fn found_page(&self, g: &Game) -> Page {
+        let about = vec![format!("Console: {}", g.console.name()), format!("Where: {}", g.path.display())];
+        let item = |t: &str, h: &str, action: Action| Item { text: t.into(), hint: h.into(), on: true, records: about.clone(), action, ..Default::default() };
+        let mut items = Vec::new();
+        if (g.title, g.console) == (Title::Skate3, Console::Ps3) && self.entries().iter().any(|e| e[4] == "retail") {
+            items.push(item("Play in RPCS3", "Starts the PlayStation 3 game in RPCS3.", Action::Open(PageKind::Retail)));
+        }
+        items.push(item("Your games", "Rusty Trucks can't play this game yet. The launcher only lists it.", Action::Open(PageKind::Games)));
+        items.push(item("Launcher menu", "Versions, tools and setup.", Action::Open(PageKind::Main)));
+        Page { kind: PageKind::Found, title: g.title.name().into(), items, ..Default::default() }
+    }
+
+    fn add_game(&mut self) {
+        let Some(path) = crate::pick::file("Your Skate disc image or game file", "Skate game|*.iso;default.xex;EBOOT.BIN;PARAM.SFO") else { return };
+        let path = path.display().to_string();
+        let line = query(&self.exe, &["games-add", &path]).into_iter().next().unwrap_or_default();
+        let Some(game) = Game::parse(&line) else {
+            let why = line.strip_prefix("error\t").unwrap_or("The launcher could not read this file.").to_owned();
+            self.pages.push(text_page("Not added", vec![why], None));
+            return;
+        };
+        if game.playable() && query(&self.exe, &["config-get"]).iter().any(|l| l.trim_end() == "disc") {
+            let file = self.state_dir.join("config-set.json");
+            let _ = std::fs::write(&file, serde_json::json!({ "disc": path }).to_string());
+            let _ = query(&self.exe, &["config-set", &file.to_string_lossy()]);
+        }
+        if let Ok(mut c) = self.cache.lock() { c.remove("games"); }
+        self.refresh_status();
+        self.console = game.console;
+        self.at = self.shelf().iter().position(|g| g.title == game.title).unwrap_or(0);
+        self.pages.retain(|p| p.kind == PageKind::Picker);
+    }
+
+    /// The picture behind the screen, as it is and blurred.
+    fn footage(&mut self, ctx: &egui::Context) -> Option<Footage> {
+        let title = self.current().map_or(Title::Skate3, |g| g.title);
+        if !self.footage.iter().any(|f| f.0 == title) {
+            let png: &[u8] = match title {
+                Title::Skate1 => include_bytes!("../assets/skate1.png"),
+                Title::Skate2 => include_bytes!("../assets/skate2.png"),
+                Title::Skate3 => include_bytes!("../assets/skate3.png"),
+            };
+            let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_rgba8();
+            let small = image::imageops::resize(&img, 132, 74, image::imageops::FilterType::Triangle);
+            let soft = image::imageops::blur(&small, 1.6);
+            let load = |name: &str, i: &image::RgbaImage| ctx.load_texture(name,
+                egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw()), egui::TextureOptions::LINEAR);
+            self.footage.push((title, load("footage", &img), load("footage-soft", &soft)));
+        }
+        self.footage.iter().find(|f| f.0 == title).map(|f| Footage { sharp: f.1.id(), soft: f.2.id() })
     }
 
     /// A list from the cache, else read now (and kept).
@@ -701,25 +868,25 @@ impl App {
         let entries = self.entries();
         let has = |g: &str| entries.iter().any(|e| e[4] == g);
         let item = |text: &str, hint: &str, on: bool, action: Action| Item { text: text.into(), hint: hint.into(), on, action, ..Default::default() };
-        let version = self.status_of("version").unwrap_or_default().to_owned();
-        let launcher = self.status_of("launcher").unwrap_or_default();
-        let newer = self.status_of("launcher_newer").unwrap_or_default();
-        let _ = (launcher, newer);
-        let title = "Skate launcher".to_owned();
-        Page {
-            kind: PageKind::Main, title,
-            items: vec![
-                item(&format!("Play: {version}"), &format!("Our engine, the selected version ({}).", self.status_of("version_status").unwrap_or_default()), true, Action::Open(PageKind::Play)),
-                item("Versions", "Pick the build Play starts.", true, Action::Open(PageKind::Versions)),
-                item("What to test", "What changed and what to try.", true, Action::Job(vec!["notes".into()])),
-                item("Recomp", if has("recomp") { "Recompiled retail, traced or not." } else { "Not set up (see README.md)." }, has("recomp"), Action::Open(PageKind::Recomp)),
-                item("RPCS3", if has("retail") { "The PS3 game in RPCS3." } else { "Not set up (see README.md)." }, has("retail"), Action::Open(PageKind::Retail)),
-                item("Tools", "Game files, builds, logs, recomp, setup.", true, Action::Open(PageKind::Tools)),
-                item("Last session", "What was checked and sent.", true, Action::Open(PageKind::Text)),
-                item("Exit", "Close the launcher.", true, Action::Exit),
-            ],
-            ..Default::default()
-        }
+        let status = |k: &str| self.status_of(k).unwrap_or_default().to_owned();
+        let mut items = vec![
+            Item {
+                records: [("Version", "version"), ("Build", "version_status"), ("Last session", "last"), ("Logs", "send")].iter()
+                    .map(|(name, key)| (name, status(key))).filter(|(_, v)| !v.is_empty()).map(|(name, v)| format!("{name}: {v}")).collect(),
+                ..item("Play", "Our engine, the selected version.", true, Action::Open(PageKind::Play))
+            },
+            item(&format!("Versions: {}", status("version")), "Pick the build Play starts.", true, Action::Open(PageKind::Versions)),
+            item("What to test", "What changed and what to try.", true, Action::Job(vec!["notes".into()])),
+        ];
+        if has("recomp") { items.push(item("Recomp", "Recompiled retail, traced or not.", true, Action::Open(PageKind::Recomp))); }
+        if has("retail") { items.push(item("RPCS3", "The PS3 game in RPCS3.", true, Action::Open(PageKind::Retail))); }
+        items.extend([
+            item("Tools", "Game files, builds, logs, recomp, setup.", true, Action::Open(PageKind::Tools)),
+            item("Your games", "The Skate games on this PC, for each console. Add one here.", true, Action::Open(PageKind::Games)),
+            item("Last session", "What was checked and sent.", true, Action::Open(PageKind::Text)),
+            item("Exit", "Close the launcher.", true, Action::Exit),
+        ]);
+        Page { kind: PageKind::Main, title: "Menu".into(), items, ..Default::default() }
     }
 
     fn entry_page(&self, kind: PageKind, group: &str, title: &str) -> Page {
@@ -968,10 +1135,10 @@ impl App {
 
     fn rebuild_main(&mut self) {
         let main = self.main_page();
-        if let Some(first) = self.pages.first_mut() {
-            let sel = first.sel;
-            *first = main;
-            first.sel = sel;
+        if let Some(page) = self.pages.iter_mut().find(|p| p.kind == PageKind::Main) {
+            let sel = page.sel.min(main.items.len() - 1);
+            *page = main;
+            page.sel = sel;
         }
     }
 
@@ -988,7 +1155,9 @@ impl App {
             PageKind::SetupCheck => self.setup_page(),
             PageKind::Wizard => self.wizard_page(),
             PageKind::Text => text_page("Last session", self.last_session(), None),
-            PageKind::Main | PageKind::Label => return,
+            PageKind::Games => self.games_page(),
+            PageKind::Main => self.main_page(),
+            PageKind::Label | PageKind::Picker | PageKind::Found => return,
         };
         self.pages.push(page);
     }
@@ -1051,8 +1220,10 @@ impl App {
 
     fn activate(&mut self, ctx: &egui::Context) {
         let Some(item) = self.pages.last().and_then(|p| p.items.get(p.sel)).cloned() else {
-            if self.pages.last().is_some_and(|p| p.kind == PageKind::Text) {
-                self.back(ctx);
+            match self.top() {
+                PageKind::Text => self.back(ctx),
+                PageKind::Picker => self.open_game(),
+                _ => {}
             }
             return;
         };
@@ -1081,6 +1252,11 @@ impl App {
                 *self.pages.last_mut().expect("page") = page;
             }
             Action::Open(k) => self.open(k),
+            Action::AddGame => self.add_game(),
+            Action::ShowGame(console, at) => {
+                (self.console, self.at) = (console, at);
+                self.pages.retain(|p| p.kind == PageKind::Picker);
+            }
             Action::Begin { entry, ask } => {
                 if ask {
                     let items = LABELS.iter().map(|l| Item { text: (*l).into(), on: true, action: Action::BeginLabel { entry: entry.clone(), label: (*l).into() }, ..Default::default() }).collect();
@@ -1152,7 +1328,7 @@ impl App {
     /// selects, Esc / Backspace / Space go back; the pad (A, B, d-pad, left stick past 16000 of 32767) only while the
     /// window has the focus (every process sees the pad), up / down repeat when held; the same action from the other
     /// source within 150 ms is dropped (Steam can send a key for a press the pad also reports).
-    fn input(&mut self, ctx: &egui::Context) -> (i32, bool, bool) {
+    fn input(&mut self, ctx: &egui::Context) -> Pressed {
         let mut acts: Vec<(u8, bool)> = Vec::new();
         ctx.input(|i| {
             let k = |keys: &[egui::Key]| keys.iter().any(|x| i.key_pressed(*x));
@@ -1160,6 +1336,7 @@ impl App {
             if k(&[egui::Key::ArrowDown, egui::Key::S]) { acts.push((2, false)); }
             if k(&[egui::Key::ArrowLeft, egui::Key::A]) { acts.push((3, false)); }
             if k(&[egui::Key::ArrowRight, egui::Key::D]) { acts.push((4, false)); }
+            if k(&[egui::Key::Tab, egui::Key::Q, egui::Key::E]) { acts.push((7, false)); }
             if k(&[egui::Key::Enter]) { acts.push((5, false)); }
             if k(&[egui::Key::Escape, egui::Key::Backspace, egui::Key::Space]) { acts.push((6, false)); }
         });
@@ -1177,6 +1354,8 @@ impl App {
                 if on(gilrs::Button::DPadRight) || lx > T { bits |= 8; }
                 if on(gilrs::Button::South) { bits |= 16; }
                 if on(gilrs::Button::East) { bits |= 32; }
+                if on(gilrs::Button::LeftTrigger) || on(gilrs::Button::RightTrigger) { bits |= 64; }
+                if on(gilrs::Button::Start) { bits |= 128; }
             }
         }
         if !focused { bits = 0; }
@@ -1187,6 +1366,8 @@ impl App {
         else if pressed & 2 != 0 { acts.push((2, true)); }
         else if pressed & 4 != 0 { acts.push((3, true)); }
         else if pressed & 8 != 0 { acts.push((4, true)); }
+        else if pressed & 64 != 0 { acts.push((7, true)); }
+        else if pressed & 128 != 0 { acts.push((8, true)); }
         else if bits & 3 != 0 && bits == self.pad_prev {
             // Held up / down: after about 0.22 s, a step every 64 ms (14 then every 4 frames of the C# 16 ms timer).
             let held = self.pad_since.elapsed();
@@ -1197,18 +1378,22 @@ impl App {
         }
         if bits != self.pad_prev { self.pad_since = Instant::now(); }
         self.pad_prev = bits;
-        let (mut d, mut a, mut b) = (0, false, false);
+        let mut p = Pressed::default();
         for (act, from_pad) in acts {
             if self.last_act.0 == act && self.last_act.1 != from_pad && self.last_act.2.elapsed() < Duration::from_millis(150) { continue; }
             self.last_act = (act, from_pad, Instant::now());
             match act {
-                1 | 3 => d -= 1,
-                2 | 4 => d += 1,
-                5 => a = true,
-                _ => b = true,
+                1 => p.rows -= 1,
+                2 => p.rows += 1,
+                3 => p.side -= 1,
+                4 => p.side += 1,
+                5 => p.a = true,
+                7 => p.console = true,
+                8 => p.play = true,
+                _ => p.b = true,
             }
         }
-        (d, a, b)
+        p
     }
 
     fn job_frame(&mut self, ctx: &egui::Context, b: bool) {
@@ -1458,17 +1643,20 @@ impl eframe::App for App {
         if self.direct_close.is_some_and(|t| Instant::now() >= t) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        let (d, a, b) = self.input(ctx);
+        let press = self.input(ctx);
+        let (a, b) = (press.a, press.b);
         if b { if let Some(st) = self.start.as_mut() { st.skip_press(); } }
-        if self.direct_close.is_some() && self.job.is_none() && (d != 0 || a || b) {
+        if self.direct_close.is_some() && self.job.is_none() && (press.rows != 0 || press.side != 0 || a || b) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if self.job.is_some() {
             self.job_frame(ctx, b);
         } else {
-            if d != 0 {
-                self.nav(d);
+            if press.rows != 0 || press.side != 0 {
+                self.steer(press.rows, press.side);
             }
+            if press.console { self.switch_console(); }
+            if press.play && self.start.is_none() && matches!(self.top(), PageKind::Picker | PageKind::Main) { self.play_now(ctx); }
             if a {
                 self.activate(ctx);
             }
@@ -1539,8 +1727,13 @@ impl eframe::App for App {
         let wear_id = self.wear.as_ref().map(|t| t.id());
         let mut hits = crate::camcorder::Hits::default();
         let splash = self.start.as_ref().map(StartCheck::stage_text);
-        let status = |k: &str| self.status.iter().find(|(x, _)| x == k).map_or(String::new(), |(_, v)| v.clone());
-        let (version, version_status, last, send) = (status("version"), status("version_status"), status("last"), status("send"));
+        let footage = self.footage(ctx);
+        let picker = (self.top() == PageKind::Picker).then(|| self.picker());
+        let context = match self.top() {
+            PageKind::Games => self.console.name().to_owned(),
+            PageKind::Found => self.current().map_or(String::new(), |g| g.console.name().to_owned()),
+            _ => format!("{}, {}", Title::Skate3.name(), Console::Xbox360.name()),
+        };
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
             let job_state = self.job.as_ref().and_then(|j| j.state.lock().ok().map(|s| (j, s)));
             let job_view = job_state.as_ref().map(|(j, s)| crate::camcorder::JobView {
@@ -1561,8 +1754,8 @@ impl eframe::App for App {
                 body, mono: page.mono.clone(),
                 info: item.map_or("", |i| i.info.as_str()), hint: item.map_or("", |i| i.hint.as_str()),
                 records: item.map_or(&[][..], |i| i.records.as_slice()),
-                version: &version, version_status: &version_status, last: &last, send: &send,
-                recording: job_view.is_some(), tape: job_state.as_ref().map_or(0.0, |(j, _)| j.started.elapsed().as_secs_f32()),
+                context: &context, values: matches!(page.kind, PageKind::Main | PageKind::OptIns | PageKind::Settings | PageKind::Games),
+                consoles: page.kind == PageKind::Games, picker: picker.as_ref(), footage,
                 job: job_view, splash: splash.as_deref(),
                 splash_secs: self.start.as_ref().map_or(0.0, |s| s.since.elapsed().as_secs_f32()),
                 splash_skip: self.start.as_ref().and_then(|s| s.can_skip().then_some(s.skip_armed)), hover: self.hover, cancel_armed: self.job.as_ref().is_some_and(|j| j.cancel_presses == 1),
@@ -1588,12 +1781,13 @@ impl eframe::App for App {
             (Some(Key::Power), _) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             (Some(Key::Menu), false) => self.back(ctx),
             (Some(Key::Menu), true) => self.job_frame(ctx, true),
-            (Some(Key::Up | Key::Left), false) => self.nav(-1),
-            (Some(Key::Down | Key::Right), false) => self.nav(1),
+            (Some(Key::Up), false) => self.steer(-1, 0),
+            (Some(Key::Down), false) => self.steer(1, 0),
+            (Some(Key::Left), false) => self.steer(0, -1),
+            (Some(Key::Right), false) => self.steer(0, 1),
             (Some(Key::A), false) => self.activate(ctx),
             (Some(Key::Play), false) if self.start.is_none() => {
-                if let Some(p) = self.pages.last_mut().filter(|p| p.kind == PageKind::Main) { p.sel = 0; }
-                self.activate(ctx);
+                self.play_now(ctx);
             }
             _ => {}
         }
@@ -1611,14 +1805,22 @@ impl eframe::App for App {
                     self.back(ctx);
                 }
             }
+            Some("LB RB") if self.job.is_none() => self.switch_console(),
             Some("A") if self.job.is_none() && self.start.is_none() => self.activate(ctx),
             Some("START/STOP") if self.job.is_none() && self.start.is_none() => {
-                if let Some(p) = self.pages.last_mut().filter(|p| p.kind == PageKind::Main) { p.sel = 0; }
-                self.activate(ctx);
+                self.play_now(ctx);
             }
             _ => {}
         }
-        if let (Some(i), None) = (hits.item, &self.job) {
+        if let (Some(i), None, PageKind::Picker) = (hits.item, &self.job, self.top()) {
+            match i {
+                playback::HIT_PREV => self.steer(0, -1),
+                playback::HIT_NEXT => self.steer(0, 1),
+                playback::HIT_OPEN => self.open_game(),
+                i if (i == playback::HIT_TAB) != (self.console == Console::Xbox360) => self.switch_console(),
+                _ => {}
+            }
+        } else if let (Some(i), None) = (hits.item, &self.job) {
             if let Some(p) = self.pages.last_mut() {
                 p.sel = i;
             }
@@ -1670,6 +1872,57 @@ mod tests {
         assert_eq!(s.ended, Some(true));
         assert_eq!(s.progress, Some((10, 20)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn app(games: &[(Title, Console, State)]) -> App {
+        let mut app = App::new(PathBuf::from("no-such-program"), std::env::temp_dir(), Vec::new());
+        app.games = games.iter().map(|(title, console, state)| Game { title: *title, console: *console, state: *state, path: PathBuf::from("x") }).collect();
+        app.pages.push(Page { kind: PageKind::Picker, ..Default::default() });
+        app
+    }
+
+    #[test]
+    fn the_start_screen_turns_through_one_consoles_games() {
+        let mut a = app(&[(Title::Skate3, Console::Xbox360, State::Ready), (Title::Skate2, Console::Xbox360, State::Found), (Title::Skate3, Console::Ps3, State::Found)]);
+        let shown = |a: &App| a.current().map(|g| (g.title, g.console));
+        assert_eq!(shown(&a), Some((Title::Skate3, Console::Xbox360)));
+        assert!(a.picker().note.starts_with("Ready to play"));
+        a.steer(0, 1);
+        assert_eq!(shown(&a), Some((Title::Skate2, Console::Xbox360)));
+        assert!(a.picker().note.contains("can't play it yet"));
+        a.steer(0, 1);
+        assert_eq!(shown(&a), Some((Title::Skate3, Console::Xbox360)), "wraps");
+        a.steer(0, -1);
+        a.switch_console();
+        assert_eq!(shown(&a), Some((Title::Skate3, Console::Ps3)), "the first game of the other console");
+        let tabs = a.picker().tabs;
+        assert_eq!(tabs.iter().map(|t| (t.games, t.on)).collect::<Vec<_>>(), [(2, false), (1, true)]);
+    }
+
+    #[test]
+    fn a_game_opens_the_menu_only_when_the_engine_plays_it() {
+        let mut a = app(&[(Title::Skate3, Console::Xbox360, State::Ready), (Title::Skate3, Console::Ps3, State::Found)]);
+        a.open_game();
+        assert!(a.top() == PageKind::Main);
+        a.pages.pop();
+        a.switch_console();
+        a.open_game();
+        assert!(a.top() == PageKind::Found);
+        assert!(a.pages.last().unwrap().items.iter().all(|i| !i.text.starts_with("Play")), "nothing to play");
+    }
+
+    #[test]
+    fn without_games_the_menu_and_setup_stay_reachable() {
+        let mut a = app(&[]);
+        assert!(a.picker().note.contains("Not set up yet"));
+        a.steer(0, 1);
+        a.open_game();
+        assert!(a.top() == PageKind::Main);
+        let mut b = app(&[(Title::Skate1, Console::Xbox360, State::Found)]);
+        b.switch_console();
+        b.open_game();
+        assert!(b.top() == PageKind::Games, "an empty console offers to add a game");
+        assert_eq!(b.pages.last().unwrap().items.len(), 1);
     }
 
     #[test]

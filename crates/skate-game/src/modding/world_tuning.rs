@@ -367,6 +367,13 @@ fn rebuild(world: &mut World, t: &WorldTuning, domain: &str) {
                 o.shapes = p.shapes.iter().map(|(k, s)| (k.clone(), crate::living_world::vehicle_shapes::CarShape::from_patch(k, s, crate::living_world::vehicle_shapes::read_mod_file))).collect();
                 o.bases = p.entities.clone();
                 o.paint_gain = p.paint_gain;
+                if o.material_patches != p.materials || o.environments != p.environments {
+                    o.material_patches = p.materials.clone();
+                    o.environments = p.environments.clone();
+                    if let Some(mut c) = world.get_resource_mut::<crate::living_world::vehicles::CarMaterials>() {
+                        c.forget_materials();
+                    }
+                }
             }
             if let Some(mut s) = world.get_resource_mut::<crate::living_world::PopulationState>() {
                 s.set_vehicle_patch(p.entities, p.spawn_tables);
@@ -1196,6 +1203,10 @@ mod tests {
         let o = w.resource::<crate::living_world::vehicles::VehicleOverrides>().clone();
         assert_eq!(o.glbs["vehicle_taxi01"], "mods/a/cab.glb", "first writer wins per key");
         assert_eq!((o.glbs.len(), o.bases["my_cab"].as_str(), o.paint_gain), (2, "taxi01", Some(2.0)));
+        set(&mut w, "dev.a", "vehicles", Some(json!({"materials": {"a.paint": {"base": "body", "glint_sharpness": 60}}}))).unwrap();
+        assert_eq!(w.resource::<crate::living_world::vehicles::VehicleOverrides>().material_patches["a.paint"].glint_sharpness, Some(60.0));
+        set(&mut w, "dev.a", "vehicles", Some(json!({"environments": {"a.sky": "mods://a/sky.png"}}))).unwrap();
+        assert_eq!(w.resource::<crate::living_world::vehicles::VehicleOverrides>().environments["a.sky"], "mods://a/sky.png");
         clear_all(&mut w);
         assert_eq!(*w.resource::<crate::living_world::vehicles::VehicleOverrides>(), Default::default(), "mod disable restores retail");
     }

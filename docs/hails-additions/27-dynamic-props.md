@@ -1857,8 +1857,8 @@ Test: `shared_prop_banks_are_prefetched_and_load_without_decoding` (data-gated).
 World tuning domain `prop_sounds` ([doc 26a](26a-living-world-overview.md#world-tuning-domains)): `enabled` and per prop type key the record fields over the retail record (a type without one starts silent, so a mod can give a prop a sound); restored when the mod stops. Multiplayer: the posts are decided from fixed-step samples keyed by the stable prop instance id, so peers and the replay regenerate the same sounds.
 
 ## Carried props keep their moveable sound (2026-10-28, USER-ASKS 389)
-- Problem (user, 2026-10-27): "dragging the blue dumpster on wheels did not sound correct", "dragging the yellow metal
-  dumpster sounded almost right, its a little off".
+- Problem (2026-10-27): dragging the blue dumpster on wheels did not sound right, and the yellow metal dumpster was
+  slightly off.
 - Root cause (session game-20261027-073605): the moveable object (start + main loop on the prop's own bank) runs only
   while the audio entry says "moved by the player" (+0x20). Ours read `commanded`, which the physics step clears every
   step, before the audio pass reads it. A carried prop counted as pushed only on reads that landed before a step.

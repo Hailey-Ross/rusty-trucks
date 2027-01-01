@@ -8,6 +8,7 @@ use skate_core::living_world::rng::Rng;
 use skate_core::living_world::traffic::follow::{self, Car, FollowEvent, FollowParams};
 use skate_core::living_world::traffic::{ConnectorChoice, Entry, LaneCursor, Place, RoadNetwork, SegmentId, SignalClock, SignalTimings};
 use skate_core::living_world::{DespawnReason, Kind, LivingWorldId, SpawnChoice};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// The six wheel bones of the car rig [data, V0].
@@ -310,6 +311,8 @@ pub(crate) struct VehicleOverrides {
     pub paint_gain: Option<f32>,
     /// Material name (`character.livingworld_vehicles`, ...) -> `m_params` rows over the export's.
     pub material_params: BTreeMap<String, Vec<[f32; 4]>>,
+    /// Material name -> a mod's own numbers over its base material, worked out when a car is drawn (a mod can load before the car data).
+    pub material_patches: BTreeMap<String, skate_mods::world_tuning::VehicleMaterialPatch>,
     /// Environment cube id -> asset path of a six-face strip over the export's; `""` draws the
     /// material without reflections.
     pub environments: BTreeMap<String, String>,
@@ -1192,6 +1195,12 @@ pub(crate) struct CarMaterials {
     materials: BTreeMap<(AssetId<StandardMaterial>, [u32; 9]), Handle<super::vehicle_material::VehicleMaterial>>,
     environments: BTreeMap<String, Handle<Image>>,
 }
+impl CarMaterials {
+    /// A mod changed the material numbers: cars that come next get new materials.
+    pub(crate) fn forget_materials(&mut self) {
+        self.materials.clear();
+    }
+}
 
 /// The cube a GLB material samples: its `environment` extras id through a mod's path, else the
 /// export's; `None` = no reflections.
@@ -1216,10 +1225,17 @@ pub(crate) fn make_cube(image: &mut Image) -> bool {
 
 /// The `m_params` rows of one GLB material: its `attrib_material` extras, else the name its kind
 /// used in retail; a mod's rows win over the export's.
-pub(crate) fn material_rows<'a>(data: &'a VehicleData, overrides: &'a VehicleOverrides, program: super::vehicle_material::Program, extras: Option<&serde_json::Value>) -> Option<&'a Vec<[f32; 4]>> {
+pub(crate) fn material_rows<'a>(data: &'a VehicleData, overrides: &'a VehicleOverrides, program: super::vehicle_material::Program, extras: Option<&serde_json::Value>) -> Option<Cow<'a, Vec<[f32; 4]>>> {
     let named = extras.and_then(|v| v.get("attrib_material").and_then(|a| a.as_str()).map(str::to_string));
     let name = named.or_else(|| data.material_kinds.get(program.kind()).cloned())?;
-    overrides.material_params.get(&name).or_else(|| data.materials.get(&name)).filter(|r| !r.is_empty())
+    let plain = |name: &String| overrides.material_params.get(name).or_else(|| data.materials.get(name)).filter(|r| !r.is_empty());
+    let Some(patch) = overrides.material_patches.get(&name) else { return plain(&name).map(Cow::Borrowed) };
+    let base = patch.base.as_ref().unwrap_or(&name);
+    let rows = plain(base);
+    if rows.is_none() {
+        warn_once!("car material {name}: its base {base} is unknown");
+    }
+    rows.map(|r| Cow::Owned(patch.rows(r)))
 }
 
 /// Load the GLB, then give the body and glass the retail car programs and find the wheel bones.
@@ -1301,7 +1317,7 @@ pub(crate) fn present_car_looks(
                 continue;
             };
             let material = VehicleMaterial {
-                params: params(program, rows, car.chassis, car.secondary, car.paint_gain, car.gloss, lighting.light, source.normal_map_texture.is_some(), environment.is_some()),
+                params: params(program, &rows, car.chassis, car.secondary, car.paint_gain, car.gloss, lighting.light, source.normal_map_texture.is_some(), environment.is_some()),
                 diffuse: source.base_color_texture.clone(),
                 normal: source.normal_map_texture.clone(),
                 environment,
