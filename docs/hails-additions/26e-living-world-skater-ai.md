@@ -1618,7 +1618,7 @@ nodes back) are in research b523; the retail checks it proposes are open.
 - Not play-tested.
 ## The record's lane flags as retail: NPC skaters steer back onto their line (2026-10-25, USER-ASKS 345, research b600 to b602)
 
-Problem (user: NPC skaters "run around trying to get onto a line far more than retail ever does"; laptop sessions of
+Problem (NPC skaters run around trying to get onto a line far more than in retail; play sessions of
 2026-10-25, 5 sessions, about 53 min): 42 `NPC_SKATER_LOST` walk-backs against 10 stuck stage 3 ones. The lost /
 walk-back rules, the line-end chain, the take-off arc and the air already match retail (b600, b601: lost radius 6.0 /
 max speed 14, `path_follow.rs`; the arc window 4.0 / 0.333 / 3.0). The skaters reached jumps 2 to 5 m to the side of

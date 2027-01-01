@@ -1257,6 +1257,16 @@ sdk.world = {}
 ---@field colors? number[][] linear r, g, b 0..1, one picked per car
 ---@field finishes? number[] paint finishes, 0 matte .. 1 glossy, one picked per car (repeat one to see it more); default glossy
 
+---@class VehicleMaterial how a car's body or glass takes light (`vehicles` domain, `materials`); absent = the base's
+---@field base? string "character.livingworld_vehicles" (body) or "character.livingworld_vehicles_glass"
+---@field sunlight? number[] sunlight on the paint, r, g, b
+---@field shade? number light in the shade
+---@field glint? number[] the sun's glint, r, g, b
+---@field glint_sharpness? number 5 = wide (the game's cars), 60 = a small spot
+---@field reflection_edge? number 5 = reflections mostly on surfaces seen from the side (the game's cars), lower = more everywhere
+-- What cars reflect: `environments` = {name = "mods://<folder>/sky.png"} in the same domain, six square faces stacked top to
+-- bottom (+X, -X, +Y, -Y, +Z, -Z). A GLB material uses it by its custom property `environment`.
+
 ---Set (a table) or restore (`nil`) this mod's patch of a world tuning domain.
 ---@param domain 'living_world'|'props'|'carry'|'shadows'|'backdrop'|'respawn'|'exposure'|'ghost'|'decals'|'video_screens'|'prop_sounds'|'vehicles'|'roads'|'challenges'|'rumble'|'rails'|'car_props'|'bloom'|'oob_static'|'cloth'|'hud_meters'|'dirt'|'cutscenes'
 ---@param patch table|nil

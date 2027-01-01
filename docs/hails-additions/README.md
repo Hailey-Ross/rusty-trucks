@@ -82,6 +82,8 @@ Playing this branch's rolling build on a second PC (couch testing): [second-pc-t
 | 60 | [Setup from a USB stick](60-usb-install-source.md) | Setup | In `hails-additions`, in progress (2026-12-31): the disc installed by an Xbox 360 to a USB stick works as the game source, no extra tool; a package from a real console is not tested yet |
 | 61 | [Every mod is for one game](61-game-specific-mods.md) | Modding | In `hails-additions` (2026-12-31): `mod.json` must name its game; mods for another game stay off, mods without one are invalid |
 | 62 | [Discord status](62-discord-status.md) | Game | In `hails-additions` (2026-12-31): the player's Discord profile shows the game, what they are doing and the map; a switch in the overlay, and a mod can set the text |
+| 63 | [Launcher: a new screen that knows your games](63-launcher-games.md) | Launcher | In `hails-additions` (2026-12-31): the start screen shows one game at a time with a tab per console; skate., Skate 2 and Skate 3 are recognized on Xbox 360 and PlayStation 3, only Skate 3 for Xbox 360 plays |
+| 64 | [The mod kit](64-mod-kit.md) | Modding | In `hails-additions` (2026-12-31): a Rust app and commands for Windows, Linux and macOS that start a new mod, check a mod with the game's own rules and make board pictures. |
 | - | [Pull requests](PULL-REQUESTS.md) | Planning | Every change bundle with its upstream pull request, commits, dependencies and status |
 | - | [Release notes](RELEASE-NOTES.md) | Release | The text of the rolling release: what is new, how to test, known issues |
 

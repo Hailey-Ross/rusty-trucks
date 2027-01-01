@@ -1,6 +1,6 @@
 # Discord status
 
-While the game runs, the player's Discord profile shows Rusty Trucks as the game being played: what they are doing, the map by its Skate 3 name, a timer since the game started, and two buttons (the GitHub page and the website). Not in Skate 3 itself.
+While the game runs, the player's Discord profile shows Rusty Trucks as the game being played: what they are doing, the map by its Skate 3 name, a timer since the game started, and two buttons (GitHub, and Download for the releases page; Discord shows them to other people, not on your own profile), and a picture that opens the GitHub page. Not in Skate 3 itself.
 
 ## How it works
 

@@ -113,6 +113,7 @@ try {
     Copy-Item -LiteralPath tools/vendor/utt/LICENSE -Destination "$stage/licenses/UTT.txt"
     Copy-Item -LiteralPath tools/vendor/university/LICENSE-PROJECT.md -Destination "$stage/licenses/CustomEngineLayer.txt"
     Copy-Item -LiteralPath vendor/bevy_pbr/LICENSE-MIT -Destination "$stage/licenses/Bevy-MIT.txt"
+    Copy-Item -LiteralPath tools/skate-launcher/assets/Barlow-OFL.txt -Destination "$stage/licenses/Barlow-OFL.txt"
     Copy-Item -LiteralPath vendor/bevy_pbr/LICENSE-APACHE -Destination "$stage/licenses/Bevy-APACHE.txt"
     $pythonBase = (& $packagePython -c 'import sys; print(sys.base_prefix)').Trim()
     Copy-Item -LiteralPath "$pythonBase/LICENSE.txt" -Destination "$stage/licenses/Python.txt"

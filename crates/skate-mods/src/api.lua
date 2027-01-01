@@ -405,7 +405,10 @@ function sdk.audio.teleport_effect(amount) submit{kind="audio_teleport_effect",a
 -- livingworld_models record}, glbs = {model record = GLB path ("mods://<folder>/car.glb")}, shapes = {model record =
 -- {base = existing record, bounds = {min, max}, wheel_radius, collision = "mods://<folder>/body.glb", grab_edge =
 -- {points}, grind_edges = {{points}, ...}, colors = {{r, g, b}, ...},
--- finishes = {0 matte .. 1 glossy, ...} (one per car, repeat one to see it more)}}, paint_gain, retail 1; names as in vehicles.json,
+-- finishes = {0 matte .. 1 glossy, ...} (one per car, repeat one to see it more)}}, materials = {name in a GLB material's attrib_material extra =
+-- {base = "character.livingworld_vehicles" (body) or "character.livingworld_vehicles_glass", sunlight = {r, g, b}, shade, glint = {r, g, b},
+-- glint_sharpness (retail 5, higher = smaller), reflection_edge (retail 5, lower = more reflections)}}, environments =
+-- {id in a GLB material's environment extra = "mods://<folder>/sky.png", six square faces stacked: +x -x +y -y +z -z}, paint_gain, retail 1; names as in vehicles.json,
 -- sdk.engine.inspect(key, "world_tuning:vehicles") lists the live tables; cars already on the road keep theirs)
 -- or the mod's own roads ("roads": roads = {name = {from = node, to = node, points = {{x, y, z}, ...} 2..256,
 -- lanes 1..4 each way (1), lane_width 2..8 m (3.5), speed_limit 1..60 m/s (11), two_way (true), traffic =

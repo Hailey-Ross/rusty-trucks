@@ -419,8 +419,7 @@ file whose time moved; see "Setup speed pass: speech decode and refresh check" b
 
 **Change.** setup.py keeps only the version check before the window (0.75 s measured on the user's installation);
 the file check runs once, inside `install()` on the worker thread, and `damaged(report=...)` shows
-"Checking your installed game files: <group> (n of N)..." in the window while the progress bar runs (user, 2026-10-15:
-"make it show a progress screen while it rechecks every game file it had installed"). The groups that get prepared
+"Checking your installed game files: <group> (n of N)..." in the window while the progress bar runs (2026-10-15). The groups that get prepared
 are unchanged; the label now says setup checks the installed files first.
 
 **Files.** `tools/setup.py`, `tools/asset_pipeline/install.py`, `tools/asset_pipeline/group_receipts.py`,

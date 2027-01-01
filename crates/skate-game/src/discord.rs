@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const APPLICATION: &str = "1588267557901697198";
 const IMAGE: &str = "rustytrucks";
 const GITHUB: &str = "https://github.com/Hailey-Ross/rusty-trucks";
-const WEBSITE: &str = "https://hailey-ross.github.io/rusty-trucks/";
+const RELEASES: &str = "https://github.com/Hailey-Ross/rusty-trucks/releases";
 /// Between two tries to reach Discord, and between two updates (Discord drops faster ones).
 const RETRY: Duration = Duration::from_secs(15);
 /// An unchanged status is sent again this often, which also finds out that Discord was closed.
@@ -34,10 +34,10 @@ fn activity(lines: Option<&Lines>, started: u64, nonce: u64) -> Value {
     let activity = lines.map(|l| {
         let mut a = json!({
             "timestamps": { "start": started },
-            "assets": { "large_image": IMAGE, "large_text": "Rusty Trucks" },
+            "assets": { "large_image": IMAGE, "large_text": "Rusty Trucks", "large_url": GITHUB },
             "buttons": [
-                { "label": "Rusty Trucks on GitHub", "url": GITHUB },
-                { "label": "Get Rusty Trucks", "url": WEBSITE },
+                { "label": "GitHub", "url": GITHUB },
+                { "label": "Download", "url": RELEASES },
             ],
         });
         for (key, text) in [("details", &l.details), ("state", &l.state)] {
@@ -334,7 +334,7 @@ mod tests {
         let buttons = a["buttons"].as_array().unwrap();
         assert_eq!(buttons.len(), 2);
         assert!(buttons.iter().all(|b| b["label"].as_str().unwrap().len() <= 32));
-        assert_eq!(buttons[0]["url"], GITHUB);
+        assert_eq!((&buttons[0]["url"], &a["assets"]["large_url"]), (&GITHUB.into(), &GITHUB.into()));
     }
 
     #[test]

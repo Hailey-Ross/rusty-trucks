@@ -312,6 +312,14 @@ fn living_world_traffic_material_rows_resolve_by_name_kind_and_mod() {
     o.material_params.insert("character.livingworld_vehicles_glass".into(), vec![[0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.2, 0.3, 0.4, 0.5]]);
     assert_eq!(material_rows(&d, &o, Program::Glass, None).unwrap()[4], [0.2, 0.3, 0.4, 0.5]);
     assert_eq!(material_rows(&d, &VehicleOverrides::default(), Program::Glass, None).unwrap()[4][3], 0.75);
+    // A mod's own material starts as its base and changes only what it names; an unknown base gives no row.
+    let own = x(r#"{"attrib_material": "my.paint"}"#);
+    let patch = |base: &str| skate_mods::world_tuning::VehicleMaterialPatch { base: Some(base.into()), glint_sharpness: Some(60.0), ..Default::default() };
+    o.material_patches.insert("my.paint".into(), patch("character.livingworld_vehicles"));
+    let (rows, plain) = (material_rows(&d, &o, Program::Chassis, Some(&own)).unwrap(), &d.materials["character.livingworld_vehicles"]);
+    assert_eq!((rows[2][3], rows[1], rows[0]), (60.0, plain[1], plain[0]));
+    o.material_patches.insert("my.paint".into(), patch("character.none"));
+    assert!(material_rows(&d, &o, Program::Chassis, Some(&own)).is_none());
     // Unknown name: no row, the car keeps its glTF material.
     assert!(material_rows(&d, &o, Program::Glass, Some(&x(r#"{"attrib_material": "character.none"}"#))).is_none());
     assert_eq!(Program::of("vehicle_glass_000030f203e38817"), Some(Program::Glass));

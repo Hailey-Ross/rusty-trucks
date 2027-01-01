@@ -40,16 +40,7 @@ ledge) were replaced by this.
   (STBY, counter held) once it settles. Only the launcher's own start plays the power-on. Both swings use a shot of
   the lit screen in place of the dark one (`Fold`, `Resume`, `LitFlip`); a close during either falls back to the
   power-off.
-- **The screen is a mid-2000s HD camcorder's UI** (drawn at the screen's own pixels, smooth type): the status row
-  (STBY / REC with its glowing dot while a job runs, an HDV 1080i badge, the tape counter that only runs while
-  recording, a glossy battery), a blue HOME / title tab, glass panels, the list with an amber glossy selection bar,
-  the selected row's info (READY / NOT AVAILABLE pills, what it does, what it records), the job screen (glossy
-  progress bar for cargo's step count, counts, the first error or the newest log lines), text pages, the power-on
-  logo with the start check's step, A / B / START/STOP badges for the keys and the date and time stamp. With Play
-  selected the info panel ends in a small play prompt in the same badge style (a pulsing record dot, the START/STOP
-  badge, "to play"), not a big button. Behind the
-  menus the camera points at a dimmed skate spot at dusk. The skateboard rides a lane along the bottom of the screen
-  and pops an ollie now and then (its speed, place and rhythm rolled per start).
+- **The screen** was redone on 2026-12-31 and has its own document: [doc 63](63-launcher-games.md).
 - **Wear, rolled fresh at every start:** paint-marker scrawl in skate-session words ("SESH", "LAST TRY", "NO COMPLY",
   "SECURITY!!", "SKATE & ANNOY", ...), doodles (crown, star, arrow, X, smiley), scratch clusters, paint rubbed off
   along the edges, now and then gaff tape across a bottom corner. All of it stays on the **wear map**: the bezel minus

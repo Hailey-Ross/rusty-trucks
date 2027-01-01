@@ -11,6 +11,7 @@ mod dlc;
 mod ensure;
 mod entries;
 mod fma;
+mod games;
 mod ojson;
 mod patch;
 mod pick;
@@ -149,6 +150,8 @@ fn main() -> ExitCode {
         "config-get" => cli::config_get(&launcher),
         "status" => status::status(&launcher),
         "entries" => entries::list(&launcher, &version),
+        "games" => games::cli_list(&launcher),
+        "games-add" => games::cli_add(&launcher, arg(1)),
         "game-settings" => settings::list(&launcher),
         "game-setting" => match settings::step(&launcher, arg(1)) {
             Ok(()) => Vec::new(),

@@ -3511,6 +3511,28 @@ What the catalog ("New Object") looks like in retail, from the game's code and a
 - **Not ported / not checked:** the preview's shadow on the darkened ground, and the light edge around skaters behind the
   menu (seen in the recording, its shader is not read).
 
+## Clip bounds are kept until something changes
+A text field that sizes itself updates the `_width` / `_height` of every clip around it (`apt_movie.rs` `resize_parents`). That
+searched every clip of the movie for each parent and measured whole subtrees again at each level: 84 of the 88 ms of a step in the
+Object Dropper's list (2026-12-31, 22 rows).
+
+- `Movie::parents` remembers which clip each clip was made in, so a parent is looked up, not searched.
+- `Movie::measured` keeps the bounds of every sprite walked. `stale(id)` drops a clip and all clips around it; it is called where bounds can
+  change: a seek, attachMovie, createTextField, removeMovieClip, an adopted empty clip, new text, and `_width` / `autoSize` writes on a text field.
+- Only the front-end stage keeps bounds (`keep_bounds`): the HUD hosts do not report an `autoSize` write in every letter case.
+
+| Step | Before | After |
+|---|---|---|
+| Next item | 88 ms | 5 ms |
+| Next group | 29 ms | 1.5 ms |
+| Open a group | 115 ms | 14 ms |
+
+In the game (12-31, eight ramps in the list): the worst frame while stepping went from 81 to 130 ms down to 23 to 24 ms.
+
+The table is a release build, menu script time only. Every parent and every size was compared with the old search and a fresh measurement in the 333 menu, HUD
+and challenge tests: no difference. `retail_object_dropper_lights_the_row_under_the_cursor` checks the kept sizes after each step (needs the
+player's menu files).
+
 ## Object Dropper quick menu
 
 **Problem.** Back in the Object Dropper did nothing: no options, copy, paste, undo or redo, and the disc's

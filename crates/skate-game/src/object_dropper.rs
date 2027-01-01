@@ -1758,11 +1758,41 @@ fn set_skater_hidden(world: &mut World, hide: bool) {
     }
 }
 
+type StockData = (Option<Catalog>, std::sync::Arc<park_quick_menu::Lists>);
+
+/// The player's setup data the dropper opens with, read once in the background at start (0.05 s of reading otherwise
+/// stops the frame that opens it).
+#[derive(Resource, Clone, Default)]
+struct Stock(std::sync::Arc<std::sync::OnceLock<StockData>>);
+
+impl Stock {
+    fn get(&self, root: &std::path::Path) -> &StockData {
+        self.0.get_or_init(|| Self::load(root))
+    }
+    fn load(root: &std::path::Path) -> StockData {
+        let mut catalog = Catalog::load(root);
+        let mut lists = park_quick_menu::Lists::default();
+        if let (Some(c), Ok(data)) = (catalog.as_mut(), skate_data::collections::Collections::load(root)) {
+            c.locks = LockRules::from_collections(&data);
+            lists = park_quick_menu::Lists::from_collections(&data);
+        }
+        (catalog, lists.into())
+    }
+}
+
+fn read_stock(mut commands: Commands, config: Option<Res<crate::config::Config>>) {
+    let Some(root) = config.map(|c| c.asset_root.clone()) else { return };
+    let stock = Stock::default();
+    commands.insert_resource(stock.clone());
+    bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { stock.0.get_or_init(|| Stock::load(&root)); }).detach();
+}
+
 pub(crate) struct ObjectDropperPlugin;
 
 impl Plugin for ObjectDropperPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Session>()
+            .add_systems(PostStartup, read_stock)
             .add_systems(Update, update.after(crate::modding::ModCameraSet).before(crate::app::FrameSet::Verification))
             .add_systems(Update, park_edit::update.run_if(park_edit::busy).after(update).before(crate::app::FrameSet::Verification))
             .add_systems(Update, park_tutorial::update.after(crate::challenges::CareerResultSet).before(update))
@@ -1810,12 +1840,9 @@ fn update(world: &mut World) {
     }
     if opening {
         let root = world.resource::<crate::config::Config>().asset_root.clone();
-        let mut lists = park_quick_menu::Lists::default();
-        let catalog = Catalog::load(&root).map(|mut c| {
-            if let Ok(data) = skate_data::collections::Collections::load(&root) {
-                c.locks = LockRules::from_collections(&data);
-                lists = park_quick_menu::Lists::from_collections(&data);
-            }
+        let stock = world.get_resource_or_init::<Stock>().clone();
+        let (stock_catalog, lists) = stock.get(&root).clone();
+        let catalog = stock_catalog.map(|mut c| {
             c.in_park = world.get_resource::<crate::map_transition::CurrentMap>().is_some_and(|m| m.layout.is_some());
             c.only = park_tutorial::filter(world);
             if let Some(props) = world.get_resource::<crate::custom_props::CustomProps>() {
@@ -1855,7 +1882,7 @@ fn update(world: &mut World) {
         session.editor = Editor::default();
         session.group.clear();
         session.quick.reset();
-        session.quick.lists = std::sync::Arc::new(lists);
+        session.quick.lists = lists;
         session.target = None;
         session.generation = generation;
         session.open = true;

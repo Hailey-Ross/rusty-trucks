@@ -1189,8 +1189,8 @@ skate-game `hand_prop_proxy_group_by_mass`, data-gated `a_thrown_can_reaches_the
   it is reached and ends with the clips (log `PED_PLUGIN_MOTION ped=#N Sit ended mid-clip, standing up`). Applies to
   every plugin motion with a held cycle (data-driven by `plugin_motion` steps; nothing new for mods to set).
   Test: skate-core `a_sit_ended_during_stand2sit_stands_up_once_seated`.
-  Play test (user, 2026-10-13, session `hails-additions/logs/game-20261013-170436`): "I moved a bench as a ped
-  started sitting and she properly stood up once she finished sitting."
+  Play test (2026-10-13, session `hails-additions/logs/game-20261013-170436`): a bench moved as a ped started
+  sitting; the ped stood up properly once done sitting.
 
 ## Zombie mode: zombies chase the skater (2026-10-13)
 
@@ -2222,8 +2222,8 @@ From the stuck-ped research for the laptop session 2026-10-17 (b175, b176):
 
 ## Peds fell over too easily at slow speeds: the reaction reads the torso only (2026-10-18)
 
-- **Problem:** laptop session 2026-10-18 22:01 (trace-all, notes `game-20261018-220128.notes.log`), the user: "much
-  better but they are a tiny bit too easy to knock over at slow speeds" (on the board and on foot). Six knock-downs
+- **Problem:** laptop session 2026-10-18 22:01 (trace-all, notes `game-20261018-220128.notes.log`): much
+  better, but still a bit too easy to knock over at slow speeds (on the board and on foot). Six knock-downs
   at part speeds of 0.65 to 2.59 m/s.
 - **Root cause:** the 3.0 m/s linear gate was never crossed in those knock-downs; the angular gate (|w| > 3.0 rad/s)
   was. Their `PED_BODY_CONTACT` lines show part_spin 6.4 to 11.4 (the three slow contacts without a knock-down: 1.4

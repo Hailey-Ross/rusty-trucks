@@ -4559,13 +4559,16 @@ fn render(
         });
     }
     let root = crate::retail_menu_movies::set_root(&config);
+    let mut files = read_pictures(&root, draws.iter().filter(|d| !d.texture.is_empty() && !ms.textures.contains_key(&d.texture)).filter_map(|d| match movies.image(&d.texture) {
+        Some(MenuImage::Retail { path, .. }) => Some(path),
+        _ => None,
+    }));
     for draw in &draws {
         if draw.texture.is_empty() || ms.textures.contains_key(&draw.texture) {
             continue;
         }
         let image = match movies.image(&draw.texture) {
-            Some(MenuImage::Retail { path, width, height }) => std::fs::read(root.join(path))
-                .ok()
+            Some(MenuImage::Retail { path, width, height }) => files.remove(path).or_else(|| std::fs::read(root.join(path)).ok())
                 .filter(|b| b.len() == width as usize * height as usize * 4)
                 .map(|b| (width, height, b)),
             Some(MenuImage::Mod(m)) => Some((m.width, m.height, m.rgba.clone())),
@@ -4597,6 +4600,23 @@ fn render(
         // Color transforms in gamma space like the console front end (retail shot: near-black panel body).
         true,
     );
+}
+
+/// A screen's new picture files, read side by side: one after another they stop the frame that opens a screen.
+fn read_pictures<'a>(root: &std::path::Path, paths: impl Iterator<Item = &'a str>) -> std::collections::HashMap<String, Vec<u8>> {
+    let paths: std::collections::BTreeSet<&str> = paths.collect();
+    if paths.len() < 2 {
+        return Default::default();
+    }
+    let from = std::time::Instant::now();
+    let read = bevy::tasks::ComputeTaskPool::get().scope(|s| {
+        for path in &paths {
+            s.spawn(async move { (path.to_string(), std::fs::read(root.join(path)).ok()) });
+        }
+    });
+    let read: std::collections::HashMap<_, _> = read.into_iter().filter_map(|(path, bytes)| Some((path, bytes?))).collect();
+    info!("RETAIL_MENUS read {} pictures, {} KB in {:.1} ms", read.len(), read.values().map(Vec::len).sum::<usize>() / 1024, from.elapsed().as_secs_f32() * 1e3);
+    read
 }
 
 #[cfg(test)]

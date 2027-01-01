@@ -549,9 +549,8 @@ The prompt is retail's action overlay (`actionoverlay2`, template 59 SignUpHUD, 
 
 (2026-10-22, USER-ASKS 264, research b532)
 
-- **Report (user):** "found the prompt for entering the stadium from the university map, its missing its floating icon
-  ingame that shows the volume location. it currently loads the wrong skate.park, as the right one is the stadium -
-  full version".
+- **Report:** the stadium entrance on the University map had no floating icon over its volume and loaded the wrong
+  park; the right one is the stadium's full version.
 - **Retail [data, b532]:** each teleporter's exit record names its target `world` row; `tele_world_to_stadium` names
   `dist_megapark_full` (Stadium - Full). Also `tele_dwtn_to_dwtnskpk` -> `dist_downtownpark_full`, `tele_indu_to_teamhq`
   -> `dist_industrialpark_full`, `tele_world_to_prog_park` / `tele_world_to_train_park` -> `dist_startpark_progression`;

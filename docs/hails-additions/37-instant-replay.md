@@ -638,7 +638,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   rewound playback holds the water; forward-only because the ocean frame counter never steps back), real time in
   play. Test `water_clock_holds_while_a_replay_is_paused`.
 - Open: after watching a takedown in the replay, a later chase message ("&@%#!!!", 16:38:09) was posted and hidden on
-  time by the central HUD runtime but never seen (user: "No, nothing showed"). Not the FE HUD flag reset, the PC
+  time by the central HUD runtime but never seen on screen. Not the FE HUD flag reset, the PC
   overlay, the replay message track or the cameras (read, not proven in game). New log line on a message's first
   frame: `HUD_CENTRAL draw draws= hud_draws= fe_hud= overlay= hud_off= failed=` (`scoring_hud.rs`).
 - 2026-10-29: that first-frame line reads `draws=0` for every message (the movie draws nothing on its first frame), so
@@ -830,7 +830,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   (`+0x82`, active screen `+0x10`).
 
 ## M4 step 1: the export encoder (Save to PC) (2026-10-20)
-- User: "Add `windows` (Recommended)" (for "Save to PC": Windows' own encoder). `skate-game` now depends on `windows`
+- "Save to PC" uses Windows' own encoder: `skate-game` now depends on `windows`
   =0.58.0 on Windows only (the version already in the lockfile; one added lockfile line), features MediaFoundation,
   Com, LibraryLoader, Shell (for the save dialog next).
 - `replay/export.rs`: `ExportSettings` (size, 30 fps, bitrates, 48 kHz; data), `VideoSink` with two backends chosen at
