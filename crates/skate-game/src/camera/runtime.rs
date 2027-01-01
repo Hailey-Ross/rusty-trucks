@@ -72,9 +72,11 @@ impl CameraRuntime {
             shake_data::parse(&std::fs::read_to_string(&path)
                 .map_err(|e| format!("{}: {e}", path.display()))?)
         };
+        // Skate 2 has one shake file.
+        let second = if root.join("private/stock/data/camera/2.shk").exists() { "2.shk" } else { "1.shk" };
         Ok(Self { manager: CameraMan::new(), subject: SubjectPublisher::new(), graph,
             shots: StockShots::from_collections(&data)?, settings: settings::manager_settings(&data)?,
-            compass_settings: settings::compass_settings(&data)?, shakes: [samples("1.shk")?, samples("2.shk")?],
+            compass_settings: settings::compass_settings(&data)?, shakes: [samples("1.shk")?, samples(second)?],
             trajectories: core::array::from_fn(|_| TrajectoryResult::new()), frame: None,
             latest_subject: None,
             simulation_rate_requests: Vec::new(),

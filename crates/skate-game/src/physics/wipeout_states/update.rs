@@ -118,9 +118,9 @@ pub(crate) fn advance(physics: &mut GamePhysics, skater: &mut SkaterRuntime) -> 
                 .then_some(runtime.prediction.result.landing_normal),
         );
         response::trigger(state, &mut skater.skeleton, normal, controls);
-    } else if state.airborne_frames > 15 && !state.over {
-        profiles::prepare(state, &runtime.profiles, gesture, controls);
-        let profile = &runtime.profiles[state.profile];
+    } else if let Some(all) = runtime.profiles.as_ref().filter(|_| state.airborne_frames > 15 && !state.over) {
+        profiles::prepare(state, all, gesture, controls);
+        let profile = &all[state.profile];
         control_profile_air::update(
             state,
             &mut skater.skeleton,
@@ -133,19 +133,21 @@ pub(crate) fn advance(physics: &mut GamePhysics, skater: &mut SkaterRuntime) -> 
         control_applied = true;
     } else if (!contact && state.airborne_frames > 15) || state.over {
         control_applied = control_air::update(state, &mut skater.skeleton, com, controls, contact);
-    } else {
-        profiles::prepare(state, &runtime.profiles, gesture, controls);
+    } else if let Some(all) = &runtime.profiles {
+        profiles::prepare(state, all, gesture, controls);
         control_ground::update(
             state,
             &mut skater.skeleton,
             com,
             &effective,
             p,
-            &runtime.profiles[state.profile],
+            &all[state.profile],
             &skater.animated_skeleton.roots.animation_to_world,
             &skater.animated_skeleton.record.pose,
         );
         control_applied = true;
+    } else {
+        control_applied = control_air::update(state, &mut skater.skeleton, com, controls, contact);
     }
     let weight = weights::update(
         state,

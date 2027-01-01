@@ -57,7 +57,7 @@ fn validate(source: &str, extras: &[&str]) -> naga::Module {
         (
             "frame",
             "#define_import_path bevy_pbr::mesh_view_bindings\n\
-             struct View {view_from_world:mat4x4<f32>,clip_from_world:mat4x4<f32>,viewport:vec4<f32>,world_position:vec3<f32>,padding:f32}\n\
+             struct View {view_from_world:mat4x4<f32>,world_from_view:mat4x4<f32>,clip_from_world:mat4x4<f32>,viewport:vec4<f32>,world_position:vec3<f32>,padding:f32}\n\
              struct Cascade {clip_from_world:mat4x4<f32>,texel_size:f32,far_bound:f32}\n\
              struct Light {cascades:array<Cascade,4>,flags:u32,depth_texture_base_index:u32}\n\
              struct Lights {n_directional_lights:u32,directional_lights:array<Light,10>}\n\

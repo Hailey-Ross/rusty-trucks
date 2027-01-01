@@ -34,6 +34,9 @@ mod apt_text;
 mod apt_scene;
 mod apt_imports;
 mod hud_challenge;
+mod hub_map;
+mod hub_menu;
+mod hub_menu_host;
 mod hud_imports;
 mod music_pack;
 mod music_playlist;
@@ -87,6 +90,7 @@ mod prompt_glyphs;
 mod popup_host;
 mod settings_host;
 mod trick_guide_host;
+mod trick_guide_natives;
 mod replay_menu_host;
 mod challenge_map_host;
 mod offline_profile_host;
@@ -217,6 +221,7 @@ mod movie_player;
 mod retail_character;
 mod retail_exposure;
 mod retail_bloom;
+mod area_grading;
 mod screen_looks;
 mod colour_matrix;
 mod retail_irradiance;
@@ -268,6 +273,8 @@ fn main() -> bevy::app::AppExit {
     if let Some(code) = extract_ocean_pca() { std::process::exit(code); }
     // Setup tool mode: `--extract-menu-tables <default.xex> <menu-tables.json>`.
     if let Some(code) = extract_menu_tables() { std::process::exit(code); }
+    // Setup tool mode: `--extract-skate2-tricks <default.xex> <tables.json>`.
+    if let Some(code) = extract_skate2_tricks() { std::process::exit(code); }
     // Setup tool mode: `--extract-graph-enums <default.xex> <enums.json>`.
     if let Some(code) = extract_graph_enums() { std::process::exit(code); }
     // The display name for every window this process starts (setup, updater, crash report child): still one thread.
@@ -666,6 +673,32 @@ fn extract_menu_tables() -> Option<i32> {
         }
         Err(error) => {
             eprintln!("Menu table extraction failed: {error}");
+            Some(1)
+        }
+    }
+}
+
+/// Writes Skate 2's Trick Guide name tables for setup (tools/older_games/skate2_screens.py).
+fn extract_skate2_tricks() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != "--extract-skate2-tricks" {
+        return None;
+    }
+    let (Some(xex), Some(out), None) = (args.next(), args.next(), args.next()) else {
+        eprintln!("Usage: skate3rust --extract-skate2-tricks <default.xex> <tables.json>");
+        return Some(2);
+    };
+    let result = std::fs::read(&xex).map_err(|e| e.to_string())
+        .and_then(|bytes| skate_data::menu_tables::skate2_trick_guide(&bytes))
+        .and_then(|tables| serde_json::to_vec(&tables).map_err(|e| e.to_string()))
+        .and_then(|json| std::fs::write(&out, json).map_err(|e| e.to_string()));
+    match result {
+        Ok(()) => {
+            println!("SKATE2_TRICKS_READY");
+            Some(0)
+        }
+        Err(error) => {
+            eprintln!("Trick Guide extraction failed: {error}");
             Some(1)
         }
     }

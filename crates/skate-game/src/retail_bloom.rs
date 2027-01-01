@@ -10,6 +10,8 @@ use bevy::{
 };
 use std::sync::Mutex;
 
+use crate::area_grading::{AREA_GHOSTS, AreaBloom, AreaLive};
+
 /// The bloom values: the disc's post_fx `bloom` and `flare` rows by default (`render-parameters.json`); mods change
 /// them through `sdk.world.set_tuning('bloom', ...)`. Without the rows the bloom stays off.
 #[derive(Resource, Clone, Debug, PartialEq)]
@@ -23,17 +25,23 @@ pub(crate) struct BloomSettings {
     pub ghosts: [Vec4; 6],
     /// mgr+0xC3C, 0 in plain play; above 0 the blurs bend toward a zoom blur and the ghosts fade.
     pub c: f32,
+    /// The gain of the level 2 blur alone, `gains.y` when None (an area's bloom has one of its own).
+    pub level2_blur_gain: Option<f32>,
+    /// An area's bloom (area_grading.rs) may turn the bloom on: not with `SKATE_BLOOM=0` or a mod's `enabled = false`.
+    pub area_allowed: bool,
 }
 
 impl Default for BloomSettings {
     fn default() -> Self {
-        Self { enabled: false, threshold: 0.4, saturation: 0.0, gains: Vec3::new(3.0, 0.1, 0.5), ghosts: [Vec4::ZERO; 6], c: 0.0 }
+        Self { enabled: false, threshold: 0.4, saturation: 0.0, gains: Vec3::new(3.0, 0.1, 0.5), ghosts: [Vec4::ZERO; 6], c: 0.0, level2_blur_gain: None, area_allowed: true }
     }
 }
 
 impl BloomSettings {
     pub(crate) fn from_rows(bloom: Option<&[[f32; 4]]>, flare: Option<&[[f32; 4]]>) -> Self {
         let mut s = Self::default();
+        let on = std::env::var("SKATE_BLOOM").map_or(true, |v| v != "0");
+        s.area_allowed = on;
         let Some([a, b]) = bloom else { return s };
         s.threshold = a[2];
         s.saturation = a[3];
@@ -43,7 +51,7 @@ impl BloomSettings {
                 *g = Vec4::from_array(*r);
             }
         }
-        s.enabled = std::env::var("SKATE_BLOOM").map_or(true, |v| v != "0");
+        s.enabled = on;
         s
     }
 }
@@ -78,7 +86,29 @@ fn faded(settings: &BloomSettings, base: &BloomSettings, fade: Option<f32>, succ
         s.saturation += (saturation - s.saturation) * w;
         if settings.gains == base.gains {
             s.gains = gains;
+            s.level2_blur_gain = None;
         }
+    }
+    s
+}
+
+/// The values with an area's bloom in place of the map's row. Values a mod changed stay.
+fn in_area(settings: &BloomSettings, base: &BloomSettings, area: Option<&AreaBloom>) -> BloomSettings {
+    let mut s = settings.clone();
+    let Some(area) = area.filter(|_| settings.area_allowed) else { return s };
+    s.enabled = true;
+    if settings.threshold == base.threshold {
+        s.threshold = area.threshold;
+    }
+    if settings.saturation == base.saturation {
+        s.saturation = area.saturation - 1.0;
+    }
+    if settings.gains == base.gains {
+        s.gains = Vec3::new(area.level0, area.level1, base.gains.z);
+        s.level2_blur_gain = Some(1.0);
+    }
+    if settings.ghosts == base.ghosts {
+        s.ghosts = AREA_GHOSTS;
     }
     s
 }
@@ -115,6 +145,7 @@ fn in_scene(mut s: BloomSettings, settings: &BloomSettings, base: &BloomSettings
     }
     if settings.gains == base.gains {
         s.gains = Vec3::new(scene.intensity * 4.0, (1.0 - c) * scene.intensity * 4.0, 0.0);
+        s.level2_blur_gain = None;
     }
     s.c = c;
     s
@@ -126,6 +157,7 @@ pub(crate) fn update_live(
     look: Res<BloomLook>,
     rows: Res<BloomRows>,
     scene: Option<Res<NisBloom>>,
+    area: Option<Res<AreaLive>>,
     mut live: ResMut<BloomLive>,
 ) {
     let base = base.map_or_else(BloomSettings::default, |b| b.0.clone());
@@ -133,6 +165,8 @@ pub(crate) fn update_live(
         Row::Success => rows.success,
         Row::Failure => rows.failure,
     });
+    let area = area.and_then(|a| a.bloom);
+    let (settings, base) = (in_area(&settings, &base, area.as_ref()), in_area(&base, &base, area.as_ref()));
     let looked = faded(&settings, &base, look.0.map(|(_, w)| w), row);
     live.set_if_neq(BloomLive(in_scene(looked, &settings, &base, scene.and_then(|s| s.0))));
 }
@@ -311,6 +345,27 @@ fn taps(n: f32) -> [[f32; 4]; 9] {
     gaussian_taps().map(|(o, w)| [o / n, o / n, w, 0.0])
 }
 
+/// The seven passes' uniforms for a scene of `size` pixels.
+fn passes(settings: &BloomSettings, size: UVec2) -> [Pass; 7] {
+    let (q, s) = ((size / 4).max(UVec2::ONE).as_vec2(), (size / 16).max(UVec2::ONE).as_vec2());
+    let (x, z) = threshold_constants(settings.threshold);
+    let m = settings.gains;
+    let c = settings.c;
+    let base = Pass { gain: [m.x, m.y, m.z, 1.0], ..default() };
+    let ghosts = settings.ghosts.map(|g| [g.x * (1.0 - c), g.y * (1.0 - c), g.z * (1.0 - c), g.w]);
+    [
+        Pass { threshold: [x, z, settings.threshold, settings.saturation], texel: [1.0 / size.x as f32, 1.0 / size.y as f32, 0.0, 0.0], ..base },
+        Pass { texel: [1.0 / q.x, 1.0 / q.y, 0.0, 0.0], ..base },
+        // 827F6DC0 passes the source width as the kernel size, also for vertical passes (retail quirk).
+        Pass { dir: [1.0, 0.0, 0.0, c], gain: [m.x, m.y, m.z, 1.0], taps: taps(q.x), ..base },
+        Pass { dir: [1.0, 0.0, 0.0, c], gain: [m.x, m.y, m.z, settings.level2_blur_gain.unwrap_or(m.y)], taps: taps(s.x), ..base },
+        Pass { dir: [0.0, 1.0, 0.0, c], gain: [m.x, m.y, m.z, 1.0], taps: taps(s.x), ..base },
+        // 827F6AB0: the kernel size is the source height.
+        Pass { dir: [0.0, 1.0, 0.0, c], taps: taps(q.y), ..base },
+        Pass { ghosts, ..base },
+    ]
+}
+
 /// The off texture when bloom is off or not ready.
 pub(crate) fn black(world: &World) -> Option<TextureView> {
     world.get_resource::<BloomGpu>().map(|g| g.black.clone())
@@ -336,23 +391,7 @@ pub(crate) fn render(context: &mut RenderContext, world: &World, source: &Textur
         *targets = Some(Targets { size, q: [target(&device, q), target(&device, q)], s: [target(&device, s), target(&device, s)] });
     }
     let t = targets.as_ref()?;
-    let (q, s) = ((size / 4).max(UVec2::ONE).as_vec2(), (size / 16).max(UVec2::ONE).as_vec2());
-    let (x, z) = threshold_constants(settings.threshold);
-    let m = settings.gains;
-    let c = settings.c;
-    let base = Pass { gain: [m.x, m.y, m.z, 1.0], ..default() };
-    let ghosts = settings.ghosts.map(|g| [g.x * (1.0 - c), g.y * (1.0 - c), g.z * (1.0 - c), g.w]);
-    let passes = [
-        Pass { threshold: [x, z, settings.threshold, settings.saturation], texel: [1.0 / size.x as f32, 1.0 / size.y as f32, 0.0, 0.0], ..base },
-        Pass { texel: [1.0 / q.x, 1.0 / q.y, 0.0, 0.0], ..base },
-        // 827F6DC0 passes the source width as the kernel size, also for vertical passes (retail quirk).
-        Pass { dir: [1.0, 0.0, 0.0, c], gain: [m.x, m.y, m.z, 1.0], taps: taps(q.x), ..base },
-        Pass { dir: [1.0, 0.0, 0.0, c], gain: [m.x, m.y, m.z, m.y], taps: taps(s.x), ..base },
-        Pass { dir: [0.0, 1.0, 0.0, c], gain: [m.x, m.y, m.z, 1.0], taps: taps(s.x), ..base },
-        // 827F6AB0: the kernel size is the source height.
-        Pass { dir: [0.0, 1.0, 0.0, c], taps: taps(q.y), ..base },
-        Pass { ghosts, ..base },
-    ];
+    let passes = passes(settings, size);
     let queue = world.resource::<bevy::render::renderer::RenderQueue>();
     for (buffer, pass) in gpu.passes.iter().zip(&passes) {
         queue.write_buffer(buffer, 0, &pass.bytes());
@@ -479,6 +518,48 @@ mod tests {
         ]);
         assert_eq!(map_row(&rows, "megapark").unwrap()[0][2], 0.5);
         assert_eq!(map_row(&rows, "downtown").unwrap()[0][2], 0.4);
+    }
+
+    fn area() -> AreaBloom {
+        AreaBloom { threshold: 0.3, level0: 1.5, level1: 2.0, saturation: 1.4 }
+    }
+
+    #[test]
+    fn without_an_area_the_passes_are_the_maps() {
+        let park = BloomSettings { enabled: true, threshold: 0.5, saturation: 1.0, gains: Vec3::new(0.5, 0.6, 1.0), ..default() };
+        assert_eq!(in_area(&park, &park, None), park);
+        let size = UVec2::new(1280, 720);
+        let plain = passes(&park, size);
+        assert_eq!(plain.map(|p| p.gain[3]), [1.0, 1.0, 1.0, park.gains.y, 1.0, 1.0, 1.0]);
+        let same = passes(&BloomSettings { level2_blur_gain: Some(park.gains.y), ..park.clone() }, size);
+        assert_eq!(plain.map(|p| p.bytes()), same.map(|p| p.bytes()));
+        let once = passes(&BloomSettings { level2_blur_gain: Some(1.0), ..park }, size);
+        assert_eq!(once[3].gain, [0.5, 0.6, 1.0, 1.0]);
+        for i in [0, 1, 2, 4, 5, 6] {
+            assert_eq!(plain[i].bytes(), once[i].bytes(), "pass {i}");
+        }
+    }
+
+    #[test]
+    fn an_area_stands_in_for_the_row_and_a_mods_values_stay() {
+        let base = BloomSettings::default();
+        let s = in_area(&base, &base, Some(&area()));
+        assert_eq!((s.enabled, s.threshold, s.gains, s.level2_blur_gain), (true, 0.3, Vec3::new(1.5, 2.0, 0.5), Some(1.0)));
+        assert!((s.saturation - 0.4).abs() < 1e-6);
+        assert_eq!(s.ghosts, AREA_GHOSTS);
+        let modded = BloomSettings { threshold: 0.6, gains: Vec3::ONE, ..base.clone() };
+        let s = in_area(&modded, &base, Some(&area()));
+        assert_eq!((s.threshold, s.gains, s.level2_blur_gain), (0.6, Vec3::ONE, None));
+        let off = BloomSettings { area_allowed: false, ..base.clone() };
+        assert_eq!(in_area(&off, &base, Some(&area())), off);
+    }
+
+    #[test]
+    fn a_scene_hides_the_areas_bloom() {
+        let base = BloomSettings::default();
+        let zoned = in_area(&base, &base, Some(&area()));
+        let s = in_scene(zoned.clone(), &zoned, &zoned, Some(SceneBloom::default()));
+        assert_eq!((s.threshold, s.saturation, s.gains, s.level2_blur_gain), (0.7, 1.0, Vec3::new(2.0, 2.0, 0.0), None));
     }
 
     #[test]

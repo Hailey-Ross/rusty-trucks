@@ -183,3 +183,37 @@ fn zero_and_tiny_headings_use_original_length_threshold() {
     let zero = analog(0.0, 0.0, [0.0, 0.0, 1.0, 0.0], None);
     assert!(zero.iter().all(|intent| intent.value == 0.0));
 }
+
+#[test]
+fn skate_2_runs_ahead_turns_to_the_side_and_waits_for_a_held_stick() {
+    use crate::point_graph::PointGraph;
+    let ramp = |n: usize, i: usize| -1.0 + 2.0 * i as f32 / (n - 1) as f32;
+    // Strongest ahead, none straight back; turn strongest at the side.
+    let strength8 = PointGraph { x: std::array::from_fn(|i| ramp(8, i)), y: std::array::from_fn(|i| (1.0 - ramp(8, i)) / 2.0) };
+    let strength16 = PointGraph { x: std::array::from_fn(|i| ramp(16, i)), y: std::array::from_fn(|i| (1.0 - ramp(16, i)) / 2.0) };
+    let side8 = PointGraph { x: strength8.x, y: std::array::from_fn(|i| 1.0 - ramp(8, i).abs()) };
+    let side16 = PointGraph { x: strength16.x, y: std::array::from_fn(|i| 1.0 - ramp(16, i).abs()) };
+    let curves = StageRunCurves {
+        steer: [side8; 2],
+        run_steer: [side16; 2],
+        magnitude: strength8,
+        run_magnitude: strength16,
+        held_seconds: 0.2,
+    };
+    let run = |x: f32, y: f32, held: f32, brake: f32| {
+        let mut words = [0u32; 26];
+        (words[7], words[8], words[24], words[21]) = (x.to_bits(), y.to_bits(), held.to_bits(), brake.to_bits());
+        let out = produce_stage_run(&DerivedControllerInput::from_words(words), &curves);
+        let value = |name| out.iter().find(|i| i.name == name).map(|i| i.value);
+        (value("OBL_Mag").unwrap(), value("OBL_Steer").unwrap(), value("OB_Steer").unwrap(), value("OB_MagHeld").is_some())
+    };
+    let (ahead, steer, _, held) = run(0.0, 1.0, 0.3, 0.0);
+    assert!(ahead > 0.99 && steer.abs() < 0.01 && held);
+    let (back, ..) = run(0.0, -1.0, 0.3, 0.0);
+    assert!(back.abs() < 0.01);
+    let (_, right, right_step, _) = run(1.0, 0.0, 0.3, 0.0);
+    let (_, left, left_step, _) = run(-1.0, 0.0, 0.3, 0.0);
+    assert!(right > 0.5 && right_step > 0.5 && left == -right && left_step == -right_step);
+    assert!(!run(0.0, 1.0, 0.1, 0.0).3, "a tap is not a held stick");
+    assert_eq!(run(0.0, 1.0, 0.3, 0.1).0, -1.0, "B stops the run");
+}

@@ -84,6 +84,8 @@ impl Config {
                 // in `asset_root` reads it before this loop. Rejecting it here made every in-game refresh end with exit
                 // code 1 after setup had finished (laptop 2026-10-18, research b236).
                 Some("--refresh-assets") => {}
+                // Read by `setup::older` before this loop.
+                Some("--game" | "--source") => { args.next().ok_or("--game and --source need a value")?; }
                 // Maps arrive on stdin; never load the saved default map.
                 Some("--validate-maps") => { config.validate_maps = true; explicit_map = true; }
                 Some("--start-paused") => config.start_paused = true,
@@ -102,7 +104,7 @@ impl Config {
                 }
                 _ => {
                     return Err(format!(
-                        "Unknown argument {arg:?}. Usage: skate3rust [--assets DIRECTORY] [--map MAP.skate | --test-world] [--difficulty easy|normal|hardcore|motorized|custom] [--verify CAPTURE.png] [--check-assets | --validate-maps] [--start-paused] [--mute]"
+                        "Unknown argument {arg:?}. Usage: skate3rust [--assets DIRECTORY | --game skate2 [--source DISC]] [--map MAP.skate | --test-world] [--difficulty easy|normal|hardcore|motorized|custom] [--verify CAPTURE.png] [--check-assets | --validate-maps] [--start-paused] [--mute]"
                     ));
                 }
             }

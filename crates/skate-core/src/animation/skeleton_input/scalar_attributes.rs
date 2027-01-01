@@ -179,7 +179,7 @@ pub fn dispatch_attribute(
         "AnimPhysBlendSec" => input.animation_physics_blend_seconds = scalar()?,
         "IsAnimInterpToEdge" => input.flags2488 |= 1 << 27,
         "CadenceEndPercent" => input.cadence_end_percent = scalar()?,
-        "OB_Traj" => input.flags2476 |= 1 << 15,
+        "OB_Traj" | "OB_Com" => input.flags2476 |= 1 << 15,
         "OB_Air" => input.flags2476 |= 1 << 7,
         "Carving" => input.flags2468 |= 1 << 31,
         "RawTurn" => input.raw_turn = -scalar()?,

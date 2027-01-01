@@ -131,6 +131,9 @@ impl MotionHost {
                 phase,
             );
         }
+        if let MotionOperation::Skate2(operation) = operation {
+            return self.execute_skate2(operation, frame, phase);
+        }
         return leaf_execution::execute(self, behavior, operation, frame, phase);
     }
 }

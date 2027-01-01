@@ -1523,7 +1523,7 @@ C++ screen object answers the movie's FETrickTutorial natives and its picker cal
 - `skate-data/src/trick_guide.rs` (new): builds the guide from the installed collections; `menu_tables.rs` extracts
   `trick_guide` (category keys by the code that copies them, the two name tables by content); `collections.rs` keeps
   array elements (`items`).
-- `skate-game/src/trick_guide_host.rs` (new): the natives and picker callbacks, `TrickGuideMods` (mod layers);
+- `skate-game/src/trick_guide_natives.rs`: the natives and picker callbacks; `trick_guide_host.rs`: `TrickGuideMods` (mod layers);
   `retail_menu_stage.rs`: FE 14 open / close, input, queued screen states, the TrickGuide item's engine handler (only
   with tables, movie and collections, else the row stays grayed); `crossbar_host.rs` routes the objects;
   `fe_backdrop.rs` `TRICK_GUIDE_SCREEN`; `skater_animation.rs` `regular_stance`.

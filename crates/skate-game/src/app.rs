@@ -253,6 +253,7 @@ pub(crate) fn build(
     app.add_plugins(crate::dirt::DirtPlugin);
     app.add_plugins(crate::board_look::BoardLookPlugin);
     app.add_plugins(crate::retail_menus::RetailMenusPlugin);
+    app.add_plugins(crate::hub_menu_host::HubMenuPlugin);
     app.add_plugins(crate::modding::ModdingPlugin);
     app.add_plugins(crate::object_dropper::ObjectDropperPlugin);
     crate::discord::install(&mut app);

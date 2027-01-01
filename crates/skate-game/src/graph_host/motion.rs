@@ -113,6 +113,7 @@ pub struct MotionHost {
     /// PhysOutAnimation158/157, used directly by IsRidingGoofy82BA5AA8.
     pub physical_stance: Option<(bool, bool)>,
     pub flags: super::motion_landing::Flags,
+    pub(crate) skate2: super::motion_skate2::State,
     hippy_jump: super::motion_hippy_jump::Settings,
     finger_flip: super::motion_finger_flip::Settings,
     /// `anim_skitching/default` for the skitch nodes.
@@ -582,6 +583,7 @@ impl MotionHost {
             fakie_physical: None,
             physical_stance: None,
             flags: Default::default(),
+            skate2: super::motion_skate2::State::load(data),
             landing_physical: None,
             wipeout_physical: None,
             wipeout_controls: Default::default(),
@@ -618,6 +620,7 @@ impl MotionHost {
         let MotionGraphInput { tick, action } = input;
         debug_assert_eq!(tick, action.tick);
         self.errors.clear();
+        self.skate2.tick();
         self.turning_output = action.turning;
         self.graph_effects = action.effects.clone();
         self.action_controls = action.controls.clone();
@@ -690,7 +693,7 @@ impl Host for MotionHost {
             .cloned()
         {
             match operation {
-
+                super::motion_hooks::MotionHook::Skate2(hook) => self.skate2.initialize(hook),
                 super::motion_hooks::MotionHook::GrabSlide { right } => {
                     self.slide_latch.grab(right)
                 }

@@ -176,7 +176,10 @@ impl SkaterAnimation {
         )?;
         //82858810 registers these three static poses in this exact order.
         use skate_core::animation::posture::PosturePose;
-        for posture in [PosturePose::Stiff, PosturePose::Slouch, PosturePose::Buff] {
+        // Skate 2 has none of them.
+        let postures = [PosturePose::Stiff, PosturePose::Slouch, PosturePose::Buff];
+        let any = postures.iter().any(|p| evaluator.frames.named_pose(p.name()).is_ok());
+        for posture in postures.into_iter().filter(|_| any) {
             let pose = evaluator.frames.named_pose(posture.name())?;
             if pose.samples.len() != count {
                 return Err(format!(
@@ -186,7 +189,7 @@ impl SkaterAnimation {
                 ));
             }
         }
-        motion.animation.posture_bank_valid = true;
+        motion.animation.posture_bank_valid = any;
         motion.animation.skater_animation_flags = Some(state.flags);
         Ok(Self {
             action: ActionHost::from_graph(&graphs.action, data)
@@ -242,6 +245,7 @@ impl SkaterAnimation {
             animation_attributes: self.motion.animation.tree_attributes().to_vec(),
         });
         self.action.is_tricking = Some(self.motion.flags.doing_trick);
+        self.action.is_dismounting = Some(self.motion.skate2.is_dismounting());
         self.action_controller
             .update(&graphs.action.runtime.program, dt, &mut self.action);
         if !self.action.errors.is_empty() {

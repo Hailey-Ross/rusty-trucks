@@ -69,6 +69,7 @@ pub enum MotionOperation {
     },
     Hook(super::motion_hooks::MotionHook),
     Riding(super::motion_riding::RidingOperation),
+    Skate2(super::motion_skate2::Operation),
     Condition(MotionCondition),
     Unsupported {
         kind: OperationKind,
@@ -217,7 +218,7 @@ impl OperationFactory for MotionFactory {
                         key(a, "speedName", "speedtuck"),
                         key(a, "holdingName", "holding"),
                     ])),
-                    _ => None,
+                    _ => super::motion_skate2::operation(a),
                 }
             }
         } else if kind == OperationKind::Hook {

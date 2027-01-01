@@ -98,6 +98,7 @@ Everything below is ported from Skate 3's own code. Items marked "not play-teste
 - **Outline in the Object Dropper:** the piece you hold has a blue outline that also shows through walls, and the outline turns red where the piece can't go. Run Refresh Game Files once. Not play-tested yet.
 - **Smoother Object Dropper list:** moving through the list of objects no longer makes the game stutter at every step. It also opens without the short freeze.
 - **New launcher screen:** the launcher now starts on your game, with one tab for Xbox 360 and one for PlayStation 3. It recognizes skate., Skate 2 and Skate 3 on your PC and lists them; Skate 3 for Xbox 360 is still the only one you can play. Press START/STOP to play at once, or A for the menu. The menus are cleaner and easier to read, and **Your games** lets you add a game by hand.
+- **Skate 2 is on its way:** the engine can now read a Skate 2 disc for Xbox 360 and run its city, New San Vanelona, with its own riding, sounds and menus. It is not ready to play yet, so the launcher does not start it. Nothing changes for Skate 3.
 - **Discord:** your status now has two buttons, GitHub and Download.
 - **Better car paint in BetterCarsExample:** the four cars keep their color and reflect the sky.
 - **Jumping over things:** in challenges that ask you to jump over something, sliding across it with your board counts too, as in Skate 3. Not play-tested yet.

@@ -21,7 +21,13 @@ mod language {
     pub(crate) fn name() -> &'static str {
         "English"
     }
+    pub(crate) fn string(_: &str) -> Option<String> {
+        None
+    }
 }
+#[allow(dead_code)]
+#[path = "../../skate-game/src/fe_language.rs"]
+mod fe_language;
 #[path = "../../skate-game/src/apt_vm.rs"]
 mod apt_vm;
 #[path = "../../skate-game/src/hud_runtime.rs"]

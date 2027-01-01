@@ -232,6 +232,9 @@ pub(super) fn retune(world: &mut World, changed: &[(&'static str, Value, Value)]
                 if let Some(p) = native.player.as_mut() {
                     p.retune(library);
                 }
+                if let Ok(mut runtime) = native.shared.lock() {
+                    runtime.splice.redirects = library.splice_redirects();
+                }
             }
             let tuning = world.get_resource::<super::Native>().and_then(|n| n.player.as_ref().map(|p| p.tuning.clone()));
             if let Some(mut host) = world.get_resource_mut::<super::world_sources::WorldHost>() {

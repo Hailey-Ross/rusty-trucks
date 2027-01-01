@@ -86,3 +86,16 @@ fn actual_stock_settings_and_metrics_load_together() {
     assert!(speeds[0] > 0.0 && speeds[0] < speeds[1] && speeds[1] < speeds[2]);
     assert_eq!(settings.controller.movement_intent.sprint_time_cap, 4.0);
 }
+#[test]
+fn a_game_without_the_three_walk_clips_has_no_metrics() {
+    let load = |clips: &str| {
+        let text = format!(
+            r#"{{"version":1,"source_bank":"OffBoard.abin","source_sha256":"{}","source_bytes":4096,"clips":[{clips}],"unsupported_trees":[]}}"#,
+            "0".repeat(64)
+        );
+        metrics::load(&skate_data::animation_metadata::AnimationMetadata::parse(&text).unwrap())
+    };
+    assert!(load("").unwrap().iter().all(Option::is_none));
+    let walk = r#"{"name":"NB_WALK_FWD_CYC","source_offset":48,"fps_bits":1114636288,"frames_bits":1113849856,"base_speed_bits":1077936128,"flags_word":0,"attributes":[]}"#;
+    assert!(load(walk).is_err(), "one of three is a broken bank");
+}

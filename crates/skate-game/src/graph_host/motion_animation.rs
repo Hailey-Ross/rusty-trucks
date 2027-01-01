@@ -161,6 +161,11 @@ impl MotionAnimation {
             .map(PlaybackTree::length)
             .ok_or_else(|| "No current animation tree".into())
     }
+    pub(super) fn set_current_speed(&mut self, speed: f32) {
+        if let Some(tree) = &mut self.current {
+            tree.set_speed(speed);
+        }
+    }
     /// MatchAirTime82BBA198..1CC: current tree v20 length, v28 SetTime.
     /// Missing current tree skips the seek, but not the caller's parameters.
     pub(super) fn synchronize_air_time(&mut self, fraction: f32) {

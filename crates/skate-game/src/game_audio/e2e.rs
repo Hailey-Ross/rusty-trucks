@@ -133,7 +133,7 @@ fn e2e_render() {
         // E2E_BODY_LOG=1: every body-poster message (`<name>.ours.bodymsg.tsv`).
         let body_log = std::env::var("E2E_BODY_LOG").is_ok_and(|v| v == "1");
         p.set_body_log(body_log);
-        p.set_footstep_materials(library.footstep_materials());
+        p.set_footstep_materials(library.footstep_materials(), library.step_ids());
         p.wheels_on = wheels && std::env::var("E2E_WHEELS").map_or(true, |v| v != "0");
         (p.rolling_on, p.rattle_on, p.slide_on, p.tricks_on, p.treatment_on) = (optional[0], optional[1], optional[2], optional[3], optional[4]);
         let mut bed = super::grain_bed::Bed::new(&library).expect("grain bed data");

@@ -288,7 +288,7 @@ impl crate::player::contacts::SpliceHost for SpliceAccess<'_> {
     fn start(&mut self, bank: &str, id: u32, block: [f32; 6]) -> Option<SoundId> {
         // A route applies to the next start only.
         let route = std::mem::take(&mut self.player.route);
-        let b = self.player.bank_index(bank)?;
+        let (b, id) = self.player.resolve(bank, id)?;
         self.player.route = route;
         let sound = self.player.start(b, id, block, self.mixer);
         self.player.route = crate::bus::Route::default();

@@ -115,6 +115,52 @@ pub fn produce_analog(
     ]
 }
 
+/// Skate 2's off-board stick curves at 1 - 2 * |stick angle| / pi: 1 is straight back, -1 straight ahead. Skate 3's disc still
+/// carries them, unused. docs/hails-additions/65-other-skate-games.md#walking-animations
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StageRunCurves {
+    /// Left and right stick.
+    pub steer: [crate::point_graph::PointGraph<8>; 2],
+    pub run_steer: [crate::point_graph::PointGraph<16>; 2],
+    pub magnitude: crate::point_graph::PointGraph<8>,
+    pub run_magnitude: crate::point_graph::PointGraph<16>,
+    /// A stick counts as held after this long.
+    pub held_seconds: f32,
+}
+
+/// The inputs Skate 2's graphs walk and run by: turn and strength from the sticks as they are, not a world direction.
+pub fn produce_stage_run(controller: &DerivedControllerInput, curves: &StageRunCurves) -> Vec<OffboardIntent> {
+    let words = controller.words();
+    let axis = |slot: usize| f32::from_bits(words[slot]);
+    let polar = |x: f32, y: f32| {
+        let angle = if x == 0.0 && y == 0.0 { 0.0 } else { x.atan2(-y) };
+        (
+            (angle.abs() * std::f32::consts::FRAC_1_PI).mul_add(-2.0, 1.0),
+            if angle > 0.0 { 1.0 } else { -1.0 },
+            super::controller::magnitude(y.mul_add(y, x * x)),
+        )
+    };
+    let (left, left_sign, left_magnitude) = polar(axis(7), axis(8));
+    let (right, right_sign, right_magnitude) = polar(axis(9), axis(10));
+    let turn = |left: f32, right: f32| {
+        (left * left_sign * left_magnitude + right * right_sign * right_magnitude).clamp(-1.0, 1.0)
+    };
+    let braking = axis(21) > 0.0;
+    let mut output = vec![
+        OffboardIntent { name: "OB_Steer", value: turn(curves.steer[0].evaluate(left), curves.steer[1].evaluate(right)) },
+        OffboardIntent { name: "OBL_Steer", value: turn(curves.run_steer[0].evaluate(left), curves.run_steer[1].evaluate(right)) },
+        OffboardIntent { name: "OB_Mag", value: curves.magnitude.evaluate(left) * left_magnitude },
+        OffboardIntent {
+            name: "OBL_Mag",
+            value: if braking { -1.0 } else { curves.run_magnitude.evaluate(left) * left_magnitude },
+        },
+    ];
+    if axis(24) > curves.held_seconds || axis(25) > curves.held_seconds {
+        output.push(OffboardIntent { name: "OB_MagHeld", value: 1.0 });
+    }
+    output
+}
+
 fn dot(a: [f32; 4], b: [f32; 4]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }

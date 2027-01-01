@@ -1,6 +1,8 @@
 //! Each portable copy owns its installation; explicit --assets is for development.
 use std::{path::{Path, PathBuf}, process::Command};
 
+mod older;
+
 fn installed(base: &Path) -> Result<Option<(PathBuf, serde_json::Value)>, String> {
     let bytes = match std::fs::read(base.join("installation.json")) {
         Ok(bytes) => bytes,
@@ -168,7 +170,9 @@ pub(crate) fn outputs_present(install_root: &Path, files: &serde_json::Value) ->
 pub(crate) fn restart_with_refresh() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = exe.parent().ok_or("No executable directory")?;
-    clear_stale_pipelines(&refresh_base(root)?)?;
+    if older::wanted()?.is_none() {
+        clear_stale_pipelines(&refresh_base(root)?)?;
+    }
     let args: Vec<_> = std::env::args_os().skip(1).filter(|a| a != "--refresh-assets").collect();
     let mut command = Command::new(&exe);
     command.args(args).arg("--refresh-assets");
@@ -643,6 +647,9 @@ pub(crate) fn asset_root() -> Result<PathBuf, String> {
             refresh_dev_copy(&assets)?;
         }
         return Ok(assets);
+    }
+    if let Some(game) = older::wanted()? {
+        return older::asset_root(game);
     }
     if let Some(root) = std::env::var_os("SKATE3_ASSETS") {
         let path = PathBuf::from(root);

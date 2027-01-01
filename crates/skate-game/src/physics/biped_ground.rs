@@ -292,9 +292,14 @@ pub(crate) fn update(
     } else {
         (extra.biped_world_x, extra.biped_world_z)
     };
+    // Skate 2 gives the body a turn and a strength; bit 28 takes them as they are.
+    let (direct, magnitude) = match skater.animation.motion.skate2.ground_strength().filter(|_| moving_object.is_none()) {
+        Some(strength) => (0x1000_0000, strength),
+        None => (0, extra.offboard_magnitude),
+    };
     let input = skate_core::player::offboard::ground_input::GroundInput {
-        processed_flags_2472: p.flags_2472,
-        processed_direct_2684: extra.offboard_magnitude,
+        processed_flags_2472: p.flags_2472 | direct,
+        processed_direct_2684: magnitude,
         processed_direct_2680: extra.offboard_turn,
         processed_stick_2692: stick_x,
         processed_stick_2688: stick_z,

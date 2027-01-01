@@ -9,6 +9,13 @@
 @group(0) @binding(4) var<uniform> grade: array<vec4<f32>, 10>;
 // The retail bloom (retail_bloom.rs, fast_uber tf3), black when off.
 @group(0) @binding(5) var bloom: texture_2d<f32>;
+#ifdef AREA_CUBE
+// The area's color cubes (area_grading.rs): from, to, and (blend, lookup scale, lookup offset, strength).
+@group(1) @binding(0) var cube_from: texture_3d<f32>;
+@group(1) @binding(1) var cube_to: texture_3d<f32>;
+@group(1) @binding(2) var cube_sampler: sampler;
+@group(1) @binding(3) var<uniform> area: vec4<f32>;
+#endif
 
 fn graded(c: vec3<f32>, base: u32) -> vec3<f32> {
     let v = vec4<f32>(c, 1.0);
@@ -34,6 +41,11 @@ fn fragment(i: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let wa = saturate(z * grade[6].x + grade[6].z);
     let wb = saturate(z * grade[6].y + grade[6].w);
     var gamma = saturate(wa * graded(curve, 0u) + wb * graded(curve, 3u));
+#ifdef AREA_CUBE
+    let at = gamma * area.y + area.z;
+    let colored = mix(textureSampleLevel(cube_from, cube_sampler, at, 0.0).rgb, textureSampleLevel(cube_to, cube_sampler, at, 0.0).rgb, area.x);
+    gamma = mix(gamma, colored, area.w);
+#endif
     // Water-shot vignette (camera/water.rs): dark rounded edges, as retail.
     let xy = i.uv*2.0-1.0;
     let edge = smoothstep(0.55,1.3,length(xy));

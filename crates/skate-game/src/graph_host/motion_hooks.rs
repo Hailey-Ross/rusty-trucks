@@ -13,6 +13,7 @@ pub enum MotionHook {
     GrabSlide {
         right: bool,
     },
+    Skate2(super::motion_skate2::InitializeLocomotion),
 }
 impl MotionHook {
     pub fn parse(a: &Attributes<'_>) -> Option<Self> {
@@ -26,6 +27,7 @@ impl MotionHook {
             "MongoPushToAntic" => Some(Self::MongoPushToAntic {
                 animation: a.text("anim").unwrap_or("").into(),
             }),
+            "InitializeLocomotion" => Some(Self::Skate2(super::motion_skate2::InitializeLocomotion::parse(a))),
             _ => None,
         }
     }

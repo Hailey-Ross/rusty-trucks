@@ -320,6 +320,15 @@ pub(crate) fn advance(
         }
         action_intents.insert(intent.name, intent.value);
     }
+    if let Some(curves) = &physics.settings.stage_run {
+        for intent in skate_core::input::offboard_intentions::produce_stage_run(&controls.controller, curves) {
+            if controls.ai_driven && controls.action_intents.contains_key(intent.name) {
+                continue;
+            }
+            action_intents.insert(intent.name, intent.value);
+        }
+        skater.animation.motion.skate2.run_input = Some(action_intents.get("OBL_Mag").copied().unwrap_or(0.0));
+    }
     for intent in skate_core::input::offboard_intentions::produce_discrete(
         &controls.controller,
         controls.actor_flags,

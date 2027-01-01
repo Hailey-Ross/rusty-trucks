@@ -33,6 +33,10 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [x] No single huge texture upload in one frame at start-up
   - [ ] Check the newer texture path on unknown graphics cards before trusting it, and on the Steam Deck and Mac
   - [ ] Packed files for speech and menus, and loading character parts only when needed
+- **The other Skate games** ([doc 65](hails-additions/65-other-skate-games.md)): playing skate. and Skate 2 from your own disc, Xbox 360 first, then the PlayStation 3 versions.
+  - [ ] Skate 2 on Xbox 360: the city, riding, walking, sound and menus run in tests; not ready to play yet
+  - [ ] skate. on Xbox 360
+  - [ ] Skate 3 and Skate 2 on PlayStation 3
 - **Further out:** the rest of the Object Dropper (the other popups), and multiplayer.
 
 Every change and its evidence is written up in [`docs/hails-additions/`](hails-additions/README.md). Anything that doesn't match Skate 3 yet is marked "NOT RETAIL YET" there, so you can see exactly what's left.

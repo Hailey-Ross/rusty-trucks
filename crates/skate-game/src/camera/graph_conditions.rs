@@ -14,7 +14,7 @@ pub(super) enum Boolean {
     FixedInAir, Preparing, Manual, DroppingIn, MovingObject, Skitching,
     Footplant, Handplant, Boneless, HippyJump, HippyHurdle, Grinding,
     WasGrinding, OnGround, Reentry, Road, LedgeLeft, LedgeRight,
-    WorldPainter, Threat, BadCollision,
+    WorldPainter, Threat, BadCollision, RunningOut,
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Value {
@@ -33,7 +33,7 @@ impl Condition {
             "IsAirOffboard" => Some(B::OffboardAir), "IsInOnBoardAir" => Some(B::OnboardAir),
             "IsFixedInAir" => Some(B::FixedInAir), "IsPreparingToJump" => Some(B::Preparing),
             "IsInManual" => Some(B::Manual), "SkaterIsDroppingIn" => Some(B::DroppingIn),
-            "SkaterIsMovingObject" => Some(B::MovingObject), "SkaterIsSkitching" => Some(B::Skitching),
+            "SkaterIsMovingObject" => Some(B::MovingObject), "SkaterIsRunningOut" => Some(B::RunningOut), "SkaterIsSkitching" => Some(B::Skitching),
             "SkaterIsPerformingFootPlant" => Some(B::Footplant),
             "SkaterIsPerformingHandPlant" => Some(B::Handplant),
             "SkaterIsPerformingBoneless" => Some(B::Boneless),
@@ -106,7 +106,7 @@ impl Condition {
                 B::Road => world.on_road, B::LedgeLeft => world.ledge_left, B::LedgeRight => world.ledge_right,
                 // TU3 82DF5050 returns false.
                 B::WorldPainter => false,
-                B::Threat => world.under_threat,
+                B::Threat => world.under_threat, B::RunningOut => g.running_out,
                 B::BadCollision => m.rig.positioner.flags & 0x80 != 0
                     && m.rig.positioner.distance < f.distance * 0.75,
             },

@@ -14,6 +14,10 @@ pub(super) fn load(metadata: &AnimationMetadata) -> Result<[Option<ClipMetric>; 
         }
         metric(clip)
     };
+    // Skate 2 runs in stages and has none of them.
+    if CLIPS.iter().all(|name| metadata.clip(name).is_err()) {
+        return Ok([None; 3]);
+    }
     Ok([one(CLIPS[0])?, one(CLIPS[1])?, one(CLIPS[2])?])
 }
 pub(super) fn metric(clip: &ClipMetadata) -> Result<Option<ClipMetric>, String> {

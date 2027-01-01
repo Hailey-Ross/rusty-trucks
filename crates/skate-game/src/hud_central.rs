@@ -57,8 +57,9 @@ pub(crate) const DISPLAY_SECONDS: f32 = 180.0 / 30.0;
 pub(crate) const TEAM_DISPLAY_SECONDS: f32 = 120.0 / 30.0;
 
 /// `ScreenManager` colors the movie reads (`source/helper/screenmanager`: `mColour_OffWhite` 0xFFFDEC,
-/// `mColour_Red` 9904651); that movie runs on the front-end stage, not here.
-pub(crate) const SCREEN_MANAGER_COLOURS: [(&str, f64); 2] = [("mColour_OffWhite", 16776940.0), ("mColour_Red", 9904651.0)];
+/// `mColour_Red` 9904651, `mColour_Green` 8568345); that movie runs on the front-end stage, not here.
+pub(crate) const SCREEN_MANAGER_COLOURS: [(&str, f64); 3] =
+    [("mColour_OffWhite", 16776940.0), ("mColour_Red", 9904651.0), ("mColour_Green", 8568345.0)];
 
 pub struct Bindings {
     pub movie: Movie,
@@ -122,6 +123,7 @@ impl Host for Bindings {
         };
         match (native, method) {
             ("Math", "floor") => Ok(Value::Number(args.first().ok_or("Math.floor argument")?.number().floor())),
+            ("Math", "ceil") => Ok(Value::Number(args.first().ok_or("Math.ceil argument")?.number().ceil())),
             ("Math", "random") => {
                 // Presentation-only random source.
                 self.random ^= self.random << 13;
@@ -144,6 +146,9 @@ impl Host for Bindings {
             // Retail 8265D728: text, style and two zeros (no format arguments on this path).
             ("HUDComponents", "Central_GetModifiedMessageData") => array(vm, [Value::Text(self.modified_text.clone()),
                 Value::Number(self.modified_style as f64), Value::Number(0.0), Value::Number(0.0)]),
+            // Skate 2's finished / failed banner and countdown; no challenge of its drives them yet.
+            ("HUDComponents", "Central_GetCompleteMessageData") => Ok(Value::Text(self.text.clone())),
+            ("HUDComponents", "Central_GetCountdownTime") => Ok(Value::Number(0.0)),
             ("HUDComponents", "Central_GetAudioHook") => Ok(Value::Number(self.audio_hook as f64)),
             ("HUDComponents", "Central_GetTeamMessageData") => array(vm, [Value::Text(self.team_text.clone()), Value::Number(self.team_index as f64)]),
             // SetState 13 passes it to ShowTeamMessage, whose body never reads it (b1097).

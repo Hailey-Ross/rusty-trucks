@@ -43,6 +43,19 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.world_position = mesh_functions::mesh_position_local_to_world(
         world_from_local, vec4<f32>(v.position + sway, 1.0));
     out.clip_position = position_world_to_clip(out.world_position.xyz);
+    let glare = bindings::params[v.material_index];
+    if u32(glare.mode.x) == 23u {
+        // glare: each corner of a flat 1 m square moves to a square facing the camera, glareScale wide, drawn as if half
+        // its size nearer.
+        let corner = vec2<f32>(v.uv.x - 0.5, 0.5 - v.uv.y);
+        let axes = frame::view.world_from_view;
+        let at = out.world_position.xyz - vec3<f32>(corner.x, 0.0, corner.y)
+            + glare.family.x * (corner.x * axes[0].xyz - corner.y * axes[1].xyz);
+        let near = position_world_to_clip(at + 0.5 * glare.family.x * axes[2].xyz);
+        out.world_position = vec4<f32>(at, 1.0);
+        out.clip_position = position_world_to_clip(at);
+        if near.w > 0.0 { out.clip_position.z = max(out.clip_position.z, near.z / near.w * out.clip_position.w); }
+    }
     out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, v.instance_index);
     out.uv = v.uv;
     out.uv_b = v.uv_b;
@@ -61,6 +74,9 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
     let frame_state = bindings::frame_state();
     let fam = u32(p.mode.x);
     let flags = u32(p.mode.y);
+    // Skate 2's own world programs: docs/hails-additions/65-other-skate-games.md#skate-2-world-shading
+    let s2 = (flags & 16384u) != 0u;
+    let terrain = (flags & 32768u) != 0u;
 
     // Gradients are built here, in uniform control flow, and threaded into the
     // branches below. Every derived UV is an affine transform of one of these,
@@ -70,6 +86,7 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
     let g_detail = bindings::gradients_scaled(g, p.surface.z);
     let g_macro = bindings::gradients_scaled(g, p.surface.x);
     let g_b = bindings::gradients(i.uv_b);
+    let g_ceiling = bindings::gradients(i.world_position.xz * vec2<f32>(0.3,-0.3));
 
     var diffuse_uv=i.uv;
     var g_diffuse=g;
@@ -101,6 +118,18 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
         if (flags & 128u) != 0u { detail = bindings::load_detail(slot,vec2<i32>(0),0).rg; }
     }
     if (flags & 4u) != 0u { overlay_sample = bindings::sample_macro_map(slot,bindings::scaled_uv(i.uv,p.surface.x),g_macro).rgb; }
+    var slope = vec3<f32>(0.0);
+    var slope_nm = vec3<f32>(0.5,0.5,1.0);
+    var slope_masks = vec3<f32>(0.0);
+    if terrain {
+        // The slope maps: terrain.default's specular2 sits in the decal slot; decalterrain reads one specular at both UVs.
+        let uv2 = bindings::scaled_uv(i.uv,p.surface.z);
+        slope = bindings::sample_slope_diffuse(slot,uv2,g_detail).rgb;
+        if (flags & 128u) != 0u { slope_nm = bindings::sample_detail_map(slot,uv2,g_detail).rgb; }
+        if fam == 3u {
+            if (flags & 16u) != 0u { slope_masks = bindings::sample_specular_map(slot,uv2,g_detail).rgb; }
+        } else if (flags & 8u) != 0u { slope_masks = bindings::sample_decal_map(slot,uv2,g_detail).rgb; }
+    }
     if (flags & 8u) != 0u && (fam == 3u || fam == 4u || fam == 51u) { art = bindings::sample_decal_map(slot,i.color.xy,g_decal); }
     if (flags & 16u) != 0u { masks = bindings::sample_specular_map(slot,i.uv,g).rgb; }
     var wn = normalize(i.world_normal);
@@ -128,16 +157,31 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
     // This does not add directional light energy or a shadow source.
     let sun = p.sun_direction.xyz;
     var d = a.rgb*a.rgb;
+    if (flags & 65536u) != 0u {
+        // building_ceiling_worldspace: where the glass is clear, a flat ceiling at the top of each floor shows.
+        let drop = fract((1.0-i.uv.y)*p.family.x)*p.family.y;
+        let up = select(min(vd.y,-1e-3),max(vd.y,1e-3),vd.y > 0.0);
+        let at = (i.world_position.xz + vd.xz*drop/up)*0.3;
+        let ceiling = bindings::sample_slope_diffuse(slot,vec2<f32>(at.x,1.0-at.y),g_ceiling).rgb;
+        d += ceiling*ceiling*(1.0-a.a);
+    }
     var alpha = 1.0;
+    // What the cutoff rejects where it is not the diffuse or output alpha (Skate 2's zbias overlays).
+    var test = a.a;
     var lin = vec3<f32>(0.0);
     var baked = lm*lm;
+    // Skate 2 pages store page^2 = 3 * brightness^2 * color; its programs light with 4.5 * brightness^2 * color.
+    let s2_v = dot(baked,vec3<f32>(1.0/3.0));
+    if s2 { baked *= 1.5; }
+    var skater = 1.0;
     if frame_state.shadow.w>0.0 && (fam<=8u || fam==13u || fam==16u || fam==17u) {
         let view_z=(frame::view.view_from_world*i.world_position).z;
         for (var light_id=0u; light_id<frame::lights.n_directional_lights; light_id+=1u) {
             // The lightmapped receiver source contains only player/board casters.
             if (frame::lights.directional_lights[light_id].flags & 5u)==5u {
                 let visibility=fetch_directional_shadow(light_id,i.world_position,wn,view_z);
-                baked=min(baked,vec3<f32>(visibility)+frame_state.shadow.rgb);
+                skater=visibility;
+                if !s2 { baked=min(baked,vec3<f32>(visibility)+frame_state.shadow.rgb); }
                 break;
             }
         }
@@ -370,6 +414,7 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
     } else if fam == 9u || fam == 10u {
         // tree_defaultPS / treeanimate_defaultPS 6..7: max(lm, g_ViewDotLight.y) * g_ViewDotLight.x.
         lin = d * max(lm*lm,vec3<f32>(frame_state.view_dot_light.y)) * frame_state.view_dot_light.x;
+        if s2 { lin = d*max(1.5*lm*lm,vec3<f32>(p.family.y))*p.family.x; }
         if fam == 9u { lin *= p.family.z; }
         alpha = a.a;
     } else if fam == 21u {
@@ -385,8 +430,87 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
     } else if fam == 11u || fam == 12u || fam == 18u {
         lin = d;
         if fam == 11u { lin *= p.family.w; }
+        if fam == 12u && s2 {
+            // baseincandescent: diffuse^2 * lerp(1, lightmap, m_params.x) * m_params.y.
+            let l = bindings::sample_lightmap_box(slot,i.uv_b);
+            let l4 = 1.5*l*l;
+            lin = d*mix(vec3<f32>(1.0),l4,p.family.x)*p.family.y;
+            if (flags & 8192u) != 0u { test = mix(1.0,dot(l4,vec3<f32>(2.0/9.0)),p.family.x)*a.a; }
+        }
         // transparentincandescent_defaultPS 14: output alpha = diffuse alpha.
         if fam == 18u { alpha = a.a; }
+    } else if fam == 23u {
+        // glare: retail adds the texel to the finished picture. This is the light that tones to it over black.
+#ifdef WORLD_ALPHA_CUTOFF
+        if a.a < p.mode.z { discard; }
+#endif
+        let t2 = a.rgb*a.rgb;
+        let light = select(8.0*t2-3.0,1.0-sqrt(max(1.0-2.0*t2,vec3<f32>(0.0))),t2 <= vec3<f32>(0.5));
+        return vec4<f32>(light*p.mode.w,0.0);
+    } else if fam == 22u {
+        // godrayspotlight: diffuse^2 by how much the beam faces the camera; no fog.
+        return vec4<f32>(d*abs(dot(i.world_normal,vd))*p.mode.w,0.0);
+    } else if s2 && fam <= 8u {
+        // base / decalenvironment (1, 3), default / alphatestdefaultenvironment (2, 7), transparentenvironment
+        // (flag 2048) and decalzbias (4096).
+        let env = fam == 1u || fam == 3u;
+        let clear = (flags & 2048u) != 0u;
+        let zdecal = (flags & 4096u) != 0u;
+        var ov = vec3<f32>(1.0);
+        var kd = 1.0;
+        var sh = skater;
+        if env && !clear {
+            var dxy = vec2<f32>(0.5);
+            if !zdecal {
+                if (flags & 8u) != 0u && fam == 3u && !terrain { d = mix(d,art.rgb*art.rgb,art.a*p.decal.x*frame_state.clock.w); }
+                if (flags & 4u) != 0u { ov = 2.0*saturate((overlay_sample-0.5)*p.surface.y+0.5); }
+                if (flags & 2u) != 0u { dxy = detail; }
+            }
+            let signs = vec2<f32>(0.64*sign(dot(kt,sun)),0.64*sign(dot(kb,sun)));
+            var kn: vec3<f32>;
+            if terrain {
+                // baseterrain / decalterrain: normals blend by the vertex normal's height, color and masks by the mapped one's.
+                let bn = 1.0-abs(pow(max(abs(i.world_normal.y),1e-6),p.family.x)-p.family.y);
+                kn = mix(nm*2.0-1.0,slope_nm*2.0-1.0,bn);
+                wn = normalize(kn.x*kt+kn.y*kb+kn.z*wn);
+                let bw = 1.0-abs(pow(max(abs(wn.y),1e-6),p.family.z)-p.family.w);
+                d = mix(d,slope*slope,bw)*ov;
+                masks = mix(masks,slope_masks,bw);
+                if fam == 3u && (flags & 8u) != 0u { d = mix(d,art.rgb*art.rgb,art.a*frame_state.clock.w); }
+                ov = vec3<f32>(1.0);
+            } else {
+                let raw = vec3<f32>(nm.xy*2.0+dxy*2.0-2.0,nm.z*2.0-1.0);
+                let vnd = raw*inverseSqrt(max(dot(raw,raw),1e-12));
+                wn = normalize(vnd.x*kt+vnd.y*kb+vnd.z*wn);
+                kn = select(vnd,raw,zdecal);
+            }
+            kd = (signs.x*kn.x+signs.y*kn.y+0.420465*kn.z)*2.3735468;
+        }
+        // The player's shadow darkens only what faces the light, and only where the lightmap is not dark already.
+        if env && dot(wn,sun) <= 0.0 { sh = 1.0; }
+        let dark = saturate((s2_v-0.04)*50.0)*(1.0-sh);
+        lin = mix(baked,vec3<f32>(0.07,0.09,0.1),dark)*kd*d*ov;
+        if clear { lin *= a.a; alpha = a.a*a.a; test = alpha; }
+        if zdecal { alpha = a.a; }
+        if env {
+            let lum = mix(min(s2_v,0.04),s2_v,sh);
+            let m = ov*masks;
+            var spec = vec3<f32>(0.0);
+            if (flags & 16u) != 0u {
+                let rl = 2.0*wn*dot(wn,sun)-sun;
+                spec = m.x*pow(max(saturate(dot(vd,rl)),1e-6),10.0+290.0*m.y)*vec3<f32>(18.0,15.0,10.5)*saturate(lum-0.1);
+            }
+            if (flags & 64u) != 0u && !zdecal {
+                let rv = vd-2.0*wn*dot(vd,wn);
+                let cube = bindings::sample_environment(slot,vec3<f32>(-rv.x,-rv.y,rv.z),log2(frame::view.viewport.w/640.0)).rgb;
+                spec += m.z*cube*(lum+(1.0-lum)*0.3*saturate(4.0*(m.z-1.5)))*1.5;
+            }
+            // Fresnel: 1 + 4 * (1 - N.E)^8.
+            let f1 = 1.0-saturate(dot(wn,vd));
+            let f2 = f1*f1;
+            lin += spec*(1.0+4.0*f2*f2*f2*f2);
+        }
+        if fam >= 7u { alpha = a.a; }
     } else if fam >= 50u && fam <= 52u {
         // environmentpark{diffuse,decal,alphatest}_defaultPS: the skate.Park pieces (research b442, slot numbers of
         // the diffuse program; doc 39 "Park shading"). Tint and the two shadow colors: ParkDraw (b443).
@@ -573,14 +697,18 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
         // transparentenvironment_defaultPS 53: oC0.w = alpha * alpha.
         if fam == 13u || fam == 16u { alpha *= alpha; }
     }
-    var f = saturate(length(rpos)*p.fog_ramp.x+p.fog_ramp.y);
-    if p.fog_ramp.z != 1.0 { f = pow(max(f,1e-6),p.fog_ramp.z); }
-    var fog_a = 1.0+p.fog_color.a*f;
+    // An area's own fog (area_grading.rs) stands in for the material's while its ramp's w is 1.
+    var fog_ramp = p.fog_ramp;
+    var fog_color = p.fog_color;
+    if frame_state.area_fog_ramp.w == 1.0 { fog_ramp = frame_state.area_fog_ramp; fog_color = frame_state.area_fog_color; }
+    var f = saturate(length(rpos)*fog_ramp.x+fog_ramp.y);
+    if fog_ramp.z != 1.0 { f = pow(max(f,1e-6),fog_ramp.z); }
+    var fog_a = 1.0+fog_color.a*f;
     if fam <= 8u || fam == 12u || fam == 13u || (fam >= 16u && fam <= 20u) { fog_a *= p.surface.w; }
     // dynamicobject_defaultPS 98, 101: m_params[0].y scales the fogged light.
     // environmentpark_*PS: the same m_params[0].y fog scale (research b442).
     if fam == 15u || (fam >= 50u && fam <= 52u) { fog_a *= p.water[0].y; }
-    var xe = max((lin*fog_a+p.fog_color.rgb*f)*p.mode.w,vec3<f32>(0.0));
+    var xe = max((lin*fog_a+fog_color.rgb*f)*p.mode.w,vec3<f32>(0.0));
     // Reduced curve is the full curve with the linear input capped at one.
     // advertisement_defaultPS 36..41 use the same reduced curve.
     if fam == 8u || fam == 17u { xe = min(xe,vec3<f32>(1.0)); }
@@ -590,7 +718,7 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
     // reject what is hidden; see RenderClass.
 #ifdef WORLD_ALPHA_CUTOFF
     // The retail fence state tests the output alpha (diffuse alpha squared).
-    if select(a.a, alpha, fam == 16u) < p.mode.z { discard; }
+    if select(test, alpha, fam == 16u) < p.mode.z { discard; }
 #endif
     // material_park.tint.w: opacity of a fading prop's own blended copy (1 everywhere else).
     return vec4<f32>(xe,alpha*bindings::material_park.tint.w);

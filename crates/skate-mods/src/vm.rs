@@ -2281,6 +2281,7 @@ impl Vm {
             capabilities.set("cutscenes", 1)?;
             capabilities.set("cloth", 1)?;
             capabilities.set("hud_meters", 2)?;
+            capabilities.set("area_grading", 1)?;
             capabilities.set("dirt", 1)?;
             // sdk.presentation: play groups of retail presentation events.
             capabilities.set("presentation", 1)?;

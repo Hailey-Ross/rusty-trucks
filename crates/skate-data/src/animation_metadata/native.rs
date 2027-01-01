@@ -43,6 +43,8 @@ impl AnimationMetadata {
                     8 => file
                         .selectors
                         .push(read_selector(r, h).map_err(|e| e.to_string())?),
+                    9 => file.selectors.push(read_stages(r, h, true).map_err(|e| e.to_string())?),
+                    10 => file.selectors.push(read_stages(r, h, false).map_err(|e| e.to_string())?),
                     11 => file
                         .selection_spaces
                         .push(super::selection_space::read(r, h).map_err(|e| e.to_string())?),
@@ -150,6 +152,27 @@ fn read_selector(r: Reader<'_>, h: &RecordHeader) -> Result<SelectorMetadata> {
             .collect::<Result<Vec<_>>>()?,
         values: (0..count)
             .map(|i| r.name(keys + 20 * i, 5))
+            .collect::<Result<Vec<_>>>()?,
+    })
+}
+
+/// Skate 2's type 9 (sequence) and 10 (runtime selector), chosen when the tree is built.
+fn read_stages(r: Reader<'_>, h: &RecordHeader, sequence: bool) -> Result<SelectorMetadata> {
+    let p = h.payload_offset;
+    let (count, stride, parameter) = if sequence {
+        (r.u16(p)? as usize, 28, "STARTSEQUENCEID")
+    } else {
+        (r.u32(p)? as usize, 44, "STARTSELECTED")
+    };
+    let at = |i: usize| p + 4 + stride * i;
+    Ok(SelectorMetadata {
+        name: h.name.clone(),
+        source_offset: h.offset as u64,
+        parameter: parameter.into(),
+        default: r.name(at(0), 6)?,
+        children: (0..count).map(|i| r.name(at(i), 6)).collect::<Result<Vec<_>>>()?,
+        values: (0..count)
+            .map(|i| if sequence { Ok(i.to_string()) } else { r.name(at(i) + 24, 5) })
             .collect::<Result<Vec<_>>>()?,
     })
 }

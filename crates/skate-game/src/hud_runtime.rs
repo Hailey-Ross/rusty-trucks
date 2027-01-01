@@ -54,6 +54,14 @@ fn score(value: i32) -> String {
     }
     out
 }
+impl Bindings {
+    fn typed(&self, id: &str, value: &str) -> String {
+        use crate::fe_language::{format_typed, retail_typed, template, NumberFormat};
+        let format = NumberFormat::current();
+        let template = template(&self.movie.text_assets.language, id);
+        format_typed(&format, template, &[value.to_owned()], |kind, arg| retail_typed(&format, kind, arg))
+    }
+}
 impl Host for Bindings {
     fn property_changed(&mut self, vm: &mut Vm, object: usize, key: &str) -> Result<(), String> {
         if key == "text" || key == "autoSize" {
@@ -140,6 +148,24 @@ impl Host for Bindings {
             }
             ("Tricks", "TrickDisplay_GetAllTrickData") => {
                 array(vm, self.input.context_tricks.clone())
+            }
+            // Skate 2's trickdisplay2 asks for these one by one (doc 65).
+            ("Tricks", "GetCurrentSequenceScore") => Ok(Value::Number(self.input.sequence_score as f64)),
+            ("Tricks", "GetFormattedCurrentSequenceScore") => Ok(Value::Text(score(self.input.sequence_score))),
+            ("Tricks", "GetFormatLineScore") => Ok(Value::Text(score(self.input.line_score))),
+            ("Tricks", "IsSketchyLanding") => Ok(Value::Bool(self.input.sketchy)),
+            // (id, 0): the big trick titles, without arguments.
+            ("FELanguage", "GetLocalizedFormatString") => {
+                Ok(Value::Text(self.movie.text_assets.localize(&args.first().map(Value::text).unwrap_or_default())))
+            }
+            // Both come with the literal mark; the movie cuts the first character off.
+            ("FELanguage", "GetLocalizedFormatStringCustom") => {
+                let text = |i: usize| args.get(i).map(Value::text).unwrap_or_default();
+                Ok(Value::Text(format!("#{}", self.typed(&text(0), &text(1)))))
+            }
+            ("HUDComponents", "TrickDisplay_GetFormatDistance") => {
+                let value = args.first().map(Value::text).unwrap_or_default();
+                Ok(Value::Text(format!("#{}", self.typed("ID_BIGTRICK_DISTANCE_FORMAT", &value))))
             }
             _ => Err(format!(
                 "Unimplemented original HUD binding {native}.{method}"
@@ -316,5 +342,30 @@ mod tests {
             hud.set_state(state).unwrap();
             assert_eq!(get(&hud, path), Value::Bool(shown), "SetState({state})");
         }
+    }
+
+    #[test]
+    #[ignore = "requires a converted Skate 2 via SKATE2_ASSET_ROOT"]
+    fn skate_2s_score_display_shows_a_trick_and_its_points() {
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE2_ASSET_ROOT").expect("Skate 2 asset root"));
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("private/hud/runtime/trickdisplay.json")).unwrap()).unwrap();
+        let start = Input { sequence_score: 0, line_score: 0, sequence_timer: 0, line_time: 0.0, line_capacity: 1.0,
+            multiplier: 1.0, clean: false, sketchy: false, stance: [false; 4], trick_name: String::new(),
+            trick_metrics: [Value::Text(String::new()), Value::Bool(false), Value::Bool(false), Value::Bool(false), Value::Bool(false)],
+            context_tricks: Vec::new() };
+        let mut hud = Runtime::load(&json, start.clone()).unwrap();
+        let landed = Input { sequence_score: 1250, line_score: 20500, line_time: 5.0, line_capacity: 10.0, multiplier: 2.0,
+            sketchy: true, trick_name: "#Heelflip".into(), ..start };
+        hud.update(landed.clone(), true, false, false).unwrap();
+        for _ in 0..60 {
+            hud.update(landed.clone(), false, false, false).unwrap();
+        }
+        for text in ["1,250", "20,500"] {
+            let text = Value::Text(text.into());
+            assert!(hud.vm.objects.iter().any(|o| o.fields.values().any(|v| *v == text)), "{text:?}");
+        }
+        assert_eq!(hud.bindings.typed("ID_BIGTRICK_POINTS_FORMAT", "1500"), "1,500 pts");
+        hud.update(landed, false, true, true).unwrap();
     }
 }
