@@ -21,7 +21,7 @@ Rusty Trucks is a Rust and Bevy rewrite of Skate 3 that you play with your own c
 ## Play it
 
 <p align="center">
-  <img src="docs/images/screenshots/launcher-home.png" alt="The Skate launcher, made to look like the screen of an old camcorder, with Play at the top of its menu" width="560">
+  <img src="docs/images/screenshots/launcher-home.png" alt="The Skate launcher, made to look like the screen of an old camcorder, showing Skate 3 ready to play" width="560">
 </p>
 
 1. [Copy your disc to your PC](https://hailey-ross.github.io/rusty-trucks/disc.html), if you haven't yet.

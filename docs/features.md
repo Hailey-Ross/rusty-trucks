@@ -173,10 +173,10 @@ More: [custom boards](hails-additions/58-custom-boards.md)
 The first cars that aren't from the disc are driving around the city. They come from **BetterCarsExample**, an example mod that's already in the download: a sedan, a wagon, a hatchback and an SUV, in 26 colors, some shiny and some matte. Turn it on in the mods list to see them in traffic, and open its files to see how to add your own.
 
 <p align="center">
-  <img src="images/screenshots/bettercars-city-sedan.jpg" alt="The new white sedan driving around a bend in the city, another one behind it" width="400">
-  <img src="images/screenshots/bettercars-city-wagon.jpg" alt="The new red wagon on a city street" width="400">
-  <img src="images/screenshots/bettercars-city-hatchback.jpg" alt="The new blue hatchback driving downtown" width="400">
-  <img src="images/screenshots/bettercars-city-suv.jpg" alt="The new gray SUV coming around a corner downtown" width="400">
+  <img src="images/screenshots/bettercars-city-sedan.jpg" alt="The new blue sedan driving away in the shade of the palms" width="400">
+  <img src="images/screenshots/bettercars-city-wagon.jpg" alt="The new dark red wagon coming around a corner, a white SUV behind it" width="400">
+  <img src="images/screenshots/bettercars-city-hatchback.jpg" alt="The new dark teal hatchback downtown" width="400">
+  <img src="images/screenshots/bettercars-city-suv.jpg" alt="The new blue-gray SUV with matte paint in the sun" width="400">
 </p>
 
 ## Given back

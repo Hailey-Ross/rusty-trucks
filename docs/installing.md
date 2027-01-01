@@ -13,7 +13,14 @@ The [guide on the website](https://hailey-ross.github.io/rusty-trucks/start.html
 
 ## More about the launcher
 
-The launcher ([`tools/steam-launcher`](../tools/steam-launcher/README.md)) is styled after the flip-out screen of a mid-2000s camcorder ([how it's made](hails-additions/41-launcher-camcorder-viewfinder.md#change)). Add it to Steam as a non-Steam game and you can start everything from the couch with a controller. It can also run upstream `main`, open pull requests, the recomp and retail Skate 3 in RPCS3 side by side, which is handy when you want to compare.
+The launcher ([`tools/steam-launcher`](../tools/steam-launcher/README.md)) is styled after the flip-out screen of a mid-2000s camcorder ([how it's made](hails-additions/41-launcher-camcorder-viewfinder.md#change)). It starts on your game, with a tab for each console: left and right change the game, LB and RB the console, START/STOP plays and A opens the menu. It also lists the other Skate games it finds on your PC, though only Skate 3 for Xbox 360 can be played so far ([more](hails-additions/63-launcher-games.md)).
+
+<p align="center">
+  <img src="images/screenshots/launcher-menu.png" alt="The launcher's menu, with the details of the selected version beside it" width="400">
+  <img src="images/screenshots/launcher-games.png" alt="Your games: Skate 3 is ready, Skate 2 and skate. were found" width="400">
+</p>
+
+Add it to Steam as a non-Steam game and you can start everything from the couch with a controller. It can also run upstream `main`, open pull requests, the recomp and retail Skate 3 in RPCS3 side by side, which is handy when you want to compare.
 
 ## Without the launcher
 

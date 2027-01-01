@@ -54,6 +54,17 @@ jobs:
         env:
           SKATE_BUILD_ID: build ${{ github.run_number }}
         run: cargo build --release --locked -p skate-launcher
+      # An app of its own for people who make mods (tools/mod-kit, doc 64): a separate download.
+      - name: Build and test the mod kit
+        run: |
+          set -e
+          cargo test --release --locked -p skate-mod-kit
+          cargo build --release --locked -p skate-mod-kit
+          k=skate-mod-kit-${{ inputs.target }}
+          mkdir -p "out/$k"
+          cp target/release/skate-mod-kit tools/mod-kit/README.md tools/skate-launcher/assets/Barlow-OFL.txt "out/$k/"
+          tar -C out -czf "out/$k.tar.gz" "$k"
+          (cd out && shasum -a 256 "$k.tar.gz" > "$k.tar.gz.sha256")
       - name: Engine tests
         run: cargo test --release --locked -p skate-core -p skate-audio -p skate-data --lib -- --test-threads=2
       - name: Mod tests
@@ -69,7 +80,7 @@ jobs:
           name=skate3rust-${{ inputs.target }}
           d=out/$name
           mkdir -p "$d/bin" "$d/licenses"
-          git archive HEAD -- tools ':!tools/dev-bench' ':!tools/recomp-trace' ':!tools/skate-launcher' \
+          git archive HEAD -- tools ':!tools/dev-bench' ':!tools/recomp-trace' ':!tools/skate-launcher' ':!tools/mod-kit' \
             SETUP.sh PLAY.sh README.md recomplauncher.json recomplauncher-setup.sh \
             docs/images/logo.png mods/Skyline_Drive_Mod mods/BetterCarsExample mods/CustomBoardsExample mods/CustomPropsExample | tar -x -C "$d"
           cp target/release/skate3rust "$d/bin/"
@@ -79,6 +90,7 @@ jobs:
           cp tools/vendor/university/LICENSE-PROJECT.md "$d/licenses/CustomEngineLayer.txt"
           cp vendor/bevy_pbr/LICENSE-MIT "$d/licenses/Bevy-MIT.txt"
           cp vendor/bevy_pbr/LICENSE-APACHE "$d/licenses/Bevy-APACHE.txt"
+          cp tools/skate-launcher/assets/Barlow-OFL.txt "$d/licenses/Barlow-OFL.txt"
           # Setup's pinned tools travel in the package, so setup downloads nothing (doc 50); macOS uses Homebrew's.
           if [ "$(uname -s)" = Linux ]; then python tools/bundle_setup_tools.py --platform linux --out "$d/bundled-tools" --licenses "$d/licenses"; fi
           # The launcher (tools/skate-launcher) sits in its folder, where it finds its files and updates itself.
@@ -128,6 +140,8 @@ jobs:
             out/skate3rust-${{ inputs.target }}.release.json
             out/skate-launcher-${{ inputs.target }}
             out/skate-launcher-${{ inputs.target }}.sha256
+            out/skate-mod-kit-${{ inputs.target }}.tar.gz
+            out/skate-mod-kit-${{ inputs.target }}.tar.gz.sha256
             out/patches/
   publish:
     needs: build
@@ -150,7 +164,7 @@ jobs:
             gh release view hails-additions-patches --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || gh release create hails-additions-patches --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$GITHUB_SHA" --title 'Rusty Trucks (hails-additions update patches)' --notes 'Update patches the Skate launcher downloads on its own. Nothing to download here: get the game from the hails-additions release.' || gh release view hails-additions-patches --repo "$GITHUB_REPOSITORY" > /dev/null
             gh release upload hails-additions-patches patches/* --clobber --repo "$GITHUB_REPOSITORY"
           fi
-          gh release upload "$TAG" "$name.tar.gz" "$name.tar.gz.sha256" skate-launcher-${{ inputs.target }} skate-launcher-${{ inputs.target }}.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$name.tar.gz" "$name.tar.gz.sha256" skate-launcher-${{ inputs.target }} skate-launcher-${{ inputs.target }}.sha256 "skate-mod-kit-${{ inputs.target }}.tar.gz" "skate-mod-kit-${{ inputs.target }}.tar.gz.sha256" --clobber --repo "$GITHUB_REPOSITORY"
           # the release.json last: a launcher that sees it finds the package it describes
           gh release upload "$TAG" "$name.release.json" --clobber --repo "$GITHUB_REPOSITORY"
           # links that fell out of the index (more than 5 builds old) are removed

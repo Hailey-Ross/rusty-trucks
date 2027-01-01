@@ -102,6 +102,24 @@ jobs:
           Copy-Item target/launcher-build/release/skate-launcher.exe target/skate-launcher-windows-x64.exe
           $h = (Get-FileHash target/skate-launcher-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
           [IO.File]::WriteAllText("$PWD/target/skate-launcher-windows-x64.exe.sha256", "$h  skate-launcher-windows-x64.exe`n")
+      # An app of its own for people who make mods (tools/mod-kit, doc 64): a separate download.
+      - name: Build and test the mod kit
+        shell: pwsh
+        env:
+          RUSTC_WRAPPER: sccache
+          RUSTFLAGS: -C target-feature=+crt-static
+          CARGO_TARGET_DIR: target/launcher-build
+        run: |
+          cargo test --release --locked -p skate-mod-kit
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo build --release --locked -p skate-mod-kit
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $k = 'target/skate-mod-kit'
+          New-Item -ItemType Directory -Force $k | Out-Null
+          Copy-Item target/launcher-build/release/skate-mod-kit.exe, tools/mod-kit/README.md, tools/skate-launcher/assets/Barlow-OFL.txt $k
+          Compress-Archive -Path $k -DestinationPath target/skate-mod-kit-windows-x64.zip -Force
+          $h = (Get-FileHash target/skate-mod-kit-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/target/skate-mod-kit-windows-x64.zip.sha256", "$h  skate-mod-kit-windows-x64.zip`n")
       # Patch updates (doc 44a "Patch updates"): the patch from the rolling build on the release now to this one, plus
       # the index of the links an install can chain. A launcher on the previous build downloads only the patch. Any
       # failure here leaves no patch: launchers take the full download as before.
@@ -142,6 +160,8 @@ jobs:
             target/SkateLauncher.exe.source-sha256
             target/skate-launcher-windows-x64.exe
             target/skate-launcher-windows-x64.exe.sha256
+            target/skate-mod-kit-windows-x64.zip
+            target/skate-mod-kit-windows-x64.zip.sha256
             target/patches/
   publish:
     needs: windows
@@ -170,6 +190,7 @@ jobs:
           # OS's Skate launcher from the release, run the first-time setup and start it.
           cp tools/steam-launcher/standalone/* "$d/"
           cp tools/second-pc/share-session-issue.ps1 "$d/"
+          cp tools/skate-launcher/assets/Barlow-OFL.txt "$d/"
           printf 'Standalone launcher: its config, state and versions stay in this folder (README.md).\n' > "$d/STANDALONE.txt"
           printf 'build %s\ncommit %s\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > "$d/LAUNCHER-VERSION.txt"
           # Windows files get CRLF; the shell scripts stay LF (a CR breaks sh).
@@ -199,9 +220,10 @@ jobs:
           gh release upload hails-additions launcher-out/skate-launcher.zip launcher-out/skate-launcher.zip.sha256 --clobber
           gh release upload hails-additions target/SkateLauncher.exe target/SkateLauncher.exe.source-sha256 --clobber
           gh release upload hails-additions target/skate-launcher-windows-x64.exe target/skate-launcher-windows-x64.exe.sha256 --clobber
+          gh release upload hails-additions target/skate-mod-kit-windows-x64.zip target/skate-mod-kit-windows-x64.zip.sha256 --clobber
       - name: Attach release package
         if: github.event_name == 'release' || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
-        run: gh release upload "$RELEASE_TAG" target/skate3rust-windows-x64.zip target/skate3rust-windows-x64.zip.sha256 target/release.json launcher-out/skate-launcher.zip launcher-out/skate-launcher.zip.sha256 --clobber
+        run: gh release upload "$RELEASE_TAG" target/skate3rust-windows-x64.zip target/skate3rust-windows-x64.zip.sha256 target/release.json launcher-out/skate-launcher.zip launcher-out/skate-launcher.zip.sha256 target/skate-mod-kit-windows-x64.zip target/skate-mod-kit-windows-x64.zip.sha256 --clobber

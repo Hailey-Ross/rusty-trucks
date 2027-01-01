@@ -1,8 +1,8 @@
 > **EARLY ALPHA, rolling build.** The latest build of Rusty Trucks, from its `hails-additions` branch. It started from SK8-ENGINE/skate-3-rust-engine and is now its own project. Expect bugs and please report them (see **Testing and reports**). You need your own Skate 3 Xbox 360 disc image; no game files are included.
 
-<p align="center"><img src="https://raw.githubusercontent.com/Hailey-Ross/rusty-trucks/pr-assets/launcher/01-camcorder-lcd-panel.gif" alt="The Skate launcher: a camcorder's LCD panel swings open, shows the HOME menu and folds shut" width="640"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/Hailey-Ross/rusty-trucks/hails-additions/docs/images/screenshots/launcher-home.png" alt="The Skate launcher: an old camcorder's screen showing Skate 3, ready to play, with tabs for Xbox 360 and PlayStation 3" width="640"></p>
 
-The Skate launcher: the flip-out LCD panel of a mid-2000s camcorder. It swings open, shows its menu and folds shut with POWER.
+The Skate launcher: the flip-out screen of an old camcorder. Press START/STOP to play.
 
 **New here? Use the [step by step guide on the website](https://hailey-ross.github.io/rusty-trucks/start.html).** It is easier to follow than this page, and it also shows [how to copy your disc to your PC](https://hailey-ross.github.io/rusty-trucks/disc.html).
 
@@ -96,6 +96,10 @@ Everything below is ported from Skate 3's own code. Items marked "not play-teste
 - **Pausing in a challenge:** the pause menu now has Restart Challenge and Quit Challenge while a challenge runs, and asks before it does either. Restart is not there in own the spot challenges, as in Skate 3. Not play-tested yet.
 - **View Objectives:** the pause menu in a challenge can show the full list of goals, with the ones you finished marked. Finished goals now leave the list on screen a moment after you complete them where Skate 3 does that. Run Refresh Game Files once. Not play-tested yet.
 - **Outline in the Object Dropper:** the piece you hold has a blue outline that also shows through walls, and the outline turns red where the piece can't go. Run Refresh Game Files once. Not play-tested yet.
+- **Smoother Object Dropper list:** moving through the list of objects no longer makes the game stutter at every step. It also opens without the short freeze.
+- **New launcher screen:** the launcher now starts on your game, with one tab for Xbox 360 and one for PlayStation 3. It recognizes skate., Skate 2 and Skate 3 on your PC and lists them; Skate 3 for Xbox 360 is still the only one you can play. Press START/STOP to play at once, or A for the menu. The menus are cleaner and easier to read, and **Your games** lets you add a game by hand.
+- **Discord:** your status now has two buttons, GitHub and Download.
+- **Better car paint in BetterCarsExample:** the four cars keep their color and reflect the sky.
 - **Jumping over things:** in challenges that ask you to jump over something, sliding across it with your board counts too, as in Skate 3. Not play-tested yet.
 - **Traffic manners:** hitting a parked car with your board sets off its alarm, cars let you get closer when you reach out to grab them, wait for a bigger gap before changing lanes, and look at which way your board points instead of which way you are moving, as in Skate 3. Not play-tested yet.
 - **Mods cost less:** a mod that only changes things when it loads, like new cars, no longer slows the game down while you play.
@@ -104,7 +108,7 @@ Everything below is ported from Skate 3's own code. Items marked "not play-teste
 - **Discord status:** while you play, your Discord profile shows Rusty Trucks, what you're doing, the map and for how long. Turn it off with Discord Status in the overlay (F1).
 - **New logo:** a skateboard made for Rusty Trucks, on the game, the setup and the website.
 - **New example mod, CustomPropsExample:** eight ramps for the Object Dropper: a giant skateboard, a wrecked car, a volcano, a sun billboard, a barrier, a trailer, a pool corner and a wave. Turn it on in the mods list, then look for Custom props in the Object Dropper.
-- **Make your own mods more easily:** `tools/mod-kit` starts a new mod for you and lays your pictures out for a deck.
+- **Mod kit, an app for making mods:** starts a new mod for you, checks a mod for mistakes with the game's own rules, and turns a picture or a GIF into art for your board. Download it for [Windows](https://github.com/Hailey-Ross/rusty-trucks/releases/download/hails-additions/skate-mod-kit-windows-x64.zip), [Linux](https://github.com/Hailey-Ross/rusty-trucks/releases/download/hails-additions/skate-mod-kit-linux-x64.tar.gz) or [macOS](https://github.com/Hailey-Ross/rusty-trucks/releases/download/hails-additions/skate-mod-kit-macos-arm64.tar.gz), unpack it and start `skate-mod-kit`.
 - **Mods are made for one game now:** every mod has to say which game it's for. Skate 3 mods keep working once they have the line `"game": "skate3"` in their `mod.json`. An older mod without it doesn't start, and the mods list tells you so: look for a newer version of it.
 - **Your disc without extra tools:** install Skate 3 to a USB stick on your Xbox 360, plug the stick into your PC and pick it during setup. It is new and has not been tried with a stick from a real console yet, so please tell me how it goes.
 - **Session timer:** the time sits in the middle of its box.
