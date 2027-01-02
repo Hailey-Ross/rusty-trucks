@@ -124,6 +124,12 @@ Menus and HUD in English, French, German, Italian, Spanish or Dutch, with French
 
 More: [languages](hails-additions/52-languages.md)
 
+## Skate 2 and skate.
+
+New and very early: the launcher can also start Skate 2 and the first Skate, from your own Xbox 360 discs. Each game rides in its own city, with its own skater, sounds, score display and menus, and keeps its own converted files next to Skate 3's. There are people on the streets of both cities, and cars on the roads of Skate 2. Free skating comes first: challenges are in but not tested, music and speech are missing, people in both games still stand in the road, where Skate 2's cars can drive through them, and some things will look or feel wrong.
+
+How to start one: [Installing: the details](installing.md#skate-2-and-skate). More: [how it works and what's missing](hails-additions/65-other-skate-games.md)
+
 ## Every OS
 
 The game builds for Windows, Linux and macOS, and the Skate launcher is now one app for all three.

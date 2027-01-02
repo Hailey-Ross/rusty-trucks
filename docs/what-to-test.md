@@ -43,6 +43,10 @@ This is where you can help the most. Here are some things I'd love a second pair
 - **New:** props in shade. Push a bench or bin under a bridge or next to a tall building: does it darken like the ground around it?
 - **New:** moving clothes and hair, and the glow around bright spots. Do shirts, jackets and hair swing naturally, and does the glow look like Skate 3's? (Run **Refresh Game Files** in the launcher once first.)
 
+## Skate 2 and skate.
+
+- **New, very early:** if you own Skate 2 or the first Skate for Xbox 360, [start it from the launcher](installing.md#skate-2-and-skate). Does it get ready without an error? Does riding, jumping and falling feel like that game, do the colors, sounds and menus look and sound right, and do the people on the street (and the cars in Skate 2) behave? Tell me which game it was.
+
 ## Menus, music and screens
 
 - **New:** the language screen when the game starts. Does it come up by itself on a black screen, before the logo video? Can you move through the languages and pick one, does the text change right away, and does it close by itself if you wait?

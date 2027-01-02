@@ -16,7 +16,7 @@
 
 Rusty Trucks is a Rust and Bevy rewrite of Skate 3 that you play with your own copy of the game: a living city to skate through, Skate 3's own menus, the instant replay, your DLC, career mode and challenges. The `hails-additions` branch is the rolling build, so whatever I'm working on lands here first.
 
-> **Heads up: this is an early alpha.** Things will break, and I'd love to hear about it when they do. See [what to test](docs/what-to-test.md). You'll need your own Skate 3 Xbox 360 disc image; no game files are included here.
+> **Heads up: this is an early alpha.** Things will break, and I'd love to hear about it when they do. See [what to test](docs/what-to-test.md). You'll need your own Skate 3 for Xbox 360, as a disc image or a folder copied from your disc; no game files are included here.
 
 ## Play it
 
@@ -49,6 +49,7 @@ You need Windows 10 or 11, Linux or an Apple Silicon Mac, a controller, and abou
 | **[Sound and music](docs/features.md#audio)** | Skate 3's audio engine and soundtrack, your own songs, and a [stream-safe mode](docs/features.md#stream-safe-mode) |
 | **[New ramps](docs/features.md#new-ramps-made-with-a-mod) and [boards](docs/features.md#your-own-board-made-with-a-mod)** | Example mods with eight ramps to drop anywhere, and a board you can build your own way |
 | **[New cars](docs/features.md#new-cars-made-with-a-mod)** | A sedan, a wagon, a hatchback and an SUV that aren't from the disc |
+| **[Skate 2 and skate.](docs/features.md#skate-2-and-skate)** | The two older games from your own Xbox 360 discs. New and very early |
 
 There's more in [the full list](docs/features.md), like controller rumble, free play and world shading.
 

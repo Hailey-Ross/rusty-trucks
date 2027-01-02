@@ -36,7 +36,7 @@ $disc = "$HOME\Downloads\Skate 3.iso"   # your Skate 3 ISO, or an extracted disc
    Alternative (untested): with the game closed on both PCs, copy the main PC's `data\installation.json` and
    `data\installations\<the id named in installation.json>` into `$game\data\`, same layout (leave out `setup.lock`).
    This only works while both run the same build.
-3. Optional, same settings as the main PC: copy `%LOCALAPPDATA%\Skate3RustEngine` across (game closed).
+3. Optional, same settings as the main PC: copy the main PC's `data\settings` folder into `$game\data\` (game closed).
 
 New builds: close the game and run step 1 again; it copies the new build over the old one and keeps `data`. If the
 menu then says **GAME FILES OUT OF DATE**: Extras > **Refresh Game Files**.
@@ -374,8 +374,7 @@ of carrying on with a stale build or export.
 
 ### Second PC
 
-1. Once, until the scripts are on `hails-additions`: copy `<share>\_patches\tools\get-patches.ps1` and
-   `GET-PATCHES.bat` into the checkout's `tools\second-pc\`. The share account from `play-and-send.ps1 -Setup` is used.
+1. The scripts are in the checkout's `tools\second-pc\`. The share account from `play-and-send.ps1 -Setup` is used.
 2. Each new patch: `tools\second-pc\GET-PATCHES.bat` (`-Status` shows what the share has and what is applied,
    `-Remove` removes the copy and its launcher version). It checks the hash, resets `.local\versions\hails-local` to
    the base commit (the previous patch's changes and new files go), applies the patch and adds or updates `hails-local`

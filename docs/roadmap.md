@@ -24,7 +24,7 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [ ] Own the lot: the progress bar, and finishing a whole lot (new, not play-tested yet)
   - [ ] The short videos that open the replay editor and Hall of Meat the first time
   - [ ] The lesson demo camera starting where Skate 3's does
-  - [ ] Challenges run Skate 3's own challenge scripts from your disc instead of rewritten copies. Setup already exports the 41 scripts, their data and their value tables, and the teleporters can already run on Skate 3's own teleport script (the Graph Teleporters opt-in, still in test); the other challenges come next.
+  - [ ] Challenges run Skate 3's own challenge scripts from your disc instead of rewritten copies. Setup already exports the 41 scripts, their data and their value tables, and two opt-ins that are still in test use them: Graph Teleporters, and Graph Challenges for the challenges themselves.
 - **NPC skaters:** finishing their landings, spins and grab releases.
 - **Lower-end machines** (Steam Deck first, phones and Switch later; [doc 49](hails-additions/49-lower-end-machines.md)): frame-time tests for the game and the launcher on the full PC and on 8 CPUs, and a new way to store textures.
   - [x] Frame-time tests and a first baseline
@@ -34,8 +34,9 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [ ] Check the newer texture path on unknown graphics cards before trusting it, and on the Steam Deck and Mac
   - [ ] Packed files for speech and menus, and loading character parts only when needed
 - **The other Skate games** ([doc 65](hails-additions/65-other-skate-games.md)): playing skate. and Skate 2 from your own disc, Xbox 360 first, then the PlayStation 3 versions.
-  - [ ] Skate 2 on Xbox 360: the city, riding, walking, sound and menus run in tests; not ready to play yet
-  - [ ] skate. on Xbox 360
+  - [x] The launcher starts both Xbox 360 games and gets them ready from your disc (new and very early)
+  - [ ] Skate 2: its city, riding, walking, sound, menus, people and traffic are in; sidewalks for the people, music and speech are next, and challenges need testing
+  - [ ] skate.: its city, riding, sound, menus and people are in; sidewalks for them, traffic, music and speech are next, and challenges need testing
   - [ ] Skate 3 and Skate 2 on PlayStation 3
 - **Further out:** the rest of the Object Dropper (the other popups), and multiplayer.
 

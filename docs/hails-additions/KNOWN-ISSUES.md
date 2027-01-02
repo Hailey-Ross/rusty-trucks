@@ -21,6 +21,10 @@ The current known issues of the `hails-additions` branch, kept in step with the 
   are not ported.
 - **macOS updates can lag behind:** GitHub is short on Apple Silicon build machines, so some macOS builds get canceled before they start. The macOS package then stays on an older build (now the RecompLauncher update, without the settings folder change) until a later build gets a machine. Windows and Linux are not affected.
 
+- **Skate 2 and skate.:** very early. Challenges are not tested, and music and speech are missing. Both games were only
+  started from extracted folders on Windows so far, not from a disc image. People stand in the road
+  instead of keeping to the sidewalks, and Skate 2's cars can drive through them. The first Skate has no traffic yet.
+
 ## Known missing features
 
 - **Not ported yet:** the short videos that open the replay editor and Hall of Meat the first time, the Object
