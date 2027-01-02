@@ -9,7 +9,7 @@ Port:
 Setup: `tools/asset_pipeline/world_audio.py`:
 - `speech_index`, with `rules` and each clip's `id` / `history`;
 - `world_tuning` → `speech_tuning`;
-- always decoded by setup (USER-ASKS 720; the `decode_speech` opt-in is removed).
+- always decoded by setup (the `decode_speech` opt-in is removed).
 
 Tests: the skate-audio `world::speech_*` unit tests, and `tests/world_speech.rs` on the dev install export.
 
@@ -23,14 +23,14 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
   - `501_59_busm1_Warn_n`
   - `1901_53_Shout`
   - `806_47_adtf2_Int_c14_tour`
-  - Voice ids run 41–96 (`adtm1`, `adtf1/2/4`, `grn1/2`, `joc2/3`, `busm1–3`, `busw1–3`, `tenm1–3`, `stdf1`,
+  - Voice ids run 41 to 96 (`adtm1`, `adtf1/2/4`, `grn1/2`, `joc2/3`, `busm1–3`, `busw1–3`, `tenm1–3`, `stdf1`,
     `tenf2/3`, `secg1/2`, `torm1–3`, `torf1`, `bum1–3`, `sktm1/4/5`, `sktf1–3`). Clips without a name in the file name use
     a generic voice (53, 91, …).
 - **Archives inside** (EB v3, read at boot):
   - `livingworldhdr.big`: one `<clip>.hdr` per clip. Layout: +2 u16 take count, +14 u16 offsets of each take's `.sth` row.
   - `livingworldsth.big`: one `<clip>.sth` per clip. 12-byte rows = u32 byte offset of the take in the `.dat` + the
     take's 8-byte EA SNR header.
-- **Takes.** All are codec 3 (EA-XMA2), mono, 36 kHz. A clip holds 1–48 takes, 20,096 in all and 14.3 h. Free-roam events come to
+- **Takes.** All are codec 3 (EA-XMA2), mono, 36 kHz. A clip holds 1 to 48 takes, 20,096 in all and 14.3 h. Free-roam events come to
   about 9.3 h, about 2.4 GB as PCM16; events 101/104/205/501 alone are 518 MB.
 - **Decoding.** vgmstream decodes `<take>.snr` (the 8 header bytes) plus `<take>.sns` (the `.dat` slice) pairs.
 - **Recomp reads.** READ lines point at a take's offset inside the clip, not only the clip start (fixed in
@@ -44,7 +44,7 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
     - +0x10: u16 event count;
     - +0x18: u16 event offsets × 4.
   - **Event:**
-    - u16 id, u16 queue timeout (60–180), u16 priority (500–550);
+    - u16 id, u16 queue timeout (60 to 180), u16 priority (500 to 550);
     - u8 record count;
     - u8 external conditions (0 in all banks);
     - u8 flags (high nibble = field count);
@@ -65,7 +65,7 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
     - 1 = speaker type bit;
     - 2 = voice variant bit;
     - 3 depends on the event: the near/far flag, zombie (1901, 201, 606, 609), the conversation partner's type (806 / 807),
-      or the conversation word (550–557);
+      or the conversation word (550 to 557);
     - 4 = zombie for 603.
   - **Type bits** (from the voices of their records):
 
@@ -82,8 +82,8 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
     | 0x100 | tourist f | 85, **53** |
     | 0x200 | skater m | 89, 91, 92, 90 |
     | 0x400 | skater f | 94 / 95 / 96, 93 |
-    | 0x1000 | business m | 59–61 |
-    | 0x2000 | business w | 64–66 |
+    | 0x1000 | business m | 59 to 61 |
+    | 0x2000 | business w | 64 to 66 |
     | 0x4000 | bum | 87, 88, 86 |
 
     Variant bits: 1, 2, 4, 8 and 16.
@@ -94,7 +94,7 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
   - +2 flags (0 in all banks);
   - +3 take count;
   - +4 runtime;
-  - +8 history length: the take count, or 0 for 685 clips (conversations 550–557, zombie lines, 497 Silence);
+  - +8 history length: the take count, or 0 for 685 clips (conversations 550 to 557, zombie lines, 497 Silence);
   - +9 / +10 size scale;
   - +16 u16 `.sth` row offsets;
   - then the history ring (cursor + entries, 0xFF = empty).
@@ -198,10 +198,10 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
 - **Level / pan: open** (next step).
   - The stream request (`sub_82973408` → `sub_82C5F310`) is 9 words: offset, size, channel, and the context (ped `+64`).
     It goes to a SpeechBank stream. The voice's level is set where those requests are used; that code is not found yet.
-  - A lead: in 163809 a speech READ comes with a `GAIN … 0.0 → 1.0` and a `PITCH` ratio of ~0.52–0.70 on one voice
+  - A lead: in 163809 a speech READ comes with a `GAIN … 0.0 → 1.0` and a `PITCH` ratio of ~0.52 to 0.70 on one voice
     (0x40C43350).
   - The speech manager reads the PedestrianSpeech owner outputs itself, and which of its 24 outputs is
-  not known (E0 out2 −1000 dB via B2 is the main volume candidate; out13/14 filters; out11/12 via B20 = 2–70 m
+  not known (E0 out2 −1000 dB via B2 is the main volume candidate; out13/14 filters; out11/12 via B20 = 2 to 70 m
   camera distance).
 
 ## Waiting on the engine
@@ -253,11 +253,11 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
 - **Value 49** = the phone: `sub_824D9C70` stops the old ring and starts CellPhone_Rings (Splice index 6) container 5
   (class `C1831BDB6CB1B1EA` `cellphone` field `031EFDF991638985`); `sub_824D9AD8` (end of the update) follows it
   with the main level / pitch / azimuth and, when it ends, requests value **64** (`4402_cell_greet`). Recomp
-  164620: SPLC 6/5 at 88.73 → 4402 HelCel 89.73; 234.38 → 235.57; the rings' records last 0.84–1.13 s.
+  164620: SPLC 6/5 at 88.73 → 4402 HelCel 89.73; 234.38 → 235.57; the rings' records last 0.84 to 1.13 s.
 - **Value 29**: while system byte `*(0x830CFDC4)+912` is set, obj+160 accumulates dt; at ≥ 1.0 (image constant) it
   resets and the request repeats (the flag's meaning not traced: `LivingWorldAudio::photo_flag`).
 - **Obj:Speech inputs** (SFXObj_Speech process `sub_824E2050`, every frame): in0 / in1 / in4 = 32767 while a playing
-  line's speaker (block +4) is 37–38 / 75–77 / 1–29; in2 = speech-system word `+0x1BD28` == 2; in3 = a block with
+  line's speaker (block +4) is 37 to 38 / 75 to 77 / 1 to 29; in2 = speech-system word `+0x1BD28` == 2; in3 = a block with
   +60 == 0 and +93 set (neither traced). F45 (+200 mB on ped out2 / out3) is in0 → not regular peds: the ~+0.6 dB
   of the recomp's near lines stays unexplained (E0's other terms A[Global.2], F[Global.28] / [108], A[Global.112]).
   Ported: in0 / in1 / in4.
@@ -275,7 +275,7 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
 
 ## The echo send and the main cast (2026-10-03, ported; corrects "Two sends" and "Queue timeout unit" above)
 - **The stream system** (`sub_82C5CEF0`, every frame per speech stream): gain = block +8 / 32767 × block +12 (the
-  per-voice float `S+152`, `aud_characteristics` `2087A3290483BB4F`, 0.8–1.4); `Send(desc+32)` = block +32 (ped
+  per-voice float `S+152`, `aud_characteristics` `2087A3290483BB4F`, 0.8 to 1.4); `Send(desc+32)` = block +32 (ped
   out15 / skater out10) × the float, the post-filter send straight into the environment bus; `Send(desc+16)` =
   block +80 (ped out21 / skater out13) × the float, the pre-gain send into the slot's echo submix. The echo's
   HI20 = block +84 (ped filter 22 / skater 14), LI20 = block +88 (23 / 15), Del0 = block +48, posted only when it
@@ -293,7 +293,7 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
   (`0x8283C2D8`): visual game ticks, one per rendered frame (the console's ~30 fps), the port's console frames.
 - **Main-cast channel** (bank 0, channel 0; `maincastspeech.big`, 1283 clips, 73 events, tuning `speech_tuning["0"]`):
   - who: a model with no living-world type bit and a cast bit / word (`6F2933E977CF40DD` = the pros' bit 1 << (n−1),
-    `14FD437D190677C8` = the special cast 30–38, `D6EA428C2B43E23A` = the word another pro's line names it by);
+    `14FD437D190677C8` = the special cast 30 to 38, `D6EA428C2B43E23A` = the word another pro's line names it by);
   - words (`sub_824AC898`, block w0 = cast bit, w1 = cast word, w2 = 1 near / 2 far, w4 / w5 = the other skater's
     cast bit / `D6EA` word): events 0 / 1 → [w1, w0, w2]; 247 → [w0, w9, w1]; 251 → [w0, w1, w10];
     254 → [w1, w5, w0, w4]; 268 → [w0, w1, w11]; 271 / 274 / 275 → [w0, w1, w12]; 280 → [w0, w1, w13];
@@ -322,7 +322,7 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
   indexes the same records). Main-cast voices include 77 (18 clips) and 37 / 38. A living-world guard (75 / 76)
   raises nothing (the port did raise in1; inaudible in free skate: F42 is scaled by `Master.in7` = 0, F19 feeds
   nothing). **in2** = speech-system word `+0x1BD28` == 2: only the scripted-dialogue path drives it
-  (`sub_824A4EE8`, request ids ≥ 5000, categories 31–40; 1 while its stream starts, 0 from `sub_824A54D0`). **in3**
+  (`sub_824A4EE8`, request ids ≥ 5000, categories 31 to 40; 1 while its stream starts, 0 from `sub_824A54D0`). **in3**
   = a main-cast stream block with `+60` == 0 and `+93` set (`+60` from the stream start `sub_82C5DC80`'s fourth
   argument). Neither in free roam. They duck the music (F29, F46) and F221 / F222 (with Pause.in2).
 - **The near lines' ~0.6 dB is gone** since the voice float: 34 lines median 0.988; near (< 10 m, 24) −22 mB, far
@@ -343,7 +343,7 @@ Harness: `tests/world_sources.rs` `a_bumped_ped_warns_with_a_line_of_its_voice`.
 
 ## The announcer channel (2026-10-04, branch `audio/world-followups`, ported)
 - **Data.** `announcerspeech.big` (`announcer` prefix; EB v3 like the others): 405 clips, 2,822 takes, 3.4 h,
-  36 kHz; `announcer_Events.evt` = bank 3, 63 events (ids 24576–24751). Field 1 of every record = the announcer
+  36 kHz; `announcer_Events.evt` = bank 3, 63 events (ids 24576 to 24751). Field 1 of every record = the announcer
   (1 / 2), whose clips use voice 35 / 36. Tuning: `speech_tuning["3"]` (e.g. `480_slam_pro`: repeat 15 s,
   priority 90, probability 100, timers `+40` 8 / `+44` 5).
 - **Announcers.** `aud_characteristics` models 35 / 36 (parent `ip`), `SPCH3Type_char_ID_Ann`

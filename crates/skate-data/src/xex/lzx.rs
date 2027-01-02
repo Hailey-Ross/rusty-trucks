@@ -1,6 +1,7 @@
 //! LZX decompression as used by XEX2 "normal" compression: one continuous
 //! stream, 32 KiB frames, no reset interval, no E8 translation.
-//! Follows the classic (non-DELTA) LZX decoder of libmspack's lzxd.c.
+//! Follows the classic (non-DELTA) LZX decoder in lzxd.c of libmspack, (C) 2003-2023 Stuart Caie,
+//! LGPL 2.1 (docs/licenses/libmspack-LGPL-2.1.txt).
 
 const FRAME: usize = 32768;
 const MIN_MATCH: usize = 2;

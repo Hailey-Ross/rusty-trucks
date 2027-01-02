@@ -28,7 +28,7 @@ This is reference only and our own code.
 | +112 | a direction vec4 (taken as heading; **unverified**) | engine split |
 | +144 | signed scalar × 3000 → engine w15 / skid w6 (**meaning unknown**; throttle or acceleration?) | |
 | +148 | speed m/s | RPM, w13 / skid w4 |
-| +156 | horn state: 0 none, 1–5 horn kind, 6 car alarm | horn |
+| +156 | horn state: 0 none, 1 to 5 horn kind, 6 car alarm | horn |
 | +160 | skidding flag (0/1) | skid w5 |
 | +168 | `aud_traffic_engine` record key | engine, horn |
 
@@ -75,7 +75,7 @@ The owner context `[object+16]` holds +52 = active (byte) and +60 = frame dt.
      | w5 / w6 / w7 | raw 0 / 1 / 2 |
      | w8 | pitch 6 (B0's Doppler) |
      | w9 / w10 | filters 7 / 8 |
-     | w12 | level 9 (the B7 distant layer, 4–90 m) |
+     | w12 | level 9 (the B7 distant layer, 4 to 90 m) |
      | w13 | speed·2000 |
      | w15 | +144·3000 |
 - MixMap: B0 = Ctl 4.1 (c 520), B1 = Ctl 4.2 (c 1557), B2 = Ctl 4.3 (c 554). A11 = B13 near boost +650 mB, gated by
@@ -153,10 +153,10 @@ over; the user ran into it on foot).
 - The taxi (VEHAUD obj `40C686E0`, key `11C6A3A54D90F447` = `c04_taxi01`) pulled over (maneuver 3) and stopped at
   (103.8, 34.0, 200.3) by 249.8 s. Its planner stops logging once parked (parked cars don't run the speed
   planner), so `+3716` itself is not in the trace.
-- The player rolled up to its rear bumper at 0.2–0.3 m/s (no alarm), stepped off at 255.90 s (material 143, the
+- The player rolled up to its rear bumper at 0.2 to 0.3 m/s (no alarm), stepped off at 255.90 s (material 143, the
   board picked up) and ran into the car. The alarm post came at 256.032 s, ~130 ms later; the horn state went
   0 → 6 in the next VEHAUD line.
-- The alarm then sounded until the session ended (car_alarms stream 7 restarted every ~2.0 s, 33 voices, 256.0 –
+- The alarm then sounded until the session ended (car_alarms stream 7 restarted every ~2.0 s, 33 voices, 256.0 to
   318.2 s, 64 s). The board positions show the user at the car the whole time (on foot beside it, skating along
   it, deck contacts at the car's own position): every contact restarted the 8 s, as the code says.
 - The user's account: the user found a taxi and skitched on it; it ended up parked at the side of the
@@ -166,7 +166,7 @@ over; the user ran into it on foot).
 - `m+48` is the relative velocity at the contact in m/s (the car's minus the other body's), not an impulse: a
   riderless board's deck speed and |m+48| at the same moment agree within about 0.01 m/s (0.0736 / 0.0737,
   0.3313 / 0.3335), a walking pedestrian gives values of the same size as the light board, and a body resting on
-  the car gives about 0. The threshold is strict: 0.074–0.084 m/s did not restart the alarm, 0.150 did.
+  the car gives about 0. The threshold is strict: 0.074 to 0.084 m/s did not restart the alarm, 0.150 did.
 - Every body reaches the callback (the board carried, swung, riderless or in a bail; the skater's body; a
   pedestrian), and who hit the car is not tested: a passing pedestrian set it off too.
 - The alarm ends at exactly 241 console frames (8.0333 s) in all six recorded ends, and its end restarts the parked

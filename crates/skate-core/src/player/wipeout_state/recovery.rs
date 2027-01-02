@@ -7,6 +7,8 @@ pub struct Settings {
     pub minimum_time: f32,       //physics_wipeout280
     pub minimum_settled: f32,    //284
     pub maximum_time: f32,       //292
+    /// The longest time ends a bail even while the body still reacts to hits. Only in the first Skate.
+    pub maximum_alone: bool,
     pub fade_time: f32,          //296
     pub over_speed: f32,         //80
     pub over_minimum_time: f32,  //84
@@ -54,7 +56,8 @@ impl State {
         let automatic = if flags2472 & 0x1000_0000 != 0 {
             self.time > 8.0
         } else {
-            (self.time > settings.maximum_time && self.response_time > settings.maximum_time)
+            (self.time > settings.maximum_time
+                && (settings.maximum_alone || self.response_time > settings.maximum_time))
                 || (self.time > settings.minimum_time
                     && self.settled_time > settings.minimum_settled
                     && self.response_time > settings.minimum_settled)
@@ -78,5 +81,25 @@ impl State {
             && minimum_time && self.response_strength() == 0.0;
         self.slow = hips_squared < 1.0 && minimum_time;
         self.no_support_time = if support_contact { 0.0 } else { self.no_support_time + DT };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_time_can_end_a_bail_that_still_reacts() {
+        let ends = |maximum_alone, response_time| {
+            let settings = Settings {
+                minimum_time: 100.0, minimum_settled: 100.0, maximum_time: 6.0, maximum_alone,
+                fade_time: 0.0, over_speed: 0.0, over_minimum_time: 0.0,
+            };
+            let mut state = State { time: 6.5, response_time, ..State::default() };
+            (0..4).for_each(|_| state.manage_recovery(0, 0, 0, DT, &settings));
+            state.request_teleport
+        };
+        assert!(ends(true, 0.0) && ends(true, 6.5) && ends(false, 6.5));
+        assert!(!ends(false, 0.0));
     }
 }

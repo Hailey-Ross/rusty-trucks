@@ -15,7 +15,7 @@ class Game:
 GAMES = (
     Game('skate3', 'Skate 3', 0x454108E6, ''),
     Game('skate2', 'Skate 2', 0x4541087F, 'skate2'),
-    Game('skate1', 'Skate', 0x45410813, 'skate1'),
+    Game('skate', 'Skate', 0x45410813, 'skate'),
 )
 
 

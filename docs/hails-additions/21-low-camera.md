@@ -50,7 +50,7 @@ Representative shot values (`camera_shots`, inherited fields resolved; distance 
 | `far_manual` / `close_manual` | Low | 2.35 / 1.1 | 13 / −5 | −2 / −8 | 0.9 / 0.5 | 12 |
 | `high_manual` | High | 2.25 | 19 | 0 | 1.0 | 12 |
 
-So Low is closer (about 1.5–2.5 m instead of 3–4.4 m), nearly level with the board (−5..+7° instead of 17–30°) and
+So Low is closer (about 1.5 to 2.5 m instead of 3 to 4.4 m), nearly level with the board (−5..+7° instead of 17 to 30°) and
 looks slightly up; the field of view (lens 12) is the same.
 
 ### Measurement in the recomp
@@ -147,9 +147,9 @@ Tests:
 - Test: `camera_track` checks the measured m11. Not seen in game yet. NOT RETAIL YET: the portrait and team photo
   cameras (their projection is not read).
 
-## Camera slow motion: retail's subject gate (2026-10-23 / 24, USER-ASKS 294, 326)
+## Camera slow motion: retail's subject gate (2026-10-23 / 24)
 
-- **Problem:** desktop session 2026-10-23 17:57 (hails-additions 28181a30), MegaPark full: the user reported significant lag
+- **Problem:** desktop session 2026-10-23 17:57 (hails-additions 28181a30), MegaPark full: significant lag
   while jumping the mega ramp, with the rendering slowing down mid jump, and, asked whether retail slows down there,
   that it does not happen in retail.
 - **Evidence:** the air 17:03:27.9 to 17:03:31.5 (3.6 s): the game drew 210+ frames a second throughout, but the
@@ -165,7 +165,7 @@ Tests:
   `stock_skater_startup_builds_the_graphs_and_physical_body_from_the_same_rig` now expects the normal period after a
   request (it then stops at tick 600 on "Canonical world has no authored query metadata", a test-world limit
   unrelated to the clock).
-- **Recomp trace (2026-10-24, USER-ASKS 326; trace b584 run1, hooks `hooks_slowmo.cpp`, research
+- **Recomp trace (2026-10-24; trace b584 run1, hooks `hooks_slowmo.cpp`, research
   b573 / b584):** a scripted Stadium - Full mega ramp air (camera height 36.6 m on the deck, 13.2 m at the bottom of
   the roll-in, 23.8 m at the top of the air, landing at 51 s; screenshot "Very High Gap, Air Height 13.0 ft"). The
   controller's Begin ran at the takeoff (47.98 s) and posted 1/60 (the curve at 0); 82857EC8 kept the simulation at

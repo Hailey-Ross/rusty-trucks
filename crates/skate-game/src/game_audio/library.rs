@@ -608,6 +608,8 @@ struct PlayerTuningJson {
     splice_redirects: Vec<(String, u32, String, u32, u32)>,
     /// `FootstepTuning::step_ids` of a game with its own footstep sounds.
     step_ids: Option<[[[i32; 7]; 2]; 2]>,
+    /// `RollingTuning::patches`.
+    rolling_patches: Option<BTreeMap<i32, i32>>,
     #[serde(default)]
     surface_table: Vec<Vec<i32>>,
     #[serde(default)]
@@ -850,7 +852,7 @@ impl PlayerTuningJson {
             audio_tricks_2: self.audio_tricks_2.iter().filter_map(|(k, v)| Some((u64::from_str_radix(k, 16).ok()?, *v))).collect(),
             // The rolling layers', the Tricks component's and Class_Treatment's vault words: the
             // defaults are the user's vault values (not exported by setup yet).
-            rolling: Default::default(),
+            rolling: skate_audio::player::rolling::RollingTuning { patches: self.rolling_patches.clone(), ..Default::default() },
             tricks: Default::default(),
             treatment: Default::default(),
             collision: self.collision.tuning(&self.surface_table),

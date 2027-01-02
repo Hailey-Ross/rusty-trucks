@@ -3,9 +3,8 @@
 Branch `fix/grass-rolling` (from `hails-additions` d7e5d09; the touched code files are identical on `main` b3c9679); the fix is also on `world/living-world` (2026-10-09).
 Status: **the grain bed's stand-in grains are replaced by retail's routing and every surface tag is pinned by a parity
 test. The grass report itself is not a bug: retail plays the same SpiderCracks layer (Class_rolling layer 5) on that
-grass. Retail code and retail collision data both give seam pattern 1 there, and the user confirmed it in the recomp
-(2026-10-08 17:39, recording kept locally): "YEP you were right. It does play concrete there, I guess the texture is
-kind of rock like.."**
+grass. Retail code and retail collision data both give seam pattern 1 there, and a listening check in the recomp
+(2026-10-08) confirmed it: it plays concrete there.**
 
 Labels: **[verified]** = shown by code or data with the location given; **[unverified]** = inference or not measured.
 
@@ -27,7 +26,7 @@ stand-in grain: tags 8, 10, 70 (rolling surfaces 8, 7) `concrete_aggregate_hard`
    fallback when the Class_rolling banks are missing. On the grass ride (audio state log
    state_20261008_161024, last segment, ms 23.8 to 26.7 s, 169 rows with all wheels on tag 8
    around (-573, 10, -308), 8 to 12 m/s) the log has no `grain bind` between 22:21:41.906 and the jump at 22:21:45.086.
-   That "tag 8 is grass" rests on the user's report of where they rode plus the tag at that spot **[unverified: no
+   That "tag 8 is grass" rests on the play report of the spot plus the tag at that spot **[unverified: no
    material name table checked]**.
 2. **[verified] What our engine posted on the grass** (same log, every non-redeliver audio line 22:21:42 to 22:21:44):
    `Class_rolling RollingSurface(1)` selector 2 / surface 8 (41.906), `Class_rolling RollingLayer(5)` = layer 5
@@ -68,7 +67,7 @@ stand-in grain: tags 8, 10, 70 (rolling surfaces 8, 7) `concrete_aggregate_hard`
 Settled without this run: retail parity, see Status (retail plays the same SpiderCracks layer there, confirmed in the
 recomp). Kept as the method for a similar report.
 
-A short scripted recomp run (no user session): trace-all hooks SEAMPAT + POST + PLAY + GAIN + SEND, teleport onto the
+A short scripted recomp run (no play session): trace-all hooks SEAMPAT + POST + PLAY + GAIN + SEND, teleport onto the
 Ghetto Spot grass and roll straight about 3 s at 15 to 25 km/h. It shows (a) retail's `+636` there (pattern 1 or not; if
 not, our collision tag at that spot differs from retail's), (b) whether `824C9FE8` posts layer 5, and (c) the
 SpiderCracks voice gains (if posted but silent, the MixMap SkateBoard level(10) or the program differs from our port).

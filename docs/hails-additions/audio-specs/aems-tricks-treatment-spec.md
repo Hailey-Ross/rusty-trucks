@@ -29,7 +29,7 @@ Object fields [R] (`sub_824CBD98`): +16/+28 owner refs (+72 local byte), +32 aud
 6. Slew `sub_824CD170(dt)` (dt ≤ 0 → +72 := 0): target = `sub_824898C8()` ? T₁₃ : first set bit of G+96
    (0x8000 → T₁₅, 0x4000 → T₁₄, 0x2000 → T₁₃) else 0; step down trunc(R↓·dt), up trunc(R↑·dt) [V below].
    `sub_824898C8` = G+96 bit 0x2000 || (X+932 && copied X+476 byte) || X+1060 == 8 (X = *(0x830CFDC4)).
-7. `sub_824CD390`: game events 24685–24697 through `sub_824AA858` (trick-event system, no AEMS): not ported.
+7. `sub_824CD390`: game events 24685 to 24697 through `sub_824AA858` (trick-event system, no AEMS): not ported.
 
 **Update `sub_824CBF78`** = `sub_824CC7D8`, `sub_824CCE48`, `sub_824CCFE8`:
 - Flip: id = off ? 34 : +348; if !(air || off) or id ≠ +52 → release. Else rewrite: w9/w8/w7 spins (Ri/Up/At),
@@ -41,7 +41,7 @@ Object fields [R] (`sub_824CBD98`): +16/+28 owner refs (+72 local byte), +32 aud
 
 **Class_Flips words** (`sub_824AFAD8`, payload 28 = bank's): w0 0, w1 32767, w2 0, w3 0, w4 4096, w5 25000,
 w6 0, w7 At spin 0..1000, w8 Up spin, w9 Ri spin, w10 time-scale word 0..1000, w11 trick id 0..40,
-w12–w15 0, w16 (+224 == 0), w17 27646, w18 14848, w19 6656, w20 0, w21 10000, w22 0, w23 bool class
+w12 to w15 0, w16 (+224 == 0), w17 27646, w18 14848, w19 6656, w20 0, w21 10000, w22 0, w23 bool class
 `0x11A631878B239355` (not modeled: 0), w24 local && +64 == 0, w25 local, w26 local ? level(6) : 0, w27 eEQ 6.
 **cloth_trick** (`sub_824B71C0`, 11 words, handle 0x8302EED8 = object 22): w2 4096, w4 25000, w8 1,
 w9 id 0..40, w10 eEQ 0, rest 0.
@@ -98,20 +98,20 @@ Export: `stage_tricks_treatment.py`, a local tool (dry run prints; `--write`; `-
 
 ## 6. Retail evidence and checks
 Timing [T] (`post_timing.py` (local script), session 164620): cloth A posts ~215 ms (13 frames) before
-Class_Flips; Class_Flips a median 16.7 ms (1 frame) after the pop's jump-velocity write; cloth B 150–650 ms after
-(the trick's end). Treatments streams 13/14 start in the air, 14–326 ms before the touchdown contact
-(`treat_timing.py`); scripted hops are 0.61–0.64 s.
+Class_Flips; Class_Flips a median 16.7 ms (1 frame) after the pop's jump-velocity write; cloth B 150 to 650 ms after
+(the trick's end). Treatments streams 13/14 start in the air, 14 to 326 ms before the touchdown contact
+(`treat_timing.py`); scripted hops are 0.61 to 0.64 s.
 Levels through the real banks (`tests/player_tricks.rs`, `--nocapture`), vs `retail_voices.py` gains:
-- Flips whooshes slots 0–3: 0.370 vs retail 0.347–0.365 (+0.5 dB); slot 5: 0.133 vs 0.134; ollie slot 12 0.030 vs
-  0.035–0.038; shove-it/360 slots 24/25 0.199 vs retail 0.015–0.078 (few retail voices).
-- cloth_trick slots 8/9/12: 0.18–0.24 vs retail 0.21–0.25.
+- Flips whooshes slots 0 to 3: 0.370 vs retail 0.347 to 0.365 (+0.5 dB); slot 5: 0.133 vs 0.134; ollie slot 12 0.030 vs
+  0.035 to 0.038; shove-it/360 slots 24/25 0.199 vs retail 0.015 to 0.078 (few retail voices).
+- cloth_trick slots 8/9/12: 0.18 to 0.24 vs retail 0.21 to 0.25.
 - Treatments 13/14: 0.0736 / 0.0184 vs 0.0746 / 0.0186 (−0.1 dB); they start when w8 falls through ~0.37 s.
 - First trigger: the first trick's Flips voices equal the second's.
 [T] Treatments slots 16/17 (a long-air layer scaled by w17, started after w8 rises from 0 at takeoff) DO play in the
-recomp (TREAT session all_20261002_223306: 18 + 18 voices, peak 0.004–0.029, median 0.0149; ours on its inputs 20 + 20,
+recomp (TREAT session all_20261002_223306: 18 + 18 voices, peak 0.004 to 0.029, median 0.0149; ours on its inputs 20 + 20,
 median 0.0155). Their samples equal sense_of_speed 3/4, which hid them from `retail_voices.py` until the address
 disambiguation. The recomp's +240: 0 on the ground, the whole prediction on the first air tick, −1/60 per tick, still
-counting on the landing tick, then 0. +236 (Air+176) also counts on the landing tick (ours since 2026-10-02). [U] B+164/B+168 (PR #4: "set, ≈1.0 most of play"): with them set slots 0–12 play, which
+counting on the landing tick, then 0. +236 (Air+176) also counts on the landing tick (ours since 2026-10-02). [U] B+164/B+168 (PR #4: "set, ≈1.0 most of play"): with them set slots 0 to 12 play, which
 retail never does → reset values kept. [U] G+4 byte: w14/w16 = 1 needed for 13/14 to play (retail plays them).
 [T] 2026-10-02 overnight: the ramp air's late 16/17 start (538/577 ms, 223306) and the 1113 ms one in 223613 follow
 ~1 s recomp audio-thread stalls (no PLAY/GAIN/SEND/MOD/XMA lines while TREAT/GREC continue;

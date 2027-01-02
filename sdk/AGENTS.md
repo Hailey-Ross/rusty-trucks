@@ -1,13 +1,13 @@
 # Agent guide: physics/graphics mods (API 2)
 
 Use this when asked to make a mod. Deliver a validated package under `mods/` (folder or `.zip`).
-Do **not** invent vehicle/wheel/suspension host APIs — assemble those in Lua from primitives.
+Do **not** invent vehicle/wheel/suspension host APIs: assemble those in Lua from primitives.
 
 ## Read first
 
-1. `docs/physics-graphics-sdk.md` — layer philosophy and deferred work
-2. `sdk/skate.lua` — annotations
-3. `sdk/examples/physics-sandbox/` — reference mod
+1. `sdk/ENGINE_API.md`: what the engine gives a mod
+2. `sdk/skate.lua`: annotations
+3. `sdk/examples/physics-sandbox/`: reference mod
 4. Host: `crates/skate-game/src/modding/`, runtime `crates/skate-mods/`, dynamics `crates/skate-dynamics/`
 
 ## Workflow

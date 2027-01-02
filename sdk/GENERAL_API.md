@@ -218,7 +218,7 @@ deck_brake, foot_steps, pumping, carving, offboard_landing). `o` fields: `enable
 `{x={8 numbers}, y={8 numbers}}`; a missing field keeps the row's value, `nil` restores the row. Example:
 `sdk.input.rumble_source("deck_brake", {enabled=false})`. One mod per source; undone when the mod stops.
 
-`sdk.input.override_action(id, value)` overrides mapped gameplay actions 64–81
+`sdk.input.override_action(id, value)` overrides mapped gameplay actions 64 to 81
 with a value in `[-1,1]`; nil releases the slot. It applies at the next input
 publication and lasts until released or cleaned up. It leaves raw pad/key
 observations intact and respects menu/debug input suppression.

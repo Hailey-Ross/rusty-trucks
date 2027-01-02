@@ -9,7 +9,7 @@ var<workgroup> sums: array<f32, 256>;
 @compute @workgroup_size(256)
 fn meter(@builtin(local_invocation_index) id: u32) {
     if id == 0u && state.z != settings.timing.y {
-        state.x = clamp(2.5, settings.tuning.y, settings.tuning.z);
+        state.x = clamp(select(2.5,1.0,settings.timing.w>0.5), settings.tuning.y, settings.tuning.z);
         state.z = settings.timing.y;
     }
     storageBarrier();
@@ -24,6 +24,14 @@ fn meter(@builtin(local_invocation_index) id: u32) {
     let tm=max(xe*0.25+0.75,vec3<f32>(1.0))-t*t;
     let lum=saturate(dot(saturate(tm*0.5),settings.meter.xyz));
     sums[id]=round(lum*255.0)/255.0*weight;
+    // The first Skate (timing.w): the plain mean of its bright pass over the display colors, whose alpha is an eighth of
+    // their brightness. Ported from Skate 3 Remaster's retail_exposure.wgsl (MIT, docs/licenses/skate-3-remaster-MIT.txt,
+    // Copyright (c) 2026 Skate 3 Remaster contributors).
+    if settings.timing.w>0.5 {
+        let shown=sqrt(max(textureSampleLevel(source,source_sampler,uv,0.0).rgb,vec3<f32>(0.0))/2.5)*state.x;
+        let glow=saturate(dot(shown,vec3<f32>(0.3,0.6,0.1))/8.0);
+        sums[id]=saturate(dot(saturate(shown),settings.meter.xyz)*(1.0+2.0*glow));
+    }
     workgroupBarrier();
     for(var stride=128u;stride>0u;stride/=2u) {
         if id<stride { sums[id]+=sums[id+stride]; }

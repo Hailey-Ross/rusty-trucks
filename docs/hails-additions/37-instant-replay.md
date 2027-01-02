@@ -120,7 +120,7 @@ Retail's replay free camera is pulled back when it is farther than 40 m from the
 back onto the 40 m sphere around the player's recorded position at the cursor after each move.
 Test: the leash keeps a camera inside 40 m and pulls a far one onto the sphere.
 
-## Editor buttons and the Finished menu as retail (2026-10-23, research b555 / b387, USER-ASKS 271)
+## Editor buttons and the Finished menu as retail (2026-10-23, research b555 / b387)
 
 - **A on a Game camera key** opens nothing (`82612C28`: kind >= 3 returns; verified `cmplwi r3,3; bge` to the
   epilogue). Ours opened its key edit; `Editor::reopen_at` now returns None and leaves the edited key alone.
@@ -197,7 +197,7 @@ Tests: `camera_collision` (slide along a wall, blocked slide stops, no motion ru
 pulls in front, leash before collision, a hidden player turns a non-Free camera back, switched off passes through),
 `replay::tests` (leash, mod override restore and disable), skate-mods `replay_set_camera` validation and Lua call.
 
-### Editor cameras no longer stick under the ground; Advanced Camera rows highlight (2026-10-25, USER-ASKS 339)
+### Editor cameras no longer stick under the ground; Advanced Camera rows highlight (2026-10-25)
 
 Problem (laptop session `game-20261025-085807`, the user: free camera pushed the camera under ground and it could
 not be brought back up or moved in any direction; the tripod camera behaved similarly, its move-up only half working
@@ -254,7 +254,7 @@ Open: the id 2 playback reader, the DMO state entries (`82C48610`).
 
 ## Fixes from the first play test (desktop session 2026-10-20)
 
-The user reported that ped hand props lose their attach point or float offset from the ped
+Reported in play: ped hand props lose their attach point or float offset from the ped
 during the replay, returning to the hand only at its end, and wobble slightly even when the
 replay is paused at the end; later the ped vanished from the replay entirely, so the skater
 rides over and bails on nothing.
@@ -276,7 +276,7 @@ Tests: the living world freezes while a replay is open (and runs in apps without
 ## Instant replay controls follow retail
 
 Retail's instant replay (editor mode 5; research b386, b387, b389; verified the open function `82610458`
-setting mode 5 and the 150-frame check) replaces our own bindings (user 2026-10-20: the controls follow
+setting mode 5 and the 150-frame check) replaces our own bindings (2026-10-20: the controls follow
 retail):
 - **Back** (View / Select; F6 on the keyboard) opens the replay, only with at least 5 s recorded (retail's 150
   frames of the 30 fps timeline; the unit is inferred); a refusal is silent, as retail. `sdk.replay.open` uses the
@@ -330,7 +330,7 @@ effect values and stepped marker lanes, and retail's length rules. Pure data, no
 - Tests: 6 (open threshold, stepping / clamping / wrapping, stepped markers, marker cap, marker spacing, encoded
   length).
 
-### Editor cameras: the constraint runs while editing, playback plays the key (2026-10-25, USER-ASKS 341)
+### Editor cameras: the constraint runs while editing, playback plays the key (2026-10-25)
 
 Problem (laptop session `game-20261025-094410`, the user: the tripod moved with the player's distance from
 the placed tripod and slid to the chosen spot; the whole editor needs a retail parity pass, since it does not
@@ -360,11 +360,11 @@ record space mapping of b401 (Follow SPACE_EYE) is settled: see "The Follow eye 
 Tests: `editor::tests::a_key_edit_stores_the_leashed_eye_and_playback_keeps_it`,
 `camera_key::tests::set_eye_round_trips_a_follow_eye`, the `camera_collision` tests.
 
-### Keyed cameras in the instant view (2026-10-26, USER-ASKS 353, research b615, recomp run m353)
+### Keyed cameras in the instant view (2026-10-26, research b615, recomp run m353)
 
-Problem (laptop session `game-20261025-171928`, the user: the replay camera went through ramps in the Skate.Park
-Stadium full part of the run, after adding camera keys). The Follow key was edited 1.37 m below the root; the
-user played it from the Timeline.
+Problem (laptop session `game-20261025-171928`: the replay camera went through ramps in the Skate.Park
+Stadium full part of the run, after adding camera keys). The Follow key was edited 1.37 m below the root; it
+was played from the Timeline.
 
 Retail [code, b615]: the gate byte 0x83037414 of the constraint
 `82683680` is written every frame by the editor update `82610F18` per mode: mode 5 (the instant view) sets 1, mode 1
@@ -378,7 +378,7 @@ Change: `Replay::guarded_editor_camera` runs `camera_collision::constrain` on th
 while our editor session is in `EditorMode::Instant` (sweep from last frame's constrained eye, snap on a cut;
 Follow / Tripod re-aim at their look point, Free keeps its rotation). The stored key is not changed.
 
-2026-10-29 (USER-ASKS 402): retail's replay camera never clips through the ground or ramps, so the same
+2026-10-29: retail's replay camera never clips through the ground or ramps, so the same
 constraint now runs in every mode where the clip plays (Playback, Timeline, Trim, instant view); the key edit modes
 keep their own edit constraint. `CameraCollision::playback` defaults to true; `sdk.replay.set_camera{playback_collide =
 false}` restores the code-gate reading (constrain only the instant view); `collide = false` turns all of it off. The
@@ -391,7 +391,7 @@ the same: Game has no pose, so it is never constrained (`camera_key::pose`).
 Tests: `replay::tests::keyed_cameras_are_constrained_in_the_instant_view_not_in_playback`,
 `replay::tests::a_mod_camera_override_goes_on_restore_and_disable`, skate-mods `replay_set_camera` validation.
 
-### The Follow eye rides the gameplay camera (2026-10-25, USER-ASKS 346 / 349)
+### The Follow eye rides the gameplay camera (2026-10-25)
 
 Problem (laptop sessions `game-20261025-130256` and `-144414`, the user: at a low angle the advanced follow camera can
 be forced under the map when landing jumps; it switches sides well, but the
@@ -428,7 +428,7 @@ not move the eye, the camera moving does, the skater option turns it, the orbit 
 The advanced flag of `82C7FFB8` only picks the key insert path (`82835F08` arg 0 / 1); the written values and ids
 are the same (b671). Open: the laptop retest.
 
-### The Follow eye frame is upright (2026-10-25, USER-ASKS 350, research b605 / b606, recomp run m350)
+### The Follow eye frame is upright (2026-10-25, research b605 / b606, recomp run m350)
 Problem (laptop session game-20261025-152135): "camera still goes under ground." on c217a21f. An Advanced Follow key
 edited low (eye local [-1.89, -0.75, -1.91]); the edit-time constraint held it 0.137 m up (headless repro
 `replay::tests::a_follow_key_pitched_down_on_downtown_stays_above_the_ground`), so the dip came on playback: ours rode
@@ -460,7 +460,7 @@ no extra upright step, so the eye rides slot 1's own upright frame live every fr
 per frame from the recorded camera at the cursor).
 Open: the laptop retest.
 
-### A camera picked on a clip with no keys covers the whole clip (2026-10-25, USER-ASKS 341, research b603 / b604)
+### A camera picked on a clip with no keys covers the whole clip (2026-10-25, research b603 / b604)
 
 Question (left open by b593 when the tripod fix was confirmed): which camera retail shows before the first camera
 key of a clip when that key is placed mid-clip. Ours showed the recorded Game camera there.
@@ -482,7 +482,7 @@ hardness on the clip's In point (the key at the playhead is the one edited, as b
 Test: `editor::tests::camera_keys_hold_cut_and_blend` (the part before a first Tripod key shows the key's pose).
 The keyed-clip case is ported below.
 
-### A camera picked on a keyed clip asks, then replaces its section (2026-10-25, USER-ASKS 341 follow-up, research b609 / b610)
+### A camera picked on a keyed clip asks, then replaces its section (2026-10-25, research b609 / b610)
 
 Retail [code, research b609, `b610-section-start-pose.md`; verified the
 `82614148` branches in the recomp]:
@@ -528,7 +528,7 @@ Open (b610, b613, code only, no trace yet):
 - The popup's cancelable flag and default (assumed cancelable like the other editor questions); a pick inside the
   minimum spacing during a replace.
 
-### Replay popups own the pad (2026-10-25, USER-ASKS 342)
+### Replay popups own the pad (2026-10-25)
 
 Problem (laptop session `game-20261025-114137`, the user: opening options (X while editing a clip)
 did not block input to the replay, so inputs could unpause it or change the clip in the background). The
@@ -646,7 +646,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   the hide: `HUD_CENTRAL shown frames= drawn= hidden= peak_draws=` (frames it was up, frames it drew, frames the HUD was
   hidden, most draw slots). Cause still open; the next lost message shows `drawn=0` and whether `hidden` covered it.
 
-## Extended Replays (PC overlay, not retail; user 2026-10-20)
+## Extended Replays (PC overlay, not retail; 2026-10-20)
 - Ask: "Perhaps we can add an extra option for extended length with a slider from 2 mins to 4 mins? "Extended Replays"".
 - Change: PC overlay Extras > Replay: "Extended Replays" (Retail 1:30 / On) and "Replay Length" (2:00 to 4:00, 30 s
   steps; `graphics_menu.rs` `REPLAY_LENGTHS`, saved in the overlay settings file). `replay.rs` `set_user_length`: the
@@ -656,7 +656,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
 - Memory: 90 s of a busy world filled ~125 MB (laptop session 2026-10-20), so 4 min is ~335 MB.
 
 ## Laptop session 2026-10-20 11:35 (still props, peds at a distance, ped alerts)
-- The user reported that the bench and the ped both vanished at the start of the replay and reappeared when they
+- Reported in play: the bench and the ped both vanished at the start of the replay and reappeared when they
   became relevant again; the bench pops back into view when the replay comes back within about
   5 to 10 m; and the alert over a ped is always shown during replays and should probably be hidden.
 - Bench: a still prop records a key only on a change; its first key came from its `Added` tick, which most render
@@ -667,7 +667,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   distance fade or LOD drop while the replay is open (every recorded ped draws at full detail).
 - Ped alerts: hidden while the replay is open (`ped_alerts.rs`), like the rest of the gameplay HUD.
 
-## Retail instant replay screen, step 1 (FE 12 Replay2 on the APT stage; b390 / b391; user 2026-10-20)
+## Retail instant replay screen, step 1 (FE 12 Replay2 on the APT stage; b390 / b391; 2026-10-20)
 - Ask: "then finish with the retail ui parity for the replay".
 - Setup: `tools/prepare_menu_movies.py` exports `replay2/replay_editor2` and `replay2/replay_help` (menu set version
   11; this engine still reads 5..11, older engines refuse an 11 set, so an install refreshed with this build needs
@@ -909,7 +909,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   board body, after stepping off it stays 0.09 m above the same ground while the board lies 3.6 m behind, it does not
   bob while pushing or walking, and it falls with the skater rolling downhill. With LOOK_Z reset to 0 when a camera
   is picked (b405, `82C7FFB8`), retail's Follow / Tripod look at the skater's feet until the D-pad raises it (max
-  1 m). User 2026-10-20: "Retail: feet": `look_target_height` is now 0 (data, a mod may raise it); the D-pad lift
+  1 m). Decided 2026-10-20, feet as retail: `look_target_height` is now 0 (data, a mod may raise it); the D-pad lift
   still raises the aim per key.
 - Deleting keys (b407, 2026-10-20) [code, verified the key id switch in the recomp]: b405 read `82612C28`'s case
   numbers as hex; they are decimal key ids, so D-pad Up released (32) calls `82613650`, the delete, and D-pad Left
@@ -959,8 +959,8 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   the far band's extra saturation term, how the tint overlay blends, the DLC row labels.
 - Port rule: explicit per-lane override flag with each commit, linear look values between keys, `look_at` into
   `colour_matrix::build` during playback, the tint as an overlay after the grade; lane list, defaults, ranges and
-  interpolation per lane as mod data. NOT PORTED: the rows exist only with the film DLC; whether we offer them is the
-  user's call (DLC support is the next work item). User 2026-10-20: "Always on" (offer them on PC without the DLC).
+  interpolation per lane as mod data. NOT PORTED: the rows exist only with the film DLC; decided
+  2026-10-20: always on (offered on PC without the DLC).
 - M3 step 2, part 1 (2026-10-20): `skate_core::replay_edit`: `LaneSpec::interpolate` (look lanes ramp linearly between
   markers, speed / shake stay stepped; data), `Clip::set` + `lane_set` (a look lane applies once a value was committed
   on the clip or a marker sits at or before the frame: retail's stepped OVERRIDE flag; a committed neutral value
@@ -979,7 +979,7 @@ The look lanes were ported in M3 steps 1 and 2 (above), but the saturation lane 
   (Camera, Speed, Shake, Brightness, Contrast, Saturation, Tint), one panel per channel; new natives GetModeText,
   GetMode, GetModeSliderValue, GetCurrentTint, the tint getters [code, research]. The base movie `replay_editor2` cannot
   show the look rows. Port: the DLC pipeline extracts replay_editor3 + its language table from the user's package,
-  CCF0007 counts as owned on PC (user: always on), the stage loads replay_editor3 when present; without the package
+  CCF0007 counts as owned on PC (always on), the stage loads replay_editor3 when present; without the package
   our own one-line channel / value overlay (ours). Details in research b410.
 - replay_editor3 handlers (b411, 2026-10-20) [code; verified the state 24 loads in `82612328` and Y's state 23
   after `82507FC8` in `82612C28`]: Y cycles the channel 0..6 (wraps) and posts state 23 (kUpdateMode by
@@ -1242,7 +1242,7 @@ Detail moved out of the fork-added code comments of `crates/skate-game/src/repla
 
 The editor's own keys (research b386, modes 6 / 2 / 0xB); true = the frame's input is used up. RB plays from the cursor (from the in point when at the out point), LB held trims with the sticks, the D-pad released drops / removes markers and jumps to the in / out points, A opens the effects menu (Up / Down row, Left / Right value, B back to the timeline).
 
-## Help screen, Start and the panel while the retail screen loads (2026-10-22, USER-ASKS 256)
+## Help screen, Start and the panel while the retail screen loads (2026-10-22)
 
 Research b500; verified our side (retail_menu_stage.rs Start
 handling, replay.rs help block and panel gate).
@@ -1265,7 +1265,7 @@ handling, replay.rs help block and panel gate).
   channel's rows instead of the camera rows (b386, b401, b402, b405, b411). Ours follows that. The new REPLAY_EDITOR
   line shows which mode a session reached.
 
-## Teleporter Yes did nothing: the replay took every popup answer (2026-10-23, USER-ASKS 286)
+## Teleporter Yes did nothing: the replay took every popup answer (2026-10-23)
 
 - **Problem:** play session 2026-10-23 13:39 (University, Harley Stadium teleporter): "the prompt triggered and it
   asked me if I wanted to teleport in, yes or no. But when I chose Yes, nothing happened."

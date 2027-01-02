@@ -104,6 +104,8 @@ pub struct PedAnimSet {
     pub collision: super::skater_contact::CollisionRules,
     /// The locomotion speed rows, ascending (empty in an install from before setup named them).
     pub speed_rows: Vec<SpeedRow>,
+    /// The speeds the set names (`super::skate1_ops::SPEED_TAGS`), m/s.
+    pub speeds: BTreeMap<String, f32>,
 }
 
 /// One locomotion speed row of a set (poster `sub_82E29D98`, research b682) [code + data]: from `threshold` m/s up
@@ -381,6 +383,9 @@ pub mod names {
         "TazerInto", "TazerCyc", "TazerOut",
         // The greet / warn gestures on the channel (ChannelGreet / ChannelWarnWantTarget Begin, b677).
         "GreetChannel", "WarnChannel",
+        // The first Skate's graph (`super::skate1_ops::CLIPS`).
+        "Alert", "Ambient", "WarnForward", "WarnLeft", "WarnRight", "ConverseCellRightInto", "ConverseCellRightCyc",
+        "ConverseCellRightOut",
     ];
 }
 

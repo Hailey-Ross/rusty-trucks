@@ -1,6 +1,6 @@
 # 56. Faces (skater face banks)
 
-Status 2026-12-30, world/challenges: written, not built or seen in game yet. The character export keeps the face joints,
+Status: in `hails-additions` (2026-12-30), not play-tested yet. The character export keeps the face joints,
 the clips' `FACE` keys are read, and the player and the NPC skaters blend their character's face poses each frame.
 The actors of the in-engine cutscenes show the face of their scene clip, and a mod can set a skater's face.
 Needs a Refresh Game Files (character models, customizer, pro roster). Research `b1109-facial-animation.md`,

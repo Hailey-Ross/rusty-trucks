@@ -24,6 +24,31 @@ impl Title {
             Title::Skate3 => "Skate 3",
         }
     }
+
+    /// The engine's own name for it (`--game`), also its folder below `data`; Skate 3 is the normal start.
+    pub fn older_id(self) -> Option<&'static str> {
+        match self {
+            Title::Skate1 => Some("skate"),
+            Title::Skate2 => Some("skate2"),
+            Title::Skate3 => None,
+        }
+    }
+}
+
+/// The converted files of an older game in a version's `data` folder.
+pub fn older_assets(data: &Path, id: &str) -> Option<PathBuf> {
+    let base = data.join(id);
+    let marker = std::fs::read_to_string(base.join("installation.json")).ok()?;
+    let marker: Value = serde_json::from_str(marker.trim_start_matches('\u{feff}')).ok()?;
+    // The engine's own rules (setup.rs, installed): what it would refuse is not ready.
+    marker.get("version").filter(|n| n.as_u64() == Some(1))?;
+    let folder = marker.get("directory")?.as_str()?;
+    let name = folder.strip_prefix("installations/")?;
+    if name.len() != 32 || !name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let assets = base.join(folder).join("assets");
+    assets.join("private").join("game.json").is_file().then_some(assets)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
@@ -86,12 +111,22 @@ pub fn identify(path: &Path) -> Option<(Title, Console)> {
 
 /// `games`: title, console, state and path of each game, one line per game.
 pub fn cli_list(l: &crate::state::Launcher) -> Vec<String> {
+    found(l).iter().map(Game::line).collect()
+}
+
+/// The player's games as the selected version sees them.
+pub fn found(l: &crate::state::Launcher) -> Vec<Game> {
+    found_for(l, l.selected())
+}
+
+/// The same for version `v`: each version has its own converted files.
+pub fn found_for(l: &crate::state::Launcher, v: &Value) -> Vec<Game> {
     let assets = crate::status::current_assets(l);
     let source = l.setting_path("disc").or_else(|| {
         let text = std::fs::read_to_string(assets.ancestors().nth(3)?.join("installation.json")).ok()?;
         serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok()?.get("source")?.as_str().map(str::to_owned)
     });
-    list(&l.state_dir, Some(&assets), source.as_deref().map(Path::new)).iter().map(Game::line).collect()
+    list(&l.state_dir, Some(&assets), source.as_deref().map(Path::new), Some(&l.version_dir(v).join("data")))
 }
 
 /// `games-add <path>`: the added game's line, or "error" and why not.
@@ -116,18 +151,23 @@ impl Game {
         })
     }
 
-    /// The one the engine plays today; the others are only listed.
+    /// The ones the engine plays today; the others are only listed.
     pub fn playable(&self) -> bool {
-        (self.title, self.console) == (Title::Skate3, Console::Xbox360)
+        self.console == Console::Xbox360 && (self.title == Title::Skate3 || self.title.older_id().is_some())
     }
 }
 
 /// Every game the player has, one entry per title and console: the converted install (`assets`), the remembered paths,
-/// then what lies beside the disc used at setup (`source`).
-pub fn list(state_dir: &Path, assets: Option<&Path>, source: Option<&Path>) -> Vec<Game> {
+/// then what lies beside the disc used at setup (`source`). `data`: where the selected version keeps the older games.
+pub fn list(state_dir: &Path, assets: Option<&Path>, source: Option<&Path>, data: Option<&Path>) -> Vec<Game> {
     let mut games: Vec<Game> = Vec::new();
     if let Some(dir) = assets.filter(|a| a.join("private").join("game.json").is_file()) {
         games.push(Game { title: Title::Skate3, console: Console::Xbox360, state: State::Ready, path: dir.to_path_buf() });
+    }
+    for title in [Title::Skate2, Title::Skate1] {
+        if let Some(path) = data.zip(title.older_id()).and_then(|(data, id)| older_assets(data, id)) {
+            games.push(Game { title, console: Console::Xbox360, state: State::Ready, path });
+        }
     }
     let mut paths = remembered(state_dir);
     if let Some(source) = source {
@@ -578,7 +618,7 @@ mod tests {
         for d in [&state, &discs, &assets.join("private"), &discs.join("two"), &dir.join("far")] {
             std::fs::create_dir_all(d).unwrap();
         }
-        assert!(list(&state, Some(&assets), None).is_empty(), "no converted install, nothing remembered");
+        assert!(list(&state, Some(&assets), None, None).is_empty(), "no converted install, nothing remembered");
         std::fs::write(assets.join("private").join("game.json"), "{}").unwrap();
         std::fs::write(discs.join("three.iso"), xbox_iso(0, 0x454108E6)).unwrap();
         std::fs::write(discs.join("two").join("default.xex"), xex_bytes(0x4541087F)).unwrap();
@@ -590,7 +630,7 @@ mod tests {
         add(&state, &dir.join("far").join("ps3.iso")).unwrap();
 
         let found = |assets: Option<&Path>, source: &Path| -> Vec<(Console, Title, State)> {
-            list(&state, assets, Some(source)).iter().map(|g| (g.console, g.title, g.state)).collect()
+            list(&state, assets, Some(source), None).iter().map(|g| (g.console, g.title, g.state)).collect()
         };
         let expected = |state| vec![
             (Console::Xbox360, Title::Skate3, state),
@@ -609,6 +649,23 @@ mod tests {
     }
 
     #[test]
+    fn a_converted_older_game_is_ready_and_a_broken_install_is_only_found() {
+        let dir = temp("older");
+        let (state, data) = (dir.join("state"), dir.join("data"));
+        std::fs::write(dir.join("two.iso"), xbox_iso(0, 0x4541087F)).unwrap();
+        add(&state, &dir.join("two.iso")).unwrap();
+        let shown = || list(&state, None, None, Some(&data)).iter().map(|g| (g.title, g.state, g.playable())).collect::<Vec<_>>();
+        assert_eq!(shown(), [(Title::Skate2, State::Found, true)]);
+        let private = data.join("skate2").join("installations").join("a".repeat(32)).join("assets").join("private");
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::write(data.join("skate2").join("installation.json"), format!(r#"{{"version":1,"directory":"installations/{}"}}"#, "a".repeat(32))).unwrap();
+        assert_eq!(shown(), [(Title::Skate2, State::Found, true)], "setup did not finish");
+        std::fs::write(private.join("game.json"), "{}").unwrap();
+        assert_eq!(shown(), [(Title::Skate2, State::Ready, true)]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn add_remembers_a_game_once_and_refuses_anything_else() {
         let dir = temp("add");
         let state = dir.join("state");
@@ -619,7 +676,7 @@ mod tests {
             assert_eq!((game.title, game.console, game.state), (Title::Skate2, Console::Xbox360, State::Found));
         }
         assert_eq!(remembered(&state), [dir.join("two.iso")]);
-        assert_eq!(list(&state, None, None).len(), 1);
+        assert_eq!(list(&state, None, None, None).len(), 1);
         assert!(add(&state, &dir.join("other.iso")).is_err());
         assert!(add(&state, &dir.join("missing.iso")).unwrap_err().contains("not found"));
         assert_eq!(remembered(&state).len(), 1);

@@ -1,4 +1,4 @@
-//! Skate 2's pause menu, popup and settings screen, each run on its own movie: docs/hails-additions/65-other-skate-games.md#pause-menu
+//! The older games' pause menus, popups and settings screens, each run on its own movie: docs/hails-additions/65-other-skate-games.md#pause-menu
 use crate::apt_movie::{Movie, Pending, CLASS_CONSTRUCTOR};
 use crate::apt_vm::{Host, ObjectKind, Value, Vm};
 use crate::fe_language::{format_string, Arg, NumberFormat};
@@ -36,6 +36,9 @@ impl Row {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Screen {
     Pause,
+    /// The first Skate's pause menu and its settings: one movie, by `options_state`.
+    /// `hint`: the one it shows, from 1.
+    Options { state: usize, hint: u32 },
     /// A question: title and text (language ids); the rows are the answers.
     Popup { title: String, text: String },
     Settings { title: String },
@@ -51,6 +54,7 @@ impl Screen {
     pub fn movie(&self) -> &'static str {
         match self {
             Self::Pause => "source/screens/starthub/starthubmenu",
+            Self::Options { .. } => "source/screens/options/pause_options",
             Self::Popup { .. } => "source/screens/popup/sk8popup",
             Self::Settings { .. } => "source/screens/options/options",
             Self::TrickGuide => "source/screens/tricks/trickguide",
@@ -75,6 +79,17 @@ impl Screen {
         }
     }
 }
+
+/// `pause_options.SetState`.
+pub mod options_state {
+    pub const PAUSE: usize = 0;
+    pub const SETTINGS: usize = 1;
+    pub const AUDIO: usize = 2;
+    pub const DISPLAY: usize = 3;
+}
+
+/// The first Skate's hints: `ID_PAUSEMENU_HINT_01` and on.
+pub const HINTS: u32 = 36;
 
 /// The popup's answers: No comes first and is the default.
 pub fn answers() -> Vec<Row> {
@@ -175,6 +190,27 @@ impl Host for Bindings {
             }
             ("StartHub", "GetNumOptions") => Value::Number(self.rows.len() as f64),
             ("StartHub", "GetOptionText") => Value::Text(self.rows.get(number(0) as usize).map_or(String::new(), |r| r.text.clone())),
+            ("FEPauseMenu", "GetNumPauseOptions") => Value::Number(self.rows.len() as f64),
+            // A switch's text has a place for its value: `HUD: {0:~}`.
+            ("FEPauseMenu", "GetPauseOptionText") => Value::Text(self.rows.get(number(0) as usize).map(|r| match &r.kind {
+                Kind::Choice(value) => {
+                    let assets = &self.movie.text_assets;
+                    format_string(&NumberFormat::current(), &assets.localize(&r.text), &[Arg::Text(assets.localize(value))])
+                }
+                _ => r.text.clone(),
+            }).unwrap_or_default()),
+            ("FEPauseMenu", "IsToggleOptionSelected") => Value::Bool(matches!(self.rows.get(number(0) as usize).map(|r| &r.kind), Some(Kind::Choice(_)))),
+            ("FEPauseMenu", "GetIsOnlineGame") => Value::Bool(false),
+            ("FEPauseMenu", "GetTip") => match self.screen {
+                Screen::Options { hint, .. } => Value::Text(format!("ID_PAUSEMENU_HINT_{hint:02}")),
+                _ => Value::Undefined,
+            },
+            // Percent.
+            ("FEPauseMenu", "GetAudioSetting") => Value::Number(match self.rows.get(number(0) as usize).map(|r| &r.kind) {
+                Some(Kind::Slider(bars)) => (*bars * 10) as f64,
+                _ => 0.0,
+            }),
+            ("Popup", "GetDefaultSelection") => Value::Number(0.0),
             ("Game", "IsFreeSkateMode") => Value::Bool(true),
             ("Game", "IsPartyPlayMode") => Value::Bool(false),
             // (menu id, row)
@@ -246,6 +282,11 @@ impl Host for Bindings {
                 Value::Undefined
             }
             ("ScreenManager", "RegisterScreen") => Value::Undefined,
+            // The first Skate's movies call each sound by its name.
+            ("Audio", name) if name.starts_with("Play") && name != "PlaySound" => {
+                self.sounds.push(name.to_owned());
+                Value::Undefined
+            }
             ("Audio", "PlaySound") => {
                 if let Some(Value::Text(name)) = args.first() {
                     self.sounds.push(name.clone());
@@ -297,7 +338,7 @@ impl Runtime {
     /// The screen before it reads its rows.
     pub fn build(json: &serde_json::Value, sounds: &[String], libraries: &crate::hud_imports::HudLibraries, screen: Screen, rows: Vec<Row>, guide: crate::trick_guide_natives::TrickGuideHost) -> Result<Self, String> {
         let mut vm = Vm::new();
-        for name in ["MovieClip", "FELanguage", "FEUnlock", "StartHub", "Math", "Audio", "Mission", "ScreenManager", "Object", "Game", "Popup", "LetterBox", "FETrickTutorial", "FEChallengeMap", "HUDComponents"] {
+        for name in ["MovieClip", "FELanguage", "FEUnlock", "StartHub", "Math", "Audio", "Mission", "ScreenManager", "Object", "Game", "Popup", "LetterBox", "FETrickTutorial", "FEChallengeMap", "HUDComponents", "FEPauseMenu"] {
             // Names ignore case: this one would hide the letterbox movie's own class.
             if name == "LetterBox" && screen == Screen::LetterBox {
                 continue;
@@ -305,6 +346,11 @@ impl Runtime {
             let object = vm.object(ObjectKind::Native(name.into()));
             let prototype = vm.object(ObjectKind::Plain);
             vm.set(object, "prototype", Value::Object(prototype))?;
+            if name == "ScreenManager" {
+                for (color, value) in &libraries.colors {
+                    vm.set(object, color.clone(), Value::Number(*value))?;
+                }
+            }
             vm.set(vm.global, name, Value::Object(object))?;
         }
         for (name, key) in KEYS {
@@ -331,6 +377,8 @@ impl Runtime {
             unhandled: BTreeSet::new(),
             classes: BTreeMap::new(),
         };
+        // The first Skate's volume bars.
+        bindings.movie.masks = matches!(bindings.screen, Screen::Options { .. });
         for code in &libraries.init {
             vm.run(code, &mut bindings)?;
         }
@@ -366,7 +414,7 @@ impl Runtime {
         runtime.controller = controller;
         runtime.vm.set(controller, "Id", Value::Number(SCREEN_ID))?;
         match runtime.bindings.screen {
-            Screen::Pause => {
+            Screen::Pause | Screen::Options { .. } => {
                 runtime.call("SetState", vec![Value::Number(0.0)])?;
                 runtime.play("intro")?;
             }
@@ -387,6 +435,10 @@ impl Runtime {
             Screen::Popup { .. } => {
                 runtime.call("OnLoaded", vec![])?;
                 runtime.call("SetState", vec![Value::Number(0.0)])?;
+                // The first Skate's fills in its answers by a state of their own.
+                if runtime.read("mcPanel.mMenuPicker.mCurrentValue") == Value::Undefined {
+                    runtime.call("SetState", vec![Value::Number(1.0)])?;
+                }
                 // Its constructor hides it; the game shows it.
                 let root = runtime.bindings.movie.root;
                 runtime.vm.set(root, "_visible", Value::Bool(true))?;
@@ -471,6 +523,15 @@ impl Runtime {
         self.call("SetState", vec![Value::Number(state)])
     }
 
+    /// The first Skate's menu with another state's rows.
+    pub fn options(&mut self, state: usize, rows: Vec<Row>) -> Result<(), String> {
+        self.bindings.rows = rows;
+        if let Screen::Options { state: now, .. } = &mut self.bindings.screen {
+            *now = state;
+        }
+        self.call("SetState", vec![Value::Number(state as f64)])
+    }
+
     /// Calls another movie made on the letterbox.
     pub fn letterbox(&mut self, calls: Vec<(String, Vec<Value>)>) -> Result<(), String> {
         calls.into_iter().try_for_each(|(method, args)| self.call(&method, args))
@@ -478,7 +539,16 @@ impl Runtime {
 
     /// The highlighted row.
     pub fn selected(&self) -> usize {
-        self.read(self.bindings.screen.row()).number().max(0.0) as usize
+        let picker = |path: &str| {
+            let of = |name: &str| self.read(&format!("{path}.{name}")).number();
+            (of("mSelectedIndex") + of("mTextIndex")).max(0.0) as usize
+        };
+        match &self.bindings.screen {
+            Screen::Options { state: options_state::AUDIO, .. } => self.read("screen.mSelectedAudioIndex").number().max(0.0) as usize,
+            Screen::Options { .. } => picker("mMenuPicker"),
+            Screen::Popup { .. } if self.read("mcPanel.mMenuPicker.mCurrentValue") == Value::Undefined => picker("mcPanel.mMenuPicker"),
+            screen => self.read(screen.row()).number().max(0.0) as usize,
+        }
     }
 
     pub fn close(&mut self) -> Result<(), String> {
@@ -518,8 +588,25 @@ impl Runtime {
         self.vm.begin_update();
         self.bindings.movie.advance(&mut self.vm)?;
         self.drain()?;
+        self.enter_frame()?;
         self.guide_states()?;
         self.vm.collect(self.bindings.movie.instances.keys().copied())?;
+        Ok(())
+    }
+
+    /// Every clip's onEnterFrame: the first Skate's lists slide in by theirs.
+    fn enter_frame(&mut self) -> Result<(), String> {
+        let clips: Vec<usize> = self.bindings.movie.instances.keys().copied().collect();
+        for clip in clips {
+            // An earlier handler can remove a clip.
+            if !self.bindings.movie.instances.contains_key(&clip) {
+                continue;
+            }
+            if let Value::Object(handler) = self.vm.get(clip, "onEnterFrame") {
+                self.vm.call_function(handler, clip, vec![], &mut self.bindings)?;
+                self.drain()?;
+            }
+        }
         Ok(())
     }
 
@@ -529,5 +616,80 @@ impl Runtime {
             return Ok(());
         }
         self.call("UpdateInput", vec![Value::Number(f64::from(key)), Value::Number(0.0)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `SKATE1_ASSET_ROOT`: an installation's assets.
+    #[test]
+    #[ignore]
+    fn the_first_skates_pause_menu_opens_its_settings_and_asks_before_quitting() {
+        let root = std::path::PathBuf::from(std::env::var("SKATE1_ASSET_ROOT").unwrap()).join("private/menu-movies");
+        let read = |path: std::path::PathBuf| -> serde_json::Value { serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap() };
+        let shared = read(root.join("shared.json"));
+        let load = |screen: Screen, rows: Vec<Row>| {
+            let json = crate::retail_menu_movies::merged(read(root.join("movies").join(format!("{}.json", screen.movie()))), shared.as_object().unwrap());
+            let libraries = crate::hud_imports::HudLibraries::load(&root, &[&json]);
+            let mut menu = Runtime::load(&json, &[], &libraries, screen, rows, Default::default()).unwrap();
+            for _ in 0..90 {
+                menu.update().unwrap();
+            }
+            menu
+        };
+        let colors = crate::hud_imports::HudLibraries::load(&root, &[]).colors;
+        assert!(["mColour_MenuHeader", "mColour_MenuLightUnselected"].iter().all(|c| colors.contains_key(*c)), "{colors:?}");
+        let links = |rows: &[&str]| rows.iter().map(|row| Row::link(*row, true)).collect::<Vec<_>>();
+        let mut menu = load(Screen::Options { state: options_state::PAUSE, hint: 1 }, links(&["ID_PAUSEMENU_RESUME", "ID_PAUSEMENU_REPLAY", "ID_PAUSEMENU_SETTING", "ID_PAUSEMENU_QUIT"]));
+        assert!(menu.bindings.intro_done, "{:?}", menu.bindings.unhandled);
+        assert_eq!(menu.selected(), 0);
+        // A clip without a real position takes the whole page off the screen.
+        let placed = |menu: &Runtime| {
+            let movie = &menu.bindings.movie;
+            for (id, clip) in &movie.instances {
+                let matrix = crate::apt_movie::clip_matrix(movie, &menu.vm, *id);
+                let fields = || menu.vm.objects[*id].fields.iter().filter(|(_, v)| matches!(v, Value::Number(n) if !n.is_finite())).map(|(k, _)| k.clone()).collect::<Vec<_>>();
+                let picker = || match menu.read("mMenuPicker") {
+                    Value::Object(p) => menu.vm.objects[p].fields.iter().filter(|(_, v)| matches!(v, Value::Number(_) | Value::Undefined)).map(|(k, v)| format!("{k}={v:?}")).collect(),
+                    _ => Vec::new(),
+                };
+                let name = clip.placement.as_ref().map_or("", |p| p.name.as_str());
+                assert!(matrix.iter().all(|v| v.is_finite()), "{name} {matrix:?} {:?} {:?}", fields(), picker());
+            }
+        };
+        placed(&menu);
+        let down = |menu: &mut Runtime| {
+            menu.input(13).unwrap();
+            for _ in 0..20 {
+                menu.update().unwrap();
+            }
+            placed(menu);
+        };
+        down(&mut menu);
+        down(&mut menu);
+        assert_eq!(menu.selected(), 2);
+        menu.options(options_state::SETTINGS, links(&["ID_SETTINGS_AUDIO", "ID_SETTINGS_DISPLAY"])).unwrap();
+        assert_eq!(menu.selected(), 0);
+        let volume = |bars| Row { text: String::new(), enabled: true, kind: Kind::Slider(bars) };
+        menu.options(options_state::AUDIO, vec![volume(7), volume(10), volume(0)]).unwrap();
+        down(&mut menu);
+        assert_eq!(menu.selected(), 1);
+        assert_eq!(menu.read("mcSlidermenu.mcSlider0.mcBarMask._xscale").number().round(), 70.0);
+        menu.options(options_state::PAUSE, links(&["ID_PAUSEMENU_RESUME", "ID_PAUSEMENU_REPLAY", "ID_PAUSEMENU_SETTING", "ID_PAUSEMENU_QUIT"])).unwrap();
+        assert_eq!(menu.selected(), 2, "the menu goes back to its row");
+        menu.close().unwrap();
+        for _ in 0..90 {
+            menu.update().unwrap();
+        }
+        assert!(menu.bindings.outro_done);
+
+        let mut question = load(Screen::quit(), answers());
+        assert!(question.bindings.intro_done, "{:?}", question.bindings.unhandled);
+        assert_eq!(question.selected(), 0);
+        down(&mut question);
+        assert_eq!(question.selected(), 1);
+        placed(&question);
     }
 }

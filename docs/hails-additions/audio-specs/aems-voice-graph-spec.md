@@ -123,7 +123,7 @@ The voice's own setter (voice vtable 0x822FBCA8 +12) then maps them [T, matches 
 | 5 | FXWET0 | w = value/32767, at voice +48; **Send A level = m·w** (only if Send A exists) |
 | 6 | LOWPASS | LowPassIir2 parameter 0 = value, **in Hz, no scaling** (25000 = open, §4.4) |
 | 7 | HIGHPASS | HighPassIir2 parameter 0 = value in Hz (0 = off) |
-| 11 | (user) | Send B level = value/32767, only if an effect bus exists |
+| 11 | | Send B level = value/32767, only if an effect bus exists |
 | 3 | AZIMUTH | Pan2D1 parameter 0 = value × 360/65536 degrees (mono, voice mode 1). Before the first such post, if voice byte +69 is set, parameter 7 = 30.0 and parameter 8 = 110.0 are posted and +69 is cleared [R, `sub_824A2C58`] |
 | 1, 4 | TIMEMULT, ELEVATION | ignored |
 
@@ -137,8 +137,8 @@ Only records with id ≥ 9 are read. Their value selects the bus:
 
 | value | bus |
 |---|---|
-| 0–7 | material bus N (`sub_82491108`, not created) |
-| 10–17 | material bus N−10, created on first use |
+| 0 to 7 | material bus N (`sub_82491108`, not created) |
+| 10 to 17 | material bus N−10, created on first use |
 | 512 / 2048 | `[[[0x830CFDC4]+688]+48]` / `+40`; also sets voice mode +96 = 0; purpose UNCERTAIN |
 | 4096 or 8192 | effect return `[[manager+116]]`, only if the next record's value is 1; level = next-next value / 32767, at voice +80 |
 | 16384 | effect return `[[manager+120]]`, same rule as 4096/8192 |
@@ -323,7 +323,7 @@ c = f32(cos ω):
 
 Measured retail values (session 20261001_211347 MOD lines):
 - HPF raw 77 (most voices) or 0;
-- LPF 24971 or 25000 (open); some voices 0.7–9 kHz.
+- LPF 24971 or 25000 (open); some voices 0.7 to 9 kHz.
 
 ### 4.5 Biquad kernel `sub_82B43AF8` [V: 1000 replayed]
 - Direct Form I, processed 8 samples at a time.
@@ -520,7 +520,7 @@ D = 0: L/C/R 0.408 each, Ls/Rs 0.5 each.
 | module | behavior |
 |---|---|
 | **HighShelfIir2 (HS20)** `sub_82B26740` [V: 2,996 replayed] | +52 corner Hz, +60 gain (linear plateau amplitude, A = √gain). Filters only if ω < CEIL **and** gain ≠ 1.0; otherwise bypass (history cleared once). RBJ high shelf, slope S = 1, α = sin ω × 0.70710653 (not exactly 1/√2). Used in the board chain graph 3 (5000 Hz, 0.65) and the stream bus. |
-| **PeakingIir2 (PI20)** `sub_82B2C658` [unit-tested only] | +52 Hz, +60 linear gain, +68 Q (clamped 0.2..20 for the math). ω is clamped to [FLOOR, CEIL]. Bypass only when gain == 1.0 exactly. RBJ peaking: A = √gain, α = sin ω/(2Q). Used on material buses and effect returns. Our MOD trace saw 36 PEAK modules around 930–1393 Hz, gain 0.1, Q 20, slowly drifting (probably music/radio processing; UNCERTAIN). |
+| **PeakingIir2 (PI20)** `sub_82B2C658` [unit-tested only] | +52 Hz, +60 linear gain, +68 Q (clamped 0.2..20 for the math). ω is clamped to [FLOOR, CEIL]. Bypass only when gain == 1.0 exactly. RBJ peaking: A = √gain, α = sin ω/(2Q). Used on material buses and effect returns. Our MOD trace saw 36 PEAK modules around 930 to 1393 Hz, gain 0.1, Q 20, slowly drifting (probably music/radio processing; UNCERTAIN). |
 | **DCl0** hard clip `sub_82B22678` [V] | clamps to ±level; bypass when level ≥ 100 or NaN. Board chain graph 3 uses 0.09. |
 | **Del0** delay [T] | fixed delay (0.015 s on the effect-return graphs, cell 0x820D0190). |
 | **Sub0** submix `sub_82B34E08` [V] | see §6.2. |
@@ -565,7 +565,7 @@ PR #4's MixMap evaluator matches the capture on about 99.999 % of words; use it 
 ### 6.1 Channel layouts and route tables [IMG, V]
 - **Internal 6-ch order**: L, C, R, Ls, Rs, LFE.
 - **Internal 8-ch order**: L, C, R, Ls, Rs, Lx, Rx, LFE.
-- Route byte: bits 0–2 destination, bits 3–5 source, bits 6–7 gain index into {1.0, **0.707** (exactly 0.7070000172,
+- Route byte: bits 0 to 2 destination, bits 3 to 5 source, bits 6 to 7 gain index into {1.0, **0.707** (exactly 0.7070000172,
   not 1/√2), 0.5}.
 - Ranges per (src, dst) at 0x820ED700, routes at 0x820ED780.
 
@@ -580,7 +580,7 @@ Conversion matrices (unlisted gains are 1):
 | **6→2** | **L = L + 0.707·C + Ls; R = R + 0.707·C + Rs; LFE dropped** |
 | 6→1 | L+C+R+Ls+Rs |
 | 6→4 | L + 0.707C, R + 0.707C, Ls, Rs |
-| 6→8 | identity on 0–4, LFE → 7 |
+| 6→8 | identity on 0 to 4, LFE → 7 |
 | 8→6 | Lx folded into Ls, Rx into Rs, LFE → 5 |
 
 ### 6.2 Buses [T unless noted]
@@ -710,7 +710,7 @@ per block, output block). Our crate's tests read those files (gitignored, regene
   (rex 0.4 factor; center at 0.2).
 - **The relative numbers (+17 / +23.3 dB) are the primary criterion. Tolerance ±1.5 dB** (random sample choice and
   physics differences dominate).
-- Band profile per event class: ±1 dB per octave, 60 Hz–8 kHz.
+- Band profile per event class: ±1 dB per octave, 60 Hz to 8 kHz.
 
 **Missing hooks** (cheap recomp additions, if needed):
 - a 6-ch native capture (the `OUT` hook on `sub_82B21F58`) to remove the rex conversion and recover LFE;

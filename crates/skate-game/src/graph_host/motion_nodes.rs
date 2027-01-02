@@ -176,7 +176,8 @@ impl OperationFactory for MotionFactory {
                     }),
                     "CharacterGesture" => Some(MotionOperation::CharacterGesture),
                     "EndGesture" => Some(MotionOperation::EndGesture),
-                    "DisallowPumping" => Some(MotionOperation::DisallowPumping),
+                    // EndPumping: the first Skate's name for it.
+                    "DisallowPumping" | "EndPumping" => Some(MotionOperation::DisallowPumping),
                     "FakieHeadChannel" => Some(MotionOperation::FakieHeadChannel),
                     "SetSpeed" => Some(MotionOperation::SetSpeed {
                         name: key(a, "attribute", ""),

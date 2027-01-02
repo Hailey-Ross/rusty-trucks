@@ -28,13 +28,13 @@ Match the model-collider scale with the graphics instance scale.
 
 | Parameter | Meaning / valid range |
 | --- | --- |
-| yield_speed | Normal contact impulse divided by this body's mass; m/s, 0.5–100. This is a gameplay yield criterion, not a measured material stress. |
-| compliance | Metres of crush per m/s above yield, 0.001–0.2. |
-| radius | Maximum lateral impact region in metres, 0.1–5. Actual obstacle surface queries determine which samples move. |
-| max_displacement | Maximum cumulative offset from each lattice point's rest position, 0.01–2 m. |
-| max_step | Maximum dent depth per accepted impact, 0.001–max_displacement m. |
-| cooldown | Minimum interval between damage updates, 0.05–2 seconds. |
-| resolution | Lattice counts on X/Y/Z, each 2–25, at most 2048 nodes total. |
+| yield_speed | Normal contact impulse divided by this body's mass; m/s, 0.5 to 100. This is a gameplay yield criterion, not a measured material stress. |
+| compliance | Meters of crush per m/s above yield, 0.001 to 0.2. |
+| radius | Maximum lateral impact region in meters, 0.1 to 5. Actual obstacle surface queries determine which samples move. |
+| max_displacement | Maximum cumulative offset from each lattice point's rest position, 0.01 to 2 m. |
+| max_step | Maximum dent depth per accepted impact, 0.001 to max_displacement m. |
+| cooldown | Minimum interval between damage updates, 0.05 to 2 seconds. |
+| resolution | Lattice counts on X/Y/Z, each 2 to 25, at most 2048 nodes total. |
 
 Defaults are shown above. Recreating the body repairs it; there is no automatic
 healing. Body pose updates alone retain damage. Mass, authored inertia, velocity,

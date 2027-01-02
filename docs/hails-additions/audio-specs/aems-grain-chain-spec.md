@@ -2,7 +2,7 @@
 
 Scope: the four per-player bus chains of `SFXObj_SkateBoard` (2 trucks × players A/B) and everything the owner posts
 to them per frame: FrequencyShiftSsb, graph 3 (clip / wobble / shelf), the graph-1 level ramp, the gain wobbles, the
-graph-2 sends. Extends `grain-player-spec.md` §3.1–3.2 (read that first). Written 2026-10-02 from the TU3 (title update 3) lifted asm
+graph-2 sends. Extends `grain-player-spec.md` §3.1 to 3.2 (read that first). Written 2026-10-02 from the TU3 (title update 3) lifted asm
 (`tools/recomp-code-search/fn.sh`), image constants (`img.py` (local tool)) and vault fields (`find_field.py`).
 Port: `crates/skate-audio/src/dsp/fss.rs`, `dsp/shelf.rs`, `grain/chain.rs`, `grain/bed.rs` (work copy until merged).
 
@@ -161,7 +161,7 @@ Init (`sub_824C59C8`): e 0, gains 1, envelope reset (done → the first frame dr
   only truck 0's two graph-3 Gai0 ever change (the other graph 3s log only their default).
 - Expected manual / trick effect: A × 0.65 (−3.7 dB, records) and A +150 Hz (FSS), B silent (I = 0): probe
   30 km/h manual −38.21 dBFS (= old chain), centroid 1375 → 1502 Hz. High speed (send 3, level 0.45..0.87):
-  +5.7 dB from graph 3's clipped copy in the probe (60–85 km/h, concrete_rough_hard).
+  +5.7 dB from graph 3's clipped copy in the probe (60 to 85 km/h, concrete_rough_hard).
 
 ## 7. UNCERTAIN / not modeled
 - FlangeSub return A (`[[mgr+116]]`, graph-2 Sen0 #1): rendered since 2026-10-29 (doc 11 "Rolling leftovers").
@@ -187,16 +187,16 @@ Local tools: `air_check.py`, `surface_vs_retail.py`, `spectrum_compare.py`,
 logs 200832 / 201324 / 203746 / 204047 in `e2e/` (main-repo `e2e_render`, old chain).
 - **Air**: in all 48 air windows (> 0.2 s) of the four logs the bed's records are 0 from 100 ms after takeoff (MixMap
   F0 on PlayerPhysics.in2 → C[Player] −10000 mB); retail (dsp session) A 0.06 → 0 in ≈ 80 ms. What keeps sounding in
-  the air is the rocket `x_jet_rolling` (≈ 0.06–0.10) and the wheel spin: retail does the same; jet grains keep
-  starting inside air windows with send 0.10–0.14 (0.09–0.12 before takeoff), SenseOfSpeed level(5) is not
+  the air is the rocket `x_jet_rolling` (≈ 0.06 to 0.10) and the wheel spin: retail does the same; jet grains keep
+  starting inside air windows with send 0.10 to 0.14 (0.09 to 0.12 before takeoff), SenseOfSpeed level(5) is not
   wheel-gated (E74 has no F0 term). No change.
 - **Surface (a)**: our tag = retail material + 1 at the same world position (WPPOS, same frame): 13 of 14 shared 10 m
   cells of 204047 agree (tag 4 = concrete_rough; one boundary cell tag 64), mt_high 3/41 = retail 2/40.
 - **Rendering (b)**: at matched speed on concrete_rough (retail all_20261002_204336 vs ours 204047): gain A
-  0.22–0.26 vs 0.22–0.24, position 0.70–0.72 at 40 km/h = the Bézier, pitch 0.99 vs 0.995, grain starts 6.7 vs 6/s,
-  one sounding truck (retail both trucks running 0.7–1.1 % of frames, ours 0 %), seam clicks 7.7 vs 9.9 /s at
-  30–40 km/h and 15.1 vs 15.9 /s at 40–50 km/h at ~0.05 per voice, rattle per push retail 0.32 vs ours 0.12, rocket
-  send 0.08–0.12 vs 0.05–0.09; octave spectrum of clean rolling within ≈ 2 dB per band (retail capture also holds
+  0.22 to 0.26 vs 0.22 to 0.24, position 0.70 to 0.72 at 40 km/h = the Bézier, pitch 0.99 vs 0.995, grain starts 6.7 vs 6/s,
+  one sounding truck (retail both trucks running 0.7 to 1.1 % of frames, ours 0 %), seam clicks 7.7 vs 9.9 /s at
+  30 to 40 km/h and 15.1 vs 15.9 /s at 40 to 50 km/h at ~0.05 per voice, rattle per push retail 0.32 vs ours 0.12, rocket
+  send 0.08 to 0.12 vs 0.05 to 0.09; octave spectrum of clean rolling within ≈ 2 dB per band (retail capture also holds
   music/ambience). Retail-only parts left: this chain (A allpass, B −10 Hz FSS, env send level(13) ≈ 0.079,
   graph 3 above 46 km/h). Capture-level ratios (landing over bed) are not usable (capture/trace alignment).
 
@@ -206,7 +206,7 @@ Local tools (`seam_stats.py`, `block_gain.py`, `retail_seams.py`, `retail_by_pat
 - Cause outside the chain: Class_Seams' sample index = table(w10) + table(w8) + soft + `send_random_0_to_9a/b/c`. Those
   globals are written only by `Common.abk`'s `Start_up_Play_ctl` (a boot utility, on `rnd_call`), which was not loaded.
   Fixed (doc 11 "Listening test 8").
-- Retail vs ours at matched pattern / speed: concrete pattern 8, 30–40 km/h: 21 voices/s (retail) vs 28 (ours, 36 km/h).
-  Brick, 30 km/h: 27–40 vs 29–31. Per-voice gain on concrete 0.052–0.074 vs 0.045–0.053. The speed word w8 is the
+- Retail vs ours at matched pattern / speed: concrete pattern 8, 30 to 40 km/h: 21 voices/s (retail) vs 28 (ours, 36 km/h).
+  Brick, 30 km/h: 27 to 40 vs 29 to 31. Per-voice gain on concrete 0.052 to 0.074 vs 0.045 to 0.053. The speed word w8 is the
   same as the asm.
 - Graph 3 and the spidercrack layer 5 play no part on these concrete windows (≤ 44.7 km/h, patterns 2 / 8 / 11).

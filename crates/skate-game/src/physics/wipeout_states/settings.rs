@@ -26,6 +26,7 @@ impl Settings {
                 minimum_time: f("TeleportMinTimeForAutoReset")?,
                 minimum_settled: f("TeleportMinTimeAfterSettlingForAutoReset")?,
                 maximum_time: f("TeleportMaxTime")?,
+                maximum_alone: f("TeleportMaxTimeAlone").is_ok_and(|v| v != 0.0),
                 fade_time: f("TeleportAutoResetFadeOutTime")?,
                 over_speed: f("WipeoutOverSpeed")?,
                 over_minimum_time: f("WipeoutOverMinTime")?,

@@ -1,12 +1,10 @@
 # 26: Living world: NPC skaters, pedestrians and traffic
 
-Branch: `world/living-world` (built on all the audio work, #32, which it publishes sounds into). One upstream PR
-for all of it (the user's decision, 2026-10-04: this work is one PR; the user added traffic to the living
-world work the same day). Details: [`living-world/`](living-world/) (designs and the data formats of milestone 1).
+Branch: `world/living-world` (built on all the audio work, #32, which it publishes sounds into). All
+of it is in `hails-additions`. Details: [`living-world/`](living-world/) (designs and the data formats of milestone 1).
 
-**Status (2026-10-10): feature complete for this PR, to be play-tested by Hails.** The scope is frozen; the
-remaining step is the user's play session and the fixes it shows. Work for later PRs is listed in the #52 description
-under "Follow-ups".
+**Status: in `hails-additions`.** The first version was feature complete on 2026-10-10 and has been played and extended
+since; the files below say what is still open.
 
 This doc is split into the files below so each topic can be read on its own. Every section keeps its heading, so
 an old link `26-living-world.md#<section>` becomes `<file>#<section>` with the same anchor. New sections go into

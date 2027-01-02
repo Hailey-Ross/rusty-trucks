@@ -31,6 +31,33 @@ pub struct HudLibraries {
     /// Each library's root init actions (class definitions, registerClass), libraries a library imports first: retail
     /// loads every imported library before linking (sub_82E7E8C0) and they run then.
     pub init: Vec<Vec<crate::apt_vm::Instruction>>,
+    /// The front end's named colors (`mColour_*`).
+    pub colors: BTreeMap<String, f64>,
+}
+
+/// `name = number` for every `mColour_*` the movie's scripts set. `pool`: the constants in force.
+fn named_colors(script: &serde_json::Value, pool: &mut Vec<serde_json::Value>, out: &mut BTreeMap<String, f64>) {
+    use serde_json::Value;
+    match script {
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                let opcode = |at: usize| items.get(at).and_then(|v| v["opcode"].as_u64());
+                match opcode(i) {
+                    Some(136) => *pool = item["values"].as_array().cloned().unwrap_or_default(),
+                    Some(162) if opcode(i + 2) == Some(79) => {
+                        let name = item["operand"].as_u64().and_then(|n| pool.get(n as usize)).and_then(|v| v["value"].as_str());
+                        let number = if opcode(i + 1) == Some(89) { Some(0.0) } else { items[i + 1]["operand"].as_f64() };
+                        if let (Some(name), Some(number)) = (name.filter(|n| n.starts_with("mColour_")), number) {
+                            out.insert(name.to_owned(), number);
+                        }
+                    }
+                    _ => named_colors(item, pool, out),
+                }
+            }
+        }
+        Value::Object(fields) => fields.values().for_each(|v| named_colors(v, pool, out)),
+        _ => {}
+    }
 }
 
 impl HudLibraries {
@@ -43,6 +70,10 @@ impl HudLibraries {
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
+        if let Some(json) = std::fs::read(menu_root.join("movies/source/helper/screenmanager.json")).ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) {
+            named_colors(&json["actions"], &mut Vec::new(), &mut libs.colors);
+        }
         let mut queue: Vec<String> = sources.iter().filter_map(|s| hud_decl(s).ok()).flat_map(|d| d.imports.into_iter().map(|i| library_key(&i.file))).collect();
         while let Some(key) = queue.pop() {
             if libs.decls.contains_key(&key) || libs.decls.len() >= crate::apt_imports::MAX_MOVIES {
@@ -102,5 +133,25 @@ impl HudLibraries {
             out.insert(*local, shapes);
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_front_ends_colors_come_from_its_script() {
+        let script = serde_json::json!({"9": [
+            {"opcode": 136, "values": [{"kind": 1, "value": "mColour_Sky"}, {"kind": 1, "value": "mDepth"}, {"kind": 1, "value": "mColour_Night"}]},
+            {"opcode": 142, "body": [
+                {"opcode": 162, "operand": 0}, {"opcode": 183, "operand": 255}, {"opcode": 79},
+                {"opcode": 162, "operand": 1}, {"opcode": 183, "operand": 7}, {"opcode": 79},
+                {"opcode": 162, "operand": 2}, {"opcode": 89}, {"opcode": 79},
+            ]},
+        ]});
+        let mut colors = BTreeMap::new();
+        named_colors(&script, &mut Vec::new(), &mut colors);
+        assert_eq!(colors, [("mColour_Sky".to_owned(), 255.0), ("mColour_Night".to_owned(), 0.0)].into());
     }
 }

@@ -2,8 +2,8 @@
 
 ## Problem
 
-With NPC Skater Physics on, the game hitched: about 110 frames a minute took 9 to 13 ms against a 3.7 ms median (user,
-2026-10-15: "there are lots of hitches and fps drops during the session"). Every frame that runs a 60 Hz physics tick
+With NPC Skater Physics on, the game hitched: about 110 frames a minute took 9 to 13 ms against a 3.7 ms median
+(2026-10-15). Every frame that runs a 60 Hz physics tick
 cost about 5 ms more than the frames between ticks. Retail ran a player and three AI skaters at full physics on an Xbox
 360, so the cost pointed at waste in our code, not at the amount of work.
 
@@ -127,7 +127,7 @@ fresh build over 400 steps (times past the tree's length, torso 0 / 0.25 / 0.5 /
 name that does not build); it passes, both NPC golden digests did not move, and the full skate-game suite is green
 (978 passed, 2026-10-29).
 
-## Gameplay frame-time pass: readouts, walking ground query, DMO count (2026-11-02, USER-ASKS 467)
+## Gameplay frame-time pass: readouts, walking ground query, DMO count (2026-11-02)
 Goal: lower frame time with NPC skaters, peds and traffic around, with gameplay unchanged.
 
 ### Readouts (observation only)
@@ -168,7 +168,7 @@ Goal: lower frame time with NPC skaters, peds and traffic around, with gameplay 
 | fixed step | 2.82 / 2.86 ms | 2.39 / 2.37 ms |
 | frame p50 / p90 / p99 | 3.78 / 6.08 / 7.14, 3.78 / 6.10 / 6.90 ms | 3.75 / 5.68 / 6.88, 3.68 / 5.65 / 6.62 ms |
 
-### Second batch (user 2026-11-02: spans off unless profiling; menu VM first; better ways for grab props and fades)
+### Second batch (2026-11-02: spans off unless profiling; menu VM first; better ways for grab props and fades)
 3. **Bevy system spans off unless something reads them** (`profiling::init`): without a Chrome capture and without
    `SKATE_SYSTEM_TIMING` / `SKATE_FIXED_TIMING`, the default filter adds `bevy_ecs::system::function_system=warn` and
    `bevy_ecs::query::state=warn` (both spans are info level; that module's warnings still log). Log lines lose their
@@ -215,7 +215,7 @@ no run disturbed, hails-local (both batches) vs hails-additions 6bd43e6f:
 A trace-all run there (spans on in both; first batch only) gave about 0.1 to 0.2 ms at the median and 0.25 ms at p90 / p99.
 
 ### Fades: MeshTag
-(user 2026-11-02: go ahead.) The fade wrote each fading NPC's / ped's blended material copies every frame
+(2026-11-02: go ahead.) The fade wrote each fading NPC's / ped's blended material copies every frame
 (`present_fade`, StandardMaterial and PedMaterial): 450 to 1500 writes per second per type with 15 peds (peds fade by
 camera distance, so one in the fade band changes alpha whenever the camera moves), and each write made Bevy rebuild that
 material's bind group and re-run the specialization checks.
@@ -232,7 +232,7 @@ Change:
 - Created looks (2026-12-30): teammates in a created outfit (`SkaterMaterial`) had no `present_fade`, so they did not fade
   before a bail respawn. They have it now; `customiser_stamp.wgsl` puts the fade on after the outfit's own alpha (texture
   or hair opacity), and a replay ghost keeps the copies. Not seen in game yet.
-- Opaque sources (2026-11-08, ask 540): a StandardMaterial that drew opaque sends its fade negated
+- Opaque sources (2026-11-08): a StandardMaterial that drew opaque sends its fade negated
   (`FadeMaterial::fade_opaque`); both PBR shaders take the absolute value and, after the base color texture, set the
   alpha to the fade alone. Before, the blended copy multiplied the fade by the texture's alpha, which opaque retail
   textures use for other data: during a fade an NPC skater's clothes and board vanished and only skin (head, hands)
@@ -252,7 +252,7 @@ Result (plain, interleaved against the second-batch build, 2 runs each, no run d
 2.64 / 2.61 ms: the gain is the render side (bind group rebuilds), which held frames back more than the main thread's
 numbers showed.
 
-## In-play loading (2026-11-02, USER-ASKS 469)
+## In-play loading (2026-11-02)
 Question: can assets be pre-loaded / loaded during play more cheaply? Measured per event first (`LOAD_EVENTS` line under
 `SKATE_SYSTEM_TIMING=1`: count / total ms / longest ms per second; desktop, release, muted, University library, 150 s):
 
@@ -293,7 +293,7 @@ blocked task picked up by a waiting compute-pool scope. Open; a Windows Performa
 switches of one stall is the next step there.
 
 ## Transform propagation stalls
-(2026-11-02, USER-ASKS 469; the doc 25 process-wide stall, research b230.) A Windows Performance Recorder trace with
+(2026-11-02; the doc 25 process-wide stall, research b230.) A Windows Performance Recorder trace with
 context switches of one 36 ms stall: the main thread waited 32.7 ms on a compute-pool worker that was not waiting at
 all but runnable: preempted on its CPU and kept off it for 32.5 ms by three other compute workers running
 `propagate_parent_transforms`' propagation worker at a boosted priority. Bevy 0.18.1 starts one such worker per compute
@@ -328,7 +328,7 @@ one 92 ms frame), p99.9 11.1 to 11.6 ms either way, p50 3.89 / 3.93 against 3.95
 machine (the desktop runs about 20 compute workers), and the yield costs nothing measurable where it does not occur.
 
 ## Serial specialization check
-(2026-11-02 night, USER-ASKS 470.) Bevy's `check_entities_needing_specialization` runs once per material type every
+(2026-11-02.) Bevy's `check_entities_needing_specialization` runs once per material type every
 frame (about ten types) as a `par_iter` over the type's mesh entities; the per-entity test is tiny, so each one cost
 about 0.1 to 0.16 ms of compute-pool scope even for a type with one or two entities (the session marker `Effect`).
 Vendored `bevy_pbr` now collects them with a plain `iter()` (`vendor/README.md` "Serial specialization check";
@@ -348,7 +348,7 @@ ms; +0.17 / +0.08 with the other switches) and slightly on the desktop (3.65 vs 
 stays off (the session marker one below) does not pay this.
 
 ## Session marker camera off while empty
-(2026-11-02 night, USER-ASKS 470.) The session marker layer (29: the marker HUD, the teleport effect screen) has its
+(2026-11-02.) The session marker layer (29: the marker HUD, the teleport effect screen) has its
 own window camera (order 1, no clear) that ran its 2D passes and the final write every frame though it is empty
 almost always. 2D cameras do no tonemapping (`Camera2d` requires `Tonemapping::None`, dither off), so with nothing
 drawn it only wrote the same image again. `session_marker::hud::gate_marker_camera` (PostUpdate, after visibility

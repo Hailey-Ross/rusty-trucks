@@ -525,7 +525,7 @@ pub(crate) mod tests {
             objective_flow: crate::challenge_objectives::default_flow(),
             listing: Default::default(),
             presentation: PresentationCounts { intro: EventList::Count(2), outro: EventList::Count(0), restart: EventList::Count(3) },
-            objectives: vec![ObjectiveData { key: "tut_test_0".into(), activation: 0, fraction_total: 0, master: false, triggers: gate, points_valid: None,
+            objectives: vec![ObjectiveData { key: "tut_test_0".into(), activation: 0, activation_volume: None, fraction_total: 0, master: false, triggers: gate, points_valid: None,
                 condition: serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectiveTrigger.IsInVolume",
                     "args": [{"lit": "1"}, {"lit": "DIST_SkateSchool|tut_test_gate_01"}]}}]}),
                 failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false }],

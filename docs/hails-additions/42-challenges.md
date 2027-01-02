@@ -1,7 +1,9 @@
 # 42. Challenges (own the spot first)
 
-Branch `world/challenges` (from `world/replay`; becomes its own upstream PR once #52 has landed). Status: research done,
-setup export, the challenge HUD movies and the own the spot state machine (skate-core) landed; the engine side (runner, timers, objectives, HUD, completion) is next.
+Status: in `hails-additions`, still being worked on. Every challenge kind runs from the disc's data: own the spot, own the lot,
+races, contests, follow the leader, films, photo shoots, 1-Ups, Hall of Meat and the Skate 101 tutorials, with sign-up, timers,
+objectives, HUD and saved results that count for the career ([doc 43](43-career.md)). The Career and Challenges switch is on by
+default. The sections below were written as the work went on, own the spot first; each says what was checked and what is open.
 
 ## Problem
 
@@ -1094,6 +1096,8 @@ discovered or saved; switching it on arms the map again. Switched off during a c
 that challenge ends or is quit (`challenges::opted_in`); an own the spot run is dropped at once. The session log shows
 `OPT_IN_CHANGED challenges ...` like the other opt-ins. Not retail: an opt-in of ours.
 
+<a id="mod-entry"></a>
+
 ## Change: the mod entry (`modding/challenges.rs`, `sdk.challenges`)
 
 Lua SDK API 2, capability `challenges` 1 (reference: `sdk/ENGINE_API.md` "Challenges"): the map's challenges with
@@ -1948,6 +1952,8 @@ course from the split centers).
   a finish message per group, skip = stop the running event + undo the run ones in reverse, `remove_owner`. Events are
   the career's `graph::Event` (type by name); the game's `Handlers` come next (registry, tutorial / career wiring).
 
+<a id="presentation-handler-registry"></a>
+
 ### Presentation handler registry (2026-11-09; b964 §3, port step 3)
 
 - skate-game `presentation_run::Registry` implements the manager's `Handlers` by type name: all 73 retail types
@@ -1987,6 +1993,8 @@ course from the split centers).
   arguments are in the tutorial's local vault binary (`tut_sksc_01`, `tut_sksc_01_startlocator`, `8191`); the first
   string follows the .bin's 8-byte header, so `progression._cstr` now also accepts offset 8 (`BIN_DATA_START`).
   Verified (laptop presentation-export3, 2026-11-09 20:54): 0 counts left, 314 lists, 658 masks all 0, unittests 14 OK; numeric arguments stay strings ("8191", "5360"; retail atoi / atof them in the handlers).
+
+<a id="results-table-header-widths"></a>
 
 ### Results table header widths (2026-11-09)
 
@@ -2564,6 +2572,8 @@ course from the split centers).
   `the_tutorial_callout_shows_its_text_and_gestures` (desktop 2026-11-10: label "Do a kickflip", then "Turn", hidden
   after 13 / 236; with the libraries linked, mcGestureItem0 visible for the kickflip tip and hidden for a text tip).
 
+<a id="the-dpo-killed-it-time-and-position"></a>
+
 ### The DPO: killed it time and position (2026-11-08, b995 items 2a / 2b, b997 sections 1 and 2)
 
 - Retail [data b982, code b997]: setup_heat sets DPO 1 when the heat has a KilledItTime (DPOSetTitle
@@ -3024,7 +3034,7 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
 
 **Verification (step 3, 2026-11-11).** Desktop dev build, `SKATE_CHALLENGES=1 SKATE_CONTEST=street_dwtn_04` on DownTown (install given the step 3 contests export, restored and hash-checked after, settings too): three 90 s rounds, the player placed at each round's start locator, a 3 s countdown per round, place points 3 / 6 / 9 to all four with an idle player (the stand-in scales the player's 0), end Owned (ties for first win, b1009 §1). With the soundtrack on no contest music plays (retail: Interactive Mode only); in Interactive Mode trigger 1 queues the challenge's playlist and its first song plays. Trigger 0 at an env start is dropped while the saved music mode is still being applied at map load (test start only).
 
-**Change: the HUD timer text and its font pair (ask 600, 2026-11-11).** The time text follows retail's duration formatter 0x8290EB38 with the descriptor 0x82FDE25E, whose digit widths are written at runtime: a recomp watch run read `02 02 02 02 00 ':' ':' '.'` (hours, minutes, seconds, fraction widths, sign, separators), so the text is `01:12`, `33`, `05`, nothing at 0 (hours and minutes only when non-zero or after a printed field, a field after a printed one padded to 2, the HUD call drops the fraction). Ported as `timers::DurationFormat` (data, so a mod can change it); before it showed `1:12` and `5`. The timer movie places only the APT font "Futura Shadow" (the shadow atlas, glyphs in alpha only); retail 825D6B68 draws it black and the paired native font futuraheavy over it in the text color, looked up in the whole font table even when the movie places no such font. `tools/prepare_hud.py` exported only the fonts a movie places, so hudtimer and hudtutorial drew the shadow atlas alone in the text color: a pale blur. The HUD export now adds the pair's atlas (as the menu export already did); data-gated test `the_timer_is_opaque_after_its_intro` (opaque after the intro, a black futurashadow pass and a futuraheavy pass in the text color); desktop frame shows a crisp `01:06`. Takes effect at the next Refresh Game Files.
+**Change: the HUD timer text and its font pair (2026-11-11).** The time text follows retail's duration formatter 0x8290EB38 with the descriptor 0x82FDE25E, whose digit widths are written at runtime: a recomp watch run read `02 02 02 02 00 ':' ':' '.'` (hours, minutes, seconds, fraction widths, sign, separators), so the text is `01:12`, `33`, `05`, nothing at 0 (hours and minutes only when non-zero or after a printed field, a field after a printed one padded to 2, the HUD call drops the fraction). Ported as `timers::DurationFormat` (data, so a mod can change it); before it showed `1:12` and `5`. The timer movie places only the APT font "Futura Shadow" (the shadow atlas, glyphs in alpha only); retail 825D6B68 draws it black and the paired native font futuraheavy over it in the text color, looked up in the whole font table even when the movie places no such font. `tools/prepare_hud.py` exported only the fonts a movie places, so hudtimer and hudtutorial drew the shadow atlas alone in the text color: a pale blur. The HUD export now adds the pair's atlas (as the menu export already did); data-gated test `the_timer_is_opaque_after_its_intro` (opaque after the intro, a black futurashadow pass and a futuraheavy pass in the text color); desktop frame shows a crisp `01:06`. Takes effect at the next Refresh Game Files.
 
 **Change (step 4, the contest HUD).** `contest_host` drives the race HUD movies: the 3-2-1-GO from the countdown state's 3 s HUD countdown (`ContestRun::countdown_hud_ticks`), the round timer from RoundStart to RoundStop, and the leaderboard set up at setup_round (one row per competitor: the player's name, then each competitor's look name id from `skater_profiles` as for races) and refreshed on every score change with the round score and round place (descending, a tie keeps the place above). The layout follows setup_round's UseIntScore (contest_shared `setup_round.stateenter`@742-807, read 2026-11-11): Sequence and its trick-type variants, Air_Spin, Best_Line, Air_Only and Grind_Only use RankNameScore (3, whole points); Grind_Length, Speed, Air_Distance, Air_Grab_Time, Air_Height and Air_Time use RankNameFloatscore (6). eContestType values by the image's string order (b877, inferred; the same order gives eRunType's values the export uses). The export's `variant` is read per round. The leaderboard row clip is the row's place in rank order (tied ranks by row id), so tied rows each get their own clip (a race never ties). Score text (2026-12-10) [code]: the data block 8265DFD8 picks it by layout: an int score grouped (8290E178, `12,345`), a float score `%.1f` of the score clamped at 0 put into ID_COMMON_DISTANCE (8265DF38: `12.3 m`, or x3 feet under imperial units), a race time through 8265DDF8 (`contest_host::score_text`, the HUD data block in `hud_challenge`). Verified on the desktop 2026-11-11 (street_dwtn_04, Sequence rounds): 3-2-1-GO, the round timer, and the leaderboard with the player highlighted and the three pros, all rank 1 at 0.
 
@@ -3083,7 +3093,7 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
 
 ### AI riders at a line end (2026-11-12)
 
-**Problem.** In a contest the riders all took the same line and jammed at its trick spot, and at a line end they ran back to a start on foot to ride a line again (asks 614, 621).
+**Problem.** In a contest the riders all took the same line and jammed at its trick spot, and at a line end they ran back to a start on foot to ride a line again.
 
 **Retail.** A rider's line end uses the same search as any AI skater (b1017): `8246D3C0` -> `8246C7F8` -> `82458968` mode 1 with the round's path filter; with no filtered start within the radius it takes the nearest one at any distance, and the lost test (4.5 m) then hands it to the NavMesh controller, which walks it there. Riders on the same line keep apart only through the avoider (slow down / speed up behind a skater, `82465578`, `82470830`). The contest script adds no line-end handling of its own (b877, b1009: only the out-of-bounds timer's `RepositionAI` to the start location).
 
@@ -3109,7 +3119,7 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
 
 ### Autopilot push and brake (2026-11-12, ours)
 
-**Problem.** The test autopilot pushed and then braked straight away (ask 612).
+**Problem.** The test autopilot pushed and then braked straight away.
 
 **Cause.** Its push aimed at the recorded speed here (or a jump's takeoff speed) while its brake fires above 1.25x the slowest recorded speed in the next 60 frames: it pushed 6.4 -> 8.5 m/s at 7.0 recorded and braked 0.6 s later for 5.4 ahead.
 
@@ -3119,7 +3129,7 @@ slots 1 .. Count (the player first) and the rest (research b1080 section 6, b109
 
 **Repeated brakes (2026-11-12, ours).** That run had 52 brakes (all the autopilot's; NPC skaters keep retail's `sub_8246B810` rule), 18 of them a repeat at the same spot under 3 s after the last: a brake released at 1.25x the speed ahead, the downhill sped the skater up again and it braked again (node 39: 2.4 to 2.6 m/s for 1.7 ahead, every 1.5 s). `BrakeRules::release_factor` (1.0): a running brake goes on down to the speed ahead itself.
 
-**New lines in a contest (2026-11-12, ours, ask 613).** The autopilot rode the same few lines back and forth at one spot (round 3: lines 14 and 15 five times in a row). In a contest it now picks its next line like a contest rider (`contest_lines`: lines it has not ridden this round first; the ridden-line lists live while the contest runs). Run 13:46 (`.local/tools/autopilot-line-revisits.ps1`): round 3 12 distinct lines, 0 revisits (was 5 / 8); round 2 7 / 0; round 1 3 revisits from mid-line switches for a jump; 0 physics errors. Test `a_running_brake_holds_down_to_the_speed_ahead`. Desktop autopilot run street_dwtn_01 (5 min, 3 rounds): 40 brakes, 9 repeats (was 52 / 18); 0 physics errors.
+**New lines in a contest (2026-11-12, ours).** The autopilot rode the same few lines back and forth at one spot (round 3: lines 14 and 15 five times in a row). In a contest it now picks its next line like a contest rider (`contest_lines`: lines it has not ridden this round first; the ridden-line lists live while the contest runs). Run 13:46 (`.local/tools/autopilot-line-revisits.ps1`): round 3 12 distinct lines, 0 revisits (was 5 / 8); round 2 7 / 0; round 1 3 revisits from mid-line switches for a jump; 0 physics errors. Test `a_running_brake_holds_down_to_the_speed_ahead`. Desktop autopilot run street_dwtn_01 (5 min, 3 rounds): 40 brakes, 9 repeats (was 52 / 18); 0 physics errors.
 
 **Open.** Mod reach: the rule is on for every contest; a per-contest switch (Lua API 2) is not there yet.
 
@@ -3553,7 +3563,7 @@ What the world step covers (82859E70) [code]: game input, the physics world (isl
 
 ## The autopilot follows the leader (ours, a test aid)
 
-**Problem.** In a follow the leader run the player autopilot rode its own chain of the challenge's lines: at a line end it took a far line start and walked there on foot, away from the leader (desktop run 22:41, ask 640). Once it took the leader's lines it rode up beside the leader and passed it, then fell back (ask 641).
+**Problem.** In a follow the leader run the player autopilot rode its own chain of the challenge's lines: at a line end it took a far line start and walked there on foot, away from the leader (desktop run 22:41). Once it took the leader's lines it rode up beside the leader and passed it, then fell back.
 
 **Change.** Not retail: retail has no autopilot.
 - `crates/skate-game/src/ftl_host.rs`: the first leader's lines are recorded in the order it takes them (`leader_path`); `Autopilot::follow` is the line the leader took after the one the brain is on (`follow_line`), so after a bail the brain keeps to the path instead of walking to where the leader is now (run 23:06 walked 45 m to the leader's current line). A speed cap goes to the possessed brain (`follow_cap`): none 8 m or more behind the leader (`FOLLOW_GAP`), the leader's smoothed speed easing down to 75 % of it with no gap, 60 % once ahead, never under 4 m/s (`FOLLOW_MIN_SPEED`: a leader still at its start does not stop it).
@@ -3719,6 +3729,8 @@ Verification: on the disc 44 of 401 hulls have a mesh; all 44 convert in 33 s, 9
 
 Open: the engine loads them since the next section. Dynamic hulls (cChallengeDynamicHullManager) are not exported
 as such.
+
+<a id="challenge-courses-runtime-load"></a>
 
 ## Challenge courses: runtime load (2026-12-26)
 

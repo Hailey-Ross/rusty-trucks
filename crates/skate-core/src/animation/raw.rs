@@ -1,13 +1,23 @@
 //! Stock RAW ("DR") SQT decoding for scene clips (Trick Guide), TU3 sampler 82D1E658.
 //! Header and frame layout: docs/hails-additions/31-retail-menus.md#raw-clip-codec
 
+/// How a part stores its translations.
+#[derive(Clone, Copy, PartialEq)]
+enum Translations {
+    Float,
+    /// Three shorts and their range.
+    Ranged,
+    /// Three shorts over 8191; the first channel keeps floats when it is the trajectory.
+    Fixed { float_first: bool },
+}
+
 pub struct RawDecoder<'a> {
     bytes: &'a [u8],
     data: usize,
     masks: [u32; 6],
     frame_size: usize,
     channels: usize,
-    packed_translation: bool,
+    translations: Translations,
     packed_rotation: bool,
 }
 impl<'a> RawDecoder<'a> {
@@ -39,9 +49,33 @@ impl<'a> RawDecoder<'a> {
             masks,
             frame_size,
             channels,
-            packed_translation: flags[0] != 0,
+            translations: if flags[0] != 0 { Translations::Ranged } else { Translations::Float },
             packed_rotation: flags[1] != 0,
         })
+    }
+    /// A part of the first Skate's banks (codec word 3): one 32-byte header, then weights, then every frame.
+    /// docs/hails-additions/65-other-skate-games.md#the-first-skates-animations
+    pub fn masked(bytes: &'a [u8], part_offset: usize, trajectory: bool) -> Result<Self, String> {
+        let header = bytes.get(part_offset..part_offset + 32).ok_or("Masked part header outside bank")?;
+        let word = |i: usize| u32::from_be_bytes(header[4 * i..4 * i + 4].try_into().unwrap());
+        let flags = word(6);
+        Ok(Self {
+            bytes,
+            data: part_offset + word(7) as usize,
+            masks: std::array::from_fn(word),
+            frame_size: (flags >> 7 & 0x3_ffff) as usize,
+            channels: (flags >> 1 & 63) as usize + 1,
+            translations: if flags >> 30 & 1 != 0 {
+                Translations::Fixed { float_first: trajectory }
+            } else {
+                Translations::Float
+            },
+            packed_rotation: flags >> 31 == 0,
+        })
+    }
+    /// The bytes of `frames` frames, from the start of the bank.
+    pub fn data_range(&self, frames: usize) -> std::ops::Range<usize> {
+        self.data..self.data + frames * self.frame_size
     }
     pub fn channel_count(&self) -> usize {
         self.channels
@@ -97,7 +131,14 @@ impl<'a> RawDecoder<'a> {
                 write(3, &rotation);
             }
             if self.has(channel, 4) {
-                let translation = if self.packed_translation {
+                let fixed = match self.translations {
+                    Translations::Fixed { float_first } => !(float_first && channel == 0),
+                    _ => false,
+                };
+                let translation = if fixed {
+                    let b = take(6)?;
+                    std::array::from_fn(|i| i16::from_be_bytes([b[2 * i], b[2 * i + 1]]) as f32 / 8191.0)
+                } else if self.translations == Translations::Ranged {
                     let b = take(8)?;
                     let i16_at = |i: usize| i16::from_be_bytes([b[2 * i], b[2 * i + 1]]) as f32;
                     let range = u16::from_be_bytes([b[6], b[7]]) as f32 / 32768.0;
@@ -147,6 +188,36 @@ mod tests {
         assert_eq!(f(out[0]), [1.0, 1.0, 1.0, 0.0, 0.0, 0.70710677, 0.70710677, 1.0, 2.0, 3.0]);
         assert_eq!(f(out[1]), [1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
         assert!(decoder.decode_frame(1).is_err());
+    }
+
+    #[test]
+    fn masked_parts_keep_a_float_trajectory_and_fixed_offsets() {
+        // Rotation on both channels, translation on both; weights sit between the header and the frames.
+        let part = |trajectory: bool| {
+            let mut bytes = Vec::new();
+            for m in [0u32, 0, 3, 0, 3, 0] { bytes.extend(m.to_be_bytes()); }
+            let size: u32 = if trajectory { 26 } else { 20 };
+            bytes.extend((1u32 << 30 | size << 7 | 1 << 1).to_be_bytes());
+            bytes.extend(40u32.to_be_bytes());
+            bytes.extend([0; 8]);
+            bytes.extend(0x4000_0000u32.to_be_bytes());
+            if trajectory {
+                for v in [1.0f32, 2.0, 3.0] { bytes.extend(v.to_be_bytes()); }
+            } else {
+                for v in [8191i16, 0, -8191] { bytes.extend(v.to_be_bytes()); }
+            }
+            bytes.extend(0x4000_0000u32.to_be_bytes());
+            for v in [0i16, 8191, 0] { bytes.extend(v.to_be_bytes()); }
+            bytes
+        };
+        for (trajectory, first) in [(true, [1.0, 2.0, 3.0]), (false, [1.0, 0.0, -1.0])] {
+            let bytes = part(trajectory);
+            let decoder = RawDecoder::masked(&bytes, 0, trajectory).unwrap();
+            assert_eq!((decoder.channel_count(), decoder.data_range(1)), (2, 40..bytes.len()));
+            let out = decoder.decode_frame(0).unwrap();
+            assert_eq!(out[0].map(f32::from_bits)[7..], first);
+            assert_eq!(out[1].map(f32::from_bits)[7..], [0.0, 1.0, 0.0]);
+        }
     }
 
     #[test]

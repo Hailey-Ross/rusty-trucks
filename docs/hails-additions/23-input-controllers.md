@@ -11,7 +11,7 @@ gamepad backend). It extends #24 instead of opening another input PR. Todos: `co
    one log line. `DevicePacket.subtype` is a constant for SDL pads and `ControllerInput` kept only `Ready`, so no
    engine system, mod or menu could tell an Elite Series 2 from a DualSense. The XInput fallback
    (`SKATE3_INPUT=xinput`, or SDL failing to start) reported nothing at all.
-2. **Action IDs 64–81 were undocumented.** `sdk.input.override_action(id, value)` takes IDs 64–81, but nothing said
+2. **Action IDs 64 to 81 were undocumented.** `sdk.input.override_action(id, value)` takes IDs 64 to 81, but nothing said
    which action each one is, so a mod could not drive the skater (found while scripting a footstep trace).
 
 ## What retail does
@@ -41,7 +41,7 @@ gamepad backend). It extends #24 instead of opening another input PR. Todos: `co
   XInput subtype + wireless flag, paddles reported vs. paddles the model has, touchpad, misc button, prompt style.
   - SDL: from `SDL_GamepadType`, vendor/product, `has_button(paddles / Misc1)`, touchpads, path; the model table only
     refines (Xbox One → Elite) or names a pad SDL calls standard/unknown.
-  - XInput fallback (the user's decision: it must report identity too): `XInputGetCapabilities` subtype/flags, plus
+  - XInput fallback (decision: it must report identity too): `XInputGetCapabilities` subtype/flags, plus
     vendor/product from `XInputGetCapabilitiesEx` (xinput1_4 ordinal 108, undocumented, the call SDL makes) when it
     exists; else the coarse kind from the subtype. The subtype `xbox::convert` uses still comes from the documented
     call, unchanged.

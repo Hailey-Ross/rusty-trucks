@@ -1,7 +1,7 @@
 # 39. skate.Park layouts: the Full / Basic worlds place their pieces
 
-Part of PR #52 (living world, item 9 of its list; asked by the user 2026-10-20: our Skate.Park entries do not seem to
-load the maps properly; for instance Stadium - Full has many placed objects that build it).
+Status: in `hails-additions`. Started on 2026-10-20 because the Skate.Park entries did not load the maps properly; for instance
+Stadium - Full has many placed objects that build it.
 
 ## Problem
 
@@ -173,8 +173,10 @@ NOT RETAIL YET: the lightmap's sun direction L (see "Park shading", b444).
 ## Open questions
 
 - The tint path on the CPU and the `environmentpark` families (b433 change list).
-- Movable pieces (b435), the Monster Park challenge locator (2026-10-29, b681: the row belongs to the challenge "Monster Park Jam"; retail's Challenge Map never lists it and our travel menus now leave out destinations placed by the missing-locator fallback, `Destination::fallback`; the real entry comes with challenges), `cap.AllowCollision` (the DLC recipe precedence is moot, see
-  "Recipe precedence across packs" above).
+- The Monster Park challenge locator (2026-10-29, b681: the row belongs to the challenge "Monster Park Jam"; retail's Challenge Map never lists it and our travel menus now leave out destinations placed by the missing-locator fallback, `Destination::fallback`; the real entry comes with challenges).
+- Settled since: movable pieces (b435) load from a layout's own prop package (`<layout>.props.skate`, `prop_files` in
+  `skate_world.rs`), and placing a piece reads `cap.AllowCollision` (`park_edit.rs`). The DLC recipe precedence is moot, see
+  "Recipe precedence across packs" above.
 - Do-not-fuse pieces (see "IgnoreFuser pieces leave the fused set"): a second source of flag 2 (a template map at
   mgr+0x3B2C, b482) is open; retail's second read of fused pieces for props: settled, none (run 4, see "Props and
   IgnoreFuser pieces"); the ground set's reduction is ported (doc 27 "Ground contact reduction").
@@ -209,7 +211,7 @@ NOT RETAIL YET: the lightmap's sun direction L (see "Park shading", b444).
   runs load "Stadium - Full" (450 pieces, 197832 triangles) and "Back Lot Park - Full" (453, 188784). skate-game 882.
   Not play-tested: whether the ramp and BackLot still catch.
 
-## Back-to-back faces between pieces are removed; edges pair with the best neighbor (2026-10-21, USER-ASKS 221)
+## Back-to-back faces between pieces are removed; edges pair with the best neighbor (2026-10-21)
 
 - **Problem (laptop session 2026-10-21 21:38, the user):** the Skate.Park maps still have many physics and collision
   issues, both at seams between objects and around objects in general. The trace (`tools/dev-bench/park-catches.py`
@@ -239,7 +241,7 @@ NOT RETAIL YET: the lightmap's sun direction L (see "Park shading", b444).
   +0x10, likely `IgnoreFuser`, not proven) is open; our fuse takes every piece. The editor flow (b480,
   research b480) is partial.
 
-## IgnoreFuser pieces leave the fused set and the skater's world (2026-10-22, USER-ASKS 233)
+## IgnoreFuser pieces leave the fused set and the skater's world (2026-10-22)
 
 - **Problem:** our fuse took every placed piece. Retail leaves some out (open item of the back-to-back section).
 - **Retail [code / data, research b482, b483, b484]:**
@@ -269,7 +271,7 @@ NOT RETAIL YET: the lightmap's sun direction L (see "Park shading", b444).
 
 ## Props and IgnoreFuser pieces
 
-(2026-10-22, follow-up of USER-ASKS 233; todo park-props-vs-unfused.md)
+(2026-10-22, follow-up of the section above)
 
 - **Problem:** after the IgnoreFuser change, the unfused pieces were in no world at all, so props (bins, cones, Move
   Object pieces) fell through hedges and bushes.
@@ -296,7 +298,7 @@ NOT RETAIL YET: the lightmap's sun direction L (see "Park shading", b444).
   `ignore_fuser_counts_per_layout` (each layout with IgnoreFuser pieces gets a props-only world, the others none).
   Not play-tested.
 
-## Unpaired fused edges are not convex: no catch at ramp toes (2026-10-22, USER-ASKS 235 / 237)
+## Unpaired fused edges are not convex: no catch at ramp toes (2026-10-22)
 
 - **Problem (laptop session 2026-10-22 00:10, MegaPark full, the user):** in the Skate.Park maps the collision between
   placed objects and the ground is not quite right and stops or slows the player when transitioning. The trace
@@ -312,7 +314,7 @@ NOT RETAIL YET: the lightmap's sun direction L (see "Park shading", b444).
   0x9A (unmatched) with no neighbor. An unpaired edge keeps score 1.0, so retail writes it unmatched, not convex.
 - **Change:** `skate_world.rs` `fused_edge_features`: unpaired edges of the fused set get cosine 1 and no convex bit.
   Fused park path only; disc maps and props keep theirs.
-- **Diagnostics (ask 237):** the log now has `SKATE_SPEED_DROP` / `SKATE_SPEED_GAIN actor=player from= to= over_ms= at=
+- **Diagnostics:** the log now has `SKATE_SPEED_DROP` / `SKATE_SPEED_GAIN actor=player from= to= over_ms= at=
   heading= wheels= surface= state=` for a loss of 2 m/s or more from 3 m/s or more inside 150 ms while riding (or a gain
   of 3 m/s more than 800 ms after a push), at most one every 500 ms (`game_audio/skate_events.rs` `SpeedWatch`). On the
   last two laptop traces it flags exactly the reported catches (MegaPark toes, Back Lot stairs and plaza pad seam,
@@ -365,7 +367,7 @@ constant below in Ghidra and the recomp asm.
 - **Open:** the sort order of retail's per-vertex face list (ours: triangle order); whether the welded path (props,
   mixed maps) should use the same bytes. Needs the regression pass and a MegaPark / Stadium session.
 
-## Seam audit of every layout (2026-10-22, USER-ASKS 231 / 232)
+## Seam audit of every layout (2026-10-22)
 
 Asset-gated report tests in `skate_world.rs` (run with `-- --ignored --nocapture`):
 
@@ -397,7 +399,7 @@ Asset-gated report tests in `skate_world.rs` (run with `-- --ignored --nocapture
 
 ## Fused vertex order
 
-2026-10-22, #52 item 12 (USER-ASKS 251), research b496 / b497 / b498. Verified 82AC21D8,
+2026-10-22, research b496 / b497 / b498. Verified 82AC21D8,
 82AC4A40 / 82AC52D0 / 82AC5418 / 82AC6660 / 82AC6BD8 (the sort), 82AC0CE0 (merge test) and 8277E650 (unit iterator)
 in Ghidra and the recomp asm.
 
@@ -424,7 +426,7 @@ in Ghidra and the recomp asm.
 - **Kept as ours:** our merge forms the groups (first-seen within the weld; retail's grid hash differs only on chains
   where A-B and B-C are within the weld but A-C is not); zero-area template triangles are skipped before the fuse
   (retail keeps them in the table, then drops them).
-- **Quad check (user 2026-10-22: check first):** `park_layout_quad_second_halves` after the maps refresh: 0 quad
+- **Quad check (2026-10-22: check first):** `park_layout_quad_second_halves` after the maps refresh: 0 quad
   second halves in all 11 layouts (about 1.02 million fused triangles); every park template unit is type 1 (MegaPark:
   31,586 units, all type 1). The earlier "up to 351 quad-looking pairs" were two triangle units. So the rule changes
   nothing for retail content; it stays for mod content with quads.
@@ -434,8 +436,8 @@ in Ghidra and the recomp asm.
 
 ## Ground plane pass
 
-2026-10-22, laptop session (USER-ASKS 252: "Transitioning from the floor onto the placed ramps is still not right and
-you lose speed and/or get bumped up in the air sometimes"), research b502 / b503 / b505, recomp traces.
+2026-10-22, from play: rolling from the floor onto a placed ramp cost speed or bumped the skater into the air.
+Research b502 / b503 / b505, recomp traces.
 
 - **Problem:** at every Stadium - Full floor-to-ramp drop (b502) the lead wheels reach a quarterpipe toe. The toe edge
   pairs with the piece's own underside, a convex knife (code 0, cosine -0.2337), so a wheel up to about 1 m before the

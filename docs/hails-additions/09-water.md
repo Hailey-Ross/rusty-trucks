@@ -1,6 +1,10 @@
 # Water
 
-Branch: `gameplay/water`. Status: **behavior matched to retail footage (shallow water solid, deep water floats, board floats, water camera with vignette, entry splash, `water.alpha` look approved in play; small bodies calmer and waves slowed, awaiting check).**
+Status: merged upstream as #30 (2026-10-06); the later sections are in `hails-additions`. Today water is solid except for collision
+groups 7 and 16, which pass through it at any depth (retail's own exclusion table); this replaced the first rule, "shallow water
+solid, deep water floats", and the board sinks as in the 360 code ([what changed](#what-else-b3c96793-removed-and-what-is-left-to-recover-2026-10-13)).
+
+First version, branch `gameplay/water`: **behavior matched to retail footage (shallow water solid, deep water floats, board floats, water camera with vignette, entry splash, `water.alpha` look approved in play; small bodies calmer and waves slowed, awaiting check).**
 
 ## Problem
 
@@ -34,7 +38,7 @@ Results (installation `c82bd63f…`):
 | Map | Water triangles | Surface ID | Heights | Notes |
 |---|---|---|---|---|
 | DownTown | 355 (330 flat, all one-sided) | 1591 only | 0.4 m … 48.3 m, many levels | fountains/pools spread over 26 tiles |
-| University | 322 (all flat, all one-sided) | 1591 only | 296 at 217.9 m, rest 67.9–71.0 m | reservoir plus smaller pools |
+| University | 322 (all flat, all one-sided) | 1591 only | 296 at 217.9 m, rest 67.9 to 71.0 m | reservoir plus smaller pools |
 | Industrial, all parks | 0 | - | - | - |
 
 So water collision exists only in DownTown and University. Every collision
@@ -126,7 +130,7 @@ recovered retail behavior.
 
 ### Water is not solid (skater sinks in and floats, board sinks)
 
-User, from retail footage: the skater sinks into the water and floats; the board
+From retail footage: the skater sinks into the water and floats; the board
 sinks. One retail video frame shows the underwater-skating glitch (riding the
 floor under the water surface), so the surface itself does not block anything.
 The wipeout buoyancy code (`wipeout_state::body::special_surface`, pushing parts
@@ -153,9 +157,9 @@ up when below height + 0.1) agrees.
   feedback, before the postphysics wipeout checks) sets `material_12` and its
   height. Any water counts here, shallow or deep, so all water still bails. A
   body counts as in water from 0.05 m above the surface down to 4 m below.
-- **Final rule, from retail footage (RPCS3, University channel):** in the 5–10 cm
+- **Final rule, from retail footage (RPCS3, University channel):** in the 5 to 10 cm
   channel retail bails you and you **lie on top of the water** (body and board on
-  the surface, water camera, respawn ~3.5–4 s, no splash); in the deep Aletown
+  the surface, water camera, respawn ~3.5 to 4 s, no splash); in the deep Aletown
   canal you sink in and float. So water is **solid where shallow** and non-solid
   where deep, decided per contact point: `query_primitives` drops a water contact
   only if `water_shallow_at(contact point)` finds no geometry within `FLOAT_DEPTH`
@@ -164,22 +168,22 @@ up when below height + 0.1) agrees.
   the board's buoyancy/drag apply only over deep water (`deep_water_surface_at`),
   so nothing pushes a body resting on solid shallow water (no jitter). Traces:
   University channel, lowest body part 67.996 on a 67.94 surface, calm (0.06 m/s);
-  Aletown, body floats (8.49–9.04 vs 8.93), board floats (8.91). The two
+  Aletown, body floats (8.49 to 9.04 vs 8.93), board floats (8.91). The two
   intermediate versions below (shallow water solid per triangle; then all water
   non-solid with a "floor pass" for bodies in water) are superseded; the
   floor-pass version was removed.
-- *(superseded)* **Shallow floors:** a body lying in University's 5–10 cm channel
-  still looked like it lay on top of the water (user GIFs). While a body is in
+- *(superseded)* **Shallow floors:** a body lying in University's 5 to 10 cm channel
+  still looked like it lay on top of the water (GIFs). While a body is in
   water, geometry within `FLOAT_DEPTH` (0.5 m) under a water surface no longer
   holds it: `BoardWorld::set_water_floor_pass`, set by `solve.rs` for the board
   query when a board part is in water and for the skeleton query during a water
   wipeout (`special_surface`). The body sinks past the channel bottom and floats
-  like in deep water (trace: parts 67.43–68.05 against a 67.94 surface, settled
+  like in deep water (trace: parts 67.43 to 68.05 against a 67.94 surface, settled
   bobbing 0.28 m/s, same as the reservoir); the board sinks to the plaza below
   (66.22). Ground deeper than 0.5 m still holds. Buoyancy and board drag apply
   in any water again (the deep-only masking below was an intermediate step).
 - The wipeout buoyancy runs per part only where the water is deep
-  (`special_surface_where`, `water::part_floats`). User report: in the shallow
+  (`special_surface_where`, `water::part_floats`). Play report: in the shallow
   channel the body jittered; a part resting on the floor 5 cm under the surface
   was pushed up every step (the retail push includes a constant +0.1 term),
   lifted off, lost the push and its water drag at the line, fell back, repeat.
@@ -194,11 +198,11 @@ up when below height + 0.1) agrees.
 - DownTown's reachable deep water: the Aletown canal next to the Aletown
   spawn (user, from the PS3 version in RPCS3): open water at 8.93 m, 1.12 m deep,
   3.3 m below the quay, x -125..-205, z 436..490. Trace: body floats (parts
-  8.50–9.02), board on the canal bed (7.90), camera 1.8 m above. Water triangles a
+  8.50 to 9.02), board on the canal bed (7.90), camera 1.8 m above. Water triangles a
   global scan reports as 20 m deep elsewhere in DownTown lie under walkable ground
   (buried planes), not open water. University's reservoir is out of bounds in
-  retail (user).
-- **Retail reference (PS3 version in RPCS3, Aletown canal, user GIFs):** the
+  retail.
+- **Retail reference (PS3 version in RPCS3, Aletown canal, GIFs):** the
   board **floats** at the surface next to the skater (an earlier YouTube clip
   suggested it sinks; the emulator footage is the reference); the body floats
   spread-eagle just under semi-transparent water; a white mist plume plus droplet
@@ -217,11 +221,11 @@ up when below height + 0.1) agrees.
   camera mod aimed at the canal) against the RPCS3 frames: 1x gives ~1 m blobs,
   4x matches the streak size, 8x is too fine and noisy. Color/contrast still
   differ (ours darker navy with bright reflection bands; retail an even steel
-  blue). Project choice; the user asked for a loose match.
+  blue). Project choice; a loose match is enough.
 - **Water camera (final):** `camera/water.rs` `WaterView`, applied to the final
   frame in `CameraRuntime::advance`. Driven by the physics water state, not
   proximity: `physics/camera_output.rs` passes the wipeout's `surface_height`
-  while in a water bail (`WipeoutGround` + `special_surface`). User report: the
+  while in a water bail (`WipeoutGround` + `special_surface`). Play report: the
   earlier proximity test (water surface within 0.3 m under the root) fired while
   standing on DownTown's fountain walkway, because water triangles reach under
   it. The shot: 3 m above the water, 1.75 m behind the skater (60 degrees down),
@@ -271,12 +275,12 @@ up when below height + 0.1) agrees.
   - **Tint:** the reflection is multiplied by (0.82, 1.0, 1.04). Unmodified, it
     read gray (the user saw a slightly different color).
   - **Anti-tiling and swells:** the normal used one fine layer at the 4x ripple
-    scale, which tiled visibly over large stretches (user screenshots of the
+    scale, which tiled visibly over large stretches (screenshots of the
     DownTown fountain). The normal is now the fine PCA wave plus the same wave
     from a second sample (rotated 37 degrees, 0.613x scale, offset), plus 2x
     the large slow layer's deviation (broad swells). The user picked this
     variant ("less flat water looked really good").
-  - **Smaller bodies move less (user request):** `water_bodies.rs` groups the
+  - **Smaller bodies move less:** `water_bodies.rs` groups the
     triangles of family 33 materials that share vertex positions into bodies,
     because a map splits one body into chunks on a 100 m grid. Each material
     gets its body's area in `WorldParams.decal.y`. The shader scales
@@ -285,7 +289,7 @@ up when below height + 0.1) agrees.
     canal 4368 m² (5 chunks, full motion), DownTown fountain 1268 m²
     (size 0.69), others 99-4599 m². University's fountain channel is family
     30 and unchanged.
-  - **Slower waves (user request: the canal waves were a little too fast):** the PCA wave
+  - **Slower waves (the canal waves were a little too fast):** the PCA wave
     animation (30 frames at 30 Hz, shared with the ocean) now has a second copy
     for family 33, `FrameStateData.pca_slow`. It runs at 0.75x
     (`WATER_PCA_RATE`), interpolated between frames (PCA weights combine
@@ -311,7 +315,7 @@ up when below height + 0.1) agrees.
 Maps without water have an empty water list, so nothing changes there
 (`check_maps.py`: all 10 maps ok, collision triangle counts unchanged).
 
-First in-play test of this (user GIF, walking into the DownTown fountain on
+First in-play test of this (GIF, walking into the DownTown fountain on
 foot): the skater stood on the water briefly ("like cement"), then sank, and
 the camera followed the body under the surface, showing only the underside of
 the water. Two more changes:
@@ -323,8 +327,8 @@ the water. Two more changes:
 - **Camera:** `camera/water.rs` `WaterView`, applied to the final frame in
   `CameraRuntime::advance`. While the skater root is in water (from 0.3 m above
   water, any depth; a deep-only version let the low bail shot dip under the
-  5 cm channel's surface, user GIF), the camera eases to at least 1.8 m above the surface, 3 m
-  further back horizontally (first tuned 1.2 m / 1.5 m; user: still too close), and is re-aimed at the skater (blended by how far it
+  5 cm channel's surface, GIF), the camera eases to at least 1.8 m above the surface, 3 m
+  further back horizontally (first tuned 1.2 m / 1.5 m, which was still too close), and is re-aimed at the skater (blended by how far it
   moved). A camera under water for any other reason is lifted 0.3 m above the
   surface. It lifts fast (0.1 s) and settles back slowly (0.35 s). Values are
   project choices; the retail footage only shows the camera pulled back above
@@ -366,7 +370,7 @@ fell back to static shading (black for `ocean.default`, which has no diffuse).
 
 ### Water animation was frozen: per-frame shader state never reached the GPU
 
-With the table in place the water still did not move (user). The shared
+With the table in place the water still did not move. The shared
 `FrameStateData` buffer (clock, PCA frame, shadow floor) was updated by
 replacing the `ShaderStorageBuffer` asset's data every frame. Bevy 0.18's
 `GpuShaderStorageBuffer::prepare_asset` then creates a new GPU buffer
@@ -392,7 +396,7 @@ that in `clock.z`, used only by the water path (families 30/33); family 14 keeps
 real time (its retail time source is unconfirmed). Behavior re-implemented,
 not copied; the disassembly was reference only.
 
-The 5-unit restart then showed as a hard reset every 10 s (user): each scroll
+The 5-unit restart then showed as a hard reset every 10 s: each scroll
 layer jumps by speed × 5 (0.05 tile for still water, 0.5 tile for flowing
 water's 0.1 layer). The PCA animation is not involved (its 29→0 step equals a
 normal frame step). Project choice: keep the half-speed rate but loop over
@@ -416,7 +420,7 @@ No retail reference was found to compare; the user accepted the look for now.
 
 ### Industrial's sea rendered as a black void (global presentation model)
 
-The user reported (2026-10-08) that the ocean by the docks did not render and was
+Reported in play (2026-10-08): the ocean by the docks did not render and was
 a black void. Location from their 2026-10-07 13:58 session: Industrial, about
 x -400..-560, z -70..-270, near y 0.
 
@@ -472,8 +476,8 @@ Verification: `--verify` captures with a scratch camera mod, camera at
 (-520, 30, -90) looking at (-580, -7, -170) (player teleported to
 (-470, 2, -150)). With `sdk.world.set_tuning('backdrop', {visible = false})`
 (the state before this change) the harbor is a flat black area; with the
-backdrop it shows the sea and the tree wall on the hills; the user confirmed
-the ocean now shows. The log shows `SKATE_BACKDROP: Industrial triangles=7768
+backdrop it shows the sea and the tree wall on the hills; a play check
+showed the ocean. The log shows `SKATE_BACKDROP: Industrial triangles=7768
 materials=27` and no unsupported-family fallback for the backdrop materials.
 DownTown (`triangles=860 materials=4`) shows no change or artifacts at the
 Aletown spawn; University (`triangles=1587 materials=2`) now draws its far sea
@@ -487,7 +491,7 @@ and the asset-backed `industrial_backdrop_covers_the_docks_sea` (`--ignored`,
 
 ### Floating trees in Industrial's south hills (far-proxy terrain)
 
-The user reported (2026-10-08, after the sea fix) that the water looks good, but
+Reported in play (2026-10-08, after the sea fix): the water looks good, but
 the floating trees are still visible in the distance.
 
 Root cause [data]: the tree wall (`DIST_Water.rx2` mesh 14, 358 billboard
@@ -889,7 +893,7 @@ Open:
 
 ### Water camera restored after the upstream integration (2026-10-13)
 
-The user reported (2026-10-13) that falling in water still sent the camera under the water surface, stuck zoomed
+Reported in play (2026-10-13): falling in water still sent the camera under the water surface, stuck zoomed
 in on the player, and asked to compare with the old branch, where the camera still worked, to see what had
 changed.
 
@@ -919,7 +923,7 @@ changed.
 
 ### What else b3c96793 removed, and what is left to recover (2026-10-13)
 
-The user asked (2026-10-13) to recover the lost improvements noted there as well. Research b112 / b113 compared the deleted
+The lost improvements noted there were to be recovered as well. Research b112 / b113 compared the deleted
 `physics/water.rs` and `water_bodies.rs` with the current code (the key lines checked against the recomp code):
 - **Water detection, the water flag and the water bail:** replaced by the recovered retail contact path
   (`special_surface.rs`, contacts in `board_ground.rs` / `collision_update.rs`). Nothing to restore.
@@ -935,7 +939,7 @@ The user asked (2026-10-13) to recover the lost improvements noted there as well
   research b124, muted scripted run, teleport 21 m above the Aletown canal, bail mid-fall):** the player's board
   comes to rest with its contact point at y 7.815, the canal bed (surface 8.93), vertical speed settling to 0 within
   about 2 s; the overhead water shot shows the skater in the canal and no board on the surface. So the 360 code
-  sinks the board; ours matches. Restoring the old float would be our own choice and needs the user's ok.
+  sinks the board; ours matches. Restoring the old float would be our own choice, not retail.
 - **Water look** (body-size calming, ripple scale, third wave, tint): upstream replaced our shader with a port of the
   retail `water_defaultPS`. Ours were project choices. Restored 2026-10-15 as an opt-in look layer, see
   [Water look layer](#water-look-layer-better-water-2026-10-15).
@@ -944,8 +948,8 @@ The user asked (2026-10-13) to recover the lost improvements noted there as well
 
 ### Water look layer ("Better Water", 2026-10-15)
 
-**Problem.** User (2026-10-15, DownTown Aletown canal, hails-local d9e8df02): the water effect jumps
-around and looks poor; the user asked to reimplement our water effects that upstream did not take.
+**Problem.** Reported in play (2026-10-15, DownTown Aletown canal): the water effect jumps
+around and looks poor. The fix brings back our water effects that upstream did not take.
 
 **Root cause of the jump.** The retail scroll clock (`retail_render::WaterAnimation`, TU3 0x82790858) adds 1/60 per
 30 Hz update and restarts after 5, so every scroll layer (`retail_world.wgsl`, `p.water[1] * t`) snaps back by
@@ -953,7 +957,7 @@ speed x 5 every 10 s. This is the retail routine; our old `water_time` (seamless
 had hidden it and was removed by b3c96793.
 
 **Is ours retail?** No. Every piece below was a project choice matched by eye to RPCS3 footage (sections above);
-upstream's current shader is the retail port. The user's decision (2026-10-15): otherwise make it a toggle in the
+upstream's current shader is the retail port. Decision (2026-10-15): it is a toggle in the
 guide overlay's extras menu, retail-like by default, named "Better Water".
 
 **Change.** `water_look.rs` (new): `WaterLook` values, `WaterLookSettings` (player file `settings/water-look.json`,
@@ -971,8 +975,8 @@ On ("Better Water", pause menu EXTRAS) restores, from PR #30's head 5245a185:
 | `scroll_rate` (texture scroll speed) | 0.5 | 1 |
 | `seamless_clock` (`water_time`) | on | on (see below) |
 
-**Seamless clock is on for both looks.** The user reported (2026-10-15) that in all their water testing they never saw it
-reset the way ours does in the Rust engine. So the ported 0x82790858 restart is not what the
+**Seamless clock is on for both looks.** In all the water testing done on retail (2026-10-15) it was never seen
+to reset the way ours does in the Rust engine. So the ported 0x82790858 restart is not what the
 console shows; the seamless clock is the default with Better Water off too, and `seamless_clock = false` (mods only)
 gives the restart. Open: how retail hides the restart (consumer of the published value, shader-side wrap, or a second
 clock); a local research note.
@@ -1015,7 +1019,7 @@ body areas, `slow_pca`, `water_time`, tests), `retail_world.wgsl`, `retail_mater
 - After the frame-state fix: University no longer falls back for any water or
   ocean material (52 -> 26; the rest are adverts, transparent environment
   pieces etc., logged by shader since this change); `RETAIL_OCEAN: loaded 30
-  authored PCA frames`; water animates in play on all three spots (user).
+  authored PCA frames`; water animates in play on all three spots.
 - `tools.asset_pipeline.test_ocean_pca`: runs `convert` through the real
   `spawn()` (text-mode pipes) for success and failure.
 - `retail_render` tests pass (water time unit test included) except
@@ -1027,9 +1031,9 @@ body areas, `slow_pca`, `water_time`, tests), `retail_world.wgsl`, `retail_mater
 
 1. Where does retail write `Collision+3481` / `+28`? The wiring above is the
    best match to the evidence; it is not confirmed against retail.
-2. Answered: water is not solid in retail (user footage). Implemented above; drag
+2. Answered: water is not solid in retail (footage). Implemented above; drag
    value and the 4 m depth limit are project choices.
-3. Industrial's sea: retail respawned the player (user's memory), possibly
+3. Industrial's sea: retail respawned the player (from memory), possibly
    out of reach in retail. No collision data exists for it; see section 4.
 5. Water rendering (resolved, see above; kept for the record): static texture on the fountains, black on the
    University reservoir. Cause found: the log says "52 of 8546 world
@@ -1046,8 +1050,8 @@ body areas, `slow_pca`, `water_time`, tests), `retail_world.wgsl`, `retail_mater
    rings. The Thrasher "Hall of Meat" counter seen while floating in retail is a
    separate scoring feature, not checked here.
 7. `water.alpha` look: blurred and tinted cube, anti-tiled normal with swells,
-   calmer small bodies, waves at 0.75x (see above). The user approved the
-   canal look; the size calming and slower waves are waiting on their in-play
+   calmer small bodies, waves at 0.75x (see above). The canal look
+   is approved in play; the size calming and slower waves are waiting on their in-play
    check.
 4. What is surface type 13 (DownTown 88, University 17,790 triangles)? It may be
    related (shallow water or a splash surface) or something unrelated, such as grass.
@@ -1119,7 +1123,7 @@ Open: the look itself (clean, realistic, fitting Skate 3) needs the user's eyes 
   and family 30 renders exactly as before.
 - **Caveat:** University's flowing water has a near-black base texture and reflection cube (data), so the visible
   change is mostly the finer ripples; if it still looks flat, a brighter reflection for flowing water is the next
-  step (the user's call).
+  step.
 - **Verification:** `water_look` tests (off = lane 0, on = 2.0), the world shader naga validation
   (`retail_shader_tests`). Not play-tested.
 - **Open:** ocean swells around the boats (b287 part 2: normal-only, boat positions not known yet).
@@ -1135,7 +1139,7 @@ Open: the look itself (clean, realistic, fitting Skate 3) needs the user's eyes 
   drops into water that is not deep enough for the deep-water plume, `water_splash.rs` spawns the same plume scaled
   by that share. It reads the effective look, so with Better Water off it is 0 and nothing changes. Mod patch key
   `shallow_splash` (0 to 2) in `skate-mods` presentation.
-- **Verification:** committed and pushed with #52 (the full skate-game suite passes on every later push); not play-tested.
+- **Verification:** in `hails-additions` (the full skate-game suite passes on every later push); not play-tested.
 - **Open:** the plume's look in a fountain is the deep-water one scaled down; tune from the next session.
 
 ## Better Water: calm swells on the open sea, 2026-10-19
@@ -1205,7 +1209,7 @@ Open: the look itself (clean, realistic, fitting Skate 3) needs the user's eyes 
 
 ## Better Water: fountain basins keep their own color (2026-10-21, laptop session)
 
-- **Problem:** the user reported the fountain near the PCU library looked bad with Better Water on, as if it
+- **Problem:** reported in play: the fountain near the PCU library looked bad with Better Water on, as if it
   used a wrong texture: the PCU basin read as a flat pale gray-lavender sheet with orange blotches.
 - **Cause [code, reproduced with a verify capture]:** with `fountain_water` on, a flat basin pixel took the donor's
   diffuse (University's large pool `water.default`: its floor texture with leaves), so the fountain showed a pool floor.
@@ -1237,7 +1241,7 @@ Open: the look itself (clean, realistic, fitting Skate 3) needs the user's eyes 
   | Aletown canal (Better Water) | 70..86, 79..96, 88..104 | 18 | 12.7..17.5 |
   | PCU basin, before (b1841cc5 look) | 105, 128, 138 | 33 | 1.8 |
   | PCU basin, matched to the canal | 84, 96, 106 | 22 | 10.0 |
-  | PCU basin, new defaults (user ask: a little more blue-gray tint) | 83, 98, 113 | 30 | 10.9 |
+  | PCU basin, new defaults (a little more blue-gray tint) | 83, 98, 113 | 30 | 10.9 |
 
   Defaults: `fountain_colour` {0.018, 0.024, 0.032} (canal match {0.018, 0.022, 0.026}, then a little more blue-gray on the
   user's look at the capture), `fountain_reflection` 0.15, `fountain_ripple` 7. Reflection 0
@@ -1265,8 +1269,8 @@ Open: the look itself (clean, realistic, fitting Skate 3) needs the user's eyes 
 
 ## Props in water
 
-A sunk prop resting on the floor gets no water forces below `prop_settle_speed` (0.2 m/s) and sleeps (2026-10-28,
-ask 390): docs/hails-additions/27-dynamic-props.md#sunk-props-come-to-rest-moved-props-cull-where-they-are-2026-10-28-user-asks-390-394-research-b651
+A sunk prop resting on the floor gets no water forces below `prop_settle_speed` (0.2 m/s) and sleeps (2026-10-28):
+[doc 27](27-dynamic-props.md#sunk-props-come-to-rest-moved-props-cull-where-they-are-2026-10-28-research-b651)
 
 - **Retail (Better Water off):** water is not solid to props; they fall through to the floor under it, with no lift,
   drag or splash. Evidence: the user's RPCS3 clip (2026-10-26 11:00, at 0:38): a
@@ -1276,7 +1280,7 @@ ask 390): docs/hails-additions/27-dynamic-props.md#sunk-props-come-to-rest-moved
   to the query volume's group) was inferred, and the clip overrules it. Retail has no buoyancy, drag or density code
   for props (b624, high confidence); the only automatic DMO reset is below y -1000 (`82588380`, 0x822272E0).
   Ours: both prop contact loops skip water triangles (`is_water_tag`, `prop_dynamics.rs`).
-- **Better Water (ours, user 2026-10-26):** in deep water a prop bounces, bobs and floats with the
+- **Better Water (ours, 2026-10-26):** in deep water a prop bounces, bobs and floats with the
   water; in shallow water it sinks if heavy and floats near the top if small or light; the heavy dumpster always
   sinks; where the water is deep enough (like the ocean) for the prop to disappear, it fades out as it sinks. (`physics/prop_water.rs`, `PropDynamics::apply_water`):
   - Buoyancy from 8 box samples (octant centers, submerged share each), so a prop tips and settles naturally; the
@@ -1368,7 +1372,7 @@ Water body sizes for the water shader. Maps split one body of water into several
 - **Change (look layer):** `retail_world.wgsl` weights the flowing look by `1 - steep` (the cascade steepness,
   smoothstep 0.55..0.8 of the normal's height), so flat flowing water keeps the look, falls get the retail program and
   the lip blends between them. Family 33 is unchanged.
-- **Basin tuning (user chose to tune, not drop, the basin look):** the speckled, rough canal and pool next to the falls
+- **Basin tuning (the basin look is tuned, not dropped):** the speckled, rough canal and pool next to the falls
   came from `fountain_ripple` 7 (basin wave tilt gain); default now 2. Fountain water (family 30 with the look on) no
   longer gets the reflection blur. Captures at the user's spot (`DEBUG_CAM_POSE` [-215.25, 10.20, 496.95], fov 68.9):
   frame-to-frame wave phase changes the darkness about as much as these values, so the final check is in game.

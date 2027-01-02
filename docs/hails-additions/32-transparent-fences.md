@@ -1,8 +1,8 @@
 # See-through fences and grates: retail `environment.transparent` shading
 
-Branch `fix/transparent-materials` (off `main` `b3c96793`). First written on
-`fix/fence-alpha` (off `hails-additions`); this branch is the port to `main` for
-its own upstream PR (bundle O in [PULL-REQUESTS.md](PULL-REQUESTS.md)).
+Status: merged upstream as #58 (2026-10-09; bundle P in [PULL-REQUESTS.md](PULL-REQUESTS.md)), follow-up in
+[35](35-world-shading-parity.md). Branch `fix/transparent-materials` (off `main` `b3c96793`), first written on
+`fix/fence-alpha` (off `hails-additions`).
 
 ## Problem
 

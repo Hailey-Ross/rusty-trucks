@@ -87,6 +87,8 @@ const SKATE2_DECAL_ZBIAS: u32 = 1 << 12;
 const SKATE2_BACKLIT_ZBIAS: u32 = 1 << 13;
 const SKATE2_TERRAIN: u32 = 1 << 15;
 const SKATE2_BUILDING: u32 = 1 << 16;
+/// The first Skate's materials (`rendering.lit_scale`): texture times baked light times one scale.
+const PLAIN_LIGHT: u32 = 1 << 17;
 
 /// Family 22: Skate 2's `godray.spotlight` light beams, added to the frame.
 const GODRAY_FAMILY: u32 = 22;
@@ -530,8 +532,10 @@ impl FrameStateData {
     /// Turns the world's dynamic-shadow reads on with `floor` as the lightest
     /// value a dynamic shadow can leave on the baked world (see
     /// [`RETAIL_WORLD_SHADOW_FLOOR`]).
-    pub(crate) fn enable_world_shadows(&mut self, floor: Vec3) {
-        self.shadow = floor.clamp(Vec3::ZERO, Vec3::ONE).extend(1.);
+    ///
+    /// `blended`: the first Skate's rule, which fades the baked light toward `floor` by the shadow's strength; w is 2.
+    pub(crate) fn enable_world_shadows(&mut self, floor: Vec3, blended: bool) {
+        self.shadow = floor.clamp(Vec3::ZERO, Vec3::ONE).extend(if blended { 2. } else { 1. });
     }
 
     /// The rows in shader order (shadow, clock, PCA, slow PCA, water look, tint, ocean swell, fountain and basin body, view-dot-light, traffic lights).
@@ -1288,6 +1292,12 @@ pub(crate) fn cascade_bounds(root: &std::path::Path) -> Option<Vec<f32>> {
     cascade_bounds_from_rows(MaterialTuning::load(root).rows.get("rendering.cascade_splits")?)
 }
 
+/// The shadow color of a game that fades its baked light toward one (`rendering.blended_shadow`, the first Skate).
+pub(crate) fn blended_shadow(root: &std::path::Path) -> Option<Vec3> {
+    let [[r, g, b, _]] = MaterialTuning::load(root).rows.get("rendering.blended_shadow")?[..] else { return None };
+    Some(Vec3::new(r, g, b))
+}
+
 fn cascade_bounds_from_rows(rows: &[[f32; 4]]) -> Option<Vec<f32>> {
     let [row] = rows else { return None };
     let bounds: Vec<f32> = row.iter().copied().take_while(|v| *v > 0.0).collect();
@@ -1301,6 +1311,10 @@ pub(crate) struct MaterialTuning {
 }
 
 impl MaterialTuning {
+    fn lit_scale(&self) -> Option<f32> {
+        self.rows.get("rendering.lit_scale")?.first().map(|row| row[0])
+    }
+
     /// The disc's `m_params` rows of one shader.
     pub(crate) fn shader_rows(&self, shader: &str) -> Option<&[[f32; 4]]> {
         self.rows.get(shader).map(Vec::as_slice)
@@ -2122,7 +2136,8 @@ fn material_multiplier(family: u32, tuning: &MaterialTuning, shader: &str) -> f3
     let fallback = match family {
         ADVERTISEMENT_FAMILY => ADVERTISEMENT_M_PARAMS_Y,
         12 | INCANDESCENT_TRANSPARENT_FAMILY => 1.,
-        _ => return 1.,
+        // The first Skate lights every surface by one scale of its own (squared, as the light is).
+        _ => return tuning.lit_scale().unwrap_or(1.),
     };
     tuning
         .rows
@@ -2235,7 +2250,9 @@ impl Request {
         } else {
             definition.scalar("detailNormalUVScale").unwrap_or(0.)
         };
-        let flags = u32::from(normal.is_some())
+        let lit_scale = tuning.lit_scale();
+        let flags = if lit_scale.is_some() { PLAIN_LIGHT } else { 0 }
+            | u32::from(normal.is_some())
             | (u32::from(detail.is_some() && detail_scale > 0. && !terrain) << 1)
             | (u32::from(
                 macro_map.is_some()
@@ -2319,7 +2336,7 @@ impl Request {
                 } else if skate2 != 0 {
                     skate2_params(skate2, definition.family, &definition.shader)
                 } else {
-                    Vec4::new(0.3435, 0.02, 1., 0.45)
+                    Vec4::new(0.3435, 0.02, lit_scale.unwrap_or(1.), 0.45)
                 },
                 // Authored by the map's sky package; the defaults evaluate to no
                 // fog at all, so a map without one is unchanged.
@@ -2960,6 +2977,7 @@ impl Plugin for RetailRenderPlugin {
                 MaterialPlugin::<WorldMaterial>::default(),
                 MaterialPlugin::<crate::retail_sky::SkyMaterial>::default(),
                 crate::retail_character::CharacterLightingPlugin,
+                (crate::skate1_character::Skate1CharacterPlugin, crate::skate2_character::Skate2CharacterPlugin),
                 crate::living_world::vehicle_material::VehicleMaterialPlugin,
                 crate::living_world::ped_material::PedMaterialPlugin,
                 crate::custom_prop_material::PropMaterialPlugin,
@@ -2997,6 +3015,23 @@ pub(crate) fn world_changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blended_shadow_color_turns_the_first_games_rule_on() {
+        let root = std::env::temp_dir().join(format!("skate-blended-shadow-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("private")).unwrap();
+        let file = root.join("private/render-parameters.json");
+        std::fs::write(&file, r#"{"rendering.blended_shadow": [[0.25, 0.5, 0.75, 0.0]]}"#).unwrap();
+        assert_eq!(blended_shadow(&root), Some(Vec3::new(0.25, 0.5, 0.75)));
+        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(blended_shadow(&root), None);
+        std::fs::remove_dir_all(&root).unwrap();
+        let mut state = FrameStateData::default();
+        state.enable_world_shadows(Vec3::splat(0.5), true);
+        assert_eq!(state.shadow.w, 2.);
+        state.enable_world_shadows(Vec3::splat(0.5), false);
+        assert_eq!(state.shadow.w, 1.);
+    }
 
     #[test]
     fn cascade_bounds_come_from_the_split_row() {
@@ -3784,9 +3819,9 @@ mod tests {
         assert_eq!(RETAIL_WORLD_SHADOW_FLOOR, Vec3::new(0.05, 0.09, 0.13));
         assert_eq!(WorldShadowSettings::default().floor, RETAIL_WORLD_SHADOW_FLOOR);
         let mut state = FrameStateData::default();
-        state.enable_world_shadows(RETAIL_WORLD_SHADOW_FLOOR);
+        state.enable_world_shadows(RETAIL_WORLD_SHADOW_FLOOR, false);
         assert_eq!(state.shadow, RETAIL_WORLD_SHADOW_FLOOR.extend(1.), "w gates the shader reads");
-        state.enable_world_shadows(Vec3::new(-1., 0.5, 2.));
+        state.enable_world_shadows(Vec3::new(-1., 0.5, 2.), false);
         assert_eq!(state.shadow, Vec4::new(0., 0.5, 1., 1.), "a mod value is clamped to 0..1");
     }
 
@@ -4050,8 +4085,8 @@ mod tests {
     fn transparent_environment_shader_matches_retail() {
         let src = include_str!("retail_world.wgsl");
         // transparentenvironment_defaultPS 39, 43, 53: alpha-scaled light, alpha^2 out.
-        assert!(src.contains("if fam == 13u || fam == 16u { lin = lml*d*a.a; }"));
-        assert!(src.contains("if fam == 13u || fam == 16u { alpha *= alpha; }"));
+        assert!(src.contains("if fam == 13u || fam == 16u { lin = lml*d*select(a.a,1.0,plain); }"));
+        assert!(src.contains("if (fam == 13u || fam == 16u) && !plain { alpha *= alpha; }"));
         assert!(src.contains("if fam >= 7u { alpha = a.a; }"));
         // Shadowed lightmap and the m_params multiplier like the other world families.
         assert!(src.contains("(fam<=8u || fam==13u || fam==16u || fam==17u)"));
@@ -4121,6 +4156,8 @@ mod tests {
         tuning.rows.insert("advertisement.default".into(), vec![[0.4, 0.5, 0., 0.]]);
         assert_eq!(material_multiplier(ADVERTISEMENT_FAMILY, &tuning, "advertisement.default"), 0.5);
         assert_eq!(material_multiplier(1, &tuning, "environment.default"), 1.);
+        let lit = MaterialTuning { rows: [("rendering.lit_scale".to_owned(), vec![[2.89, 0., 0., 0.]])].into(), ..Default::default() };
+        assert_eq!(material_multiplier(1, &lit, "environment.default"), 2.89);
         // baseincandescent / videoscreen (family 12): m_params.y from the row.
         tuning.rows.insert("incandescent.videoscreen".into(), vec![[0., 0.25, 0., 0.]]);
         assert_eq!(material_multiplier(12, &tuning, "incandescent.videoscreen"), 0.25);

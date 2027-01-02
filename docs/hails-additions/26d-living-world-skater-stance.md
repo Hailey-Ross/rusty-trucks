@@ -158,7 +158,7 @@ flip, and its target is the whole recorded skater frame, not a per-node fold aga
 - **Default drawing stays the fix 23 per-node fold (`PerNode`), NOT RETAIL YET** (interim decision
   until the user decides). Reason, measured: drawing the retail target without retail's fakie / switch clips and
   stance mirror shows every stretch retail rides fakie or switch (character forward against travel) as riding
-  backwards, the bug the user reported. `riding_entry` is a mod option and the target default once the stance mirror
+  backwards, the bug reported in play. `riding_entry` is a mod option and the target default once the stance mirror
   lands. The cursor latches the flip under either rule.
 - `steer_input` + `ChainConfig::steer_dead_zone_deg` / `steer_full_deg` (2 / 10 deg): data with retail defaults for
   the simulated tier. The replay tier has no steering; nothing calls it there.
@@ -323,7 +323,7 @@ are drawn as recorded.
   `sub_82C0B9C0` (`skate_core::physics::truck_frames`), and the rigid-body wheel solve. There is no turn rate or yaw
   response constant on the AI side to port into the replay puppet; the rate is whatever the board physics produces.
 - Decision (2026-10-08): no fitted turn rate for the puppet. The 0.2 s switch blend stays, labeled NOT RETAIL
-  YET in `ChainConfig::blend_seconds`. The faithful fix is the simulated NPC tier (PR #52 checklist item), where the
+  YET in `ChainConfig::blend_seconds`. The faithful fix is the simulated NPC tier, where the
   AI steer drives the ported riding physics.
 
 **Evidence: off-board steer `sub_82471070` [code + data].** `sub_8246ACF0` calls it with controller `+824` when the

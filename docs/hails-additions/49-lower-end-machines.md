@@ -741,7 +741,7 @@ the size of the difference is not proven beyond run-to-run noise.
 Next candidates from b1159, in order: split the fixed step's cost (trace-all, measurement only), then run
 `advance_peds` per actor on the compute pool like `npc_sim` (`npc_sim.rs:859`); cull skinned actors with
 padded bounds instead of `NoFrustumCulling` (11 places); write transforms only on change; batch start-up mesh
-uploads (ask 778, parked); a 40 / 45 FPS cap for handhelds (the list today is 0, 30, 60, 90, 120, 144, 165, 240).
+uploads (parked); a 40 / 45 FPS cap for handhelds (the list today is 0, 30, 60, 90, 120, 144, 165, 240).
 
 ## Fixed step split (2026-12-26)
 

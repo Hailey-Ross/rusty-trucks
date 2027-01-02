@@ -50,6 +50,8 @@ pub struct RollingTuning {
     /// `662CEE73D2E3FE2F` = 15000, mode 2 `AB87C3D1EDDDDCBC` = 15000).
     pub slide_kmh: f32,
     pub slide_level: [i32; 2],
+    /// Rolling surface to Class_rolling selector, for a game whose program differs from [`selector`].
+    pub patches: Option<std::collections::BTreeMap<i32, i32>>,
 }
 
 impl Default for RollingTuning {
@@ -61,6 +63,7 @@ impl Default for RollingTuning {
             slide_eq: 7,
             slide_kmh: 15.0,
             slide_level: [15000, 15000],
+            patches: None,
         }
     }
 }
@@ -68,6 +71,14 @@ impl Default for RollingTuning {
 impl RollingTuning {
     fn kmh(&self, selector: i32) -> f32 {
         self.layer_kmh[selector.clamp(0, 15) as usize]
+    }
+
+    /// The selector of a surface that plays a patch; `None` for a grain surface.
+    pub fn patch(&self, surface: i32) -> Option<i32> {
+        match &self.patches {
+            Some(own) => own.get(&surface).copied(),
+            None => (!grain_surface(surface)).then(|| selector(surface)),
+        }
     }
 }
 
@@ -381,10 +392,9 @@ impl Rolling {
             }
             let m = member(new, s.soft_wheels);
             self.key = (!m.default_tuning).then_some((new, s.soft_wheels));
-            let grain = grain_surface(new);
+            let patch = t.rolling.patch(new);
             if new != self.surface[other] {
-                if !grain {
-                    let sel = selector(new);
+                if let Some(sel) = patch {
                     self.selector[truck] = sel;
                     let w = class_rolling_words(0, sel, new);
                     cmds.push(Command::Post { slot: Slot::RollingSurface(truck as u8), class: CLASS, words: w.clone() });
@@ -395,7 +405,7 @@ impl Rolling {
                 }
                 self.live[truck] = true;
             }
-            self.grain[truck] = grain;
+            self.grain[truck] = patch.is_none();
         }
     }
 
@@ -815,6 +825,14 @@ mod tests {
         assert_eq!(words, &vec![32767, 65536, 4096, 5000, 0, 0, 3, 0, 1019, 1017, 1018, 1007]);
         let Command::Redeliver { words, .. } = &up[1] else { panic!() };
         assert_eq!(words[11], 1009);
+    }
+
+    #[test]
+    fn a_game_can_give_metal_its_own_patch() {
+        let mut t = RollingTuning::default();
+        assert_eq!((t.patch(9), t.patch(7)), (None, Some(1)));
+        t.patches = Some([(9, 4)].into());
+        assert_eq!((t.patch(9), t.patch(7)), (Some(4), None));
     }
 
     #[test]

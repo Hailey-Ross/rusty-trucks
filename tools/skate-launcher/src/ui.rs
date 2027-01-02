@@ -662,6 +662,7 @@ impl App {
             "menu" => self.open(PageKind::Main),
             "games" => { let mut p = self.games_page(); p.sel = p.items.len() - 1; self.pages.push(p); }
             "found" => { self.at = self.shelf().iter().position(|g| !g.playable()).unwrap_or(0); }
+            "older" => { self.at = self.shelf().iter().position(|g| g.playable() && g.title.older_id().is_some()).unwrap_or(0); self.open_game(); }
             "ps3" => self.switch_console(),
             "optins" => self.open(PageKind::OptIns),
             "versions" => { let p = self.versions_page(); self.pages.push(p); }
@@ -746,17 +747,26 @@ impl App {
     /// A on the start screen.
     fn open_game(&mut self) {
         let page = match self.current() {
-            Some(g) if !g.playable() => self.found_page(g),
+            Some(g) if !g.playable() || g.title.older_id().is_some() => self.found_page(g),
             None if !self.games.is_empty() => self.games_page(),
             _ => self.main_page(),
         };
         self.pages.push(page);
     }
 
+    /// The older game on the start screen, when the engine plays it.
+    fn older(&self) -> Option<&'static str> {
+        self.current().filter(|g| g.playable()).and_then(|g| g.title.older_id())
+    }
+
     /// START/STOP: plays the selected version; on a page about something else it is SET.
     fn play_now(&mut self, ctx: &egui::Context) {
         match self.top() {
             PageKind::Picker if self.current().is_some_and(|g| !g.playable()) || (self.current().is_none() && !self.games.is_empty()) => return self.open_game(),
+            PageKind::Picker | PageKind::Found if self.older().is_some() => {
+                if self.top() == PageKind::Picker { self.open_game(); }
+                return self.activate(ctx);
+            }
             PageKind::Picker => { let p = self.main_page(); self.pages.push(p); }
             PageKind::Main => {}
             _ => return self.activate(ctx),
@@ -787,6 +797,13 @@ impl App {
         let about = vec![format!("Console: {}", g.console.name()), format!("Where: {}", g.path.display())];
         let item = |t: &str, h: &str, action: Action| Item { text: t.into(), hint: h.into(), on: true, records: about.clone(), action, ..Default::default() };
         let mut items = Vec::new();
+        if let Some(id) = g.title.older_id().filter(|_| g.playable()) {
+            let first = "The first play gets the game ready from your own disc. This takes a while and needs to happen only once.";
+            items.push(item(&format!("Play {}", g.title.name()), if g.state == State::Ready { "Starts the game." } else { first }, Action::BeginLabel { entry: "rust-game".into(), label: id.into() }));
+            items.push(item("Your games", "Every Skate game the launcher found.", Action::Open(PageKind::Games)));
+            items.push(item("Launcher menu", "Versions, tools and setup.", Action::Open(PageKind::Main)));
+            return Page { kind: PageKind::Found, title: g.title.name().into(), items, ..Default::default() };
+        }
         if (g.title, g.console) == (Title::Skate3, Console::Ps3) && self.entries().iter().any(|e| e[4] == "retail") {
             items.push(item("Play in RPCS3", "Starts the PlayStation 3 game in RPCS3.", Action::Open(PageKind::Retail)));
         }
@@ -804,7 +821,7 @@ impl App {
             self.pages.push(text_page("Not added", vec![why], None));
             return;
         };
-        if game.playable() && query(&self.exe, &["config-get"]).iter().any(|l| l.trim_end() == "disc") {
+        if game.playable() && game.title == Title::Skate3 && query(&self.exe, &["config-get"]).iter().any(|l| l.trim_end() == "disc") {
             let file = self.state_dir.join("config-set.json");
             let _ = std::fs::write(&file, serde_json::json!({ "disc": path }).to_string());
             let _ = query(&self.exe, &["config-set", &file.to_string_lossy()]);
@@ -1883,18 +1900,19 @@ mod tests {
 
     #[test]
     fn the_start_screen_turns_through_one_consoles_games() {
-        let mut a = app(&[(Title::Skate3, Console::Xbox360, State::Ready), (Title::Skate2, Console::Xbox360, State::Found), (Title::Skate3, Console::Ps3, State::Found)]);
+        let mut a = app(&[(Title::Skate3, Console::Xbox360, State::Ready), (Title::Skate1, Console::Xbox360, State::Found), (Title::Skate3, Console::Ps3, State::Found)]);
         let shown = |a: &App| a.current().map(|g| (g.title, g.console));
         assert_eq!(shown(&a), Some((Title::Skate3, Console::Xbox360)));
         assert!(a.picker().note.starts_with("Ready to play"));
         a.steer(0, 1);
-        assert_eq!(shown(&a), Some((Title::Skate2, Console::Xbox360)));
-        assert!(a.picker().note.contains("can't play it yet"));
+        assert_eq!(shown(&a), Some((Title::Skate1, Console::Xbox360)));
+        assert!(a.picker().note.contains("The first play gets it ready"));
         a.steer(0, 1);
         assert_eq!(shown(&a), Some((Title::Skate3, Console::Xbox360)), "wraps");
         a.steer(0, -1);
         a.switch_console();
         assert_eq!(shown(&a), Some((Title::Skate3, Console::Ps3)), "the first game of the other console");
+        assert!(a.picker().note.contains("can't play it yet"));
         let tabs = a.picker().tabs;
         assert_eq!(tabs.iter().map(|t| (t.games, t.on)).collect::<Vec<_>>(), [(2, false), (1, true)]);
     }
@@ -1909,6 +1927,17 @@ mod tests {
         a.open_game();
         assert!(a.top() == PageKind::Found);
         assert!(a.pages.last().unwrap().items.iter().all(|i| !i.text.starts_with("Play")), "nothing to play");
+    }
+
+    #[test]
+    fn an_older_game_has_its_own_play_row() {
+        for (title, id, state, hint) in [(Title::Skate2, "skate2", State::Ready, "Starts"), (Title::Skate1, "skate", State::Found, "The first play")] {
+            let mut a = app(&[(title, Console::Xbox360, state)]);
+            a.open_game();
+            let first = &a.pages.last().unwrap().items[0];
+            assert!(a.top() == PageKind::Found && first.text == format!("Play {}", title.name()) && first.hint.starts_with(hint));
+            assert!(matches!(&first.action, Action::BeginLabel { entry, label } if entry == "rust-game" && label == id));
+        }
     }
 
     #[test]

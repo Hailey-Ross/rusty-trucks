@@ -1,13 +1,13 @@
 # Living world: NPC skaters design (part of doc 26)
 
-Status: design, 2026-10-04; milestone M1 (data) is done (see `skaters-data.md`). Retail findings and their evidence:
+Status: built and in `hails-additions`; [doc 26](../26-living-world.md) describes what the game does today. This is the design of 2026-10-04,
+kept as written. Its data step: `skaters-data.md`. Retail findings and their evidence:
 the local NPC skaters research note (tags: [code] = retail code, [data] = disc data, [recomp] = observed in the
 recomp; the code is the source of truth). Credit: the TU3 (title update 3) static recompilation (skate3recomp by @mchughalex, rexglue SDK, Xenia)
 as the reference for how the retail code is used; no game code or data is copied, the disc data is read at setup like every other
 asset.
 
-**One PR (user, 2026-10-04): NPC skaters and all ped work ship upstream as one combined PR.** The phases below are
-internal milestones of that PR. Parts marked **[shared]** are designed once for both NPC skaters and peds (and
+The phases below are the internal steps of one piece of work, NPC skaters and pedestrians together. Parts marked **[shared]** are designed once for both NPC skaters and peds (and
 later traffic); the ped design (`peds-design.md`) uses the same names.
 
 ## 1. What retail does (summary)
@@ -158,7 +158,7 @@ Rule: values come from setup data or are code constants documented with their ad
   NPCs are removed on disable, the local player's behavior is identical with NPCs disabled (regression-check
   state-log comparison), performance budget (3 simulated + replay NPCs within the frame-time target; skill
   optimization measurements).
-- **User testing:** in-game only (no comparison pages).
+- **Play testing:** in game.
 
 ## 7. Phased plan (internal milestones of the one living-world PR)
 | # | milestone | contents | size | shared with peds |
@@ -175,14 +175,13 @@ Scope notes (2026-10-04 answers): parks get no NPC skaters; no on/off switch in 
 "A.I. Skaters" option comes with Free Play, if ever); fixed time of day; zombie mode (cheat) turns ambient NPC skaters
 off; the character pool is the pros plus recruited teammates (record byte +9), not `ambient_skater_01..09`, so M1
 must convert the teammates' looks from the save / customizer data rather than only marquee recipes.
-The PR can be opened as a draft after M4 (visible, moddable NPC skaters on recorded lines) with M5-M8 landing as
-further commits; the PR description keeps a checklist per milestone.
+This design is history: the NPC skaters are in `hails-additions`, see [doc 26](../26-living-world.md).
 
 ## 8. Questions for the user (retail mechanics): answered 2026-10-04
 1. ~~Options switch for AI skaters?~~ User: no AI skaters on/off option. **Code/data disagree for one mode:** the
    offline **Free Play** options screen (pause menu "Free Play: Disable career mode and play using custom options")
    has "A.I. Skaters" On/Off next to Traffic and Pedestrians; it only applies in Free Play (mode 3, `0x830B7AE8+340`).
-   Career free roam has no switch. The Free Play mode, with this option, is in scope of this PR (user, 2026-10-04).
+   Career free roam has no switch. The Free Play mode, with this option, is in scope of this PR (2026-10-04).
 2. ~~NPC skaters in the parks?~~ No (user; the data has no lines there). Parks spawn none.
 3. ~~Recruited team members in free roam?~~ **Yes (code + data):** recruited `teammate_01..04` are in the ambient
    pool with the pros (record byte +9), scored the same way; the Call Skater menu can also request them. The generic

@@ -1,8 +1,10 @@
 # 31: Retail menus: menu data, hook registry, mod API (milestone 1) and settings value model (milestone 2)
 
-Branch: `ui/retail-menus` (from `main` b3c96793). Own upstream PR when ready (not part of the audio or living-world
-PRs). This milestone adds data, hooks and the mod API only; nothing is drawn yet and the current overlay menus
-(`graphics_menu.rs`, `modding/menu.rs`) are unchanged.
+Status: milestones 1 to 4 merged upstream as #59 (2026-10-09); everything after them is in `hails-additions`. The retail menus are
+the default since 2026-10-11 ([swap-in](#swap-in-the-retail-menus-are-the-default-2026-10-11)); the PC overlay stays on Guide / F1.
+
+Milestone 1 (branch `ui/retail-menus`, from `main` b3c96793) added data, hooks and the mod API only; nothing was drawn yet
+and the overlay menus (`graphics_menu.rs`, `modding/menu.rs`) were unchanged.
 
 ## Problem
 
@@ -1388,7 +1390,7 @@ announcer speech). Without the decode, ped speech is chosen and logged but silen
   `SKATE_SETUP_SPEECH=1` to the setup helper when the install's saved choice is on (logged
   `SETUP: speech decode asked for`). Off keeps the decoded takes; setup skips the decode from the next refresh.
 - `SKATE_VERIFY_MENU=optin` opens the overlay on the group for screenshots.
-- 2026-11-23 (USER-ASKS 720): the Ped Speech row is removed; setup always decodes the speech (doc 26b "Opt-in
+- 2026-11-23: the Ped Speech row is removed; setup always decodes the speech (doc 26b "Opt-in
   switches in the PC overlay", "Always on").
 - 2026-10-17: opt-ins move out of Graphics into their own section of the guide overlay. The
   group is now its own rail section, **Opt-Ins** (key `OPT_INS`, after Extras, section 5), with the same rows and
@@ -2027,14 +2029,14 @@ pass and recomp timing run), research b581 (port plan); claims below verified.)
 - **Tests:** `skate_core::tips_loader::tests` (5: line pick, panel buckets, Stats joining, cycle, load sequence);
   `skate_data::tips_loader::tests::the_retail_tips` (data-gated); `apt_stage::tests::retail_loading_screen_shows_a_tip`
   (data-gated: a set with the movie); the map transition tests.
-- **FE fade rate: 60 updates a second** (2026-10-24, USER-ASKS 326). The user's retail video (PS3 game in RPCS3,
+- **FE fade rate: 60 updates a second** (2026-10-24). The user's retail video (PS3 game in RPCS3,
   clip of 2026-10-21 08:45, 60 fps) fades back in after a Challenge Map teleport's load in 25
   frames (19.38 to 19.80 s), the brightness falling by 0.04 of full (3.75 of 93.8) on every 1/60 s frame [video]; the
   recomp's `LSRATE` counts 303 fade updates in 5 s with a 16 ms step [trace]. `FeFadeParams::RETAIL.tick_hz` is now 60
   (a fade 0.42 s instead of 0.83 s); the load sequence, its 4 black updates and the Trick Guide's state-4 count run on
   the same ticks. The fade runs in the FE update `sub_825D8B50`; the pause blur's tick `sub_825D8E68` is called from
   `sub_825D9168` and the menu key repeat from the input channel update, so their 30 Hz stays assumed (not measured).
-- **RNG, "shown before", end-of-load black (2026-10-25, USER-ASKS 334; research
+- **RNG, "shown before", end-of-load black (2026-10-25; research
   research b588, verified the reset and the hold in the recomp code):**
   - RNG [code]: the tips object builds its own generator once (constructor `sub_82605860`, T+244; `next()` =
     `sub_82970628`, a cascaded-sum generator over six words), seeded from the shared game generator `sub_82A8AF10`
@@ -2055,7 +2057,7 @@ pass and recomp timing run), research b581 (port plan); claims below verified.)
   - Still open: which thread drives that counter on the console; `sub_82709068`'s branch on byte 0x830B7C2B that skips
     the release; T+300 / T+304 (every third open sets a flag, likely the online fetch throttle).
 - **Startup load: NOT RETAIL (ours, by design):** see "Startup: not shown, by design" below.
-- **Stats panel (2026-10-25, USER-ASKS 334):** filled from the player's career stats, see "Career stats" below.
+- **Stats panel (2026-10-25):** filled from the player's career stats, see "Career stats" below.
 - **Game run (2026-10-24, scripted `SKATE_MAP_SWITCH` BlackBoxPark -> University, the scratch menu set with the movie):**
   request 39.03, black 39.86 (0.83 s, `fe_fade` then at 30 updates), FE 52 open and its intro done at once (clear 40.03),
   commit 43.51, slices done 43.98, black 44.96, close, clear 45.99 (`RETAIL_MENUS fade` / `open loading screen` log
@@ -2063,7 +2065,7 @@ pass and recomp timing run), research b581 (port plan); claims below verified.)
   out like the recomp's screen (a local screenshot). Fixed on the way: the PC
   overlay forced itself open on every transition, so the stage never saw a load without it; it now stays closed when
   the front end has its loading screen (`LoadingCover::available`).
-- **Differences to the recomp shot (2026-10-24 evening, USER-ASKS 326):** a full-size recomp shot of the loading
+- **Differences to the recomp shot (2026-10-24 evening):** a full-size recomp shot of the loading
   screen (scripted Challenge Map teleport, `SHOT_FULL=1`, local screenshots) settled them:
   - **Screen edge offset.** "Loading..." sits at x 100 of 1280 in the recomp, 236 in ours: the movie places `mLoading`
     at 98 + `Screen_EdgeOffset`, and our boot sent `SetScreenEdgeOffset "136"`. Retail sends that only when a display
@@ -2082,15 +2084,15 @@ pass and recomp timing run), research b581 (port plan); claims below verified.)
     it is up exactly while the loading screen is (26.5 to 31.3 s of the run). Ours now calls `Load_EnableTag(true)`
     when FE 52 opens and `Load_HideTag()` when it closes (`retail_menu_stage::load_tag`); a menu set without the
     layer runs without it. Retail's own caller is the main table native EnableLoadingTag `825A9EC0` (not traced).
-- **Moddability (2026-10-24, USER-ASKS 326):** `sdk.loading` (capability `loading` 1, `sdk/ENGINE_API.md` "Loading
+- **Moddability (2026-10-24):** `sdk.loading` (capability `loading` 1, `sdk/ENGINE_API.md` "Loading
   screen"): a mod's hint and Coach Frank lines by key (string ids localized, other text as written), joined to the
   retail lines when the screen opens; `retail(false)` leaves only mods' lines on a panel mods fill; `hold` / `release`
   keep a running load's screen up past the engine's own work, at most 30 s (`tips_loader_host::LoadingMods`,
   `MAX_MOD_HOLD_SECS`); all of it goes with the mod (`retail_menus::clear_owner`). The movie is replaceable through
-  the menu movie overrides. Panel timings and events (2026-10-25, USER-ASKS 334): `sdk.loading.timing({show, outro})`
+  the menu movie overrides. Panel timings and events (2026-10-25): `sdk.loading.timing({show, outro})`
   (1 to 120 s / 0 to 10 s, retail 9.0 / 0.5; the newest mod wins, gone with the mod; `LoadingMods::timing`, set on the
   screen when it opens) and `loading_opened` / `loading_closed` on every mod's `on_event` with the map being loaded.
-- **Loads picked in the PC overlay (2026-10-25, USER-ASKS 334):** they kept the overlay open with its progress text
+- **Loads picked in the PC overlay (2026-10-25):** they kept the overlay open with its progress text
   (the known issue "loads started from the PC menu still show the PC menu's progress text"). The overlay now closes
   when a load starts and the loading screen covers it like any other load (`graphics_menu` transition branch,
   `retail_menu_stage` load step); a menu set without the movie still gets the overlay's progress text.
@@ -2099,7 +2101,9 @@ pass and recomp timing run), research b581 (port plan); claims below verified.)
   playable (doc 31 "Startup loading screen"), so there is no load left for the tips loader to cover (b581 3c
   option (i)). NOT RETAIL (ours).
 
-## Career stats (2026-10-25, USER-ASKS 334)
+<a id="career-stats-2026-10-25-user-asks-334"></a>
+
+## Career stats (2026-10-25)
 
 The loading screen's Stats panel shows the player's career stats, as retail does offline. Research
 research b589 (verified the table rows, enabled bytes and labels in the image and
@@ -2147,7 +2151,7 @@ research b589 (verified the table rows, enabled bytes and labels in the image an
     time holding it counts, in total and for its EMovableObjectType (type record +0x120, `Hash_7C228713E283E89B`, 52
     kinds); row 1 is how many kinds have any time. Ours: `record_moved`, saved as `moved_<kind>`.
   - Peds and cars jumped over (stats rows 25 and 27): doc 42 DidAchievement, groups 0 and 1.
-- **Rows fed (2026-10-25, USER-ASKS 335; research b590, checked the bail-end
+- **Rows fed (2026-10-25; research b590, checked the bail-end
   writer 0x8250F820, the trick-end writer 0x82773D98 and the move-end writer 0x82774230 itself):**
   - Time played (8; retail 0x825D8B50 adds the game tick while the game state is 5; ours the fixed step outside map
     loads), distance on the board (7) and on foot (9), skitching distance and time (11, 12; while the skitch state
@@ -2163,13 +2167,13 @@ research b589 (verified the table rows, enabled bytes and labels in the image an
     its distance when it finally ends.
   - Body flips: an attempt (17) on the first tick of a flip (82DA8EB8 latch), the landed count (16) when a landed air
     ends (0x82773C00, |P+0x2674|); row 17 shows the percent of 16 over 17.
-  - Pushes (19) and mongo pushes (20) (2026-10-25, USER-ASKS 340; checked 0x82DB6EC0 at 0x82DB7B58..7C18 in the
+  - Pushes (19) and mongo pushes (20) (2026-10-25; checked 0x82DB6EC0 at 0x82DB7B58..7C18 in the
     recomp code): while the processed state word +2468 (0x9A4) has the pushing bit 25, the push is a mongo push when
     bit 26 equals (animation output +10371 riding switch == +10374 regular stance), else a regular one; each kind is
     pulsed on its rising edge (Q+0xA3 / Q+0xA4, mongo checked first, last tick's kinds latched in +1296 bits 22 / 23)
     and 0x82775328 adds 1 to the row. Ours: `career_stats::PushLatch` on the published `flags_2468` and the animation
     packet's `regular_stance` / `riding_switch`, in `career_stats_host::track`.
-  - Hall of Meat bail record, first part (2026-10-25, USER-ASKS 340; research b592,
+  - Hall of Meat bail record, first part (2026-10-25; research b592,
     checked 0x82DAF1D8 at 0x82DAF624..F70C and 0x82510990 itself): retail's per-skater tracker updates every tick of
     the bail and 0x8250F820 adds it to the rows at bail end. Time in bail (45): ticks while the body is not at rest
     (wipeout `over_599` clear) and the gate `[[skater+8]+452]` is 0 (meaning open; ours: always 0). Push offs (40):
@@ -2373,8 +2377,6 @@ window shown at 10 s with the splash gone; `STARTUP_LOADING done in 5170 ms`, no
   is a custom implementation later).
 - Retail stops the settings row count at a hidden row; the registry skips hidden rows instead (identical for the only
   retail case, the SFX pack row, which is last on its screen).
-- Next milestones (settings model done, above): APT player gaps, host side (Game / CoreMenu objects, fe
-  sounds, input repeat), then swapping in the retail menus with the current features as hooks.
 
 ## Challenge Map: movie export and hooks for every map node (2026-10-18, in progress)
 
@@ -2506,7 +2508,7 @@ working.
 
 ## Standalone skate-data examples build again (2026-10-19)
 
-Problem (PR #52 next item 7): `cargo check -p skate-data --examples` failed in two examples that include skate-game
+Problem: `cargo check -p skate-data --examples` failed in two examples that include skate-game
 sources by `#[path]`. `apt_data` called `apt_vm::Vm::construct`, folded into the VM's opcode handling upstream
 (`ddc30284`, 2026-09-14). `scoring_flow_data` set `Frame::nollie` (the field is gone; `regular`, `player_basis`,
 `board_basis`, `reckoning_up` and `front_flip` were added) and its included `scoring_runtime.rs` / `apt_scene.rs` now
@@ -2566,8 +2568,8 @@ Follow-up (laptop 2026-10-19 12:32): the start-up check said "game files current
 
 ## Extras and cheat codes (FE 18, FE 46) (2026-10-19)
 
-Problem (PR #52 next item 8): the Free Play pause row Extras opened our PC overlay's EXTRAS page; retail opens FE 18,
-whose first row takes a cheat code (the zombie cheat). User choices (2026-10-19): cheat entry = "On-screen keyboard";
+Problem: the Free Play pause row Extras opened our PC overlay's EXTRAS page; retail opens FE 18,
+whose first row takes a cheat code (the zombie cheat). Choices (2026-10-19): cheat entry = "On-screen keyboard";
 rows 1-3 (console shoe / pre-sell codes) = "Unlock directly"; Licenses / Credits = "Our licenses + grayed credits".
 
 Root cause / evidence (research b320, `b304-retail-cheat-screen.md`,
@@ -2620,7 +2622,7 @@ looked at in the running game (keyboard look, popup over the keyboard).
   exit when the launch would restart into Refresh Game Files (laptop 2026-10-19: it printed READY with v9 menus while
   the game reads v10, so a play session became a refresh).
 
-## The cheat entry in the menus' popup style (2026-10-22, USER-ASKS 239)
+## The cheat entry in the menus' popup style (2026-10-22)
 
 - **Problem:** the cheat entry screen needs a better UI and implementation. The keyboard was a generic Bevy panel (system font, flat dark box, button help as wrapping text) over the unblurred game, unlike every other menu screen.
 - **Retail:** FE 46 opened the Xbox system keyboard (b305), so the look is ours: the menus' popup style (2026-10-22).
@@ -2632,7 +2634,7 @@ looked at in the running game (keyboard look, popup over the keyboard).
   - The game blurs behind FE 46 like behind the menus (ours; mods can turn it off per screen).
   - Input is unchanged: pad grid, A type, X delete, Y shift, Start done, B back; PC typing, Backspace, Enter, Escape. The PC key map only binds arrows, F8, Enter and Backspace, so typed letters and Space never double as pad keys.
 - **Verification:** `keyboard_draws_frame_keys_and_prompts_on_the_stage` (frame pieces, every key, five prompts, all on the stage, one lit key, nothing while hidden or closed). Automated runs (`SKATE3_RETAIL_MENUS_KEYS`, pause menu > Options > Extras > Enter Cheat Code): the panel draws in the retail look; "zombie" typed on the pad grid and Start gives "Zombie Mode Enabled". Not yet seen by the user in play.
-- **Open:** PC typing on the laptop (ask 110) is not confirmed: the `TEXT_ENTRY typed` lines will show it in the next session.
+- **Open:** PC typing on the laptop is not confirmed: the `TEXT_ENTRY typed` lines will show it in the next session.
 ## Credits (FE 25): WIP, row grayed (2026-10-22)
 
 - **Retail [code / data, research b489, template and screen record verified]:** template 30 `Credits` (`extras/credits.swf`, only in fedynamic.big), screen `0bdb6ab1cb803a1b` (suspends gameplay, no blur, no movie input). The lines come from `data\credits\credits.txt` in miscload.big (Latin-1, `<font> <size> <spacing> "<text>"`, `#ID_` ids localized, `\n` / `^` splits); the movie asks for them through `FECredits` (GetNumCredits, GetFontSize, GetLineSpacing, GetLineOffset, GetLine, ExitCredits), scrolls them itself and calls ExitCredits after the last; B pops the screen.
@@ -2668,9 +2670,9 @@ looked at in the running game (keyboard look, popup over the keyboard).
 
 - **Retail [code / data, research b543 / b544 / b545 / b562; key and modes verified]:** FE 62 (info record 0x83026088 + 62 x 24, key `6abd6ed78ce7e627`, disc index 60; suspends gameplay, no blur, movie input) opens template 107 `SpawnSkater` (`cas/spawnskater.swf`). The crossbar sets FE 62 +0x40 before the push: 200 for Free Play, 100 for Call Skater (b307); the movie's prototype has `eScreenMode_SkateWith` 100, `_Freeskate` 200, `_DemoPublic` 300 and states `State_UpdateList` 1, `State_UpdateButtonHelp` 2 [data]. Host object `SkaterSpawner`: `GetSkatersData` returns `[rowCount, names[], isHeader[], spawned[]]` (one header per group, then its rows; raw names as `#name`), `GetScreenMode`, `GetLastMenuHighlightIndex`. Groups (b544): You (Free Play only), Teammates, Community (online), Pros, IP. A in Call Skater calls the skater into one of 3 companion slots (limit popup `ID_CALL_SKATER_LIMIT_REACHED` when full); A in Free Play makes it the player's skater (flow 0x89: fade, reload the player record, close FE 62; position, board and stats stay). B closes; X dismisses a called skater (Call Skater) or opens the Free Play options FE 34 (Free Play). Highlight previews the skater (flow 0x8D) outside Call Skater.
 - **Ours:** `skate_core::spawn_skater` (modes, groups, rows, select / highlight / back / X, companion limit; rules are data), `spawn_skater_host.rs` (`SkaterSpawner` natives and the picker callbacks; groups from our character library `custom_models.rs`: You = the stock skater with the saved outfit (`request_stock` only, the customizer stays as it is; independent of upstream PR #67, which makes the PC overlay's Use stock skater take the outfit off), Pros = roster category Pro, IP = Special, then the player's own imported characters as an extra group `#Custom`, ours), the stage's FE 62 open / close / keys / actions (`retail_menu_stage.rs`). A Free Play pick swaps the character through `CustomModels::request_character` (the same path as the PC picker, so it is saved in `selection.json`) and closes FE 62 and the pause menu. Every action also goes out as `SpawnSkaterRequest` for the systems that own them and for mods. Menu movie set version 14 adds the movie.
-- **Fade around the swap (2026-10-24, USER-ASKS 299):** A in Free Play holds the FE fader bit 7 (0x89 state 82706938 -> 825E6B30, about 0.42 s at the 60 Hz FE tick); at black the callback (82706AE8) requests the character from the library; when the swap is done (loaded, failed or timed out) FE 62 closes with the pause menu and the bit is released, so the game fades back in with the new skater (`retail_menu_stage.rs` `FADE_SWAP`, `swap_due` / `swap_loading`; `CustomModels::swapping`).
+- **Fade around the swap (2026-10-24):** A in Free Play holds the FE fader bit 7 (0x89 state 82706938 -> 825E6B30, about 0.42 s at the 60 Hz FE tick); at black the callback (82706AE8) requests the character from the library; when the swap is done (loaded, failed or timed out) FE 62 closes with the pause menu and the bit is released, so the game fades back in with the new skater (`retail_menu_stage.rs` `FADE_SWAP`, `swap_due` / `swap_loading`; `CustomModels::swapping`).
 - **NOT RETAIL YET:** the pause menu closing with FE 62 (inferred: Free Play resumes); the select / X fe sound keys (0xF26173CBBC2075B4, 0x17472B6D55E36C95) are not named, the A sound stands in; the You row label; header rows not pickable (inferred); the first State_UpdateList is posted on load (its retail poster is not read); no Community group (no source in the engine); Call Skater lists only pros in the living world's skater pool (pool membership stands in for retail's attribute 0xCABC362B1B05CA19). Called skaters are served by the living world: docs/hails-additions/26b-living-world-population.md#called-skaters-fe-62-call-skater.
-- **Preview placement (2026-10-24, USER-ASKS 326; recomp trace b585 run1 / run2, hooks
+- **Preview placement (2026-10-24; recomp trace b585 run1 / run2, hooks
   `hooks_marquee.cpp`; research b575 to b580, b585):** the MarqueeViewer stages the previewed skater 200 m above the
   map: the character actor at (-1.0, 200.0, -7.05), heading -1.7453 rad (actor +0x30 / +0xB0, `82546978` /
   `82546EA0`), the same for each skater picked in the list [trace]. The camera is set once when the preview starts
@@ -2684,7 +2686,7 @@ looked at in the running game (keyboard look, popup over the keyboard).
 
 ### Runtime pro swap T-pose
 
-2026-10-25, USER-ASKS 343 / 344. Ours (engine bug, no retail question).
+2026-10-25. Ours (engine bug, no retail question).
 
 - **Problem:** a saved pro animates at startup, but swapping to a pro at runtime (FE 62 Free Play pick, or Extras > Custom Models) left the new pro in a T-pose. Dem Bones (same 35-bone rig) animated after the same swap. Laptop sessions game-20261025-115957 and -125257; reproduced on the desktop with `SKATE_CUSTOM_MODEL_SWAP=danny_way@15` (saved Andrew Reynolds).
 - **Root cause:** the living world preload (`living_world/preload.rs`) loads every NPC skater look as `<pro>/character.glb#Scene0` and holds only that handle, so the bare GLB (`Gltf`) asset is dropped once it has loaded. `custom_models::publish` loaded the bare GLB again (for its load state) next to the scene. With the bare entry gone Bevy 0.18 loads the whole file again and re-inserts `Scene0` into its live slot, which sends `AssetEvent::Modified`; the scene spawner then despawns and respawns every instance of that scene. The swap had already bound the first instance's joints (its scene was loaded through the preload, so the instance was ready at once), so the visible respawned instance was unbound. Debug logging: bindings alive 0/35 after the swap, the visible meshes' joints new entities. Dem Bones is not in the NPC skater pool, so nothing preloads it and it loads in one go. The respawn would also hit an NPC skater wearing the same pro (inferred, not observed).
@@ -2744,9 +2746,9 @@ is now set on every open frame (`stage_camera`), the swap frames included.
 - **Retail [code / data / video, research b565 / b568 / b569; template, texture and video frames verified]:** a HUD movie `hud2/hudminimap.swf` (template 53 MiniMap) draws the frame: a 128 px round dark glass disc at (1063, 46) with a tick ring; the C++ HUD component draws a north needle over it (82665848, `north_pointer` of `icons/minimap.rx2`, 16 x 128), turned by the smoothed heading (82665388: above 1 m/s `normalize(0.85 x old + 0.15 x travel direction)` per update, else the skater's facing; heading-up), then the icon groups of `Sk8ChallengeSystem::MiniMapManager` (8268CB40: size = item scale x 32 px, alpha 1 to 71.28, `1 - (d - 60) / 290` beyond, 0 past the row's max distance, default 1000). There is NO map picture: the `MiniMapTexture` resource type and the `minimap` material exist in the code, but no shipped data uses them (b569), and the retail video (2026-10-21 08-45-27.mp4, 0:40 and 1:30) shows the empty glass disc. Shown (82665278): never with the HUD off; game modes 1 / 6 on, 2 off, else the Game Settings Minimap row (settings +158, default on).
 - **Ours:** `skate_core::minimap` (visibility rule, heading smoothing; tests), `hud_minimap.rs` (the movie on its own VM, Show on changes; `MinimapHeading` stepped at the console's 30 updates a second from the player's motion), the scoring HUD draws it (`scoring_hud.rs`, own draw layer, the needle quad from the menu set's `texture/north_pointer`); the Minimap settings row is no longer grayed and decides it (`retail_menus.rs` `NO_EFFECT_YET`). Setup: `prepare_hud.py` exports the movie (with placement clip events, as the menu movies), `install_prepared_hud.py` installs it as optional; a minimap that does not load leaves the rest of the HUD running.
 - **Needle and heading (b571, constants verified):** north is world -z (82665848 measures the heading against (0, 0, -1): 0x82165A10 = 0, 0x8216DEE0 = -1; our importers keep retail's axes); the needle eases once more towards the heading (0.85 / 0.15, 0x822250F8 / 0x820994B4) and is the pointer quad of +-16 x +-100 map units (0x8232F9C0..F9FF), 16 x 100 px at the 0.5 scale. The heading eases towards the travel direction above 1 m/s (normalized) and towards the camera's forward below it (not normalized); retail freezes it under a skater state bit (R+0x94 0x20) we do not have.
-- **Icon groups (2026-10-24, USER-ASKS 299; research b574; 8254E2E8 and the fe_map_icons values verified):** retail's MiniMapManager has five groups, drawn in the order they were added (82644BB0 appends). Mode 4 (vt+0x0C 8254E2E8) adds the challenge group (challenges in the current location, minus types 4 / 9 / 0x2A / 0x33, the challenge's icon field 0xE616ACDF5A36BFAC, rebuilt every update by 8254DF70) and the skater group; mode 8 adds only the skater group with show-all set (every AI skater, not only called ones); any other mode adds only the skater group. A running challenge adds its own group (8254DB30, removed by 8254E258), filled by the challenge scripts (Lua 82849B78: icon by name, default `race_gate`; 82849DE8: the friend-film `mini_teleport`); challenge discovery adds one in mode 4 (8255B740); a message-driven group (82577338, handler 82577560) shows / hides the movie and adds / removes icons by name. Teleporters, pools, properties and shops (fe_locations) are on the pause Challenge Map only, not the HUD minimap. Max distances are fe_map_icons data (teleport and spot 500, property 400, pools 300, else 1000).
-- **Ours:** groups keep retail's add order (`MinimapIcons::set` appends a new group, keeps an existing one's place). fe_map_icons records are read from the vault (`skate_data::challenge_map::map_icons`, a name also matches its hash64 key as the scripts' lookup). Mods get retail's script path as `sdk.minimap.icon(key, {position, icon="race_gate", ...})` / `sdk.minimap.remove(key)` (`modding/minimap.rs`, sdk/ENGINE_API.md "Minimap icons"): one group per mod, 32 icons per mod, gone when the mod is disabled. The message-driven group's show / hide (msg 0 / 1 set the `minimap` element of movie `main` visible) is `MinimapIcons::set_hidden` / `element_shown`, ANDed with the visibility rule (2026-10-24, USER-ASKS 301; [inferred] the element flag and 82665278's decision both have to allow the draw); mods reach it as `sdk.minimap.show(false / true)`, one hide per mod, gone with the mod.
-- **Minimap mode (2026-10-24, USER-ASKS 326; research b585 (A), the
+- **Icon groups (2026-10-24; research b574; 8254E2E8 and the fe_map_icons values verified):** retail's MiniMapManager has five groups, drawn in the order they were added (82644BB0 appends). Mode 4 (vt+0x0C 8254E2E8) adds the challenge group (challenges in the current location, minus types 4 / 9 / 0x2A / 0x33, the challenge's icon field 0xE616ACDF5A36BFAC, rebuilt every update by 8254DF70) and the skater group; mode 8 adds only the skater group with show-all set (every AI skater, not only called ones); any other mode adds only the skater group. A running challenge adds its own group (8254DB30, removed by 8254E258), filled by the challenge scripts (Lua 82849B78: icon by name, default `race_gate`; 82849DE8: the friend-film `mini_teleport`); challenge discovery adds one in mode 4 (8255B740); a message-driven group (82577338, handler 82577560) shows / hides the movie and adds / removes icons by name. Teleporters, pools, properties and shops (fe_locations) are on the pause Challenge Map only, not the HUD minimap. Max distances are fe_map_icons data (teleport and spot 500, property 400, pools 300, else 1000).
+- **Ours:** groups keep retail's add order (`MinimapIcons::set` appends a new group, keeps an existing one's place). fe_map_icons records are read from the vault (`skate_data::challenge_map::map_icons`, a name also matches its hash64 key as the scripts' lookup). Mods get retail's script path as `sdk.minimap.icon(key, {position, icon="race_gate", ...})` / `sdk.minimap.remove(key)` (`modding/minimap.rs`, sdk/ENGINE_API.md "Minimap icons"): one group per mod, 32 icons per mod, gone when the mod is disabled. The message-driven group's show / hide (msg 0 / 1 set the `minimap` element of movie `main` visible) is `MinimapIcons::set_hidden` / `element_shown`, ANDed with the visibility rule (2026-10-24; [inferred] the element flag and 82665278's decision both have to allow the draw); mods reach it as `sdk.minimap.show(false / true)`, one hide per mod, gone with the mod.
+- **Minimap mode (2026-10-24; research b585 (A), the
   chooser re-read) [code]:** `82551E58` asks `82552750` for the mode and, when it changes, leaves and re-enters
   every challenge-system manager with it (`82552650` -> vt+0x0C; the MiniMapManager's is `8254E2E8`). `82552750`:
   online (the Simulation's vt+0 `8285A870`, byte 0x830B7C2B) -> 8 (show-all); else GameMode (0x830B7AE8) 2 -> 0x10;

@@ -720,6 +720,10 @@ fn setup(
         warn!("RETAIL_MENUS stage: menu movies or tables missing");
         return;
     };
+    if !movies.movies.contains_key("source/screens/main/core_menu") {
+        info!("RETAIL_MENUS stage: another game's menus (hub_menu)");
+        return;
+    }
     let language = movies
         .movies
         .get("source/screens/main/core_menu")

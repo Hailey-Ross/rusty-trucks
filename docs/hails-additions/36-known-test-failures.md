@@ -104,7 +104,7 @@ skate-game 995 (236 ignored), skate-mods 107 passed; `--ignored` 234 passed, 2 f
 18 skipped; setup and tools 62 and 296 run, all passed. `stock_motion_factory_support_inventory` now passes without
 `SKATE3_MOTION_INVENTORY` (its checks ran; that variable only names an optional output file).
 
-## Test run speed (2026-12-12, USER-ASKS 745)
+## Test run speed (2026-12-12)
 
 - **Problem:** the skate-game suite took 699 s on the desktop (1240 passed), 19 menu tests ran past 60 s each, and a
   second run was stopped when the PC ran low on memory.
@@ -116,7 +116,7 @@ skate-game 995 (236 ignored), skate-mods 107 passed; `--ignored` 234 passed, 2 f
 - **Measured (4 threads):** the suite without the menu tests 7 s (1207 passed, 251 ignored), the 33 menu tests 34 s
   (all passed); the whole suite with the new default 39 s (1240 passed, 251 ignored), against 699 s before.
 - **Also:** a fetch or commit in any worktree no longer rebuilds skate-game
-  ([doc 25](25-perf-diagnostics.md#build-stamp-for-local-builds)).
+  ([doc 25](25-perf-diagnostics.md#build-stamp-for-local-builds-2026-10-24)).
 
 ## Open questions
 

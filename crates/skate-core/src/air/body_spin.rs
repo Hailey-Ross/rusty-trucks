@@ -45,6 +45,8 @@ impl BodySpinState {
 pub struct BodySpinSettings {
     pub derivative_floor: f32,
     pub acceleration_limit: f32,
+    /// The part of the way to the wanted speed one step takes, before the limits. Skate 2 and 3: 1; the first Skate: 0.1.
+    pub speed_share: f32,
     /// Native +184, +264, +344, +424, +504, +584, +664; x/y at +16/+48.
     pub curves: [PointGraph<8>; 7],
     pub input_fade_threshold: [f32; 4],
@@ -165,7 +167,7 @@ fn update_air(
     } else {
         (-acceleration, limited)
     };
-    let change = native_clamp(target - old_speed, lower, upper);
+    let change = native_clamp((target - old_speed) * settings.speed_share, lower, upper);
     let speed = old_speed + change;
     state.set(140, speed);
     // Both subtractions are present at 82D8C27C..284.
@@ -200,4 +202,29 @@ fn select(test: f32, nonnegative: f32, negative: f32) -> f32 {
 fn native_clamp(value: f32, lower: f32, upper: f32) -> f32 {
     let value = select(lower - value, lower, value);
     select(upper - value, value, upper)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_takes_its_share_of_the_way_to_the_wanted_speed() {
+        let speed = |speed_share| {
+            let flat = PointGraph { x: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], y: [1000.0; 8] };
+            let settings = BodySpinSettings {
+                derivative_floor: 1.0,
+                acceleration_limit: 1000.0,
+                speed_share,
+                curves: [flat; 7],
+                input_fade_threshold: [0.0; 4],
+            };
+            let mut state = BodySpinState::new();
+            update(&mut state, &settings, 0.01, 0.0, true, 0);
+            state.get(140)
+        };
+        let (whole, tenth) = (speed(1.0), speed(0.1));
+        assert!(whole < 0.0, "{whole}");
+        assert!((tenth - whole * 0.1).abs() < 1e-4, "{tenth} {whole}");
+    }
 }

@@ -47,7 +47,7 @@ AEMS timer formula reproduces our measured 6-block tick exactly (see 1 below) �
    frames = 32.0 ms: exactly our measured value. All instances on the update list run their program each tick.
 2. Program record: u8 op, u8 assignment count, 2 pad, N × {s32 src, s32 dst}, s32 data advance; op 0xFF ends;
    op ≥ 40 aborts. src −1 = "the op result". Matches our grammar note.
-3. Opcode names 0–39: ClassDestructor, ClassData, ClassDataTail / GlobalVariable (MW), Create, Destroy,
+3. Opcode names 0 to 39: ClassDestructor, ClassData, ClassDataTail / GlobalVariable (MW), Create, Destroy,
    CallFunction, Counter, Random, RandomShuffle, RandomWeighted, RangeTrigger, DelayTrigger, StateGenerator,
    Merge, Envelope, Table, DelayLine, **Mux (17)**, **Demux (18)**, **Minimum n-ary (19)**, **Maximum n-ary (20)**,
    Scale, Add, Subtract, Multiply, Divide, Modulo, Player (27), Oscillator, Ramp, AddMaximum (capped sum),
@@ -81,7 +81,7 @@ AEMS timer formula reproduces our measured 6-block tick exactly (see 1 below) �
 
 ### Player inputs → voice graph (b5 sndaemssampleplayer.cpp, aemsdef PLAYER_INPUT_*)
 10. Selectors: 0 PITCHMULT, 1 TIMEMULT (ignored), 2 VOL, 3 AZIMUTH, 4 ELEVATION (ignored), 5 FXWET0, 6 LOWPASS,
-    7 HIGHPASS, 8 DRYLEVEL, 9–136 user. Clamps: 0/6/7 → 0..65535; 2/5/8 → 0..32767.
+    7 HIGHPASS, 8 DRYLEVEL, 9 to 136 user. Clamps: 0/6/7 → 0..65535; 2/5/8 → 0..32767.
     Pitch → Resample attr 0 = v/4096. Vol/dry/wet = v·(1/32767) (constant 0.000030518509); Gain attr = vol·dry;
     Send attr = vol·wet. LPF/HPF attr = **raw value in Hz**. Azimuth → each Pan2D1 attr 0 =
     ((legacy table entry + v) & 0xFFFF)·180/32768 degrees, per channel voice (max 5 panner voices).

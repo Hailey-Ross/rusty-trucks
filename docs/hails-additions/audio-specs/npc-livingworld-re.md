@@ -53,14 +53,14 @@ Tools: local research scripts (listed at the end). Data: local extracts.
   aletown/business_center/mall/memorial/residential/campus 15; reclaimed 10; loadingdocks 8;
   observatory 6. Vehicles: default 25; dwntwn 30, indust 25, univ 10.
   - Extra fields: peds `Hash_4936C5A55AB38AF3` (6 / univ 7.5 / downtown 6.5 / industrial 5) and
-    `Hash_4432C5ACB168F5BA` (5 / 7 / – / 4.5): meaning unknown (no hash-read site; probably spawn
+    `Hash_4432C5ACB168F5BA` (5 / 7 / none / 4.5): meaning unknown (no hash-read site; probably spawn
     rate or per-second budget). Vehicles `Hash_FFE5E258BD468196` (15; dwntwn/indust 20; univ 5), read at
     sub_826B7EE4 (fork result below).
 - `livingworld_categorygroups` = array of `tLWGroupEntry` (RefSpec to `livingworld_entitycategories` +
   f32 weight at +24). Examples: downtown peds adult .2/jock .1/tourist .1/skater .1/teen .05/business .3/
   bum .15; university adult .15/jock .2/tourist .1/skater .15/teen .25/business .1/bum .05; generic
   `pedestrians` includes `ped_class_security_street` .1. District sub-areas (aletown, campus…) use a
-  single category listing 6–23 concrete entities (e.g. campus = tourists, teens, skaters, jocks,
+  single category listing 6 to 23 concrete entities (e.g. campus = tourists, teens, skaters, jocks,
   `male_ambassador_big`, a granny). Vehicles: dwntwn hatchbacks .1, minivans .1, muscles .075, sedans .2,
   sports .175, suvs .125, taxis .1; univ adds pickups .125, sedans .2…; indust pickups .175.
   Full dump: `census.txt` (`census_dump.py --cats`).
@@ -76,7 +76,7 @@ Tools: local research scripts (listed at the end). Data: local extracts.
     the lerp dead code): pedestrians A (50, 60, 70, 0 @45 km/h) → B (50, 80, 90, 20 @80 km/h);
     vehicles 80/100/110/0 both; props 65/80/90/0 (30 vs 10 km/h); dynamicobjects 0/90/100;
     skatepark DMOs 0/150/200; extended-challenge DMOs 0/100/130.
-    So at skating speed: peds spawn 50–60 m away and vanish beyond 70 m, i.e. **just out of view**.
+    So at skating speed: peds spawn 50 to 60 m away and vanish beyond 70 m, i.e. **just out of view**.
 - Density scalars at census object +136/+140 come from a global at 0x830B7AE8 (mode 3 → floats
   +336/+332 clamped 0..1) in sub_826B7010 (probably challenge/online density overrides; unverified).
 
@@ -90,7 +90,7 @@ Tools: local research scripts (listed at the end). Data: local extracts.
     (sub_82E17508, onto the nav mesh), random heading, then **sub_826B8B88** picks a category from the
     census at that point (census lookup sub_826B8A28 → `livingworld_census` accessor sub_8269AF00) and
     checks the budget; then the factory spawns through the manager vtable (+4).
-  - **Initial populate** (flag r7): 6000 attempts, up to 600 spawns, ring **8–80 m**
+  - **Initial populate** (flag r7): 6000 attempts, up to 600 spawns, ring **8 to 80 m**
     (0x82099250 / 0x820E5748).
 - Vehicles: spawn sub_826B9B90 (same pattern), cull sub_826BAAB8. DMOs: spawn sub_826B9D58 (→
   sub_82C4A130), cull sub_826BAD98; props cull sub_826BAC48.
@@ -103,9 +103,9 @@ cSim tile streams (RW type ids from the table at 0x830384A0: (id, name) pairs; 0
 - **0x00EB0027 NAVPOWERDATA**: 2 per DownTown tile (240); NavPower nav meshes for peds.
 - **0x00EB0014 AIPATHDATA**: ~1 per tile (100 in DownTown). Header u32 count (e.g. 0x18) + u32 0x10,
   then 0x60-byte entries: bbox min/max (vec4), district tag (`dwtn`), 64-bit ids, offset + point count,
-  a small int (1–3), 7, mask 0x3FFFFFFF_FFFFFFFF. Point records (36 bytes) hold a position at street
+  a small int (1 to 3), 7, mask 0x3FFFFFFF_FFFFFFFF. Point records (36 bytes) hold a position at street
   height plus small floats and packed normals; a second block holds position + velocity triples with
-  upward components (2–3.5 m/s) and 0.85: looks like **AI-skater lines with jump launches**, not roads.
+  upward components (2 to 3.5 m/s) and 0.85: looks like **AI-skater lines with jump launches**, not roads.
   Challenge versions: `data/content/aipaths/AIPATH_Challenge_*.rx2` (59 files, miscload.big).
 - **0x00EB001A WAYPOINTDATA** (18 in DownTown): waypoint groups with name strings, e.g.
   `gd_DMO_GLBL_DrPepperVendingMachine_1002 | WayPoints1 | WP_VM_position_1001` with position and
@@ -126,7 +126,7 @@ cSim tile streams (RW type ids from the table at 0x830384A0: (id, name) pairs; 0
   shared unload 0x82C9B2A0.
 - AIPATH = recorded human runs (`d:\aipaths\out\` strings 0x82255D08, AIPath::Node / ExtendedNodeData,
   flags Race/Vert/Street/Shortcut/Slowdown/AllOffBoard/SomeOffBoard/Spectate/Escape, difficulty
-  Easy–Extreme).
+  Easy to Extreme).
 - Census layer lookup: sub_82C0EAC0(painter, layer index, pos); index 2 = npc census, 3 = vehicle census
   (via sub_826B8A28); fallback record `default`.
 
@@ -134,7 +134,7 @@ cSim tile streams (RW type ids from the table at 0x830384A0: (id, name) pairs; 0
 - Loader sub_826BC250 (from LW init sub_826D9040), path table base 0x821DE6BC. Each `.xml` has a
   `.stategraph` beside it = the same tree in binary with includes merged (tag, attr count, name/value
   pairs, children). Which one the runtime reads is unverified (no ".stategraph" literal).
-- Registration: static initializers 0x82F76000–0x82F7B000 (peds) and 0x82F8C568–0x82F8CC88 (vehicle) call
+- Registration: static initializers 0x82F76000 to 0x82F7B000 (peds) and 0x82F8C568 to 0x82F8CC88 (vehicle) call
   sub_826C3D18(registry, name, factory): name-sorted tree. Registries: behaviors 0x826C1670 (160),
   conditions 0x826C1730 (127), plugin-descriptor conditions 0x826C2458 (23), plugins 0x826C2518 (6:
   LookAt, UseWorldProp, PedestrianConversation, GatherBehaviourGeneric, SpectatorWaypointGeneric,
@@ -160,7 +160,7 @@ cSim tile streams (RW type ids from the table at 0x830384A0: (id, name) pairs; 0
   nearbysession 100/100, presence radius 20 every 0.5 s, skaternoise 0/40, nearbychase 20/20 prio 3), a
   continuous flag, priority. Presence/trespass monitor sub_82E3CA20.
 - Per ped type, `livingworld_entities_moodreactions` = prerequisites + weighted list of
-  `moodresults` (fields: event, target filter, Nth occurrence, probability 0.4–0.8, cooldown 10–31 s,
+  `moodresults` (fields: event, target filter, Nth occurrence, probability 0.4 to 0.8, cooldown 10 to 31 s,
   exposure time, distance 3.5/5/20). Evaluator sub_82BFE010 / sub_82E41EB0 / sub_82BFDF28.
   Decoded: `mood.txt`, `moodresults.txt`.
 - Want enum (0x820646BC / 0x820C9080): 0 none, 1 angrychase, 2 warn, 3 taunt, 4 returngreet, 5 greet,
@@ -181,12 +181,12 @@ cSim tile streams (RW type ids from the table at 0x830384A0: (id, name) pairs; 0
   source: Skate 2's MongoCorp guards chased and busted you in specific downtown areas; Skate 3 removed
   that to make Port Carverton a relaxed sandbox. Our evidence agrees: guard-area layer empty on all three
   districts; zero SECCHASE/SECTAKE/SECTAZE/SECZONE calls in both NPC runs. The guard code, chase records,
-  nsz types and `security_street01` census entries are Skate 2 leftovers. **Not part of the Skate 3 port**; but keep the guard research: the user wants Skate 2 support eventually (a planned item).
-- **But ordinary pedestrians DO chase and take you down (measured 2026-10-02, user session
-  recomp session `npc_20261002_143554`, the user angering peds):** a regular ped (red jacket) got a
+  nsz types and `security_street01` census entries are Skate 2 leftovers. **Not part of the Skate 3 port**; but the guard research is kept for Skate 2.
+- **But ordinary pedestrians DO chase and take you down (measured 2026-10-02, recomp session
+  `npc_20261002_143554`, angering peds):** a regular ped (red jacket) got a
   **red down-arrow marker over its head** (angry), chased the player and tackled: SECTAKE attempt 59.04 s →
   success 59.20 s, screenshot shows a **"KAPOW!!"** caption over the downed skater, then the ped gloats
-  (gesture, 61.5 s). The chase lasted ~10 s (49.9–60.4 s): every frame (dt 0.0333 = 30 fps) one chaser
+  (gesture, 61.5 s). The chase lasted ~10 s (49.9 to 60.4 s): every frame (dt 0.0333 = 30 fps) one chaser
   (ctx r4 4074F9C0) evaluated escape `sub_826AC668`, rest `sub_826AC898` and give-up `sub_826AD690` (all
   returned 0 = keep chasing), plus the takedown entry choice `sub_82E3C000` (f1 = 13.06 constant, ret 7 on
   39 calls then 1 once = an entry chosen just before the attempt). The quoted claim that Skate 3 removed
@@ -194,16 +194,15 @@ cSim tile streams (RW type ids from the table at 0x830384A0: (id, name) pairs; 0
   generic chase code (named after the chase records), not guard-only.
 - NPCSTATE bursts at load (8.8 s, 27.6 s: PedestrianColliding/Scatter/InterceptChasee factories) are
   state-graph setup, not reactions.
-- (Earlier) **User (2026-10-02): guards don't wander, they stay in specific areas.** So guards are not (only) census
+- (Earlier) **From retail play (2026-10-02): guards don't wander, they stay in specific areas.** So guards are not (only) census
   peds: find the placement source. Searched: world sim streams have no patrol/security/nsz names
-  (`tools/stream_strings.py`); census groups do list `ped_class_security_street` (weights 0.05–0.1, e.g.
+  (`tools/stream_strings.py`); census groups do list `ped_class_security_street` (weights 0.05 to 0.1, e.g.
   `district_park01_peds_census`), which would spawn them anywhere in the painted census area. Open: patrol
   zones (`livingworld_entities_patrolzone` 5/10, EntityOfInterestIsInZone sub_826AF310) and where a guard's
   zone center comes from (spawn position? waypoint_patrol in another stream type? challenge hulls?).
-  The user offered a hand-played session angering peds/guards (a traced recomp session with the NPC hooks).
-- Scripted "wander" runs (make_wander_script.py) are open-loop and get stuck against walls (user saw it
-  stuck in a corner): unsuitable for reaching NPCs. Use the user's passive session instead.
-- Guards are census peds: `security_street01` (weight .05–.1 in many groups), `security_nsz01` (University
+- Scripted "wander" runs (make_wander_script.py) are open-loop and get stuck against walls (seen
+  stuck in a corner): unsuitable for reaching NPCs. A hand-played session works instead.
+- Guards are census peds: `security_street01` (weight .05 to .1 in many groups), `security_nsz01` (University
   group .1); patrol cars `vehicle_class_patrol`. Types: nsz01 (chase `mongo`, perceptions 1.5×),
   nsz02 (`no_skate_zone`), street01 (`street`); reactions `security01` / `security_street`.
 - Patrol zones: conditions EntityOfInterestIsInZone sub_826AF310, …BufferRegion sub_826AF3F0,
@@ -217,21 +216,21 @@ cSim tile streams (RW type ids from the table at 0x830384A0: (id, name) pairs; 0
   NeedToRest sub_826AC898); 78E2E1B19721FD4E **give up after N takedowns** (2, street 3, zombie 1;
   sub_826AD690); 314597EDA6B921F2 alert distance 25; FA762B2EA065A6D7 alert timer 30 s;
   5A3C4A7700DDA13C unreachable timer 5 s; probable 1AE29113978BE5AA investigate time (10/20/jocks 2);
-  unmapped CD6575C0E03860E7 (5–12, run speed?), CEA5D982FD05BE0B (max chasers?).
-- Chase graph (disc XML): 1.25 s hold before starting (speech), intercept 4–10 m/s with ≤20 m lead and
+  unmapped CD6575C0E03860E7 (5 to 12, run speed?), CEA5D982FD05BE0B (max chasers?).
+- Chase graph (disc XML): 1.25 s hold before starting (speech), intercept 4 to 10 m/s with ≤20 m lead and
   22.5° prediction; takedown attempt 3 s timeout; unreachable → warn, wait 5 s, taze (face ≤20°, ≤15 m,
   1.5 s draw, 2 s cycle), give up, mood suppressed 10 s; mood suppressed 5.5 s when a chase can't
   start. End: escaped, lost + investigate time out, exhausted (rest, music cooldown), takedown cap,
   successful takedown ends the whole chaser group ("aggressivecapture").
 - Takedown: AttemptTakeDownTargetable sub_826A49D8, success sub_826A4E50, entry choice sub_82E3C000 (by
-  approach side and relative speed; 7 entries generic_male, 2 bum; windows 0.08–0.3 / 0.1–0.5 s, reach
+  approach side and relative speed; 7 entries generic_male, 2 bum; windows 0.08 to 0.3 / 0.1 to 0.5 s, reach
   ≤1.2 m, angles −70..30°). Skater-side bail response not found (skater condition `IsTakeDownByBoard`
   0x820DC888 exists). Taze: DrawTazer sub_826A8258, TazeWantTarget sub_826A8398. Timer set/get
   sub_82E40940 / sub_82E40A80 (index = position in the name list at 0x82064BCC).
 
 > **2026-10-02 19:00: the recomp sessions behind the measured sections below were deleted (pre-fix trace writer, a few malformed lines). Treat those findings as "re-verify on clean data" (only all_20261002_163809 / _164620 / _180430 and world_hooks are clean).**
 
-## 5b. Ped chase decoded (user session `npc_20261002_143554`, Aletown, 2026-10-02)
+## 5b. Ped chase decoded (play session `npc_20261002_143554`, Aletown, 2026-10-02)
 **Object layout (from the trace's address spacing):** peds are 0x1780 bytes apart (spawn returns 47B9C480 +
 i·0x1780); perception object = ped + 0x920 (NPCSEE r3); takedown context = ped + 0x728 (SECTAKE entry r3);
 the "brain" (mood + timers, NPCMOOD/SECTIMER r3) is a separate array 0xCE0 apart from 47BDD8E0, same slot
@@ -260,14 +259,14 @@ Every ped re-arms **25 PresenceCheckTimer 0.5 s** and **26 TrespassCheck 0.1 s**
 | 41.0 | mood → 1 | player bailed into the ped |
 | 44.2 | mood → 1 | bump on foot (board on the ground) |
 | 45.7 | mood → 1 | another bump, ped stumbles |
-| 48.5–48.6 | mood → 1, **timer 21 StartChase = 1.25 s** | **yellow down-arrow** over the ped, pointing = warn |
+| 48.5 to 48.6 | mood → 1, **timer 21 StartChase = 1.25 s** | **yellow down-arrow** over the ped, pointing = warn |
 | 49.9 | chase starts (= 48.6 + 1.25) | **red arrow** = angry chase |
-| 49.9–60.4 | every frame (dt 0.0333): give-up sub_826AD690, escape sub_826AC668, rest sub_826AC898 → 0 (keep chasing); takedown entry choice sub_82E3C000 → 7 (none of the 7 entries fits) | ped standing on/at the player |
+| 49.9 to 60.4 | every frame (dt 0.0333): give-up sub_826AD690, escape sub_826AC668, rest sub_826AC898 → 0 (keep chasing); takedown entry choice sub_82E3C000 → 7 (none of the 7 entries fits) | ped standing on/at the player |
 | 59.00 | entry choice → **1** | |
 | 59.04 | takedown attempt sub_826A49D8, f1 = **3.0** (= AttemptTakeDownTimeout 3 s, chase graph) | |
 | 59.20 | takedown success sub_826A4E50 | **"KAPOW!!"**, player knocked down |
 | 61.5 | | ped gloats (gesture) |
-| 64.8–66.7 | mood → 1, timer 8 TimedRangeRandom 5.0 s; 71.7 timer 36 InterestTimer 3.5 s (5 s later); again 84.6 / 89.6 | post-chase interest |
+| 64.8 to 66.7 | mood → 1, timer 8 TimedRangeRandom 5.0 s; 71.7 timer 36 InterestTimer 3.5 s (5 s later); again 84.6 / 89.6 | post-chase interest |
 - So: warning (yellow) → 1.25 s StartChase hold → chase (red) → takedown (3 s attempt window) → gloat.
 - The entry-choice floats: f1 = 13.06 constant, f2 ≈ −126 drifting slowly; hypothesis: target position
   components (x ≈ −126 lies in `ots_dwtn_05`'s X range where the player was); unverified.
@@ -276,22 +275,22 @@ Every ped re-arms **25 PresenceCheckTimer 0.5 s** and **26 TrespassCheck 0.1 s**
   calls to the 20/s limit during the chase). Hook fix (2026-10-02): SECTIMER named, unthrottled except
   25/26; see hooks_npc.cpp. Positions need a ped/skater position read (offset TBD).
 
-## 5c. Second user session (`npc_20261002_144545`, ~200 s, many peds angered, improved hooks)
+## 5c. Second play session (`npc_20261002_144545`, ~200 s, many peds angered, improved hooks)
 Analysis: the local tool `ped_chase.py <trace>` (saved
 `ped_chase_144545.txt`). 4 chases, 3 takedowns, 1 tazer ped, 159 mood hits.
 **Chase sequence, measured 4 times:**
 | ped | trigger mood hit | StartChase (1.25 s) | chase evals | end |
 |---|---|---|---|---|
-| slot 3 | 42.99 | 43.89 | 44.9–59.6 (14.7 s) | takedown attempt 59.65 → success 59.72 |
-| slot 3 | 79.85 | 80.74 | 81.7–82.1 | attempt 82.09 → success 82.31 |
-| slot 3 | 89.32 | 90.37 | 92.0–111.2 (19.1 s); InvestigateTimer 10 s set/cleared at 94.5/95.3 (lost then regained sight) | attempt 111.30 → success 111.36 |
-| slot 10 | 173.62 | 174.52 | 176.2–189.6 (13.4 s); InvestigateTimer 10 s 177.8; **TargetUnreachableTimer 5 s at 187.05** (player in a deep pit, screenshot) | gave up, no takedown |
+| slot 3 | 42.99 | 43.89 | 44.9 to 59.6 (14.7 s) | takedown attempt 59.65 → success 59.72 |
+| slot 3 | 79.85 | 80.74 | 81.7 to 82.1 | attempt 82.09 → success 82.31 |
+| slot 3 | 89.32 | 90.37 | 92.0 to 111.2 (19.1 s); InvestigateTimer 10 s set/cleared at 94.5/95.3 (lost then regained sight) | attempt 111.30 → success 111.36 |
+| slot 10 | 173.62 | 174.52 | 176.2 to 189.6 (13.4 s); InvestigateTimer 10 s 177.8; **TargetUnreachableTimer 5 s at 187.05** (player in a deep pit, screenshot) | gave up, no takedown |
 - **Trigger → StartChase ≈ 0.9 s** every time (0.90, 0.89, 1.05, 0.90; the warn reaction plays), then the
   1.25 s hold, then the chase. The trigger hits are the frame-rate evaluations (f1 = 0.0333/0.0667); the
   1 Hz hits with f1 = 0.1 are periodic presence/interest evaluations (followed by InterestTimer 3.5 s and
   TimedRangeRandom 5 s), not escalations.
 - **No lasting cooldown:** the same ped (slot 3) chased three times in ~70 s.
-- **Takedown:** entry 1 chosen → AttemptTakeDownTimeout 3 s → success 0.06–0.22 s later (all three).
+- **Takedown:** entry 1 chosen → AttemptTakeDownTimeout 3 s → success 0.06 to 0.22 s later (all three).
   Entry-choice floats: f1 10.54, f2 −211.2…−211.7 here (13.06 / −126 last session); per-chase constants,
   probably target position (hypothesis).
 - **Tazer (slot 8; §5d: tazer peds are FEMALE; 'heavy man' was a misread; YELLOW arrow = warn stage, not a chase):** draw at 142.87
@@ -308,7 +307,7 @@ Analysis: the local tool `ped_chase.py <trace>` (saved
 - Still unmeasured: chase speed (no positions), how many bumps per escalation (bump events aren't hooked;
   mood hits don't carry the event id yet).
 
-## 5d. Third user session: reactions decoded (`npc_20261002_150519`, ~340 s, PEDXYZ/PEDSEE/MOODOUT hooks)
+## 5d. Third play session: reactions decoded (`npc_20261002_150519`, ~340 s, PEDXYZ/PEDSEE/MOODOUT hooks)
 Tool: the local `ped_chase.py <trace>` now prints decoded reactions.
 **MOODOUT decoded:** result list words = **want enum** (0x820646BC: 0 none, 1 angrychase, 2 warn, 3 taunt,
 4 returngreet, 5 greet, 6 startconversation, 7 alertto, 8 joinchase, 9 throwhandprop, 10 flee, 11 startle,
@@ -332,8 +331,8 @@ results; words 4/5 are floats on some results (5.0 / 0.5, 0.1, 0.8, 0.3); likely
 - Bystanders: event 11 → nearbycollisionreaction; slams nearby → slamreaction; tricks → nearbyskatertrick.
 
 **Speeds (PEDXYZ, 4 Hz per ped, horizontal):** walking median **1.30 m/s** (p90 1.57; 9,300 moving samples);
-during the 1.25 s StartChase hold ~0.8 m/s; chase bursts p90 **7–9 m/s** (graph: intercept 4–10 m/s).
-Takedowns 4/4 successful (attempt → success 0.10–0.13 s). Chases were short (player stayed close).
+during the 1.25 s StartChase hold ~0.8 m/s; chase bursts p90 **7 to 9 m/s** (graph: intercept 4 to 10 m/s).
+Takedowns 4/4 successful (attempt → success 0.10 to 0.13 s). Chases were short (player stayed close).
 
 ## 6. Traffic driving (beyond the graph)
 - Maneuver decider sub_82C41CD0 (from 82C3D830) → vehicle+4396 (1 lane change on a timer, 2 overtake a
@@ -348,8 +347,8 @@ Takedowns 4/4 successful (attempt → success 0.10–0.13 s). Chases were short 
   the flag; pull-out (`sub_82C3A3A8`) is blocked while it is set. Details: `world-traffic-audio.md` "Car alarm trigger".
 - Traffic lights sub_826B1540: 7 / 1 / 0.5 / 0.4 s phases via sub_82E156D8 (which is which unknown).
 - Sounds: SFXObj_TrafficHorn sub_824D6BE8, SFXObj_TrafficSkids 824D7440, banks Traffic_Horn,
-  Traffic_Skid, car_alarms.abk; engine `aud_traffic_engine` (idle 800–1870 rpm, max 2100–4000, patch
-  0–7; sub_824D6110).
+  Traffic_Skid, car_alarms.abk; engine `aud_traffic_engine` (idle 800 to 1870 rpm, max 2100 to 4000, patch
+  0 to 7; sub_824D6110).
 - Peds' IsBeingHonkedAt (826ABF98) reads ped+5896 → +3232 honker id; setter not found. Skater vs car:
   no traffic-specific bail found; the contact-force bail code has a vehicle term (string 0x820CFF14).
 - **Vehicle position (2026-10-02):** component at vehicle+144 (vtable 0x82322240, all vehicles) slot 9
@@ -363,11 +362,11 @@ Takedowns 4/4 successful (attempt → success 0.10–0.13 s). Chases were short 
 Tool: `py -3.13 tools/recomp-trace/veh_trace.py <trace> [--vehicle ADDR]` (saved
 `veh_152302.txt`).
 - 17 vehicles tracked. **Moving traffic: median 5.8 m/s (21 km/h), p90 14.9 m/s (54 km/h)**, typical max
-  15–18.6 m/s (jumps of 39/47 m/s = spawn/teleport glitches, ignore).
+  15 to 18.6 m/s (jumps of 39/47 m/s = spawn/teleport glitches, ignore).
 - **Cars stop for the skater:** the user landed on a car roof (screenshot 85 s: heelflip onto the green
   car) → that car stops; standing in the lane in front of it (112 s) → it stays stopped and **traffic queues
-  behind** (yellow cab, red car): 3 cars stop/go in step 84–107 s (2–4 s stops), then all held 14–20 s at
-  108–123 s while the skater blocked the lane. Several later stops 125–140 s.
+  behind** (yellow cab, red car): 3 cars stop/go in step 84 to 107 s (2 to 4 s stops), then all held 14 to 20 s at
+  108 to 123 s while the skater blocked the lane. Several later stops 125 to 140 s.
 - Maneuver (+4396) / target lane (+4380) changed only twice (→ 0 at 30.05 / 44.81 s): no lane changes or
   overtakes around a blocking skater in this session; cars wait.
 - **+3408 is not a plain target speed:** it ranges −76…+5 (negative while stopped/queued). Treat as a speed
@@ -384,18 +383,18 @@ Tool: `py -3.13 tools/recomp-trace/veh_trace.py <trace> [--vehicle ADDR]` (saved
 - The car's flags byte **+4403 becomes 0xC0 for the whole skitch** (484.15 → 508.46 s; seen nowhere else:
   91 of 12,740 VEHSTATE samples). No special skitch sounds were heard; only the vehicle's logic changed.
 - While 0xC0: the +3408 field locks at **0.20**, the car accelerates 5.5 → **16.8 m/s (≈60 km/h)** over ~4 s and
-  holds 13–16.8 m/s for ~24 s / ~270 m: faster than normal traffic (median 5.8, p90 14.9 m/s).
+  holds 13 to 16.8 m/s for ~24 s / ~270 m: faster than normal traffic (median 5.8, p90 14.9 m/s).
 - When 0xC0 clears (skater lets go): +3408 → −7.25 and the car **brakes to a stop**: 16.8 → 0.9 m/s in
   ~2.6 s (≈6.2 m/s²), then waits.
-- Before the skitch (472–477 s) the car crept/stopped (skater near it). Other +4403 bits: 0x10 toggles
+- Before the skitch (472 to 477 s) the car crept/stopped (skater near it). Other +4403 bits: 0x10 toggles
   often (braking/yield, 353 samples), 0x20 with maneuver 3 (pull over, 166), 0x08 on +3424 (28).
 - Next: find who sets 0xC0 (store to +4403 with 0xC0 / 0x40 / 0x80 bits) = the skitch attach/detach code,
   and the skater side (skitch state, attach offset).
 
-**AI skaters, user (2026-10-02): AI skaters are all over the map, most at PCU Library; they skate what the
+**AI skaters, from retail play (2026-10-02): AI skaters are all over the map, most at PCU Library; they skate what the
 player skates and features around him: grinding rails, small basic tricks off features.** Now traced: category
 `aiskater` (hooks_physics.cpp): `SKATEB` = every board's post-physics contact pass `sub_82C07D20` (player and
-AI, each frame), per board ≤4/s: contacts w0–w3 / front truck / back truck / deck, deck contact point
+AI, each frame), per board ≤4/s: contacts w0 to w3 / front truck / back truck / deck, deck contact point
 (0 in the air), deck velocity. PCU Library check (60 s): player board 469434F0 + ~12 other boards; contact
 patterns 0000000 air 367, 1111000 rolling 362, **0000110 trucks only = grind 9**, 0000001 deck slide 32,
 0011000/1100000 manual 37. `SKATER` (GroundAnimation fill sub_82D34150) is event-driven, few lines. The
@@ -420,13 +419,13 @@ malformed (mostly empty); parsers skip them (`trace.py` now ignores unparsable M
 nearbyskatertrick 4, bump→angrychase 4, bump→warn 1. **Chase without a preceding warn** on a single bump
 (slot 2 at 242.96, slot 13 at 347.44), and slot 1: warn 290.39 → chase 291.49 → takedown 302 → next bump
 326.01 → chase immediately. With §5d (a ped re-warned 45 s after its chase) this suggests the "already
-warned" memory lasts ~35–45 s; or hard bumps skip the warn (?). **Hand-prop throws:** ThrowHandPropTimer
+warned" memory lasts ~35 to 45 s; or hard bumps skip the warn (?). **Hand-prop throws:** ThrowHandPropTimer
 0.20 / 0.92 s and ThrowHandPropReactionTimer 0.81 s on several peds (throwing held items).
-**Skitches (6, vehicle +4403 bits 0xC0):** 17.0 / 14.6 / 18.3 / 22.2 / 3.5 / 21.7 s. Speed at grab 0–17 m/s
-(grabbing a stopped car makes it drive), peak 15.6–22.7 m/s (56–82 km/h; one 27 = likely a jump), reached
-after 3–11 s, mean 8–14 m/s, 28–281 m per skitch. Release: the car does NOT always brake to a stop
-(2 of 7 with the §6c one); others keep driving at 7–19 m/s. Traffic overall: moving median 6.0, p90 14.9 m/s.
-**AI skaters (SKATEB):** player board 469434F0 + **72 AI boards** over the session (6 alive > 60 s; 4–14
+**Skitches (6, vehicle +4403 bits 0xC0):** 17.0 / 14.6 / 18.3 / 22.2 / 3.5 / 21.7 s. Speed at grab 0 to 17 m/s
+(grabbing a stopped car makes it drive), peak 15.6 to 22.7 m/s (56 to 82 km/h; one 27 = likely a jump), reached
+after 3 to 11 s, mean 8 to 14 m/s, 28 to 281 m per skitch. Release: the car does NOT always brake to a stop
+(2 of 7 with the §6c one); others keep driving at 7 to 19 m/s. Traffic overall: moving median 6.0, p90 14.9 m/s.
+**AI skaters (SKATEB):** player board 469434F0 + **72 AI boards** over the session (6 alive > 60 s; 4 to 14
 active per minute; they spawn/despawn around the player). Contact mix, player: rolling 60.5 %, air
 27.4 %, manual 5.3 %, slide 2.8 %, grind 0.2 %; AI: rolling 70.5 %, air 15.2 %, manual 6.0 %, slide 2.7 %,
 grind 0.6 %. Speed |v| moving: player median 8.05 / p90 13.3 m/s; AI median 8.2 / p90 11.8 m/s.
@@ -465,21 +464,21 @@ skater shoes 0.014 / 0.146, sirens up to 0.26, people_yelling up to 0.20.
   slam nearby → Slam_n; collision nearby → SpecCol (+ grunt/Gasp); trick nearby → SpecPos_n; greet/conversation
   → Int_c14_tour, Shout, grunt, Gasp, PanHndle (bums); ambient (no reaction nearby): phone HelCel/ConCell/ByeCel,
   guard radio RadioChirps/secg1_radio, pro lines (Duff_pos, Duff_AiSlam, Cole_col). 168 clips.
-- **Skitches:** 5 (1.6–14.1 s). Traffic moving median 6.0 / p90 14.7 m/s.
+- **Skitches:** 5 (1.6 to 14.1 s). Traffic moving median 6.0 / p90 14.7 m/s.
 - **AI skaters (positions valid now):** 54 boards; distance to player median 76 m (p10 27, p90 108), within
-  10 m only 2 %; their grinds/slides never within 2 m of the player's grind/slide spots. **User: they do not
+  10 m only 2 %; their grinds/slides never within 2 m of the player's grind/slide spots. **From retail play: they do not
   always skate the same thing as you, but if you skate one spot over and over, an AI skater may come
   to hit that spot as well.** Measured: at 5 of 6 spots the player hit ≥3 times, an AI came
-  within 8 m (e.g. (−174, 650): player 6 hits 138–165 s, an AI 13 samples within 8 m rolling/manual; (−400, 429):
-  player 342–346 s, AIs arrived 386 s and 397 s). Not yet seen: an AI grinding the same feature. Next: find the
+  within 8 m (e.g. (−174, 650): player 6 hits 138 to 165 s, an AI 13 samples within 8 m rolling/manual; (−400, 429):
+  player 342 to 346 s, AIs arrived 386 s and 397 s). Not yet seen: an AI grinding the same feature. Next: find the
   AI skater's spot/target selection (Sk8::AI::TheAISkaterManager, AIPATH skate lines §2, `nearbysession`
   mood / session spots) and hook its target choice.
 - Levels: the report of recomp session `all_20261002_164620` (GAIN 90,231 / SEND 77,650).
 - **All sessions use the user's 100 % completion save** (the user: they skate all over): AI skater density
-  (4–14 around the player, 54–72 per session) may depend on progression; check the AI skater spawn rules
+  (4 to 14 around the player, 54 to 72 per session) may depend on progression; check the AI skater spawn rules
   (`GetAISkatersSetting` 0x8221E670) before porting the counts.
 - Traffic/world levels (GAIN×SEND, linear; median / p90): Traffic_Horn 115 starts 0.000 / 0.207, Traffic_Skid
-  139: 0.003 / 0.164, Tire_Squeals 0.018 / 0.088, car_alarms 0.024 / 0.516, truck horns ~0.02 / 0.06–0.15,
+  139: 0.003 / 0.164, Tire_Squeals 0.018 / 0.088, car_alarms 0.024 / 0.516, truck horns ~0.02 / 0.06 to 0.15,
   engines C00_heavy01 0.011 / 0.088, C01_family01 0.008 / 0.062, C03_sports01 0.005 / 0.085, C04_taxi01
   0.016 / 0.079, C05_truck01 0.011 / 0.096, C06_sports02 0.003 / 0.038, C07_family02 0.008 / 0.076; ped
   footsteps fstep_livingworld 0.010 / 0.086; sirens Siren_city_* up to 0.19.
@@ -490,7 +489,7 @@ skater shoes 0.014 / 0.146, sirens up to 0.26, people_yelling up to 0.20.
    spawn/despawn radii, rates.
 2. NPCMOOD: sub_82E41EB0 / sub_82BFE010: entity, event, chosen result, roll → reaction probabilities.
 3. SECCHASE: sub_826AC668 (escape), sub_826AC898 (rest), sub_826AD690, sub_826AD3F8 results;
-   sub_82E40940 timer sets (r4 index, f1 length; indices 1–4, 15, 25, 26) → chase timings per guard.
+   sub_82E40940 timer sets (r4 index, f1 length; indices 1 to 4, 15, 25, 26) → chase timings per guard.
 4. NPCSEE: sub_82E26F38 result with distance/angle → perception.
 5. NPCSTATE: sub_8269F6A8 (suggested speed per state), factories InterceptChasee 0x826C75A8, Scatter
    0x826C8618, PedestrianColliding 0x826C5D90 → state timeline.
@@ -505,12 +504,12 @@ ped 3× (mood), skate past a guard (chase), stand on a road (traffic).
 Run: Locations Midtown_Promenade then Hotel_District, standing still 45 s each (`scripts/npc_hooks.txt`,
 `SKATE3_TRACE=npc,world`, 147 s, no crash). Raw-register hooks; summary via
 `tools/recomp-trace/first_pass.py <trace> [KIND…]`. Measured (retail code, recomp timing):
-- **Ped ring spawn `sub_826B9940`: f1 = 50 m, f2 = 60 m on every call** (free skate; the 8–80 m ring is the
+- **Ped ring spawn `sub_826B9940`: f1 = 50 m, f2 = 60 m on every call** (free skate; the 8 to 80 m ring is the
   initial populate, r7 = 1, never seen here: teleports didn't use it). Called ~12×/s from the census tick
   (caller 826B7740 ← 826B73C8 ← 826BDFB8 ← 82859F6C); returns a ped pointer on 47 of 1,627 calls (~3 %).
 - **Placed ped spawn `sub_826B90F8`**: same 50/60, returns 1 on 81 of 1,626 calls.
 - **Ped cull `sub_826BA8B0`: f1 = 70 m** (1,646 of 1,675; 90 m on 12 calls, ? which mode).
-- **Vehicles: spawn ring 80–100 m (`sub_826B9B90`), cull 110 m (`sub_826BAAB8`).**
+- **Vehicles: spawn ring 80 to 100 m (`sub_826B9B90`), cull 110 m (`sub_826BAAB8`).**
 - **Mood `sub_82E41EB0`**: r3 = ped (13 peds seen), f1 = 0.1 (step, mostly), returns 1 on 63 of 1,255.
 - **Perception `sub_82E26F38`**: r3 = ped, f1 = range by caller: **20 m** (caller …82E3DAC4, presence),
   **30 m** (…82E38028), **10 m** (…82E3D224); returns seen on 84 %.
@@ -521,7 +520,7 @@ Run: Locations Midtown_Promenade then Hotel_District, standing still 45 s each (
 - **States while standing still:** PedestrianColliding ×5, Scatter ×2, InterceptChasee ×2 (factories called
   from 8241C06C ← 82C16424/82416114: the state-graph runtime).
 - **AI stream blobs** (`sub_82C9B250/B4F0/B3A0`): r6 = asset type **0x00EB0027 (26), 0x00EB0014 (24),
-  0x00EB0013 (15)**, r8 = 0x34, f1 = streaming distance (13–36). Map these types to road/nav/AIPATH next.
+  0x00EB0013 (15)**, r8 = 0x34, f1 = streaming distance (13 to 36). Map these types to road/nav/AIPATH next.
 - No security chase calls (SECCHASE/SECTAKE) on this route: expected: Skate 3 has no active guards (§5).
 - Trace writer: a few lines were interleaved (hooks fire on several threads; `audio_trace::line` isn't
   atomic per line). `first_pass.py` skips malformed lines.

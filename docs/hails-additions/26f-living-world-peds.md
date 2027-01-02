@@ -133,7 +133,7 @@ SunJay, Dumbad, RenderWareGavin, Tuukkas); recomp: skate3recomp / rexglue / Xeni
 Plan line for doc 26: "peds M3 navigation: done (NavPower navmesh decoded, retail NoRoad wander, avoidance;
 crosswalk rule as mod option since retail never uses it)". Open-questions additions: items 1-5 below.
 
-Player memory agrees with the code (user, 2026-10-05): they do not remember peds using crosswalks in the retail game.
+Player memory agrees with the code (2026-10-05): they do not remember peds using crosswalks in the retail game.
 
 ## Peds standing on their heads in the left turn, 2026-10-05
 
@@ -172,8 +172,8 @@ turn's full pose mirrored. Fails before the change (hips flipped from tick 1), p
 
 **Open.** Retail's ped motion graph tree order (where `AddBindPose` sits against the mirror node) was not read;
 the fix follows the data (the reference is symmetric only as a full pose). Walk and blend poses rendered upright,
-but a subtler twist in game (limb roll on the GLB followers, bones without clip data) is not excluded until the
-user looks again.
+but a subtler twist in game (limb roll on the GLB followers, bones without clip data) is not excluded until a
+new play check.
 
 ## Peds rendered warped (bone frames twisted 90 degrees), 2026-10-05
 
@@ -234,7 +234,7 @@ drawn (separate item). Clip quality vs the recomp should be judged by the user i
 
 ## Peds walking in place at fixed spots, one standing on a wall top, 2026-10-05
 
-**Problem.** The user reported that a group of peds got stuck walking over some kind of border and still had
+**Problem.** Reported in play: a group of peds got stuck walking over some kind of border and still had
 pathing problems: they lined up and walked in place at specific spots, which looked like a seam or a navmesh error
 (shown in several videos); one video also ends with a woman floating, next to the same walking-in-place problem. Video: at the DownTown ramp
 with the long blue rail (player near [-254, 41, 100]) a woman stands animating on the top edge of the tall wall for
@@ -368,7 +368,7 @@ his stiff arms-out walk is gone: a pose-dump render mid walk (2026-10-29) shows 
 
 ## Peds floating in the air all over the map (2026-10-06)
 
-The user reported many floating peds in their last play session, not on any visible geometry but in mid-air, and not only on props but all over the map.
+Reported in play: many floating peds in the last play session, not on any visible geometry but in mid-air, and not only on props but all over the map.
 
 - **Cause:** the ped render height (fix 17) took the first hit of a line from one NavPower agent height (1.6 m) above the navmesh down to 1.6 m below. Any collision within 1.6 m overhead (awnings, ledges, signs, invisible collision) won, so the ped was drawn standing on it. Video 2026-10-06 10-00-44 at 49 s and 51 s.
 - **Change:** the upward search is the NavPower step height (agent block [2], 0.2 m [data]); NavPower keeps its polygons within one step of the walkable floor. Downward stays one agent height. Not retail yet: retail's own ped render placement is not decoded.
@@ -379,7 +379,7 @@ The user reported many floating peds in their last play session, not on any visi
 
 ## An ended approach drops its route (2026-10-17)
 
-Problem (laptop session 2026-10-17; user: many peds were stuck at random points, walking into
+Problem (laptop session 2026-10-17: many peds were stuck at random points, walking into
 a wall or wandering in a small circle): peds stood against something 3 to 12 m short of their target
 with speed about 0; #111 kept one target for 20 s. Research b177.
 
@@ -401,7 +401,7 @@ Answered 2026-10-19 (next section, b190): NavPower's path follower has no progre
 
 ## Peds pinned against the prop they want to use (2026-10-19)
 
-Problem: "peds stuck walking into walls" (USER-ASKS 68, PR #52 next item 1). The newest laptop session
+Problem: "peds stuck walking into walls" (2026-10-19). The newest laptop session
 (laptop session game-20261019-001947, after the 2026-10-17 route fix) still has walking peds standing
 still, now nearly all inside a prop plugin on their way to its waypoint: ped #563 55 s and #573 25 s in
 `waypoint_newspaperbox`, #578 in `waypoint_sit`, each `blocked` 1 to 3 s. `PED_BLOCKED` names the prop itself: #573 at
@@ -451,8 +451,8 @@ Changed 2026-10-19 (next section): the body step applies a slide however short, 
 RETAIL fallbacks. Open: the cut record's -1 / 15.0 (hard block or a cost), the sit case #578 (same mechanism assumed,
 not checked against its seat geometry).
 ## Peds slide along walls instead of standing pinned (2026-10-19)
-- **Problem:** peds walking into a wall or street furniture at a shallow angle stood pinned (laptop sessions; asks 84,
-  item 1 of the #52 list). The user does not see peds stuck against a wall in retail.
+- **Problem:** peds walking into a wall or street furniture at a shallow angle stood pinned (laptop sessions).
+  Retail does not show peds stuck against a wall.
 - **Retail** ([trace] own scripted recomp run, research b325): at two of our
   worst spots, 15 peds over ~8.5 min of game time, the still-timer obstacle chain (`82E97118` -> `82EA17E8`, b315)
   never fired once: retail peds do not get pinned, so no unstick rule is needed. ([code] Ghidra + recomp, b311 /
@@ -493,7 +493,7 @@ not checked against its seat geometry).
 
 ## Peds walking in place next to a dropped prop (2026-10-19)
 
-**Problem.** Laptop session 2026-10-19 18:04, user: now and then one walks in place for a moment
+**Problem.** Laptop session 2026-10-19 18:04: now and then one walks in place for a moment
 before stopping and changing course, and later, they were not always next to the prop. The log: `PED_BLOCKED` with
 small dropped hand props (a pop can, a purse, a water bottle, a phone, a coffee cup, 0.3 to 0.8 m away; 4 of 5 were the
 ped's own just-released prop) and one ped stuck about 29 s against a garbage can (0.64 m from its center), each step
@@ -518,7 +518,9 @@ while its plugin ignores its own prop); if so it steps toward the nearest free p
 **Open.** What NavPower does with an agent a new cut covers (a recomp hook on the release `82E3EBE0` and the first
 cut `82C477B0`, following the dropper for 2 s, would show it).
 
-## Ped material: the retail shadow side (2026-10-25, USER-ASKS 352)
+<a id="ped-material-the-retail-shadow-side-2026-10-25-user-asks-352"></a>
+
+## Ped material: the retail shadow side (2026-10-25)
 
 **Problem.** The user (2026-10-16): ped lighting in the recomp is much smoother; ours shows rough, blocky
 dark patches, mainly on the shadowed side. Cause 1 (DXT1 normal maps read as
@@ -718,7 +720,7 @@ The DMO's plugin check (`82C56DB0`, b136 / b137): moved more than its type's max
 
 ### Seated peds avoid an approaching skater
 
-(2026-10-24, USER-ASKS 326; research b229, b583; user 2026-10-18: they get up in reaction to the player coming at them.)
+(2026-10-24; research b229, b583; 2026-10-18: they get up in reaction to the player coming at them.)
 
 - **Problem:** a seated ped only reacted to its seat moving or to a hit; retail peds on a bench flinch or jump up
   when a skater comes at them.
@@ -943,7 +945,7 @@ Move from `from` toward `to` over the surface: only polygons linked to `from.pol
 
 ### Unreachable targets move onto the mesh
 
-Problem (2026-11-04, USER-ASKS 496): in Aletown ped #316 (tourist_male02, Scatter, the player 2 m away) had a target 1.4 m past the walkway's edge, at its own height and on no polygon. It walked at the point for 60 s, held at the edge (poly 7317) by `move_along`, and never arrived (0.5 m corner radius), until it despawned for distance. The log fits our no-path branch, which walked straight at the raw target (inferred: no plan line).
+Problem (2026-11-04): in Aletown ped #316 (tourist_male02, Scatter, the player 2 m away) had a target 1.4 m past the walkway's edge, at its own height and on no polygon. It walked at the point for 60 s, held at the edge (poly 7317) by `move_along`, and never arrived (0.5 m corner radius), until it despawned for distance. The log fits our no-path branch, which walked straight at the raw target (inferred: no plan line).
 
 Retail [code, b645]: every bot destination goes through the NavPower path request `82E957F8`, which moves the destination onto the closest point of the nearest polygon reachable from the ped's start region (`82933E18` + `8292F9F0`, the same search as [Navmesh locate nearest](#navmesh-locate-nearest)). With no such polygon there is no path: the bot is done, and on the next tick the goal provider picks a new target (the short fan after a 1-3 reach event). Retail never walks straight at a point off the mesh.
 

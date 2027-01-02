@@ -12,7 +12,7 @@ ped and NPC-skater sounds and exposes `TrafficAudio` / `PedAudio` / `NpcSkaterAu
 
 Reference: the TU3 (title update 3) build through skate3recomp (by @mchughalex, built on the rexglue SDK; Xenia), the disc data read
 in place, guarded hook runs of the recomp and the user's own play sessions. The retail code is the source of truth
-(the user's decision: the recomp does not get peds and NPC skaters fully right, so the retail code is the source of
+(decision: the recomp does not get peds and NPC skaters fully right, so the retail code is the source of
 truth); the recomp only validates. Addresses are TU3; no game code or data is copied.
 
 - **NPC skaters.** The manager `sub_8245BA28` (60-tick cycle) keeps 3 ambient skaters (5 AI in all, 7 skater slots
@@ -63,8 +63,7 @@ Traffic (V0 to V8): data (vehicle tables, 18 car GLBs and tints, lanes / junctio
 clock, vehicle census, cars on screen with `TrafficAudio`, the driver (planner, queues, horns, skids, maneuvers,
 parking, alarm), car colliders in the skater solve (roof landings, bails), **skitching** (grab conditions, the car's
 skitch state, the skater's side, mod hooks, fixture tests from two recorded sessions), the vehicle mod surface. Then Free Play, zombie mode and the
-standing pros, multiplayer (retail default: nothing online; opt-in host-authoritative). The PR description keeps the
-checklist.
+standing pros, multiplayer (retail default: nothing online; opt-in host-authoritative).
 
 ## Modding
 
@@ -131,23 +130,23 @@ described, not copied.
 - Teammate looks at runtime: what writes the binding (recruit menu, save importer or mod).
 - AIPATH: branch weight meaning, node flag bit 4, orientation order, `m_ID` bytes 6 to 15; the 38 `ai_skater`
   tunables.
-- Roads: decoded in V0 except the meaning of a few raw fields (junction `flag_04`, connector `f32_50`, segment
-  `word_56`, quad tags); crosswalks for peds (navigation milestone); NavPower; DMO (dynamic prop) plugin anchors (benches, ATMs,
-  fountains are placed objects, not waypoint streams).
+- Roads: decoded except the meaning of the quad tags. Settled since: the junction's `flag_04` means "has traffic lights", the
+  connector's `f32_50` and the segment's `word_56` are in doc [26h](26h-living-world-traffic.md). Peds walk on the game's own
+  navmesh, obeying crosswalk lights is a rule a mod can turn on (doc [26f](26f-living-world-peds.md)), and benches, ATMs and
+  fountains work as ped plugins on world props (doc [26g](26g-living-world-ped-interactions.md#ped-plugins)).
 - Ped rig: the converted models carry 39 bones, the animation bank 50; matched by name in the ped-body milestone.
 - How retail picks among shared-look entities (`sub_826B8B88`).
-- Traffic: lane snapping at spawn, the census +144 reader, which of the 4 signal controllers and which light group
-  each junction approach uses (V1), the chassis / secondary tint rule of the `vehicle_chassis` shader (V3), the skid
-  flag writer, the skitch grab / attach / release numbers, the vehicle bail thresholds.
-  New recomp hooks (skitch, lights, connectors, vehicle bails) and a few short play sessions will measure them.
+- Traffic: lane snapping at spawn, the census +144 reader, the chassis / secondary tint rule of the `vehicle_chassis` shader (V3), the skid
+  flag writer, the skitch grab / attach numbers, the vehicle bail thresholds. Settled since: the node end a car comes from picks
+  its signal controller (end modulo 4) and it reads that controller's car light (doc [26h](26h-living-world-traffic.md)); a skitch
+  release lasts 3 frames and blocks a new grab for 0.5 s (`skate-core` `riding/skitching/hold.rs`).
 
 ## The Skyline example mod starts switched off (2026-10-19)
 
 **Problem.** Laptop session 2026-10-19 18:04: the Skyline example car (`mods/Skyline_Drive_Mod`, `examples.skyline`,
 upstream since 2026-09-11) loaded at every start without the player turning it on, spawned at the player's spawn
 point, blocked peds walking by (`PED_BLOCKED ... (mod body)`, the car is a ped navigation obstacle) and cost 2 to 3 ms
-of each fixed step (`modding::fixed`). The user had not turned it on and asked to switch Skyline off both
-for our upstream PR and in hails-additions.
+of each fixed step (`modding::fixed`). It is now off until the player turns it on.
 
 **Change.** Its `mod.json` sets `"enabled_by_default": false` (the field the dev test mods already use,
 `crates/skate-mods/src/schema.rs`), with the `mod.json` line of `SHA256SUMS.txt` updated (sums are over the LF form).
@@ -258,7 +257,7 @@ Detail moved out of the code comments of `crates/skate-game/src/living_world/opt
 
 ### Living world opt-ins
 
-The living world features still being tested: zombie mode and the grab visualizer (`SKATE_VISUALIZE_GRABS=1`) are off by default. NPC skater physics is no longer an opt-in: it is always on since 2026-11-23 (USER-ASKS 720; `SKATE_NPC_SIM=0` turns it off for one run; [doc 26b](26b-living-world-population.md#opt-in-switches-in-the-pc-overlay-2026-10-11)). The player switches the opt-ins in the PC overlay (Opt-Ins), in effect at once and saved in `settings/graphics.json`; `SKATE_ZOMBIE=1` turns zombie mode on for a run. Prop grab and skitching are not opt-ins: they are always on in the game (`LivingWorldPlugin`). A mod may still change zombie mode and NPC skater physics (`world.set_tuning("living_world", ...)`); when it stops, the player's choice is back (`reset_mod_overrides`). The same list holds the **Challenges** opt-in (off by default, `SKATE_CHALLENGES=1`; the player's choice only), which is not a living world feature: [doc 42](42-challenges.md#change-the-challenges-opt-in-living_worldopt_insrs).
+The living world features still being tested: zombie mode and the grab visualizer (`SKATE_VISUALIZE_GRABS=1`) are off by default. NPC skater physics is no longer an opt-in: it is always on since 2026-11-23 (`SKATE_NPC_SIM=0` turns it off for one run; [doc 26b](26b-living-world-population.md#opt-in-switches-in-the-pc-overlay-2026-10-11)). The player switches the opt-ins in the PC overlay (Opt-Ins), in effect at once and saved in `settings/graphics.json`; `SKATE_ZOMBIE=1` turns zombie mode on for a run. Prop grab and skitching are not opt-ins: they are always on in the game (`LivingWorldPlugin`). A mod may still change zombie mode and NPC skater physics (`world.set_tuning("living_world", ...)`); when it stops, the player's choice is back (`reset_mod_overrides`). The same list holds the **Challenges** opt-in (off by default, `SKATE_CHALLENGES=1`; the player's choice only), which is not a living world feature: [doc 42](42-challenges.md#change-the-challenges-opt-in-living_worldopt_insrs).
 
 ## Code reference: sdk/skate.lua
 

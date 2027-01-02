@@ -16,6 +16,8 @@ pub struct ManualSettings {
     pub torque_scale_without_contact: f32,
     /// +164 TorqueBleedOffWithNoContact, +172 StartTorqueScalar.
     pub torque_bleed_without_contact: f32,
+    /// Scales the correction while only one truck touches. Skate 2 and 3: 0.5; the first Skate has no such rule: 1.
+    pub one_contact_scale: f32,
     pub start_torque_scale: f32,
     /// +184 ProceduralNoiseScalar, +188 ProceduralNoiseFreq.
     pub procedural_noise_scale: f32,

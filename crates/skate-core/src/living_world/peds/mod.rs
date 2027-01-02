@@ -24,6 +24,7 @@ pub mod nav_timing;
 pub mod plugin_motion;
 pub mod plugins;
 pub mod scatter;
+pub mod skate1_ops;
 pub mod obstacles;
 pub mod skater_contact;
 pub mod vehicle_contact;

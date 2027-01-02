@@ -1940,7 +1940,7 @@ Detail moved out of the code comments of `crates/skate-core/src/living_world/tra
 
 proof1.tsv TRAFLIGHT2, controller 0: the first line (one tick in, 0.483 left) then 29 ticks to phase 1, 480 to phase 2, 30 to the green, 252 to the walk amber, 168 to the car amber, 60 to phase 0, 30 to phase 1, 480 ... [trace]. Controller 1 (f32 carries make its walk light lead the car light by one tick): 30 to the green, 253 to the walk amber, 167 to the car amber, 1 to the walk red, 59 to the all-red, 1, 29 to the red, 1, 479 [trace].
 
-## Traffic for mods: spawn tables, new cars, models and meshes (2026-11-12, PR 68 ask 611)
+## Traffic for mods: spawn tables, new cars, models and meshes (2026-11-12)
 
 **Problem.** A mod could not change which cars the census spawns or what they look like: `VehicleOverrides` (models, GLBs, paint gain) existed but nothing outside the tests filled it, and the census categories were fixed to `vehicles.json`.
 
@@ -2008,7 +2008,7 @@ on the disc's scale: its sedans use 0.95 for white, 0.64 for silver, 0.08 to 0.1
 
 <a id="routes-for-mods"></a>
 
-## Routes for mods: a mod's own roads (2026-11-20, PR 68 ask 611)
+## Routes for mods: a mod's own roads (2026-11-20)
 
 **Problem.** A mod could change which cars spawn but not where they drive: the road network came only from the map's `roads.bin`.
 

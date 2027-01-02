@@ -55,12 +55,12 @@ There is no `metal_smooth_soft` and no wood_ply member, although the vault has a
 | offset | type | meaning |
 |---|---|---|
 | +0 | u32 | **H** = header length = offset of the EAAC stream (112..176) |
-| +4 | f32 | duration in seconds. The player uses this stored float, not samples/rate: it equals samples/rate rounded to single in 11 members and is 1–3 ulps off in asphalt_rough_soft (1), concrete_aggregate_soft (1), concrete_aggregate_hard (3) |
+| +4 | f32 | duration in seconds. The player uses this stored float, not samples/rate: it equals samples/rate rounded to single in 11 members and is 1 to 3 ulps off in asphalt_rough_soft (1), concrete_aggregate_soft (1), concrete_aggregate_hard (3) |
 | +8 .. H | | seek table (§1.3) |
 | +H | | one EA Audio Core stream: header `version 0, codec 3 (EA-XMA), mono, 44100 or 48000 Hz, type 0 (RAM), no loop flag`, sample count, then **one block** spanning the rest of the member |
 
 Each recording is one continuous roll from slow to fast. Measured (20 equal bins over each file, vgmstream decode,
-`grain_survey.py --rms`) [V]: level rises monotonically by **9–12 dB** from start to end (e.g. concrete_rough_hard
+`grain_survey.py --rms`) [V]: level rises monotonically by **9 to 12 dB** from start to end (e.g. concrete_rough_hard
 −22.8 → −13.6 dBFS RMS, asphalt_smooth_hard −25.3 → −12.9, x_jet_rolling −34.2 → −18.9) and the spectral centroid rises
 (e.g. concrete_smooth_hard 1.08 → 2.0 kHz, wood_ramp_hard 0.42 → 1.48 kHz). The first ~10 % of most files is
 near-stationary slow rolling. The "read position" therefore *is* the speed axis.
@@ -73,8 +73,8 @@ Header, 8 bytes, identical in every grain: `00 10 0180 00000018`:
 |---|---|
 | 0 | kind: 0 = run-length columns (all grains); 1 = another table kind (unused here); ≥2 = seek fails |
 | 1 | high nibble = column layout (1 for all grains; 0 = another layout, unused); low nibble = a 4-bit value copied into the seek result (0 here) |
-| 2–3 | u16 **pre-roll** in samples = 384 (decode this much before the target and discard it) |
-| 4–7 | u32 offset of per-entry side data from the table start (0x18 = 24), or 0 |
+| 2 to 3 | u16 **pre-roll** in samples = 384 (decode this much before the target and discard it) |
+| 4 to 7 | u32 offset of per-entry side data from the table start (0x18 = 24), or 0 |
 
 From byte 8: four interleaved **run-length columns** read row by row through one shared byte cursor:
 column 0 = byte step of the entry in the EAAC stream, column 1 = side-data step, column 2 = samples in the entry,
@@ -87,8 +87,8 @@ column 3 = 1 on a key (restartable) entry. A row whose sample count is negative 
 - **Signed varint** (first byte b0 decides the length; the lowest bit of the *last* byte is the sign, a set sign means
   value = −1 − magnitude):
   - b0 < 0xC0: 1 byte, magnitude = b0 >> 1;
-  - 0xC0 ≤ b0 < 0xF0: 2 bytes, magnitude = (((b0·256 + b1) >> 1) with bits 13–14 cleared) + 96;
-  - 0xF0 ≤ b0 < 0xFC: 3 bytes, magnitude = ((((b0·256 + b1) with bits 12–15 cleared)·256 + b2) >> 1) + 6240;
+  - 0xC0 ≤ b0 < 0xF0: 2 bytes, magnitude = (((b0·256 + b1) >> 1) with bits 13 to 14 cleared) + 96;
+  - 0xF0 ≤ b0 < 0xFC: 3 bytes, magnitude = ((((b0·256 + b1) with bits 12 to 15 cleared)·256 + b2) >> 1) + 6240;
   - 0xFC ≤ b0 < 0xFF: 4 bytes, magnitude = ((((b0 & 3)·2^24 + b1·2^16 + b2·2^8 + (b3 & 0xFE)) >> 1) + 0x60000 + 6240;
   - b0 = 0xFF: 5 bytes, a raw big-endian u32 (no sign step).
 - **What it indexes:** sample position → (byte offset of the XMA entry, side-data offset). It does **not** index speed
@@ -115,11 +115,11 @@ Per board the owner (`SFXObj_SkateBoard`, constructor `sub_824C5058`) loads the 
    |---|---|---|
    | 1 asphalt_rough | grain | 2 |
    | 2 concrete_rough | grain | 4, 66 |
-   | 3 asphalt_smooth | grain | 1, 55, 56, 61, 62, 71–83, 86–88, ≥ 95, and 0 (none) |
-   | 4 concrete_smooth | grain | 3, 51–54, 57, 60, 63–65, 92, 93 |
-   | 5 wood_ramp | grain | 6, 7, 41–50, 58, 59, 94 |
+   | 3 asphalt_smooth | grain | 1, 55, 56, 61, 62, 71 to 83, 86 to 88, ≥ 95, and 0 (none) |
+   | 4 concrete_smooth | grain | 3, 51 to 54, 57, 60, 63 to 65, 92, 93 |
+   | 5 wood_ramp | grain | 6, 7, 41 to 50, 58, 59, 94 |
    | 6 concrete_aggregate | grain | 5 |
-   | 9 metal_smooth (hard only) | grain | 9, 11–36, 38–40, 84, 85, 89, 91 |
+   | 9 metal_smooth (hard only) | grain | 9, 11 to 36, 38 to 40, 84, 85, 89, 91 |
    | 7, 8, 10, 12, 13 | **no grain**: a per-surface `Class_rolling` patch (selectors 1, 2, 10, 11, 9) | 7: 10, 70 · 8: 8 · 10: 67 · 12: 68, 69 · 13: 37 |
    | 0 | UNCERTAIN (no grain member, not a Class_rolling surface) | 90 |
    | 14 | **no contact**: stop this truck's sound | (forced, see 3.) |
@@ -181,7 +181,7 @@ drift threshold 0.05; player B = 0.2, 0.1, 0.2, 1.5, 0.05. Turn-intensity rise/f
 Owner/rocket tuning (class `6E878344774A7999`, `default`) [V]: rocket start 35 km/h, top 60 km/h, gain word 22000,
 rocket GrainParams 0.1, 0.4, 0.1, 2.4, 0.1; graph-3 clip 0.09, shelf 5000 Hz / 0.65; graph-3 send ramp 46 → 70 km/h up
 to level 3.0; graph-1 level ramp 52 → 74 km/h down to a floor of 0.45; gain wobble ramp 42 → 70 km/h, wobble 0 =
-15–30 ms segments of magnitude 0–0.30, wobble 1 = 5–15 ms of 0.10–0.25.
+15 to 30 ms segments of magnitude 0 to 0.30, wobble 1 = 5 to 15 ms of 0.10 to 0.25.
 
 ---
 
@@ -242,8 +242,8 @@ duration, pos = record position.
    with the time base; shared by ~100 call sites) and take candidate ⌊r × 2⁻³¹ × 0.5 × count⌋ (uniform). Insert it into
    the sorted list; return its start.
 
-Behavior this produces [G, `grain_vectors.tsv`]: a **shuffle bag without replacement** over the 3–4 windows of the
-current region (A: 0.4-s windows in a 1.6-s region → 3–4; B: 0.5 in 1.5 → 3; rocket 0.6 in 2.4 → 3–4); when the bag is
+Behavior this produces [G, `grain_vectors.tsv`]: a **shuffle bag without replacement** over the 3 to 4 windows of the
+current region (A: 0.4-s windows in a 1.6-s region → 3 to 4; B: 0.5 in 1.5 → 3; rocket 0.6 in 2.4 → 3 to 4); when the bag is
 empty it refills but never repeats the window just played. The grid is anchored to windows already played, so small
 position changes keep reusing aligned windows. A bind resets the list (sentinel only), so the first pick after a bind is
 a window starting exactly at T.
@@ -290,7 +290,7 @@ The hold flag (+36) is cleared on bind and never set by any caller we know of (U
 | rocket | 0.1 + 0.4/p s (0.5 s) | 0.1 s | 0.6 s | 0.2·p + 0.4 s |
 
 Retail evidence [V, our trace from recomp session `20261001_211347`, `grain_trace_stats.py`]: 8,484 grain voice
-starts in 10.5 min. Rocket starts cluster at **475–525 ms** apart (163 of 557), surface-grain starts of one member
+starts in 10.5 min. Rocket starts cluster at **475 to 525 ms** apart (163 of 557), surface-grain starts of one member
 never exceed ~350 ms apart while rolling (period 0.3 s + quantization + pitch < 1), the modal rate is **6 starts/s**
 (= 2 players × 1/0.3 s, one sounding truck), with bursts up to 42/s (drift restarts, both trucks, other skaters). This
 matches the timing above.
@@ -426,7 +426,7 @@ graph 2 (order 5): SubMix → Send(→ manager+116 target, level 0) → Send(→
 | env send (A, B) | level(13)/32767 |
 | graph-2 first send (local) | level(21)/32767 (A), level(22)/32767 (B) |
 | graph-1 → graph-3 send (`sub_824CAEC0`, local, all 4 players, on change) | 0 below 46 km/h, linear to 3.0 at 70 km/h |
-| graph-1 Gain, graph-3 Gain (`sub_824CB078`/`sub_824CB180`, local) | wobble: gain = 1 + e × ramp, e = a random-walk envelope alternating sign (segments 15–30 ms, |e| ≤ 0.30 for A's chains; 5–15 ms, 0.10–0.25 for B's), ramp = clamp((km/h − 42)/(70 − 42), 0, 1); graph-1 also × level ramp (1 at ≤ 52 km/h → 0.45 at ≥ 74 km/h) |
+| graph-1 Gain, graph-3 Gain (`sub_824CB078`/`sub_824CB180`, local) | wobble: gain = 1 + e × ramp, e = a random-walk envelope alternating sign (segments 15 to 30 ms, |e| ≤ 0.30 for A's chains; 5 to 15 ms, 0.10 to 0.25 for B's), ramp = clamp((km/h − 42)/(70 − 42), 0, 1); graph-1 also × level ramp (1 at ≤ 52 km/h → 0.45 at ≥ 74 km/h) |
 
 Quirks to keep [T]: the graph-1 level ramp has no branch below 52 km/h, so it **keeps its last value** when speed
 drops (it only returns towards 1 while between 52 and 74 km/h); the graph-1 → graph-3 send is posted only when it
@@ -442,12 +442,12 @@ always compares equal and its wobble is never posted (retail behavior).
   from the grain key), released on the next.
 - **Class_Seams**: per-wheel seam clicks (separate component); the seam-pattern *gain envelope* above modulates the
   grain bed itself.
-- **SenseOfSpeed** rattle (≥ 30 km/h) and wind (15–55 km/h) patches + the rocket grain (> 35 km/h).
+- **SenseOfSpeed** rattle (≥ 30 km/h) and wind (15 to 55 km/h) patches + the rocket grain (> 35 km/h).
 - **Wheel spins** (`SFXObj_Wheels`, `wheels.big` `.snr` + `.sek`): a separate SndPlayer1 path using the same seek
   mechanism (§1.3), on take-off / manual; spin-down gain × (1 − speed/max).
 - Skid, squeaks, board slide: bank patches, independent.
 - Levels [C, PR #4 native 6-ch]: rolling bed −22.9 dBFS; takeoff +17.0 dB and landing +23.3 dB over the bed.
-  Retail grain transfer (truck 0, both players, by km/h): gain A ≈ 0.06 at 5, 0.08–0.17 from 10 up; position A 0.12
+  Retail grain transfer (truck 0, both players, by km/h): gain A ≈ 0.06 at 5, 0.08 to 0.17 from 10 up; position A 0.12
   (10 km/h) → 0.63 (40 km/h); B peaks at 15 km/h (+2.7 dB over A) and is silent ≥ 40 km/h. Compare at matched surface
   and speed with narrow bins and medians, never session averages (three false findings came from that).
 

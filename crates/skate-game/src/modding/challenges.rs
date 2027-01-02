@@ -155,10 +155,12 @@ pub(super) fn add(world: &mut World, owner: &str, id: &str, d: skate_mods::Chall
         boundary: volume(&full, "boundary", &d.boundary),
         scoring: d.scoring.as_ref().map_or_else(|| volume(&full, "scoring", &d.spot), |b| volume(&full, "scoring", b)),
         spot,
+        other_spots: Vec::new(),
         location: d.sign_up.as_ref().map_or_else(|| place(&full, "sign_up", &d.start), |p| place(&full, "sign_up", p)),
         start,
         sign_up_radius: d.sign_up_radius.unwrap_or(10.0), discovery_radius: d.discovery_radius.unwrap_or(100.0),
-        owned_points: d.owned_points.unwrap_or(1000), killed_points: d.killed_points.unwrap_or(1500), challenge_type: Some(9),
+        owned_points: d.owned_points.unwrap_or(1000), killed_points: d.killed_points.unwrap_or(1500),
+        beat_points: false, starts_in_boundary: false, challenge_type: Some(9),
         out_of_bounds_time: d.out_of_bounds_time.or(Some(5)), owned_display_time: d.owned_display_time, killed_display_time: d.killed_display_time,
         return_to_area_message: None, objectives: None,
         connector: crate::manual_connector::ConnectorRow {
@@ -208,7 +210,7 @@ fn remove_full(world: &mut World, full: &str) {
             challenges.mods.abort = true;
         }
         if let Some(c) = challenges.retail.iter().find(|r| r.id == full) {
-            ids = vec![c.boundary.id.clone(), c.spot.id.clone(), c.scoring.id.clone()];
+            ids = c.volumes().map(|v| v.id.clone()).collect();
         }
         challenges.retail.retain(|r| r.id != full);
         challenges.mods.added.remove(full);

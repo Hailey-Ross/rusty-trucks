@@ -33,7 +33,7 @@ conversion with its own dead zone) still receives an XInput-shaped
     returns the original byte for all 256 values.
 - **Packet number** advances only when the state changes, mirroring XInput's
   `dwPacketNumber`. Device subtype is reported as `XINPUT_DEVSUBTYPE_GAMEPAD`.
-- **Slots.** A new pad takes its SDL player index if that is 0–3 and free
+- **Slots.** A new pad takes its SDL player index if that is 0 to 3 and free
   (SDL reports the XInput user index there, so the ring light matches),
   otherwise the first free slot.
 - **Paddles.** Optional `settings\controller.json`,

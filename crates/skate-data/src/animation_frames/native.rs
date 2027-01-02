@@ -5,7 +5,7 @@ use crate::{
     abin::{Bank, Codec, PartEntry, Reader, RecordData},
     animation_banks::AnimationBanks,
 };
-use skate_core::animation::vbr::VbrDecoder;
+use skate_core::animation::{raw::RawDecoder, vbr::VbrDecoder};
 use std::{
     collections::BTreeMap,
     sync::{Arc, OnceLock},
@@ -119,12 +119,12 @@ fn decode_clip(bank: &Bank, offset: usize) -> Result<ClipFrames, String> {
     let RecordData::Clip(clip) = &record.data else {
         return Err("Source record is not a clip".into());
     };
-    require_vbr(record.header.codec())?;
+    let codec = supported(record.header.codec())?;
     let count = f32::from_bits(clip.frame_count_bits);
     if !count.is_finite() || count < 1.0 || count.fract() != 0.0 {
         return Err(format!("{}: invalid frame count", record.header.name));
     }
-    let frames = decode_parts(bank, &clip.parts, count as usize)
+    let frames = decode_parts(bank, &clip.parts, count as usize, codec)
         .map_err(|e| format!("{}: {e}", record.header.name))?;
     let bones = bank.hierarchy().ok_or("No bank hierarchy")?.bone_count as usize;
     let mut weights = vec![1.0f32.to_bits(); bones];
@@ -170,25 +170,26 @@ fn decode_pose(bank: &Bank, offset: usize) -> Result<ReferencePose, String> {
     let RecordData::Pose(pose) = &record.data else {
         return Err("Source record is not a pose".into());
     };
-    require_vbr(record.header.codec())?;
+    let codec = supported(record.header.codec())?;
     let mut frames =
-        decode_parts(bank, &pose.parts, 1).map_err(|e| format!("{}: {e}", record.header.name))?;
+        decode_parts(bank, &pose.parts, 1, codec).map_err(|e| format!("{}: {e}", record.header.name))?;
     Ok(ReferencePose {
         name: record.header.name.clone(),
         source_offset: offset as u64,
         samples: frames.remove(0),
     })
 }
-fn require_vbr(codec: Codec) -> Result<(), String> {
-    if codec != Codec::Vbr {
+fn supported(codec: Codec) -> Result<Codec, String> {
+    if !matches!(codec, Codec::Vbr | Codec::Masked) {
         return Err(format!("Unsupported native animation codec {codec:?}"));
     }
-    Ok(())
+    Ok(codec)
 }
 fn decode_parts(
     bank: &Bank,
     parts: &[PartEntry],
     count: usize,
+    codec: Codec,
 ) -> Result<Vec<Vec<SampleWords>>, String> {
     let hierarchy = bank.hierarchy().ok_or("Missing stock hierarchy")?;
     let bones = hierarchy.bone_count as usize;
@@ -202,18 +203,6 @@ fn decode_parts(
             .part
             .as_ref()
             .ok_or("Required stock animation part is absent")?;
-        let mut decoder = VbrDecoder::new(
-            bank.bytes(),
-            part.offset,
-            part.compression_header_relative as usize,
-            part.compressed_data_relative as usize,
-        )?;
-        if decoder.frame_count() != count || decoder.channel_count() != layout.bone_count as usize {
-            return Err(format!(
-                "{}: codec frame/channel count disagrees with bank header",
-                layout.name
-            ));
-        }
         let start =
             usize::try_from(layout.sqt_offset).map_err(|_| "Negative animation part offset")?;
         let end = start + layout.bone_count as usize;
@@ -221,6 +210,26 @@ fn decode_parts(
             return Err("Overlapping animation parts".into());
         }
         assigned[start..end].fill(true);
+        let disagrees = || format!("{}: codec frame/channel count disagrees with bank header", layout.name);
+        if codec == Codec::Masked {
+            let decoder = RawDecoder::masked(bank.bytes(), part.offset, start == 0)?;
+            if decoder.channel_count() != end - start || decoder.data_range(count) != part.compressed_data {
+                return Err(disagrees());
+            }
+            for (index, frame) in frames.iter_mut().enumerate() {
+                frame[start..end].copy_from_slice(&decoder.decode_frame(index)?);
+            }
+            continue;
+        }
+        let mut decoder = VbrDecoder::new(
+            bank.bytes(),
+            part.offset,
+            part.compression_header_relative as usize,
+            part.compressed_data_relative as usize,
+        )?;
+        if decoder.frame_count() != count || decoder.channel_count() != end - start {
+            return Err(disagrees());
+        }
         for (index, frame) in frames.iter_mut().enumerate() {
             frame[start..end].copy_from_slice(&decoder.decode_frame(index)?);
         }

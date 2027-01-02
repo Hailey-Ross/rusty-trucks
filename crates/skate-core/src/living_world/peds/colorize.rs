@@ -5,10 +5,11 @@
 pub const MASK_GREEN_SQ_MAX: f32 = 0.001_225;
 
 /// Which material types the recolour applies to: retail's ped body materials
-/// (`pedestrian_high_stamp`, `pedestrian_low`) [data, recipe XML material types]. A mod GLB
+/// (`pedestrian_high_stamp`, `pedestrian_low`; the first Skate's `pedNormalSpecMapCloth*`) [data, recipe XML material types]. A mod GLB
 /// opts in by tagging its material with one of these.
 pub fn colorized_shader(shader: &str) -> bool {
-    matches!(shader, "pedestrian_high_stamp" | "pedestrian_low")
+    matches!(shader, "pedestrian_high_stamp" | "pedestrian_low" | "pedNormalSpecMapClothMaterialClass"
+        | "pedNormalSpecMapClothLOD01MaterialClass")
 }
 
 /// One texel (sRGB-encoded values in 0..=1): the shader rule, returned in the same encoding.
@@ -75,6 +76,7 @@ mod tests {
         colorize_rgba8(&mut a, [0.25, 0.25, 0.25, 1.0], BASE_BLUE);
         assert_eq!(a, vec![128, 128, 128, 77, 200, 180, 160, 255]);
         assert!(colorized_shader("pedestrian_high_stamp") && colorized_shader("pedestrian_low"));
+        assert!(colorized_shader("pedNormalSpecMapClothMaterialClass"));
         assert!(!colorized_shader("marquee_hair") && !colorized_shader("marquee_cloth"));
     }
 }

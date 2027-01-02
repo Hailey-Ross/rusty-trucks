@@ -1,6 +1,6 @@
 # Ragdoll contact response vs the bail-sound gap: research spec (2026-10-03, research only, no engine change)
 
-Question asked: retail's per-step Δv along the contact normal (p99 1.8–13 m/s, max 7.6–20 m/s, one-step "contact
+Question asked: retail's per-step Δv along the contact normal (p99 1.8 to 13 m/s, max 7.6 to 20 m/s, one-step "contact
 stops") vs ours (~2 m/s peak, "lands and slides"). Find retail's ragdoll contact mechanism, compare with ours, say what
 would have to change. Sources: the skate3recomp TU3 (title update 3) lifted code (reference only, our own words), recomp traces from our
 own scripted runs, our code (read only). Credit: skate3recomp by @mchughalex, rexglue SDK, Xenia.
@@ -8,9 +8,9 @@ own scripted runs, our code (read only). Credit: skate3recomp by @mchughalex, re
 ## TL;DR (what the user decides on)
 1. **The physics gap is mostly a measurement artefact.** The retail Δv figures came from the scripted runs at the
    Super-Ultra Mega-Park spawn, where the skater fell ~2 s into the gap (or slid down the MegaRamp roll-in) and hit at
-   **11–23 m/s**. In ordinary-height tumbles (first 2 s of the bails in `bailx3_20261003_110208`) retail's per-step
+   **11 to 23 m/s**. In ordinary-height tumbles (first 2 s of the bails in `bailx3_20261003_110208`) retail's per-step
    |Δv·n| is p90 2.3 / p99 3.7 / max 3.7 m/s with approach speeds ≥ −4.3 m/s: the same size as ours (~2 m/s).
-   Retail's large "one-step stops" are 1–3-step stops of 15–20 m/s impacts, removing 70–100 % of the normal velocity per
+   Retail's large "one-step stops" are 1 to 3-step stops of 15 to 20 m/s impacts, removing 70 to 100 % of the normal velocity per
    step: what restitution 0 in the shared contact solver does, and what ours (a port of the same solver) also does.
 2. **The bail-sound gap is audio-side: a missing speed curve.** The audio bridge `sub_824B0DA8`, after copying the
    conditioner's region impacts into the audio state (`+496..+524`, 8 regions), multiplies each by an 8-point graph
@@ -20,7 +20,7 @@ own scripted runs, our code (read only). Credit: skate3recomp by @mchughalex, re
    the body poster's impact = 5.0 × the clamped region impact (p50 of the ratio 5.0 over 218 posts; 4.106 = 5 × 0.821,
    1.033 = 5 × 0.207, the 0.001 floor → 0.005). Our `skate_events::region_impacts` → `body_impact` skips this, so our
    impacts are 1/5 of retail's at the poster. Our max 0.21 per bail × 5 = 1.05 → tier 2 for every body material (bands
-   0.25–0.65), and tier 1 / 2 on concrete (bands 1.0 / 1.85) become reachable: exactly the "concrete 1047 / 991 from a
+   0.25 to 0.65), and tier 1 / 2 on concrete (bands 1.0 / 1.85) become reachable: exactly the "concrete 1047 / 991 from a
    different impact" open question in doc 11.
 3. Recommendation: **fix the audio side first (the curve), keep the physics as is**, then re-measure the bail density
    against the recomp before considering any physics change.
@@ -36,16 +36,16 @@ own scripted runs, our code (read only). Credit: skate3recomp by @mchughalex, re
 - 60 Hz fixed step: the recomp's BAILSTEP shows 16.6 ms steps and SkeletonState dt 0.01667 always.
 ### 1.2 Materials, masses, damping (stock vault, `physics_skeleton` / `physics_wipeout`)
 - Normal (riding / driven) collision: friction 0, restitution 0 (`FrictionNormal` / `RestitutionNormal`).
-- Ragdoll (requests 8–11 → modes 7–10, `82BE6D60`): `FrictionRagdoll` 0.9 / `RestitutionRagdoll` 0 (head / hands the
+- Ragdoll (requests 8 to 11 → modes 7 to 10, `82BE6D60`): `FrictionRagdoll` 0.9 / `RestitutionRagdoll` 0 (head / hands the
   same values), mode 8 overrides all bones to 0.5 / 0.3 / 0.4 (static, dynamic, restitution). Contact combine: friction =
   max of the two, restitution = min (`82763078`) → a ragdoll part on any surface has restitution 0.
 - `DoInverseMass` / `DoInverseInertia` true (ragdoll masses from the skeleton definition), `LinearDrag` 0,
   `AngularDrag` 0.5 × 60. `CollisionDriveScalar` 1.0.
-- The audio "mass" SS `+4560` (0.0003–0.0098) is the bone-box volume used only for the impact formula, not the body
+- The audio "mass" SS `+4560` (0.0003 to 0.0098) is the bone-box volume used only for the impact formula, not the body
   mass; identical to ours (doc 11, masses section).
 ### 1.3 How velocities change at contact
 - Restitution 0 → the solver drives the normal relative velocity to ~0 (plus position correction). Measured in the
-  MegaRamp impacts: v·n −23 → −12 → −1 (foot), −17 → −3 (leg), −19 → −1.8 (arm): 1–3 steps.
+  MegaRamp impacts: v·n −23 → −12 → −1 (foot), −17 → −3 (leg), −19 → −1.8 (arm): 1 to 3 steps.
 - Bail-specific velocity writes (all ported in ours): Wipeout response trigger `82D3E678` (adds normal × control ×
   strength to all 23 parts), the two material responses `82D91708..82D92440` (`contact_response.rs`), retained velocity
   `82D3E348/82D3E8C0`; wipeout drives (`physics_skeleton_drives` per part, root scalars, `TimeToRemoveDrives`,
@@ -84,14 +84,14 @@ B. **Physics (not recommended now):** nothing identified that differs from retai
    comparison (same drop in both engines, our per-step log) still shows a gap.
 
 ## 4. Expected effect (A)
-- Bails gain tier-1 / tier-2 body hits (1030–1032, 948 / 950 / 951 / 953 / 957) and concrete tier 1 / 2 (1047 / 991):
-  louder, punchier impacts, closer to the recomp's 208 Collisions voices / Σg² 4.7 per bail (ours 46 / 1.5–1.9).
+- Bails gain tier-1 / tier-2 body hits (1030 to 1032, 948 / 950 / 951 / 953 / 957) and concrete tier 1 / 2 (1047 / 991):
+  louder, punchier impacts, closer to the recomp's 208 Collisions voices / Σg² 4.7 per bail (ours 46 / 1.5 to 1.9).
   Feel / look of bails: unchanged (audio only).
 - Risks: louder bails than the user expects (retail parity says this is right; verify against the recomp capture and
   ask the user to listen); every slow body contact while moving (> 1 m/s) also ×5 → more tier-0 posts at the floor
   (0.001 × 5 = 0.005 ≥ the arm floor 0.005, ≥ 0.0025 for the others): retail does the same (BANDQ shows thousands of floor
   queries per run, mostly tier 3 for arms); the cooldown limits posts. `+212` = |COM v| in m/s is our port's reading of
-  the state; the curve's x range (0–0.95) means "moving at all", UNCERTAIN whether retail's `+212` is in m/s; the
+  the state; the curve's x range (0 to 0.95) means "moving at all", UNCERTAIN whether retail's `+212` is in m/s; the
   measured ×5 at running / falling speeds and ~×1 at rest agree with that reading.
 - Optimization / regression: e2e bail scenarios change (expected), everything else must stay byte-identical.
 

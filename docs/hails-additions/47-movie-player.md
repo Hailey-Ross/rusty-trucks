@@ -1,8 +1,11 @@
 # 47. Movie player
 
+Status: in `hails-additions`. The boot and career movies play with sound, the retail skip prompt and subtitles. Open: playing a
+movie from a mod.
+
 **Problem.** Skate 3 plays its boot and career movies (EA intro, the new career intro, Coach Frank, the park flyby,
 the camera previews) through its FE 24 movie player. The engine had no movie support: the retail startup and the
-career welcome flow (PR 68 "Planned") need it.
+career welcome flow need it.
 
 **Retail (research b898, b921, b924, b926, b931, b955).**
 - The disc's movies are EA MV containers (`data/movies/<name>_english_ntsc.vp6`): `MVhd` (`VP60`, width, height, frame
@@ -272,9 +275,9 @@ A closes it, logs difficulty 2 camera 1, writes both settings and starts intro_m
 (`SKATE_BOOT_FLOW_FROM`, a test aid): FE 10 shows the team page, B does nothing, A closes it; from step 3 the keyboard
 shows "Enter New Team Name" / "New Team"; B keeps "New Team", A on "q" then Start saves "New Teamq" in `career.json`.
 
-**Planned.** A streaming 6-channel audio source folded to stereo with the retail output table, its sample count as the
-movie clock (b926 §3); the FE 24 screen with the retail skip rules, subtitles (`.sub`, b955 §5) and the fe_movie rows
-as data; Lua `sdk.movies.play(key, on_finished)` / `skip()`; the boot (ea_intro) and career hooks (b926 §1).
+**Planned.** Lua `sdk.movies.play(key, on_finished)` / `skip()`. The rest of the first plan is done, above: the 6-channel sound
+folded to stereo with its sample count as the movie clock, the skip rules, the subtitles, the fe_movie rows as data, and the boot
+(ea_intro) and career hooks.
 
 **Verification.** `skate-movie` tests: the container reads its header and chunks in order, rewinds, and refuses a file
 without `VP60` or with a cut chunk; a non-VP6 packet is a header error; data-gated `a_disc_movie_decodes_like_ffmpeg`

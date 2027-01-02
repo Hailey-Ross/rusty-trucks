@@ -11,7 +11,7 @@ retail does. But the engine has no traffic, pedestrian or AI-skater system yet. 
 in any fork has one, and no issue asks for one (prior-work check, 2026-10-03). The sounds therefore
 had no way in.
 
-The goal (the user, 2026-10-03): build out everything the game engine can easily hook into once those
+The goal (2026-10-03): build out everything the game engine can easily hook into once those
 systems are added, in this PR, and moddable like the rest of the engine.
 
 ## The change in one paragraph
@@ -48,9 +48,9 @@ remove the component. Owner ids are `Entity::to_bits()`, so a reused index count
 
 | field | retail | meaning | default |
 |---|---|---|---|
-| `voice` | `S+84` | the model = the speech voice id 1–96 (41–96 living-world peds; a pro 1–29 or the special cast 30–38 speaks on the main-cast channel). Its `aud_characteristics` record (setup export `world_tuning.ped_models`) gives the shoe class, the security kind, the speech type / variant / gender words and the far threshold (G2) | none (no speech, the defaults below) |
-| `shoe_class` | `S+132` | 1–5 (`None` = the model's). Most models are 2; no model uses 1, which is silent. | the model's, else 2 |
-| `weight` | `[obj+28]+144` | 1–5. It changes per ped in retail (1 beyond about 12 m, 2–5 nearer) and its meaning is open. | 1 |
+| `voice` | `S+84` | the model = the speech voice id 1 to 96 (41 to 96 living-world peds; a pro 1 to 29 or the special cast 30 to 38 speaks on the main-cast channel). Its `aud_characteristics` record (setup export `world_tuning.ped_models`) gives the shoe class, the security kind, the speech type / variant / gender words and the far threshold (G2) | none (no speech, the defaults below) |
+| `shoe_class` | `S+132` | 1 to 5 (`None` = the model's). Most models are 2; no model uses 1, which is silent. | the model's, else 2 |
+| `weight` | `[obj+28]+144` | 1 to 5. It changes per ped in retail (1 beyond about 12 m, 2 to 5 nearer) and its meaning is open. | 1 |
 | `close_range` | `S+96 == 64` | the security guards' close-range footstep levels and their speech levels (`None` = the model's type bit) | the model's, else false |
 | `feet_down` | `S+74` / `S+73` | the walk animation's foot plants (A, B) | up |
 | `foot_materials` | `S+140` / `S+144` | the audio surface materials under the feet | 0 (retail's pavements read 0 in every line) |
@@ -67,8 +67,8 @@ remove the component. Owner ids are `Entity::to_bits()`, so a reused index count
 | `list_order` | the skater list position (retail walks its list in order) | spawn order |
 | `state` | this frame's `AudioState`. A skater simulated with the player's physics uses `game_audio::skate_events::skater_audio_state(physics, skater, &mut memory, dt)`, the same builder the local player uses (proved identical, below). Anything else uses `AudioState::rolling(&LiteSkater { .. })`: speed, wheels, materials, grind / air flags. With that fill, rolling, surfaces, seams, grinds and landings sound; tricks and foot / body foley stay silent. | none (not published) |
 | `remote` | a remote multiplayer player (see below) | false |
-| `voice` | the skater's speech voice: the AI skaters' models 89–96 (living-world channel) or a pro 1–29 / the special cast 30–38 (main-cast channel). Its bail grunt and its reactions say lines of it | none |
-| `reactions` | the skater record's reaction bytes this frame (`SkaterReactions`: a slam seen and by whom, a second slam reaction, a trick seen and by whom, its own crash, the chase flag): its speech process (`skate_audio::world::skater_speech`) says `101_pos` / `104_slam` / `150_pro_pos` / `151_pro_slam` (pros) or `101_pos` / `404`–`405` / `105_spec_chase` (AI skaters), and `906_aislm` / `131_collide_object` on its crash | none. `NpcSkaterReactionEvent` raises one for a console frame. |
+| `voice` | the skater's speech voice: the AI skaters' models 89 to 96 (living-world channel) or a pro 1 to 29 / the special cast 30 to 38 (main-cast channel). Its bail grunt and its reactions say lines of it | none |
+| `reactions` | the skater record's reaction bytes this frame (`SkaterReactions`: a slam seen and by whom, a second slam reaction, a trick seen and by whom, its own crash, the chase flag): its speech process (`skate_audio::world::skater_speech`) says `101_pos` / `104_slam` / `150_pro_pos` / `151_pro_slam` (pros) or `101_pos` / `404` to `405` / `105_spec_chase` (AI skaters), and `906_aislm` / `131_collide_object` on its crash | none. `NpcSkaterReactionEvent` raises one for a console frame. |
 | `loose_board` | the conditioner's loose-board state (`+780`: 0, 1 upside down, 2 on its side; `rolling::loose_board`): the board slide holds while set | 0 (ghosts: from their log) |
 
 ### Messages, resources and the read-back
@@ -106,20 +106,20 @@ remove the component. Owner ids are `Entity::to_bits()`, so a reused index count
 | Pedestrians | 15 | the 15 nearest within **50 m**; footsteps for the **3** nearest | G2: manager `sub_824F2890`; `+68 == (index < 3)` in 2,803 of 2,803 lines |
 | NPC skater | 1 | the first in list order within **30 m** of the camera, held until it is 30 m away or more | `sub_824F1FB0` / `sub_824F8EF8` |
 
-**Opt-in "more audible" setting (not retail; user decision 2026-10-03):** `settings/audio.json`
+**Opt-in "more audible" setting (not retail; decided 2026-10-03):** `settings/audio.json`
 `"more_audible_world": true`, or `SKATE_AUDIO_MORE_AUDIBLE=1` for one run. The MixMap is then built
 with 8 traffic, 24 pedestrian and 4 Player instances (3 NPC / remote skaters). The extra objects
 get retail's lookups, curves and posts; only their number is not retail. Instance 0 of every slot
 is unchanged. The setting is read at start. The runtime has one NPC grain bed, so only NPC instance
 1 has granular rolling. Default: off (retail).
 
-**Remote multiplayer players (not retail; user decision 2026-10-03):** another real player nearby
+**Remote multiplayer players (not retail; decided 2026-10-03):** another real player nearby
 takes the NPC skater instance, ahead of the NPCs in the list order. Retail's online behavior is
 not traced. The remote state carries only the body and pose, so the bridge gives remote players a
 lite state from their root transform. The material under them comes from the same stock line query
 the wheel lines use.
 
-**No traffic-light or crossing sounds:** Skate 3 has none (the user, 2026-10-03).
+**No traffic-light or crossing sounds:** Skate 3 has none (2026-10-03).
 
 ### Example: an engine system
 
@@ -191,12 +191,12 @@ line is refused.
 
 ## The dev test publisher (`mods/world-audio-test/`)
 
-The mod is dev-only: it should not ship upstream unless the user asks. It drives everything around
+The mod is dev-only: it is not part of a release. It drives everything around
 the spot where the mod starts:
 
-- **16 cars** on four rectangular lanes, cycling through the nine engine records `c00`–`c08`. Each
-  car accelerates at +2.5 m/s², cruises at 8–15 m/s for 3–8 s, then brakes: hard (−12 m/s², with
-  skids) or soft (−4). One car honks every 10–15 s with kind 1–5. One taxi is parked, and **F8**
+- **16 cars** on four rectangular lanes, cycling through the nine engine records `c00` to `c08`. Each
+  car accelerates at +2.5 m/s², cruises at 8 to 15 m/s for 3 to 8 s, then brakes: hard (−12 m/s², with
+  skids) or soft (−4). One car honks every 10 to 15 s with kind 1 to 5. One taxi is parked, and **F8**
   fires its alarm.
 - **20 peds** on back-and-forth lines: 16 walk (1.3 m/s), 3 jog (4) and 1 runs (8), so the three
   `sk8_foley` step ids play. A gait clock alternates the feet; it is dev-only, not retail. Each ped is
@@ -205,7 +205,7 @@ the spot where the mod starts:
   - warn (53, `501_warn`) when you pass within 1.5 m at more than 3 m/s;
   - cheer (23, `101_pos`) on a landed trick within 10 m;
   - slam (25, `104_spec_slam`) on a bail within 10 m;
-  - every 6–10 s the nearest ped shouts (2, `1901_shout`; dev-only chatter, not retail). The
+  - every 6 to 10 s the nearest ped shouts (2, `1901_shout`; dev-only chatter, not retail). The
     manager's own tuning still gates every line (the shout: 50 % and 30 s per voice), and nothing
     speaks in the first 30 s after the game starts (retail's timers start at 0).
 - **A ghost NPC skater** replays the 20 s window of a recorded state log, 5 m beside the start, with
@@ -273,7 +273,7 @@ the spot where the mod starts:
   - `sdk/skate.lua`;
   - `.gitignore` (`mods/world-audio-test/logs/`).
 
-## P3–P5: speech, the NPC instance, traffic, per-model data, retail's order (2026-10-03, headless)
+## P3 to P5: speech, the NPC instance, traffic, per-model data, retail's order (2026-10-03, headless)
 
 Everything below was built and checked headless against the existing recomp recordings. Neither the game
 nor the recomp was launched, and no new recording was made. "The recomp" numbers come from the recordings,
@@ -312,7 +312,7 @@ New in this pass:
 
 **Data and failure modes.**
 - The index and rules are part of the normal setup.
-- The takes need the speech decode (on by default since 2026-10-25, USER-ASKS 338; `SKATE_SETUP_SPEECH=0` skips it, about 2.4 GB). The dev install now has all 40
+- The takes need the speech decode (on by default since 2026-10-25; `SKATE_SETUP_SPEECH=0` skips it, about 2.4 GB). The dev install now has all 40
   free-roam events: 13,322 takes, 2.3 GB.
 - A take is read from disk when its line starts, as retail streams it. The last 24 stay loaded.
 - Without the index, speech is off and the log says so once.
@@ -341,7 +341,7 @@ Recomp gap run G3 showed which components run for the NPC instance. Now ported:
 - **Wheels:** the spin-down streams on layers 0 / 1. Layer 2 is local only.
 - **Clothing:** push / plant foley, body slide, cloth falls, with its non-local start block.
 - **The bail grunt:** the body poster's first message of a bail (`+422`, once per bail) → event 8206 for the
-  skater's voice (`NpcSkaterAudio::voice`, the AI skaters' 89–96).
+  skater's voice (`NpcSkaterAudio::voice`, the AI skaters' 89 to 96).
 
 Tricks, Treatment and the OffBoard steps stay off for NPCs, as in retail. Board slide was reached by neither
 instance in the runs and is not run.
@@ -407,7 +407,7 @@ Gaps at the end of P3; closed below ("Gaps closed").
 - the mod limits raised to 48 per mod / 128 in all;
 - `"enabled_by_default"` in `mod.json` and `SKATE3_MODS_ENABLE`.
 
-**Left for the final moddability pass:** spec §8.2–§8.4 (the content overlay for banks, samples, programs and
+**Left for the final moddability pass:** spec §8.2 to §8.4 (the content overlay for banks, samples, programs and
 speech lines; mod emitters on the native voice graph; tuning read / write; `sdk.audio.post`; audio event hooks)
 and §8.6.
 
@@ -459,7 +459,7 @@ and §8.6.
 
 ## Gaps closed: Tazer, PedBodyFall, speech details, the NPC board slide and bed (2026-10-03)
 
-Built from the P3–P5 state and checked headless against the existing recordings, plus one scripted background
+Built from the P3 to P5 state and checked headless against the existing recordings, plus one scripted background
 recomp run for the NPC board slide (user-approved gap runs; muted, one game at a time). All numbers are "the
 recomp". Reference only: the TU3 (title update 3) recompilation (skate3recomp / rexglue / Xenia); our own code.
 
@@ -471,8 +471,8 @@ recomp". Reference only: the TU3 (title update 3) recompilation (skate3recomp / 
 - **`S+80` = tazing:** each post came 22 ms after the state graph's `TazeEntity` entry (`TazerCycTime` 2.0 s).
 - **Checked** (`tazer_bursts_follow_the_recomp`, session 164620: three zaps, 49 Tazer starts): per 2 s hold ours
   start 19 sounds (recomp 10 / 20 / 19; its first burst stopped after 1.33 s, cause not traced); gaps
-  192 / 192 / 128 / 96 ms against 190 / 190 / 130 / 90–100 (the 11th gap 128 against 129 / 131); the order 8, 7,
-  then shuffles of 0–6 in both; the first start's gain recomp / ours 0.85 / 0.93 / 1.00 at each zap's geometry.
+  192 / 192 / 128 / 96 ms against 190 / 190 / 130 / 90 to 100 (the 11th gap 128 against 129 / 131); the order 8, 7,
+  then shuffles of 0 to 6 in both; the first start's gain recomp / ours 0.85 / 0.93 / 1.00 at each zap's geometry.
 
 ### PedBodyFall (`PedBodyFall`)
 - **Decoded:** `SFXObj_PedBodyFall` (object 2). Its trigger `S+76` is the ped animation's `BodyFallType` channel.
@@ -490,7 +490,7 @@ recomp". Reference only: the TU3 (title update 3) recompilation (skate3recomp / 
   `world_tuning.speech_voice`). Every recomp PEAK (6 / 6) lies on the curves at one azimuth; ours at the estimated
   geometry 3 / 6 within 10 %. The mixer plays speech on the stream graph (PEAK, Send A, gain, then the filters).
 - **Two sends, and the echo submix (ported):** the stream system (`sub_82C5CEF0`) multiplies the gain and both
-  sends by the speaker's per-voice float (`S+152`, `aud_characteristics` `2087A3290483BB4F`, 0.8–1.4). The
+  sends by the speaker's per-voice float (`S+152`, `aud_characteristics` `2087A3290483BB4F`, 0.8 to 1.4). The
   **pre-gain** send (`desc+16`, recomp module `+0x570`) carries PedestrianSpeech **out21** (PlayerSpeech out13)
   and feeds the stream slot's **echo submix** (`skate_audio::bus::speech_echo`, built per stream slot by
   `sub_82C5E2D8`: high pass = owner filter 22 (skater 14), delay = camera distance × the record's factor / 344 m/s
@@ -502,11 +502,11 @@ recomp". Reference only: the TU3 (title update 3) recompilation (skate3recomp / 
   traced).
 - **Value 49 = a phone call:** the ped's phone rings (CellPhone_Rings container 5, now part of setup) and when the
   ring ends the ped asks for value 64 (`4402_cell_greet`). Recomp 164620: both rings answered 1.00 / 1.19 s
-  later; the ring records last 0.84–1.13 s. Without the bank (an install from before this setup) the answer
+  later; the ring records last 0.84 to 1.13 s. Without the bank (an install from before this setup) the answer
   follows at once (logged).
 - **Value 29 (the photographer):** repeats each second while the game flag is set (`LivingWorldAudio::photo_flag`).
-- **`Obj:Speech` inputs:** in0 / in1 / in4 are raised while a playing line's speaker is 37–38 / 75–77 (the guards)
-  / 1–29 (the pros); in2 / in3 are not traced. They don't touch regular peds, so the recomp near lines' extra
+- **`Obj:Speech` inputs:** in0 / in1 / in4 are raised while a playing line's speaker is 37 to 38 / 75 to 77 (the guards)
+  / 1 to 29 (the pros); in2 / in3 are not traced. They don't touch regular peds, so the recomp near lines' extra
   ~0.6 dB stays open.
 - **Which stream:** the first free one (k0 when both are free: 95 of 109 new lines).
 - **Queue timeout unit (settled from the code):** the library's clock `[[0x830CFD94]+16]` is the function behind the
@@ -546,18 +546,18 @@ recomp". Reference only: the TU3 (title update 3) recompilation (skate3recomp / 
   lines): instance 1 was held 78 s in 12 holds, no NPC bailed, no slide post by either instance: still unobserved.
 - **NPC grain bed vs session 180430's NPC rows** (the GREC rows of the NPC object, filtered by owner, joined with
   the board's distance; `npc_bed_follows_the_recomp_rows`, 289 straight-roll rows): truck A gain recomp / ours
-  0–10 m 0.097 / 0.108, 10–20 m 0.045 / 0.065, 20–30 m 0.005 / 0.014; pitch 0.93–0.97 / 0.96. The far bands are
+  0 to 10 m 0.097 / 0.108, 10 to 20 m 0.045 / 0.065, 20 to 30 m 0.005 / 0.014; pitch 0.93 to 0.97 / 0.96. The far bands are
   louder in ours: the lookups measure the distance to the local skater, which the rows don't give. (Corrected
   2026-10-04: the lookups read the camera's distance and azimuth; the test's geometry was the cause. See
   "Follow-ups".)
 
 ### Mod surface and data (moddability)
 - Engine: `PedAudio::{tazing, body_fall}`, `PedTazerEvent`, `PedBodyFallEvent`, `NpcSkaterAudio::{loose_board,
-  reactions}`, `NpcSkaterReactionEvent`, `LivingWorldAudio::photo_flag`; ped / skater `voice` 1–96 (the pros and
+  reactions}`, `NpcSkaterReactionEvent`, `LivingWorldAudio::photo_flag`; ped / skater `voice` 1 to 96 (the pros and
   the special cast speak on the main cast).
 - Mods: ped options `tazing`, `photo_flag`; lite-skater option `loose_board`; events `tazer` (seconds) and
   `body_fall` (kind), skater event `reaction` (value `slam` / `slam_b` / `trick` / `crash` / `chase`, `by`); speech
-  value 49 works through `speech`; `voice` accepts 1–96. The test mod: F7 tazer, F6 a retail knock-down's keys, F5
+  value 49 works through `speech`; `voice` accepts 1 to 96. The test mod: F7 tazer, F6 a retail knock-down's keys, F5
   a phone call, F4 the photographer, F3 the ghost sees your trick, F2 the ghost switches between its AI voice and
   a pro's (24) and crashes.
 - Setup data (`world_tuning`): `ped_objects` (fall containers, eq bus, ring container, the tazer hold from the ped
@@ -600,13 +600,13 @@ recompilation (skate3recomp / rexglue / Xenia); addresses and constants are fact
 - **Inputs 0 / 1 / 4 look at the main cast's streams only (fix).** SFXObj_Speech's process (`sub_824E2050`)
   walks the stream system's first two stream records (`[mgr+8]+1120` / `+1124`). Those are streams 0 and 1:
   channel 0, the main cast (the pro path stops "its" stream by the same index, `sub_82C5E1D8(sys, k)`). So
-  in0 / in1 / in4 are raised by a main-cast line whose clip voice is 37–38 / 75–77 / 1–29. The main cast has voice
+  in0 / in1 / in4 are raised by a main-cast line whose clip voice is 37 to 38 / 75 to 77 / 1 to 29. The main cast has voice
   77 (18 clips) and 37 / 38; the living world's guards (75 / 76) speak on channel 1 and raise nothing. The port
   used to raise in1 for a living-world guard line. In free skate that was inaudible (in1's duck F42 → Global C3 →
   the Music outputs is scaled by `Master.in7`, which free skate leaves at 0; F19 feeds nothing), but the input now
   follows retail: only the main-cast player's speakers count.
 - **Input 2** = the speech system's word `+0x1BD28` == 2. The only code that drives that word is the scripted
-  dialogue path (`sub_824A4EE8`, request ids ≥ 5000, categories 31–40: the story / challenge lines; set to 1 when
+  dialogue path (`sub_824A4EE8`, request ids ≥ 5000, categories 31 to 40: the story / challenge lines; set to 1 when
   its stream starts, cleared by `sub_824A54D0`). **Input 3** = a main-cast stream whose block has `+60` == 0 and
   `+93` set (`+60` is written by the stream start `sub_82C5DC80` from its fourth argument). Neither happens in
   free roam; both stay 0. What they drive: in2 → F29 (−200 mB on the music) and F221 / F222 (with Pause.in2); in3
@@ -653,7 +653,7 @@ recompilation (skate3recomp / rexglue / Xenia); addresses and constants are fact
 
 ### NPC grain bed at distance: the input was the camera's all along
 - **The code.** The Player slot's level lookup B2 (SkateBoard out1 / out2 …) reads its 3DObjPos block's
-  input 1 (distance) and input 3 (azimuth) with per-quadrant ranges: 4–50 m ahead, 4–40 m at the sides, 1–30 m
+  input 1 (distance) and input 3 (azimuth) with per-quadrant ranges: 4 to 50 m ahead, 4 to 40 m at the sides, 1 to 30 m
   behind (MixMap catalog). `sub_824AE6E0` writes input 1 = |listener `+0` − emitter| and input 3 = the azimuth in
   the frame (listener `+0` pulled back 0.25 m, listener `+32`); inputs 0 / 2 use listener `+64` / `+96`.
   `sub_8248CC08` fills the listener: `+0` / `+32` from the camera's matrix, `+64` from the skater list's first
@@ -661,7 +661,7 @@ recompilation (skate3recomp / rexglue / Xenia); addresses and constants are fact
   what the port already writes (`ObjPos::write`). The earlier note ("the lookups measure the distance to the local
   skater, which the rows don't give") was wrong for the Player slot; it holds for the ped speech lookups (input 0).
 - **What was wrong was the test.** `npc_bed_follows_the_recomp_rows` placed the NPC dead ahead of the camera for
-  every row: always the 4–50 m quadrant. The recomp's NPC passes at the side or behind as often.
+  every row: always the 4 to 50 m quadrant. The recomp's NPC passes at the side or behind as often.
 - **The rows now carry their geometry** (local tool `npc_grec_rows.py`): the NPC board (SKATEB, matched by speed,
   with the local skater's own board (the track that follows the local SkateBoard's GREC speed, median error
   0.11 m/s) left out, and rows where two boards match within 0.3 m/s dropped), interpolated to the row; the
@@ -672,12 +672,12 @@ recompilation (skate3recomp / rexglue / Xenia); addresses and constants are fact
 
   | camera distance | rows | recomp / ours | before (NPC dead ahead) |
   |---|---|---|---|
-  | 0–10 m | 34 | 0.101 / 0.123 | 0.097 / 0.108 |
-  | 10–20 m | 80 | 0.050 / 0.054 | 0.045 / 0.065 |
-  | 20–30 m | 58 | 0.0091 / 0.0111 | 0.005 / 0.014 |
+  | 0 to 10 m | 34 | 0.101 / 0.123 | 0.097 / 0.108 |
+  | 10 to 20 m | 80 | 0.050 / 0.054 | 0.045 / 0.065 |
+  | 20 to 30 m | 58 | 0.0091 / 0.0111 | 0.005 / 0.014 |
 
   Row by row (recomp gain > 0.002, n 165) recomp / ours p10 0.41, p50 0.94, p90 1.13. Per sector the azimuth
-  shows in both: 10–20 m behind 0.021 / 0.028 against 0.055 / 0.065 ahead; 20–30 m behind 0.0020 / 0.0022,
+  shows in both: 10 to 20 m behind 0.021 / 0.028 against 0.055 / 0.065 ahead; 20 to 30 m behind 0.0020 / 0.0022,
   ahead 0.028 / 0.028. Pitch 0.97 / 1.00. The scatter is the estimated view and the 250 / 500 ms
   interpolation. No engine change.
 
@@ -686,15 +686,15 @@ recompilation (skate3recomp / rexglue / Xenia); addresses and constants are fact
   while the local skater rolled on four wheels at 8.5 m/s and instance 1's skater (board `468DC6B0`, about 15 m
   away, contacts `0000001` at 151.98 s) had no wheels down and slowed from 4.8 to 3.7 m/s: the NPC's bail (local
   tool `npc_slide_posts.py`, the two SkateBoard owners' GREC rows of this pre-fix session; the other 13 posts in
-  the session are the local skater's own bails). Each post is followed 62–68 ms later by three `board_scrapes`
-  voices (18 / 19 / 24, then 4 / 8 / 10) at gains 0.005–0.012, with the NPC's Clothing body slide
+  the session are the local skater's own bails). Each post is followed 62 to 68 ms later by three `board_scrapes`
+  voices (18 / 19 / 24, then 4 / 8 / 10) at gains 0.005 to 0.012, with the NPC's Clothing body slide
   (`Bodyslide` 17 / 15) beside them. So retail's instance 1 does play the board slide, as ported (no local test
   in the slide code). Its loose-board state is not logged, so the post timing is not compared.
 
 ### Moddability
 - Speech tuning: `repeat_speaker_31` / `repeat_speaker_30` from setup, `speaker_repeat` pairs from a mod's
   tuning overlay (`world_tuning.speech_tuning`).
-- A mod ped with a pro voice (`voice` 1–29) and speech values 29 / 30 / 51 (`speech`) reaches the double
+- A mod ped with a pro voice (`voice` 1 to 29) and speech values 29 / 30 / 51 (`speech`) reaches the double
   request and the stop; `Obj:Speech` follows whatever the main cast plays.
 
 ### Proofs and tests
@@ -704,8 +704,8 @@ recompilation (skate3recomp / rexglue / Xenia); addresses and constants are fact
   (skate-audio), `a_speaker_s_new_value_stops_its_playing_line` (speech player),
   `a_pro_ped_s_impact_value_stops_its_line_first` (data-gated: value 30 stops the playing `202_24_Smit_Rct`
   line, the next one follows; in4 on for all 12 frames, in1 never); the Python export test checks `+52` / `+56`.
-- Changed: `npc_bed_follows_the_recomp_rows` (per-row geometry; every band within 0.67–1.5, row median within
-  0.8–1.25).
+- Changed: `npc_bed_follows_the_recomp_rows` (per-row geometry; every band within 0.67 to 1.5, row median within
+  0.8 to 1.25).
 - Suites: `cargo build --locked` ok; skate-audio 229 + integration pass, all its ignored data tests pass; game_audio 44 pass, its 34 ignored data tests pass (private-data env set); Python `test_world_audio` 7 pass; skate-mods passes except `skyline_every_component_is_real_and_drives_through_ground_contact` ("Skyline GLB missing": the gitignored model is not in a fresh worktree; unrelated).
 
 ### Files
@@ -752,7 +752,7 @@ checked against all 38 recorded sessions; no new session was run.
   - the contest results (`sub_8248C988`);
   - the scripts' `PlayAnnouncerSpeech` binding;
   - one that runs in free skate: an NPC skater's crash (`sub_824DB688`). Below 12 m from the camera it asks for
-    `480_slam_pro` with word 2 = the model's `SPCH3Type_pro_id_ANN` (pros 1–29 only).
+    `480_slam_pro` with word 2 = the model's `SPCH3Type_pro_id_ANN` (pros 1 to 29 only).
 
   So in free skate a pro's crash near the camera is gated and draws one `rand()`, then finds no line.
 - **Recordings agree.** In 38 sessions, `announcerspeech.big` was read only at boot (its 5 index reads), never
@@ -814,8 +814,8 @@ checked against all 38 recorded sessions; no new session was run.
 ## Session marker sounds (2026-10-04, branch `audio/respawn-marker`; former #49, now part of #32)
 
 ### Problem
-Setting a session marker (LB + D-pad down) and returning to it (LB + D-pad up held) were silent in our engine; the
-user reported both missing. Retail also plays a sound when LB opens the marker menu.
+Setting a session marker (LB + D-pad down) and returning to it (LB + D-pad up held) were silent in our engine;
+both were reported missing in play. Retail also plays a sound when LB opens the marker menu.
 
 ### Root cause
 Retail plays these from its **front-end sound system**, which the native port did not have: the session marker
@@ -843,7 +843,7 @@ the engine asked for them.
   members' own pan offsets, no listener geometry).
 - **The volume word** is `[[X+88]+40]` × 1/32767 (X = the audio system; `+44` for banks other than sk8_menu /
   HOM_Set_1). A watch-list run (scripted, muted, background) read **14568** there, next to 32692 at `+48`, and the
-  port's MixMap gives exactly 14568 / 14568 / 32692 / 32692 as the **Master controller's outputs 0–3** with free
+  port's MixMap gives exactly 14568 / 14568 / 32692 / 32692 as the **Master controller's outputs 0 to 3** with free
   skate's Master inputs. So the volume is Master output 0 (−7.04 dB), not a constant.
 - **The records** (setup export, `fe` class, 237 records): activate → sk8_menu 235 at level 0.5, place → 237 at
   1.0, error → 209 at 1.0, go-to → 236 at 1.0 (each a container of one record: 2, 3 or 4 layered members).
@@ -962,7 +962,7 @@ a marker as it does in retail.
 Credits: the recomp (skate3recomp, rexglue, Xenia) as the research build; our own code and words.
 
 ### Follow-up 2: the far return (2026-10-04; resolved in Follow-up 3)
-The user's answers to the open questions above:
+Answers from play on the console to the open questions above:
 "1. on console it last for about a second and it only happened when you had traveled farther away from where the
 marker was set.
 2. the go to sound? as in the sound when you return to the marker? Yes it does.
@@ -1006,7 +1006,7 @@ per id). Field counts and the analysis: local research tools (not published).
 effect of the streaming load. Our engine has no streaming load, so a far return never goes silent after the record.
 
 ### Follow-up 3: the far-return noise (2026-10-04, ported, branch `audio/respawn-marker`)
-User, after a recording with the marker hooks: "it played the noise! its the first return in the recomp run i just
+After a recording with the marker hooks: "it played the noise! its the first return in the recomp run i just
 finished"
 
 Listening (2026-10-04, after a play session with the ported crackle): confirmed good.
@@ -1017,7 +1017,7 @@ found no sound for it: they searched the front-end requests, the SPLC / POST / s
 
 **What it is.** The skater's **Class_Treatment** plays it, not the front-end and not the loading screen. Class_Treatment
 is the Treatments controller's packet (bank `Treatments`), the same object that plays the pre-landing treatment. While
-the screen static is on, its program plays a **teleport crackle**: short samples from slots 1–12, one every 30–130 ms
+the screen static is on, its program plays a **teleport crackle**: short samples from slots 1 to 12, one every 30 to 130 ms
 for as long as the hold lasts, then slot 0 at the jump. The packet is posted once per life and held, so its program
 starts these voices itself, with no POST or SPLC per crackle. That is why the earlier searches missed them.
 
@@ -1029,15 +1029,15 @@ starts these voices itself, with no POST or SPLC per crackle. That is why the ea
 - **The 1559 m return** (the one the user heard): 61 `TPFX` messages ramp 0.017 → 1.0 from 297852.4 ms. Treatments
   voices (PLAY lines resolved to the bank) play slots 2, 10, 7, 3, 6, 2, 12, 10, 5, 8, 4, 12, 2, 10, 6, from 40 ms
   after the first message up to 811 ms. Slot 0 follows 5.5 ms after the go-to request, and the record and then the
-  load's mute (+420 … +2150 ms) come after it. Voice peak gains are 0.02–0.28 (slot 0: 0.1229). The capture over the
-  hold: the 250–4000 Hz band rises 12–15 dB above the standing bed (−50 dB) to about −35 dB and peaks at 600–750 ms.
+  load's mute (+420 … +2150 ms) come after it. Voice peak gains are 0.02 to 0.28 (slot 0: 0.1229). The capture over the
+  hold: the 250 to 4000 Hz band rises 12 to 15 dB above the standing bed (−50 dB) to about −35 dB and peaks at 600 to 750 ms.
   Its centroid is ~1.1 kHz and almost nothing is above 4 kHz (−65 dB): a low-mid crackle, not white noise.
-- **Every hold has it and nothing else does.** All Treatments slot 0–12 voices in the session fall inside `TPFX`
+- **Every hold has it and nothing else does.** All Treatments slot 0 to 12 voices in the session fall inside `TPFX`
   episodes:
   - the 593 m return: 6 crackles in 0.64 s, slot 0 at gain 0.0404, masked here by the ride (bed −28 dB);
   - a hold released at 0.70 before it (433275 ms): 7 crackles, no slot 0.
   Three earlier sessions (`audiox_bail_20261003_094336`, `audiox_20261003_095054`, `audiox_marker_20261004_123843`)
-  have it on all 10 go-tos: 3–5 crackles in each 0.2 s hold, 9 in the earlier far return, and slot 0 5–33 ms after
+  have it on all 10 go-tos: 3 to 5 crackles in each 0.2 s hold, 9 in the earlier far return, and slot 0 5 to 33 ms after
   every go-to (gain 0.1229 on 10 of 12). Over 68 crackles the peak gain has median 0.1870 and max 0.2842.
 - **So it plays on every return and lasts as long as the hold:** 0.2 s up to 100 m, `d / 1125 + 1/9` s up to 1000 m,
   1 s beyond. That matches the user's "about a second … only when you had traveled farther away". On short returns
@@ -1090,16 +1090,16 @@ spec §11.
 
 **Verification.**
 - `teleport_crackle_follows_the_recomp` (data-gated, through the real Treatments bank) runs a 1.0 s hold with four
-  seeds. In every run the crackles start within 70 ms (ours 0–33 ms; the recomp 24–68 ms), 15–17 of them sound (the
-  recomp: 15), the last lands in the final 40 % of the hold, none comes after the jump, and slot 0 sounds once, 0–17 ms
+  seeds. In every run the crackles start within 70 ms (ours 0 to 33 ms; the recomp 24 to 68 ms), 15 to 17 of them sound (the
+  recomp: 15), the last lands in the final 40 % of the hold, none comes after the jump, and slot 0 sounds once, 0 to 17 ms
   after the jump, at 0.1229 (the recomp: 0.1229). The crackles' median peak gain is 0.1889 (the recomp 0.1870) and the
   max 0.2740 (the recomp 0.2842). A 0.2 s hold gives 4 crackles plus slot 0; a hold released at 0.70 gives crackles
   and no slot 0.
 - **Level in the game's chain against the capture.** A standing scenario rendered by the e2e harness with
   `E2E_TELEPORT=120,60`, minus the same render without it, folded like the capture (0.4 · (L + Ls + 0.5 C)). Mean over
-  the hold, ours vs the recomp (bed subtracted): all bands −41.1 vs −39.8 dB, 250–1000 Hz −45.9 vs −44.9,
-  1–4 kHz −43.0 vs −41.5, 4–12 kHz −68.5 vs −66.6, so within 1.3–1.9 dB. The envelope is the same: it builds over
-  the hold, peaks at 600–750 ms and ends with slot 0's burst at +1000 ms (4–12 kHz −52 vs −51 dB). A local tool,
+  the hold, ours vs the recomp (bed subtracted): all bands −41.1 vs −39.8 dB, 250 to 1000 Hz −45.9 vs −44.9,
+  1 to 4 kHz −43.0 vs −41.5, 4 to 12 kHz −68.5 vs −66.6, so within 1.3 to 1.9 dB. The envelope is the same: it builds over
+  the hold, peaks at 600 to 750 ms and ends with slot 0's burst at +1000 ms (4 to 12 kHz −52 vs −51 dB). A local tool,
   not published.
 - The headless e2e bench (scenarios and real sessions, row and fps300, 84 outputs) is byte-identical to the branch
   before this change: the harness has no teleport unless `E2E_TELEPORT` is set.
@@ -1137,7 +1137,7 @@ ended up parked at the side of the road, and when the user ran into it the car a
 - `StayingParked`'s update `sub_82C39138` counts the alarm timer while the flag is set. `StopAlarming`
   (`sub_82C3A4D0`) ends the alarm when the timer passes field `E199FC7CEA222809` (8 s); its action
   `sub_82C3B4E8` clears the flag. Pulling out (`sub_82C3A3A8`) is blocked while the alarm sounds.
-- Session: the taxi pulled over and parked at 249.8 s. The user rolled up to its rear bumper at 0.2–0.3 m/s (no
+- Session: the taxi pulled over and parked at 249.8 s. The user rolled up to its rear bumper at 0.2 to 0.3 m/s (no
   alarm), stepped off at 255.90 s and ran into it. The alarm post came 130 ms later (256.032 s), and nothing else
   was posted for the car (no impact sound). The alarm then ran for the remaining 64 s, because the user stayed at
   the car (on foot beside it, skating along and on it): every contact restarted the 8 s.

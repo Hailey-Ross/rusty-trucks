@@ -1,4 +1,4 @@
-"""Installs an older Skate game from the player's disc into its own data folder (`data/skate2`).
+"""Installs an older Skate game from the player's disc into its own data folder (`data/skate2`, `data/skate`).
 
 usage: py -3.13 -m tools.older_games.setup --source <iso, default.xex or folder> --base <data folder>
 Skate 3's installation in <data folder> is never read or written. docs/hails-additions/65-other-skate-games.md
@@ -15,6 +15,8 @@ from pathlib import Path
 from tools.asset_pipeline.setup_progress import ProgressWriter
 from tools.asset_pipeline.setup_state import atomic_json, setup_lock
 
+from . import skate1_setup
+from .skate1_audio import OPTIONAL as SKATE1_OPTIONAL
 from .games import identify
 from .skate2_audio import FILES as AUDIO_FILES
 
@@ -23,14 +25,14 @@ HERE = Path(__file__).resolve().parent
 SKATE2_FILES = ('default.xex', 'data/db/db.big', 'data/big/miscload.big', 'data/big/miscboot.big', 'data/big/anim.big',
                 'data/big/colourcubes.big', 'data/big/globallocators.big', 'data/content/createacharacter.big', 'data/content/missions.big', 'data/fe/screens.big',
                 'data/fe/locations.big', *AUDIO_FILES)
-SUPPORTED = ('skate2',)
+SUPPORTED = ('skate2', 'skate')
 
 
-def fingerprint():
-    """Changes when a converter in this package changes; tests do not count."""
+def fingerprint(game):
+    """Changes when a converter `game` uses changes; tests do not count. The first Skate also uses Skate 2's."""
     digest = hashlib.sha256()
     for path in sorted(HERE.glob('*.py')):
-        if not path.name.startswith('test_'):
+        if not path.name.startswith('test_') and (game == 'skate' or not path.name.startswith('skate1_')):
             digest.update(path.name.encode() + b'\0' + path.read_bytes().replace(b'\r\n', b'\n') + b'\0')
     return digest.hexdigest()
 
@@ -45,15 +47,17 @@ def installed(base):
     return (folder, marker) if (folder / 'assets/private/game.json').is_file() else None
 
 
-def disc_folder(source, work, report):
+def disc_folder(source, work, report, game):
     """The folder of an extracted disc; an .iso has the needed files copied out below `work` first."""
     if source.suffix.lower() != '.iso':
         return source if source.is_dir() else source.parent
     from tools.asset_pipeline.xiso import Xiso
     disc = Xiso(source)
-    world = [path for path, _, _ in disc.files() if path.lower().endswith('/worldbam.big')]
+    files = (*skate1_setup.FILES, *SKATE1_OPTIONAL)
+    if game == 'skate2':
+        files = (*SKATE2_FILES, 'data/content/livingworld.big', *(path for path, _, _ in disc.files() if path.lower().endswith('/worldbam.big')))
     report('Reading the disc')
-    disc.extract((*SKATE2_FILES, *world), work / 'disc')
+    disc.extract(files, work / 'disc')
     return work / 'disc'
 
 
@@ -71,7 +75,8 @@ def waves(game_exe, game_root, assets, report):
 
 def convert_skate2(game_root, stage, work, report, game_exe=None):
     from tools.asset_pipeline import render_parameters
-    from . import skate2_audio, skate2_core, skate2_grading, skate2_map, skate2_places, skate2_rows, skate2_screens, skate2_sky
+    from . import (skate2_audio, skate2_challenges, skate2_core, skate2_films, skate2_grading, skate2_map, skate2_people, skate2_places,
+                   skate2_rows, skate2_screens, skate2_sky)
     missing = [name for name in SKATE2_FILES if not (game_root / name).is_file()]
     if missing or not any(game_root.rglob('worldbam.big')):
         raise RuntimeError('This copy of Skate 2 is not complete; missing ' + ', '.join(missing or ['worldbam.big']))
@@ -88,7 +93,10 @@ def convert_skate2(game_root, stage, work, report, game_exe=None):
     skate2_screens.convert(game_root, stage / 'assets', report)
     skate2_screens.tricks(game_exe, game_root / 'default.xex', stage / 'assets', work, report)
     skate2_places.convert(game_root, stage / 'assets', converted, skate2_map.MAP, report)
+    skate2_challenges.convert(game_root, stage / 'assets', work, skate2_map.MAP, report)
+    skate2_films.convert(game_root, stage / 'assets', work, skate2_map.MAP, report)
     waves(game_exe, game_root, stage / 'assets', report)
+    skate2_people.convert(game_root, stage / 'assets', work, skate2_map.MAP, report)
     skate2_audio.convert(game_root, stage / 'assets', work / 'audio', report, tools=work.parent.parent / 'tools')
     report('Building New San Vanelona')
     skate2_map.convert(game_root, work / 'map', stage / f'maps/{skate2_map.MAP}.skate', report)
@@ -103,7 +111,7 @@ def install(source, data, report=print, game_exe=None, wanted=None):
     source, data = Path(source).resolve(), Path(data).resolve()
     game = identify(source)
     if game is None or game.id not in SUPPORTED:
-        raise RuntimeError(f'{game.name} cannot be set up yet' if game else 'This is not a Skate 2 disc or folder')
+        raise RuntimeError(f'{game.name} cannot be set up yet' if game else 'This is not a disc or folder of Skate or Skate 2')
     if wanted and game.id != wanted:
         raise RuntimeError(f'This is {game.name}, another game was asked for')
     base = data / game.folder
@@ -113,7 +121,8 @@ def install(source, data, report=print, game_exe=None, wanted=None):
         work.mkdir(parents=True)
         try:
             stage.mkdir(parents=True)
-            catalog = convert_skate2(disc_folder(source, work, report), stage, work, report, game_exe)
+            convert = convert_skate2 if game.id == 'skate2' else skate1_setup.convert
+            catalog = convert(disc_folder(source, work, report, game.id), stage, work, report, game_exe)
             settings = base / 'settings'
             settings.mkdir(exist_ok=True)
             if not (settings / 'default-map.json').is_file():
@@ -125,7 +134,7 @@ def install(source, data, report=print, game_exe=None, wanted=None):
             shutil.rmtree(work, ignore_errors=True)
         atomic_json(base / 'installation.json', {
             'version': 1, 'game': game.id, 'directory': f'installations/{install_id}', 'source': str(source),
-            'pipelines': {'older_games': fingerprint()}})
+            'pipelines': {'older_games': fingerprint(game.id)}})
         if previous:
             shutil.rmtree(previous[0], ignore_errors=True)
     report(f'{game.name} is ready')
@@ -135,7 +144,7 @@ def install(source, data, report=print, game_exe=None, wanted=None):
 def main(arguments=None):
     arguments = sys.argv[1:] if arguments is None else arguments
     if arguments == ['--fingerprint']:
-        print(fingerprint())
+        print(json.dumps({game: fingerprint(game) for game in SUPPORTED}))
         return 0
     parser = argparse.ArgumentParser()
     parser.add_argument('--game', choices=SUPPORTED, help='refuse a disc of another game')

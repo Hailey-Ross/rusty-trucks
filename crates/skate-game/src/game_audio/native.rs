@@ -532,27 +532,30 @@ impl Native {
         Ok(id)
     }
 
-    /// The player components' banks, in the player volume group; without them the components
-    /// stay off and the skater's sounds are silent.
+    /// The player components' banks, in the player volume group. A missing bank silences only its own
+    /// sounds (each Skate game has its own set); without any the components stay off.
     fn load_player_banks(&mut self, library: &Library) {
         if !self.player.as_ref().is_some_and(|p| p.components) {
             return;
         }
+        let mut any = false;
         for stem in super::player_audio::BANKS {
             match self.ensure_bank(library, stem) {
                 Ok(id) => {
+                    any = true;
                     if let Ok(mut runtime) = self.shared.lock() {
                         runtime.mixer.set_bank_group(id, skate_audio::mixer::GROUP_PLAYER);
                     }
                 }
-                Err(e) => {
-                    error!("Game audio: the skater's sounds are silent ({e}; run setup to refresh the audio)");
-                    if let Some(p) = &mut self.player {
-                        p.components = false;
-                    }
-                    return;
-                }
+                Err(e) => warn!("Game audio: {e}; its sounds stay silent"),
             }
+        }
+        if !any {
+            error!("Game audio: the skater's sounds are silent (no bank of theirs is in the install; run setup to refresh the audio)");
+            if let Some(p) = &mut self.player {
+                p.components = false;
+            }
+            return;
         }
         info!("Game audio: native player components on (Class_grind, SenseOfSpeed, Class_foot_drag)");
         self.load_optional_player_banks(library);
@@ -1594,8 +1597,8 @@ mod tests {
             assert!(start("no emitter_utility bank", &remove_bank("emitter_utility")).is_err());
             let n = start("no MixMap", &|m| m["aems"]["mixmap"] = serde_json::Value::Null).expect("starts without a MixMap");
             assert!(n.player.is_none() && n.bed.is_none());
-            let n = start("no GRINDS bank", &remove_bank("GRINDS")).expect("starts without the player banks");
-            assert!(!n.player.as_ref().unwrap().components, "the components stay off (silent, error logged)");
+            let n = start("no GRINDS bank", &remove_bank("GRINDS")).expect("starts without one player bank");
+            assert!(n.player.as_ref().unwrap().components, "only that bank's sounds are silent");
             let n = start("no Treatments bank", &remove_bank("Treatments")).expect("starts without Treatments");
             let p = n.player.as_ref().unwrap();
             assert!(p.components && p.tricks_on && !p.treatment_on);

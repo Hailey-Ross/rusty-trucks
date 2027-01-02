@@ -131,8 +131,8 @@ first numPlayers offsets).
 
 Ops 0/2/1/37 read the subscription states above, so their blocks *are* those states.
 
-**Payload word counts (numOutputs) on disc:** 9 for 296 modules (all `c_emitter`); also 0, 7, 8, 10–13,
-15, 17, 18, 20–22, 25, 27, 28, 34, 50, 54.
+**Payload word counts (numOutputs) on disc:** 9 for 296 modules (all `c_emitter`); also 0, 7, 8, 10 to 13,
+15, 17, 18, 20 to 22, 25, 27, 28, 34, 50, 54.
 
 ### 1.5 Program encoding [V]
 
@@ -172,7 +172,7 @@ Typical frame:
 **Sample group** (Skate's newer format, differs from 2005's typed SAMPLEENTRY) [V]: u32 count, then
 count × 12 B:
 - s16 sample index into S10A (`FFFF` = silent entry);
-- u8 level % (×0.01 → the voice's player level; 40–100 seen);
+- u8 level % (×0.01 → the voice's player level; 40 to 100 seen);
 - 6 bytes of per-channel azimuths, each <<8 into 65536 = 360° units. Mono uses the first. The later bytes
   look like `{…, slot+1, FF}` on many banks, meaning unknown [?];
 - s32 stream offset at +8. `FFFFFFFF` = in-memory sample; it is added to the bank's stream file offset.
@@ -396,7 +396,7 @@ block delta δ as an **f32** (scheduler +64).
   block, with tick scale 31.999998.
 - **Walk:** visit each instance from the head of the list (newest first) and run its program over its
   data (§3). A post or redelivery made between walks takes effect at the next walk. The phase between a
-  post and the first walk is 0–5 blocks (0–27 ms).
+  post and the first walk is 0 to 5 blocks (0 to 27 ms).
 
 ### 2.7 Functions and globals (the `*_msg` → `*_snd` machinery) [V]
 
@@ -695,7 +695,7 @@ Retail query `sub_824A2DD8` [V]:
 **Pitch:** duration is in source frames. The 2005 code computes time from the source frame position.
 So **remaining is source time, not wall time**: at pitch p the real time left is remaining/p. This is
 [V] for the duration and [N] for elapsed; Skate's status time field is not re-traced [?].
-- Consequence: water_fountain (pitch 0.82–0.94) starts its relay later in wall time than a pitch-1 mock
+- Consequence: water_fountain (pitch 0.82 to 0.94) starts its relay later in wall time than a pitch-1 mock
   predicts.
 - 2005 reports 0 time-left for sustained loops [N]. Skate's loop behavior is unknown [?]: the PoC mock
   reports 1e6 ms for loops.
@@ -768,7 +768,7 @@ All with the PoC mock device:
 
 - One test per opcode from this spec: edge cases (empty counts, out-of-range controls, the wrap paths,
   Envelope start/release/end, Table x = 0, DelayLine delay change and offset 0, Ramp overshoot and
-  scale 0, Oscillator quadrants 0–3 and u = 1024).
+  scale 0, Oscillator quadrants 0 to 3 and u = 1024).
 - RNG: the first draws from zero are 0, 1, 7; state after 3 draws = [7, 6, 5, 4, 3, 3]. Test a full
   ripple (w5 = FFFFFFFF, others 0).
 - Shuffle: span arithmetic and "no repeat across the wrap" over 10,000 draws.
@@ -862,7 +862,7 @@ player `sub_82B1D240`; voice open `sub_824A3140`; voice query `sub_824A2DD8`; cs
 
 1. RNG initial state in a live retail session (expected all zeros).
 2. Remaining-time semantics for pitched and looping voices (status time = source position?).
-3. Sample-group azimuth bytes 4–8: per-channel angles, or `{…, slot+1, FF}` metadata?
+3. Sample-group azimuth bytes 4 to 8: per-channel angles, or `{…, slot+1, FF}` metadata?
 4. Player +16 (sampletype `FF`) and +17 (extra outputs): any Skate reader?
 5. Who in game code sets globals or calls functions directly (e.g. the "G" writer)?
 6. Siren second layer: does it read the freshly published `*_snd` value (§2.7)? Golden plus retail.

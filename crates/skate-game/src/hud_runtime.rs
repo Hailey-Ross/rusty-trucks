@@ -11,6 +11,13 @@ pub struct Input {
     pub sequence_timer: i32,
     pub line_time: f32,
     pub line_capacity: f32,
+    /// The first Skate's bar: the line timer's points, and the points collected toward the next multiplier with
+    /// the most they can be.
+    pub line_points: f32,
+    pub momentum: f32,
+    pub momentum_capacity: f32,
+    /// The combo levels' points, which the first Skate's bar compares the line with.
+    pub line_thresholds: [f32; 3],
     pub multiplier: f32,
     pub clean: bool,
     pub sketchy: bool,
@@ -28,6 +35,8 @@ pub struct Runtime {
     pub vm: Vm,
     pub bindings: Bindings,
     pub controller: usize,
+    /// The first Skate's movie: it refreshes itself in onEnterFrame, and its events have other names (doc 65).
+    framed: bool,
 }
 
 fn array(vm: &mut Vm, values: impl IntoIterator<Item = Value>) -> Result<Value, String> {
@@ -153,6 +162,20 @@ impl Host for Bindings {
             ("Tricks", "GetCurrentSequenceScore") => Ok(Value::Number(self.input.sequence_score as f64)),
             ("Tricks", "GetFormattedCurrentSequenceScore") => Ok(Value::Text(score(self.input.sequence_score))),
             ("Tricks", "GetFormatLineScore") => Ok(Value::Text(score(self.input.line_score))),
+            // The first Skate's trickdisplay (program 0x82440790).
+            ("Tricks", "GetLineTimerPoints") => Ok(Value::Number(self.input.line_points.trunc() as f64)),
+            ("Tricks", "GetMomentumScore") => Ok(Value::Number(self.input.momentum.trunc() as f64)),
+            ("Tricks", "GetMomentumMaxPoints") => Ok(Value::Number(self.input.momentum_capacity.trunc() as f64)),
+            // At a multiplier the movie holds the bar at 27, 50 or 75 percent while the line has this many points.
+            ("Tricks", "GetLineTimerFirstThreshold") => Ok(Value::Number(f64::from(self.input.line_thresholds[0]))),
+            ("Tricks", "GetLineTimerSecondThreshold") => Ok(Value::Number(f64::from(self.input.line_thresholds[1]))),
+            ("Tricks", "GetLineTimerThirdThreshold") => Ok(Value::Number(f64::from(self.input.line_thresholds[2]))),
+            ("Tricks", "GetSequenceMultiplier") => Ok(Value::Text(match self.input.multiplier {
+                m if m >= 3.0 => "x3",
+                m if m >= 2.0 => "x2",
+                m if m >= 1.5 => "x1.5",
+                _ => "x1",
+            }.into())),
             ("Tricks", "IsSketchyLanding") => Ok(Value::Bool(self.input.sketchy)),
             // (id, 0): the big trick titles, without arguments.
             ("FELanguage", "GetLocalizedFormatString") => {
@@ -176,7 +199,7 @@ impl Host for Bindings {
 impl Runtime {
     pub fn load(json: &serde_json::Value, input: Input) -> Result<Self, String> {
         let mut vm = Vm::new();
-        for name in ["MovieClip", "Tricks", "FELanguage", "HUDComponents", "Math"] {
+        for name in ["MovieClip", "Tricks", "FELanguage", "HUDComponents", "Math", "HUDHooks"] {
             let object = vm.object(ObjectKind::Native(name.into()));
             let prototype = vm.object(ObjectKind::Plain);
             vm.set(object, "prototype", Value::Object(prototype))?;
@@ -207,6 +230,7 @@ impl Runtime {
             vm,
             bindings,
             controller: usize::MAX,
+            framed: false,
         };
         runtime.drain()?;
         let Value::Object(controller) = runtime.vm.get(runtime.bindings.movie.root, "screen")
@@ -214,9 +238,11 @@ impl Runtime {
             return Err("Original HUD controller was not constructed".into());
         };
         runtime.controller = controller;
+        runtime.framed = !matches!(runtime.vm.get(controller, "ScreenShow"), Value::Object(_));
+        runtime.bindings.movie.masks = runtime.framed;
         runtime.vm.call_method(
             controller,
-            "ScreenShow",
+            if runtime.framed { "Show" } else { "ScreenShow" },
             vec![Value::Bool(true)],
             &mut runtime.bindings,
         )?;
@@ -243,8 +269,35 @@ impl Runtime {
         }
         Ok(())
     }
-    /// A screen event: the controller's `SetState(state)`.
+    /// The first Skate's events, as its hudbase movie passes them on, then the frame.
+    fn update_framed(&mut self, previous: &Input, trick: bool, close_tricks: bool) -> Result<(), String> {
+        let input = &self.bindings.input;
+        let landed = (input.clean || input.sketchy) && !(previous.clean || previous.sketchy);
+        let events = [
+            ("UpdateStance", previous.stance != input.stance),
+            ("UpdateDisplay", trick),
+            ("ActivateTrickScoring", landed),
+            ("ResetTrickDisplay", close_tricks),
+        ];
+        for (method, _) in events.into_iter().filter(|e| e.1) {
+            self.vm.call_method(self.controller, method, vec![], &mut self.bindings)?;
+            self.drain()?;
+        }
+        self.bindings.movie.advance(&mut self.vm)?;
+        self.drain()?;
+        let root = self.bindings.movie.root;
+        if let Value::Object(handler) = self.vm.get(root, "onEnterFrame") {
+            self.vm.call_function(handler, root, vec![], &mut self.bindings)?;
+            self.drain()?;
+        }
+        self.vm.collect(self.bindings.movie.instances.keys().copied())?;
+        Ok(())
+    }
+    /// A screen event: the controller's `SetState(state)`. The first Skate's display has none.
     pub fn set_state(&mut self, state: u32) -> Result<(), String> {
+        if self.framed {
+            return Ok(());
+        }
         self.vm.begin_update();
         self.vm.call_method(self.controller, "SetState", vec![Value::Number(state as f64)], &mut self.bindings)?;
         self.drain()
@@ -259,6 +312,9 @@ impl Runtime {
         self.vm.begin_update();
         let previous = self.bindings.input.clone();
         self.bindings.input = input;
+        if self.framed {
+            return self.update_framed(&previous, new_trick || modified_trick, close_tricks);
+        }
         let mut methods = Vec::new();
         if previous.multiplier != self.bindings.input.multiplier {
             methods.push("UpdateMultiplier");
@@ -321,7 +377,7 @@ mod tests {
         let root = std::path::PathBuf::from(std::env::var_os("SKATE3_ASSET_ROOT").expect("asset root"));
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("private/hud/runtime/trickdisplay.json")).unwrap()).unwrap();
-        let input = Input { sequence_score: 0, line_score: 0, sequence_timer: 0, line_time: 0.0, line_capacity: 1.0,
+        let input = Input { sequence_score: 0, line_score: 0, sequence_timer: 0, line_time: 0.0, line_capacity: 1.0, line_points: 0.0, momentum: 0.0, momentum_capacity: 1.0, line_thresholds: [50.0, 450.0, 800.0],
             multiplier: 1.0, clean: false, sketchy: false, stance: [false; 4], trick_name: String::new(),
             trick_metrics: [Value::Undefined, Value::Undefined, Value::Undefined, Value::Undefined, Value::Undefined],
             context_tricks: Vec::new() };
@@ -350,12 +406,12 @@ mod tests {
         let root = std::path::PathBuf::from(std::env::var_os("SKATE2_ASSET_ROOT").expect("Skate 2 asset root"));
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("private/hud/runtime/trickdisplay.json")).unwrap()).unwrap();
-        let start = Input { sequence_score: 0, line_score: 0, sequence_timer: 0, line_time: 0.0, line_capacity: 1.0,
+        let start = Input { sequence_score: 0, line_score: 0, sequence_timer: 0, line_time: 0.0, line_capacity: 1.0, line_points: 0.0, momentum: 0.0, momentum_capacity: 1.0, line_thresholds: [50.0, 450.0, 800.0],
             multiplier: 1.0, clean: false, sketchy: false, stance: [false; 4], trick_name: String::new(),
             trick_metrics: [Value::Text(String::new()), Value::Bool(false), Value::Bool(false), Value::Bool(false), Value::Bool(false)],
             context_tricks: Vec::new() };
         let mut hud = Runtime::load(&json, start.clone()).unwrap();
-        let landed = Input { sequence_score: 1250, line_score: 20500, line_time: 5.0, line_capacity: 10.0, multiplier: 2.0,
+        let landed = Input { sequence_score: 1250, line_score: 20500, line_time: 5.0, line_capacity: 10.0, line_points: 5.0, momentum: 0.0, momentum_capacity: 1.0, line_thresholds: [50.0, 450.0, 800.0], multiplier: 2.0,
             sketchy: true, trick_name: "#Heelflip".into(), ..start };
         hud.update(landed.clone(), true, false, false).unwrap();
         for _ in 0..60 {
@@ -367,5 +423,51 @@ mod tests {
         }
         assert_eq!(hud.bindings.typed("ID_BIGTRICK_POINTS_FORMAT", "1500"), "1,500 pts");
         hud.update(landed, false, true, true).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a converted first Skate via SKATE1_ASSET_ROOT"]
+    fn the_first_skates_score_display_runs_by_itself() {
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE1_ASSET_ROOT").expect("first Skate asset root"));
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("private/hud/runtime/trickdisplay.json")).unwrap()).unwrap();
+        let start = Input { sequence_score: 0, line_score: 0, sequence_timer: 0, line_time: 0.0, line_capacity: 400.0, line_points: 0.0, momentum: 0.0, momentum_capacity: 801.0, line_thresholds: [50.0, 450.0, 800.0],
+            multiplier: 1.0, clean: false, sketchy: false, stance: [false; 4], trick_name: String::new(),
+            trick_metrics: [Value::Text(String::new()), Value::Bool(false), Value::Bool(false), Value::Bool(false), Value::Bool(true)],
+            context_tricks: Vec::new() };
+        let mut hud = Runtime::load(&json, start.clone()).unwrap();
+        assert!(hud.framed);
+        let air = Input { trick_name: "#Heelflip".into(), ..start };
+        hud.update(air.clone(), true, false, false).unwrap();
+        for _ in 0..30 {
+            hud.update(air.clone(), false, false, false).unwrap();
+        }
+        let shows = |hud: &Runtime, text: &str| hud.vm.objects.iter().any(|o| o.fields.get("text") == Some(&Value::Text(text.into())));
+        assert!(shows(&hud, "#Heelflip"), "the trick's name");
+        let landed = Input { sequence_score: 1250, line_score: 20500, line_points: 400.0, multiplier: 2.0, clean: true, ..air };
+        for _ in 0..60 {
+            hud.update(landed.clone(), false, false, false).unwrap();
+        }
+        assert!(shows(&hud, "1,250") && shows(&hud, "20,500"));
+        let bar = |hud: &Runtime| hud.vm.get(hud.controller, "mCurrentScale").number();
+        assert!((bar(&hud) - 100.0).abs() < 1.0, "a line never reaches the second threshold: {}", bar(&hud));
+        // The multiplier is read again at the next landing.
+        hud.update(Input { clean: false, ..landed.clone() }, false, false, false).unwrap();
+        let held = Input { multiplier: 1.5, ..landed.clone() };
+        for _ in 0..60 {
+            hud.update(held.clone(), false, false, false).unwrap();
+        }
+        assert!((bar(&hud) - 27.0).abs() < 1.0, "{}", bar(&hud));
+        hud.update(Input { clean: false, ..landed.clone() }, false, false, false).unwrap();
+        let draining = Input { line_points: 100.0, ..landed.clone() };
+        for _ in 0..60 {
+            hud.update(draining.clone(), false, false, false).unwrap();
+        }
+        assert!((bar(&hud) - 25.0).abs() < 1.0, "{}", bar(&hud));
+        let later = Input { line_points: 0.0, multiplier: 1.0, ..landed };
+        for _ in 0..240 {
+            hud.update(later.clone(), false, false, false).unwrap();
+        }
+        assert!(bar(&hud) < 1.0, "{}", bar(&hud));
     }
 }

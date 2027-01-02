@@ -18,12 +18,12 @@ Sen0 is linked with configure id 0x7FF7FFF4 ("send to bus") to the default bus i
 Storage: `mgr+1116+4i` = graph, `mgr+1084+4i` = module array (graph+80; [0]=Sub0, [4]=DCl0, [8]=PI20#1,
 [12]=PI20#2, [16]=Sen0), byte `mgr+1148+i` = "created" flag (0 at build). Module class defaults until first post:
 PI20 = 96000 Hz / gain 1.0 / Q 3.0 (= bypass, gain exactly 1) [TR], DCl0 bypass (level ≥ 100).
-Retail graph addresses [TR]: bus i = `0x40C18C20 + 0x400·i` (proven for 0–2 by value grids, 5–7 by jitter values).
+Retail graph addresses [TR]: bus i = `0x40C18C20 + 0x400·i` (proven for 0 to 2 by value grids, 5 to 7 by jitter values).
 
 ### 1.2 Resolver `sub_82491108(mgr, idx, create)` [R]
 - idx 8 → the default bus input (no EQ).
 - else, if `create` (u8) ≠ 0 → `sub_824916E8(mgr, idx)` (below), then return `[[mgr + 4·(idx+271)]]` = bus i's Sub0.
-- Voice routing records (`sub_824A3140`): value 0–7 → create = 0; 10–17 → idx = value−10, create = 1.
+- Voice routing records (`sub_824A3140`): value 0 to 7 → create = 0; 10 to 17 → idx = value−10, create = 1.
 - Player components call it with create = **owner byte `[[component+28]+72]`** (pops `sub_824B9CC8`, touchdowns
   `sub_824B8D48`, manual landing `sub_824BB330`, landing `sub_824BA630` (inlined), `sub_824EC670/958`, …). Meaning of
   owner+72 UNCERTAIN (probably "local/human player"). Wheels `sub_824CE108` pass literal 0; `sub_824F0AB8` literal 1.
@@ -46,7 +46,7 @@ Field pairs (first-read "a", second-read "b"; value range written b..a above):
 PI20#1 freq a `5B48CBEB3EB440D2` b `2B77D4F58AF71CCF`; gain a `7317CC02098BDFF6` b `90A94DDDA5F804CB`;
 Q a `F30B7500D67E206B` b `B4190B5C42432FA2`. PI20#2 freq a `3264F689300A522A` b `1DA611DA4DE5A67A`;
 gain a `54868EDE952EF581` b `25853859640A3796`; Q a `594D91B30B95483A` b `CDF599CDEC9C7C64`.
-Records 1–4 inherit from `55578C11340FFDF1` (enable 1), 5–7 from `5D76D8135CFA617B` (enable 0); `default` record
+Records 1 to 4 inherit from `55578C11340FFDF1` (enable 1), 5 to 7 from `5D76D8135CFA617B` (enable 0); `default` record
 values fill the gaps (clip 100, freq 10000/5000, …). Bus 3 has gain fixed at 1.0 → its two PI20 stay bypassed; it is
 a hard clipper at ±0.1. The per-record RefSpec fields (`23E3…`, `3875…`, `53AC…`, `7570…`, `B713…`, `FBE8…`) are not
 referenced by any code we found (the jitter keys are hard-coded, §2); UNCERTAIN whether used at all.
@@ -68,14 +68,14 @@ creation, in the order above.
 Called from the audio manager update `sub_82485190` (vtable 0x822FBEA0 +36) on every second game frame (frame
 counter at +500 alternates two halves; when frame dt > 0.02 s (double 0x822F8DE8) both halves run every frame).
 For each bus i = 0..7:
-- if the record's enable byte is **0** (buses 5–7, or a missing record): post jitter values (§2) to both PI20
+- if the record's enable byte is **0** (buses 5 to 7, or a missing record): post jitter values (§2) to both PI20
   with clamps, and DCl0 = clamp(clip field, 0, 1000) (0x82165A10 = 0.0, 0x82256FE8 = 1000.0);
   - freq = clamp(v, 0, 96000) (0x822F8920); gain = clamp(v, 0.1, 20) (0x820641A8, 0x820996EC);
     Q = clamp(v, 0.2, 20) (0x82099280). The clamps are `fsel` max/min (NaN → upper/lower bound behavior as fsel).
 - **always**: created[i] = 0.
 
-Net behavior: buses 0–4 get a **fresh random preset at the first use after each clear**, i.e. at most once per
-2 game frames per bus, and only when a voice/component resolves the bus with create ≠ 0. Buses 5–7 all receive the
+Net behavior: buses 0 to 4 get a **fresh random preset at the first use after each clear**, i.e. at most once per
+2 game frames per bus, and only when a voice/component resolves the bus with create ≠ 0. Buses 5 to 7 all receive the
 **same** jitter values every second frame, whether or not anything is routed there.
 
 ## 2. EQ jitter table (class `0AB9F005A2C8FBC7`, "Sk8::Audio::eJitterParams")
@@ -100,7 +100,7 @@ value = clamp(x, lo, hi)
 A bounded random walk with random acceleration, reflecting at the range ends. The update (slot +36) steps every
 entry, then for entries with post flag set posts trunc(clamp(value, 0, 32767)) with the entry's id to the object at
 table+12 (vfunc 8): the six flag-1 records (`FB7567C0…`, `5FBCB3B8…`, `02D9546B…`, `C20C6630…`, `6AEEEEB9…`,
-`B5E641CC…`, ids 0–5) feed some other consumer, UNCERTAIN which. Caller/cadence of slot +36 not found (virtual):
+`B5E641CC…`, ids 0 to 5) feed some other consumer, UNCERTAIN which. Caller/cadence of slot +36 not found (virtual):
 UNCERTAIN; the retail trace fits "one step per game frame" (§4.3).
 
 ### 2.3 Keys used by the material buses (hard-coded in `sub_82491180`) [R, VLT]
@@ -115,7 +115,7 @@ UNCERTAIN; the retail trace fits "one step per game frame" (§4.3).
 | PI20#2 Q | D4ED2F0BA77ACAB5 | 3.0, 2.75, 2.5, 0.5 | 0.25..5.75 | 2.5 |
 
 ## 3. eEQChain enum → bus, and who uses which [VLT, R]
-Enum value = bus index 0–7; 8 = default bus (no EQ). Routing records add 10 to request creation (10–17).
+Enum value = bus index 0 to 7; 8 = default bus (no EQ). Routing records add 10 to request creation (10 to 17).
 Holder class `42AFE160E647167C` (default record), with the component that reads the field where confirmed:
 
 | bus | fields (value) | confirmed users |
@@ -136,7 +136,7 @@ via `sub_824B7A98`; `sub_824F0AB8` via `sub_824B7B48` (fields 552899F3BF9927CC, 
 C0FFD1E535F218E2 of another holder; UNCERTAIN class).
 
 ## 4. Validation against retail [TR] (`validate.py`, `walk.py`, `walk_sim.py`)
-### 4.1 Random buses 0–2 (every non-default PEAK line on the 11-point grid of its fields)
+### 4.1 Random buses 0 to 2 (every non-default PEAK line on the 11-point grid of its fields)
 | session | bus 0 P1 / P2 | bus 1 P1 / P2 | bus 2 P1 / P2 |
 |---|---|---|---|
 | dsp_20261002_185826 | 21/21, 21/21 | 31/31, 31/31 | 15/15, 15/15 |
@@ -145,16 +145,16 @@ C0FFD1E535F218E2 of another holder; UNCERTAIN class).
 e.g. bus 0 PI20#1 freq ∈ {150, 180, …, 450} (step 30), gain ∈ {0.75, 0.825, …, 1.5}, Q ∈ {0.25, 0.525, …, 3.0};
 PI20#2 freq ∈ {1500, 1850, …, 5000}. All 11 grid points occur in all_163809. Both PI20 change on the same line
 timestamp (one creation = one re-roll of all six).
-### 4.2 Jitter buses 5–7
+### 4.2 Jitter buses 5 to 7
 - Inside the §2.3 bounds: dsp 904/904, 553/553, 980/980 lines; all 4050/4050, 8637/8637, 12666/12666.
   Observed extremes reach the bounds (e.g. 100.0009..699.9996 Hz, 0.5..2.0, Q 0.25..5.75).
 - Buses 6 and 7 carry **identical** values at the same timestamps (checked 20.5 s window): one shared source.
 - Before the first jitter step bus 6 showed exactly the centers 400 / 1.25 / 3.0 and 2000 / 1.75 / 3.0 (6159 ms, dsp).
 ### 4.3 Update cadence
-- Bus 5–7 changes: median 9.5 ms apart in the recomp (its game frame rate, not 60 Hz; UNCERTAIN host pacing).
+- Bus 5 to 7 changes: median 9.5 ms apart in the recomp (its game frame rate, not 60 Hz; UNCERTAIN host pacing).
 - |Δvalue|/a2 per logged change, all_163809 bus 7 PI20#1 freq: quantiles (10/25/50/75/90 %) 0.107 / 0.292 / 0.670 /
   1.011 / 1.330. Simulated walk: 1 step per post 0.06 / 0.17 / 0.48 / 0.92 / 1.00; 2 steps 0.15 / 0.37 / 0.72 / 1.11 /
-  1.39; mixture 20–30 % one-step ≈ 0.12 / 0.31 / 0.68 / 1.02 / 1.30: matches. Consistent with "jitter steps every
+  1.39; mixture 20 to 30 % one-step ≈ 0.12 / 0.31 / 0.68 / 1.02 / 1.30: matches. Consistent with "jitter steps every
   frame, bus post every second frame, both every frame on long (> 20 ms) frames". UNCERTAIN until the slot +36
   caller is found.
 
@@ -197,9 +197,9 @@ Template: period 1.0 (0x8231A844), phase 0, scale 0.5 (0x8209975C), param 0.
 | n | module | offset = depth | output range |
 |---|---|---|---|
 | 1 | [[mgr+56]+8] PI20 freq (0x40C18420) | 1.0 | 0.5..1.5 |
-| 2–5 | [[mgr+88]+4], [[mgr+92]+4], [[mgr+88]+20], [[mgr+92]+20] | 0.3 (0x820D06C0) | 0.15..0.45 |
+| 2 to 5 | [[mgr+88]+4], [[mgr+92]+4], [[mgr+88]+20], [[mgr+92]+20] | 0.3 (0x820D06C0) | 0.15..0.45 |
 | 6 | [[mgr+60]+8] PI20 freq (0x40C18820) | 0.3 | 0.15..0.45 |
-| 7–10 | [[mgr+96]+4], [[mgr+100]+4], [[mgr+96]+20], [[mgr+100]+20] | 0.3 | 0.15..0.45 |
+| 7 to 10 | [[mgr+96]+4], [[mgr+100]+4], [[mgr+96]+20], [[mgr+100]+20] | 0.3 | 0.15..0.45 |
 | 11 | [[mgr+116]+4] effect return A Del0 delay | 0.006 (0x82116288) | 3..9 ms |
 | 12 | [[mgr+116]+8] return A PI20 freq | 1.0 | 0.5..1.5 |
 | 13 | [[mgr+120]+4] return B Del0 delay | 0.006 | 3..9 ms |
@@ -215,7 +215,7 @@ of the reverb network).
 ## 7. Port notes
 - Material buses: implement §1.4/§1.5 exactly: per-bus created flag, cleared every second frame; re-roll on first
   create-flagged resolve; draws from the title generator in the fixed order; skip the draw when a == b.
-- Jitter: one shared 30-entry table; buses 5–7 share it. Retail is unreproducible sample-for-sample (shared RNG), so
+- Jitter: one shared 30-entry table; buses 5 to 7 share it. Retail is unreproducible sample-for-sample (shared RNG), so
   tests should check grids/bounds/step statistics as in §4, not sequences.
 - Do not apply the material-bus EQ to bus 8 (default).
 
@@ -223,10 +223,10 @@ of the reverb network).
 1. Meaning of owner byte +72 (create flag for player components).
 2. Caller and cadence of the jitter update (slot +36 of 0x822FC248); the trace fits per-frame stepping.
 3. Real 60 Hz cadence: the recomp's game frame period (~5 ms?) differs; the "every 2nd frame" rule is from code.
-4. Consumer of the six post-flagged jitter entries (ids 0–5).
+4. Consumer of the six post-flagged jitter entries (ids 0 to 5).
 5. Owner send Sen0 #2 level (never posted; assumed class default) and whether the env level is refreshed.
 6. The environment-preset writer that changes the env pre-stage / return PI20 gain/Q and LFO entries.
-7. Module types at index 1/5 of mgr+88..+100 (LFO entries 2–5, 7–10).
+7. Module types at index 1/5 of mgr+88..+100 (LFO entries 2 to 5, 7 to 10).
 8. Exact rounding of `b + (k·(a−b))·0.1` (fmadds single rounding); all trace values match to 4 decimals.
 9. Whether the per-record RefSpec fields of `AA801D9FC0ADBBBF` are read anywhere.
 10. Enum sources for `sub_82497BF8` (material pair) and the `sub_824B7B48` holder.

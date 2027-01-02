@@ -5,6 +5,7 @@ use crate::abin::{Bank, RecordData};
 use crate::animation_metadata::AnimationMetadata;
 use serde_json::Value;
 use skate_core::animation::output::Sqt;
+use skate_core::animation::raw::RawDecoder;
 use skate_core::animation::vbr::VbrDecoder;
 use skate_core::living_world::peds::anim::{ClipWindow, IDENTITY, PedAnimSet, PedClip, PedRig, RemapClip, names};
 use skate_core::living_world::peds::{PedCatalog, PedEntity, PedModel};
@@ -91,20 +92,32 @@ impl PedBank {
         let mut present = vec![false; n];
         for (entry, layout) in parts.iter().zip(&h.parts) {
             let Some(part) = &entry.part else { continue };
+            let start = layout.sqt_offset as usize;
+            for p in present.iter_mut().skip(start).take(layout.bone_count as usize) {
+                *p = true;
+            }
+            if self.bank.masked() {
+                let d = RawDecoder::masked(self.bank.bytes(), part.offset, start == 0)?;
+                if d.channel_count() != layout.bone_count as usize || d.data_range(frames) != part.compressed_data {
+                    return Err(format!("{}: part frame / channel count differs from the header", layout.name));
+                }
+                for (f, frame) in out.iter_mut().enumerate() {
+                    for (slot, w) in frame.iter_mut().skip(start).zip(d.decode_frame(f)?) {
+                        *slot = sqt(w);
+                    }
+                }
+                continue;
+            }
             let mut d = VbrDecoder::new(self.bank.bytes(), part.offset, part.compression_header_relative as usize, part.compressed_data_relative as usize)?;
             if d.frame_count() != frames || d.channel_count() != layout.bone_count as usize {
                 return Err(format!("{}: part frame / channel count differs from the header", layout.name));
             }
-            let start = layout.sqt_offset as usize;
             for (f, frame) in out.iter_mut().enumerate() {
                 for (i, w) in d.decode_frame(f)?.into_iter().enumerate() {
                     if let Some(slot) = frame.get_mut(start + i) {
                         *slot = sqt(w);
                     }
                 }
-            }
-            for p in present.iter_mut().skip(start).take(layout.bone_count as usize) {
-                *p = true;
             }
         }
         Ok((out, present))
@@ -342,6 +355,10 @@ impl PedTables {
                 })
             }).collect();
             set.speed_rows.sort_by(|a, b| a.threshold.total_cmp(&b.threshold));
+            set.speeds = skate_core::living_world::peds::skate1_ops::SPEED_TAGS
+                .iter()
+                .filter_map(|n| Some((n.to_string(), num(n, &crate::attrib_hash::numeric_name(n))?)))
+                .collect();
             t.anim_sets.insert(k.clone(), set);
         }
         if t.catalog.categories.is_empty() || t.catalog.models.is_empty() {

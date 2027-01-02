@@ -92,7 +92,7 @@ try {
     $assetPipelines = $assetPipelinesJson | ConvertFrom-Json
     $characterCustomiser = (& $packagePython -m tools.asset_pipeline.customiser_setup --fingerprint).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify character customiser resources' }
-    $olderGames = (& $packagePython -m tools.older_games.setup --fingerprint).Trim()
+    $olderGames = & $packagePython -m tools.older_games.setup --fingerprint | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify the older games'' converters' }
     $pipelineEquivalencePath = Join-Path $sourceStage 'tools/asset_pipeline/pipeline-equivalence.json'
     $pipelineEquivalence = if (Test-Path -LiteralPath $pipelineEquivalencePath) {

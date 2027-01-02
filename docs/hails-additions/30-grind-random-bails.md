@@ -4,11 +4,11 @@ Branch `fix/grind-random-bails` (from `main` b3c9679). Status: **the handrail be
 retail's per-volume world-query box (third pass, below).** The first two passes found the cause chain and
 ruled out candidates 2 and 3; the third pass found the rule that differs from retail: the box every world
 triangle is tested against before the pair query. The 90 degree corners (`0x656`, `0x694`) bail by design: two rails
-meet there, and the skater has to trick over the corner (user decision, not a bug).
+meet there, and the skater has to trick over the corner (not a bug).
 
 ## Problem
 
-The user reported that some grind spots make you bail at random, also on main, and that this happens for
+Reported in play: some grind spots make you bail at random, also on main, and this happens for
 sure on all three or four sets of rails at the PCU Library spawn
 (University, PCU Library spawn). It happens on upstream `main` too.
 
@@ -88,7 +88,7 @@ All three bails are wipeout request **2** from grind Post: the board's closing v
 
 ## What is not known yet (the actual root cause)
 
-Every function inspected along the chain matches the TU3 code. Retail does not bail on these rails (the user),
+Every function inspected along the chain matches the TU3 code. Retail does not bail on these rails,
 so retail must differ before the chain starts. Candidates, in the order to check:
 
 1. **Linked splines at corners.** The grind provider keeps the native link bounds (`grind_world` tests
@@ -181,7 +181,7 @@ Two points that bound candidate 1 at the corner:
   query in retail cannot either. A retail hand-over would have to come from another path.
 - The leading wheels hang about 5 cm below the deck (wheel center 74.867 against the tube top 74.914), so at a
   90 degree corner of a rail at one height they cross the cross tube's line geometrically. Whether retail's
-  board really slides through that corner, or also stops there, should be asked: the user's report names the
+  board really slides through that corner, or also stops there, is open: the play report names the
   PCU Library rails as bailing in this engine; that retail boardslides through this particular corner is not
   confirmed yet.
 

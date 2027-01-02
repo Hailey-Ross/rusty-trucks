@@ -410,4 +410,5 @@ desktop; their code is compiled by the fork's Linux and macOS CI on the next pus
 - Not read: Write-ReleasePlay contents (L:234-240), Self-Update file list and `$SelfCommit` name (L:470-524),
   Share-Status / Share-Sessions details (L:920-944), TraceAll-Records (L:1022-1041), LcdPanel key coordinates other
   than HOME/SET/POWER/DISPLAY, StandbyTest, Bench output format, the exact Main tile layout maths.
-- POSIX play / build per version: the imported Linux work adds `BUILD.sh` / `PLAY.sh` at the checkout root (doc 44); whether versions use them is open.
+- POSIX play / build per version: the imported Linux work adds `BUILD.sh` / `PLAY.sh` at the checkout root (doc 44). Settled: on Linux and macOS a version plays through
+  its `PLAY.sh`; Skate 2 and skate. start the engine directly (`tools/skate-launcher/src/play.rs`).
