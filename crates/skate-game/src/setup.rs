@@ -334,7 +334,7 @@ fn dev_converter_findings(exe_dir: &Path, assets: &Path) -> Vec<crate::asset_che
     let Ok(base) = dev_base(assets) else { return Vec::new() };
     let Ok(Some((_, marker))) = installed(&base) else { return Vec::new() };
     let tools = checkout.join("tools/asset_pipeline");
-    let output = Command::new("py").arg("-3.13").arg("-I").arg(tools.join("versions.py")).current_dir(checkout).output();
+    let output = python().arg("-I").arg(tools.join("versions.py")).current_dir(checkout).output();
     let expected = match output {
         Ok(o) if o.status.success() => serde_json::from_slice::<serde_json::Value>(&o.stdout).ok(),
         _ => None,
@@ -551,6 +551,17 @@ fn assets_arg() -> Option<PathBuf> {
     Some(args.next().map_or_else(|| PathBuf::from("assets"), PathBuf::from))
 }
 
+/// The Python that runs a checkout's tools, by the name each system gives it.
+fn python() -> Command {
+    if cfg!(windows) {
+        let mut command = Command::new("py");
+        command.arg("-3.13");
+        command
+    } else {
+        Command::new("python3")
+    }
+}
+
 /// Setup for a development copy: the packaged helper beside the exe when there is one, else the checkout's
 /// `tools/setup.py` (the source the helper is packaged from) found above the exe (`<checkout>/bin/skate3rust.exe`).
 fn dev_setup(exe_dir: &Path) -> Option<Command> {
@@ -559,8 +570,8 @@ fn dev_setup(exe_dir: &Path) -> Option<Command> {
         return Some(Command::new(packaged));
     }
     let checkout = exe_dir.ancestors().find(|d| d.join("tools/setup.py").is_file())?;
-    let mut command = Command::new("py");
-    command.arg("-3.13").arg(checkout.join("tools/setup.py")).current_dir(checkout);
+    let mut command = python();
+    command.arg(checkout.join("tools/setup.py")).current_dir(checkout);
     Some(command)
 }
 

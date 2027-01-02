@@ -94,17 +94,17 @@ state; +14 #param records; +15/+17 copy-back flags; +20 descriptor index; +24 re
 2 paused); +28.. 12-B param records {u8 id, applied, wanted}. Op: clamp request; on change: 0 release, 1 resume
 or open (index clamped; descriptor first u16 0xFFFF = no sound), 2 suspend; while on push changed records,
 query voice (dead → deactivate; copy remaining/elapsed time back); poke.
-Open: sample = S10A entry (index+3) + base; descriptor byte 2 = gain % (×0.01 → player float); bytes 3–8 <<8 =
+Open: sample = S10A entry (index+3) + base; descriptor byte 2 = gain % (×0.01 → player float); bytes 3 to 8 <<8 =
 panner angles; bank +72, bank +76 + descriptor +8.
 Property ids: 0 pitch = value/4096 (resample ratio); 2 master level /32767; 5 first send /32767 (× master);
 8 dry level /32767 (Gain = master × this); 6 low-pass raw (25000 = open); 7 high-pass raw; 3 pan value ×
 360/65536°; 11 effect send /32767 (if effect bus); 1, 4 ignored; clamps: 0,6,7 → 0..65535; 2,5,8 → 0..32767.
-Routing records (id ≥ 9) at open: 0–7 material bus n; 10–17 bus n−10 (on demand); 512/2048 fixed buses;
+Routing records (id ≥ 9) at open: 0 to 7 material bus n; 10 to 17 bus n−10 (on demand); 512/2048 fixed buses;
 4096/8192/16384 effect bus (next record 1 = enable, next = level /32767; 16384 = second effect bus).
 Graph (fixed): SndPlayer1 → Rechannel → Resample → HighPassIir2 → LowPassIir2 → [Send if intermediate target]
 → Gain → [Send if effect bus] → Pan2D1 (6 ch) → Send (6 ch, output bus). Mono: pan property 0 (mode 1).
 
-## Player objects (slot = handle index; payload words per docs/player-audio-retail-drivers.md §4–5)
+## Player objects (slot = handle index; payload words per docs/player-audio-retail-drivers.md §4 to 5)
 Conventions: vf52(0) azimuth 0..65535; vf56(n) pitch cents → ×4096 (0..8192); vf60/64(n) 15-bit MixMap levels;
 25000 = open filter. Inputs from the audio-state bridge (drivers §1, audio_state.rs).
 - 0 Class_foot_drag FOOT_DRAG (15 w) · 1 Class_wheels_skid WHEEL_SKID_BANK (18 w) · 6 Class_Seams Seams_Bank
@@ -117,7 +117,7 @@ Conventions: vf52(0) azimuth 0..65535; vf56(n) pitch cents → ×4096 (0..8192);
 - Class_rolling (PatchBank_Rolling_Surfaces/_Objects/_SpiderCracks/_RocksBounce): post w2 4096, w3 speed
   (0..10000), w4 selector (0..15), w6 surface (0..13), w9 25000, w11 32767; held updater w0 32767, w1 azimuth,
   w2 pitch(8), w3 speed, w6 surface (13 when both trucks lifted while grinding), w7 manual/brake, w8 level(19),
-  w9/w10 filters 17/18, w11 level(7)/(9). Surfaces 7, 8, 10–13 post selectors 1, 2, 10, 12, 11, 9.
+  w9/w10 filters 17/18, w11 level(7)/(9). Surfaces 7, 8, 10 to 13 post selectors 1, 2, 10, 12, 11, 9.
   **Retail's continuous rolling = the grain player; Class_rolling is sparse one-shot texture.**
 - Rolling_Rattle_Class: w3 speed, w4 surface code 1..5, w6 1, w8 25000, w10 32767, w11 8; updater w2 pitch(3),
   w7 level(16), w8/w9 filters 14/15, w10 level(6); posted on push trigger state byte 335.

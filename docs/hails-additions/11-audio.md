@@ -17,7 +17,7 @@ archives readable with `tools/owned_game/big.py`.
 
 | Archive | Contents |
 |---|---|
-| `ambience.big` + `ambienceresident.big` | 24 per-area ambience beds (`.sns` bodies, `.snr` headers), e.g. `04_dt_main`, `09_univ_campus`; 5-channel 48 kHz, ~2–2.5 min loops |
+| `ambience.big` + `ambienceresident.big` | 24 per-area ambience beds (`.sns` bodies, `.snr` headers), e.g. `04_dt_main`, `09_univ_campus`; 5-channel 48 kHz, ~2 to 2.5 min loops |
 | `audiofiles.big` | 376 ABKC `.abk` banks, 20 SPLC (Splice) `.bnk` banks, 23 per-map `.ems` emitter files, 9 MOIR `.csi` AEMS event scripts |
 | `grains.big` | 14 rolling "grains", 7 surfaces × soft/hard wheels (`asphalt_smooth`, `asphalt_rough`, `concrete_smooth`, `concrete_rough`, `concrete_aggregate`, `wood_ramp`, `metal_smooth` hard only) + `x_jet_rolling` |
 | `wheels.big` | `Whls_spins_Jump_1`, `Whls_spins_Man_1` (+ `.sek` seek tables) |
@@ -38,7 +38,7 @@ archives readable with `tools/owned_game/big.py`.
   376 banks (5,168 streams).
 - **`.grain`:** `u32` offset of the SNR stream, `f32` duration (matches samples/rate exactly), a
   `.sek`-style seek table, then one SNR stream. Each recording is a **slow-to-fast rolling sweep**: over
-  17–22 s it gets ~10 dB louder and brighter (e.g. concrete_smooth_hard −24 → −14 dBFS, centroid
+  17 to 22 s it gets ~10 dB louder and brighter (e.g. concrete_smooth_hard −24 → −14 dBFS, centroid
   0.9 → 2.0 kHz), so looping the whole file sounds wrong.
 - **5-channel ambience** order is L, C, R, Ls, Rs (from inter-channel correlation).
 - **`.csi` (MOIR)** event scripts name events, classes and variables (`play_grind_start`, `Class_Flips`,
@@ -74,7 +74,7 @@ archives readable with `tools/owned_game/big.py`.
 
 | File | Role |
 |---|---|
-| `mod.rs` | `AudioSettings` (master **75 % by default** (100 % is unity gain; 25 % (−12 dB) was too quiet to judge retail parity in play, user 2026-10-02), ambience 100 %, effects 100 %, 5 % steps) saved to `settings/audio.json`; menu rows in GRAPHICS; `--mute`; `GlobalVolume` follows the master so mod audio obeys it; the single `SpatialListener` (moved out of `modding/audio.rs`) follows the gameplay camera; preloads every cue sample, grain band, wheel spin and water piece at startup (~207 clips, ~35 ms) so riding never reads the disk. |
+| `mod.rs` | `AudioSettings` (master **75 % by default** (100 % is unity gain; 25 % (−12 dB) was too quiet to judge retail parity in play, 2026-10-02), ambience 100 %, effects 100 %, 5 % steps) saved to `settings/audio.json`; menu rows in GRAPHICS; `--mute`; `GlobalVolume` follows the master so mod audio obeys it; the single `SpatialListener` (moved out of `modding/audio.rs`) follows the gameplay camera; preloads every cue sample, grain band, wheel spin and water piece at startup (~207 clips, ~35 ms) so riding never reads the disk. |
 | `library.rs` | Loads the manifest; reads WAVs into `Assets<AudioSource>`, measuring each clip's peak; rejects paths outside the audio folder; warns once per missing file. |
 | `voices.rs` | Voice pool and **loudness rules** (below). Everything pauses while the menu is open or a replay runs. |
 | `cues.rs` | The sample table, per-cue minimum gaps, metal-surface test, surface → grain table. |
@@ -100,34 +100,36 @@ Outside the module (observation only; physics never reads any of it):
   full scale × master.
 - One-shots start at their final level on the first sample; loops and sounds that ask for a fade start
   silent and fade in (≥ 10 ms). (Until 2026-10-01 every sound faded in and its gain was raised once per
-  frame from 0, which ate the attack of 25–35 ms impacts and knocks: pops and landings lost their
+  frame from 0, which ate the attack of 25 to 35 ms impacts and knocks: pops and landings lost their
   layering.) Retail layer offsets are kept with `Record::delay` (frame-granular). At most 32 voices, 3 of one sound, same sound again only
   after 40 ms; each cue also has a minimum gap (`cues::min_gap`: step 0.2 s, run step 0.15, push 0.3,
   bail 0.5, splash 1.0, others 0.12) as a safety net against flags that stay set for many ticks.
 - One-shots get a random ±4 % pitch. Spatial attenuation scale 0.1 (Bevy's attenuation never amplifies).
 
-### Cues (as in `cues.rs` / `skate_events.rs` now)
+### Cues (the first version)
+
+History: `cues.rs` and its table are gone. The native sound engine plays these sounds now, the rolling bed in `grain_bed.rs`.
 
 "Level" is the cue level in `cues.rs`; the scale column multiplies it. Fraction = board speed / 10 m/s.
 
 | Cue | Trigger (per physics tick) | Samples | Level × scale | In play |
 |---|---|---|---|---|
 | Pop | `ground_animation.launched` rising | retail recipe: knock 1112 + 878 + 891 at once, crack 1096 + one of 1097-1099 at +20 ms, body 1111 +30 ms, low thud 876 +40 ms (traced offsets) | retail median × 2 | Rebuilt from 57 traced pops + captured sound; not yet confirmed |
-| Flip / grab whoosh + catch | new trick name while airborne (a held grab re-announced by scoring stays silent) | `Sk8_Air_Flip_Tricks` 1–3 (retail's Class_Flips) + container 1115 (feet catching the board) | 0.45 / 0.8 | Retail mapping new |
+| Flip / grab whoosh + catch | new trick name while airborne (a held grab re-announced by scoring stays silent) | `Sk8_Air_Flip_Tricks` 1 to 3 (retail's Class_Flips) + container 1115 (feet catching the board) | 0.45 / 0.8 | Retail mapping new |
 | Land | filtered category Air → Ground, air not begun on foot; impact = `riding.ground.maximum_closing_speed` | container 1095 (wheels down, ~1 s) + impact family 1055 / 1058 / 1052 by impact (< 3, < 6, ≥ 6 m/s) | (0.6; 0.5 / 0.64 / 0.72) × (0.3 + 0.7·impact/12) | Retail mapping new; the impact-family choice is ours |
-| Board down | Air → Ground when the air phase began on foot (on foot within the last 0.5 s) | container 1126 (foot on deck) + 1119 (knock) + 1054 (wheel touch) | (0.6 / 0.54 / 0.28) × (0.3–1.0 over 0–5 m/s) | Retail mapping new |
+| Board down | Air → Ground when the air phase began on foot (on foot within the last 0.5 s) | container 1126 (foot on deck) + 1119 (knock) + 1054 (wheel touch) | (0.6 / 0.54 / 0.28) × (0.3 to 1.0 over 0 to 5 m/s) | Retail mapping new |
 | Board down heavy | same, impact > 2.5 m/s ("caveman" jump-on) | + landing set 1095 | 0.6 × (impact − 2.5)/4 | Retail mapping new |
-| Grind | `grinds.grinding_316` or a grind state, and not `leaving_317` | start: container 954 (ledge etc.) or 1146 (metal rail object); then metal: `GRINDS` 54–56 loop; other surfaces: container 955 pieces (202–206) re-fired every 63 ms | start 0.5 / 0.8, loop 0.26, pieces 0.3; × (0.5 + 0.5·fraction) | Retail mapping new |
-| Powerslide | state 101 SlideGround: random piece every ~0.08 s (±20 %), 10 ms fade-in | `WHEEL_SKID_BANK` 0–7 | 0.2 × fraction | Not yet confirmed |
-| Foot drag | between `brake_contact` foot-down ticks (ends at foot-up or 0.1 s after the last foot-down), riding on the ground above 0.5 m/s; piece every ~0.11 s, 50 ms fade-in | `FOOT_DRAG` 36–39, 44–47, 60–64 | 0.25 × (0.3 + 0.7·fraction) | **Confirmed** |
-| Push | `push_contact` rising edge | `fstep_skateshoe1_sm` 74–84 | 0.6 | Plays at a sane rate (no flood); sound not judged separately |
-| Step / run step | foot strike (below) while on foot (states 500/501) and moving > 0.3 m/s; run set above 3 m/s | `fstep_skateshoe1_sm` 74–84 / 6–17 | 0.85 / 0.68 × (`AudibleFootStepStrength`/4, 0.3–1.0) | **Confirmed** ("almost perfect") |
-| Bail | entering WipeoutGround (300), not in water and no splash in the last 0.5 s; tier by body speed (≥ 3.5 / ≥ 7 m/s) | body hits container 1074 (records 667–671) + `Bodyslide` 0–4 / 5–9 / 10–15 layer | 0.52 × (0.6 / 0.8 / 1.0) + 0.25 | Bodyslide tiers heard as right; body hits = retail mapping, new |
-| Splash | body water contact (`collision_feedback.flags.material_12`) rising while falling > 1 m/s (1.5 s cooldown); or entering a wipeout in water with no splash in the last 1 s (speed ≥ 2) | `Skate_Collisions` 476–478 | 0.5 × (0.4 + 0.6·speed/8) | **Confirmed** (found by the user); the wading-wipeout path not yet confirmed |
+| Grind | `grinds.grinding_316` or a grind state, and not `leaving_317` | start: container 954 (ledge etc.) or 1146 (metal rail object); then metal: `GRINDS` 54 to 56 loop; other surfaces: container 955 pieces (202 to 206) re-fired every 63 ms | start 0.5 / 0.8, loop 0.26, pieces 0.3; × (0.5 + 0.5·fraction) | Retail mapping new |
+| Powerslide | state 101 SlideGround: random piece every ~0.08 s (±20 %), 10 ms fade-in | `WHEEL_SKID_BANK` 0 to 7 | 0.2 × fraction | Not yet confirmed |
+| Foot drag | between `brake_contact` foot-down ticks (ends at foot-up or 0.1 s after the last foot-down), riding on the ground above 0.5 m/s; piece every ~0.11 s, 50 ms fade-in | `FOOT_DRAG` 36 to 39, 44 to 47, 60 to 64 | 0.25 × (0.3 + 0.7·fraction) | **Confirmed** |
+| Push | `push_contact` rising edge | `fstep_skateshoe1_sm` 74 to 84 | 0.6 | Plays at a sane rate (no flood); sound not judged separately |
+| Step / run step | foot strike (below) while on foot (states 500/501) and moving > 0.3 m/s; run set above 3 m/s | `fstep_skateshoe1_sm` 74 to 84 / 6 to 17 | 0.85 / 0.68 × (`AudibleFootStepStrength`/4, 0.3 to 1.0) | **Confirmed** ("almost perfect") |
+| Bail | entering WipeoutGround (300), not in water and no splash in the last 0.5 s; tier by body speed (≥ 3.5 / ≥ 7 m/s) | body hits container 1074 (records 667 to 671) + `Bodyslide` 0 to 4 / 5 to 9 / 10 to 15 layer | 0.52 × (0.6 / 0.8 / 1.0) + 0.25 | Bodyslide tiers heard as right; body hits = retail mapping, new |
+| Splash | body water contact (`collision_feedback.flags.material_12`) rising while falling > 1 m/s (1.5 s cooldown); or entering a wipeout in water with no splash in the last 1 s (speed ≥ 2) | `Skate_Collisions` 476 to 478 | 0.5 × (0.4 + 0.6·speed/8) | **Confirmed** (found by the user); the wading-wipeout path not yet confirmed |
 | Rolling (loop) | wheels in contact, not grinding, > 0.3 m/s; grain by majority wheel audio surface; speed band | `grains/<surface>_hard/<band>` | 0.15 × min(speed/1.5, 1) | **Confirmed** |
 | Wheel spin | take-off above 1 m/s, cut on landing (0.05 s) | `Whls_spins_Jump_1` | 0.15 × fraction | Not yet confirmed |
 
-**Rolling bands:** board speed is low-passed (0.25 s) and mapped over 0–10 m/s to the 6 bands; the band
+**Rolling bands:** board speed is low-passed (0.25 s) and mapped over 0 to 10 m/s to the 6 bands; the band
 changes only when the speed is a full band away and after ≥ 1 s on the current one; changes cross-fade
 over 0.15 s, and within a band the pitch follows speed by ±6 %. A new surface must stay under the wheels
 0.25 s before the grain changes; after 0.15 s off the ground the loop stops and restarts directly on the
@@ -141,30 +143,30 @@ within 2 cm. `AudibleFootStepStrength` only scales the volume.
 
 The old table was our own guess by surface name. The grain player research
 (`audio-specs/grain-player-spec.md` §1.4) decoded retail's chain: a wheel's 7-bit audio surface tag →
-material (tag − 1) → the vault's `Sk8::AudioSurfaceMap` → rolling surface 1–14 → grain. The function now
+material (tag − 1) → the vault's `Sk8::AudioSurfaceMap` → rolling surface 1 to 14 → grain. The function now
 follows it exactly:
 
 | Rolling surface | Grain | Tags |
 |---|---|---|
 | 1 | asphalt_rough | 2 |
 | 2 | concrete_rough | 4, 66 |
-| 3 | asphalt_smooth | 1, 55, 56, 61, 62, 71–83, 86–88, ≥ 95, 0 (no material): **the default** |
-| 4 | concrete_smooth | 3, 51–54, 57, 60, 63–65, 92, 93 |
-| 5 | wood_ramp | 6, 7, 41–50, 58, 59, 94 |
+| 3 | asphalt_smooth | 1, 55, 56, 61, 62, 71 to 83, 86 to 88, ≥ 95, 0 (no material): **the default** |
+| 4 | concrete_smooth | 3, 51 to 54, 57, 60, 63 to 65, 92, 93 |
+| 5 | wood_ramp | 6, 7, 41 to 50, 58, 59, 94 |
 | 6 | concrete_aggregate | 5 |
-| 9 | metal_smooth | 9, 11–36, 38–40, 84, 85, 89, 91 |
+| 9 | metal_smooth | 9, 11 to 36, 38 to 40, 84, 85, 89, 91 |
 
 **What changed audibly:**
 - **Asphalt is the default:** unlisted and high tags now play asphalt_smooth, not concrete_smooth.
-- **Wood:** tags 47–50, 58, 59 and 94 now play wood.
+- **Wood:** tags 47 to 50, 58, 59 and 94 now play wood.
 - **Asphalt:** 55 and 56 now play asphalt, not aggregate.
-- **Concrete:** 51–54, 57, 60, 63–65, 92 and 93 stay concrete_smooth (now explicit).
+- **Concrete:** 51 to 54, 57, 60, 63 to 65, 92 and 93 stay concrete_smooth (now explicit).
 - **Metal:** 84 is now metal.
 
 **Still interim, marked in the code:**
 - **No grain in retail.** Rolling surfaces 7 (tags 10, 70), 8 (8), 10 (67), 12 (68, 69) and 13 (37)
   play a per-surface `Class_rolling` patch (selectors 1, 2, 10, 11, 9), which needs the AEMS evaluator.
-  Until then they keep stand-in grains: aggregate for 8/10/70, metal for 37/67–69.
+  Until then they keep stand-in grains: aggregate for 8/10/70, metal for 37/67 to 69.
 - **Uncertain:** tag 90 (rolling surface 0, no grain member) keeps wood_ramp.
 - **Soft wheels:** only the hard members play. Retail picks the soft member when an audio-state flag is
   set (Motion+200 < 0.5, meaning not decoded yet). Surface 9 has only a hard member.
@@ -182,21 +184,21 @@ the game's own requesting function. Exact moments came from a scripted ollie/kic
 
 | time after the flick | retail plays |
 |---|---|
-| +0.24 s (pop) | containers 1096 + 1098/1099, flip object (Sk8_Air_Flip_Tricks 1–3) |
-| +0.3–0.6 s (catch) | deck knocks 1112 / 1115 / 1118 (548–552 + 530–535) |
-| +0.95 s (landing) | 1095 (396–404, ~1 s) + one impact family of 1052/1055/1058 + wheel skid |
-| getting on the board | 1126 (422–426) + 1054 + 1095 + knock 1119 |
+| +0.24 s (pop) | containers 1096 + 1098/1099, flip object (Sk8_Air_Flip_Tricks 1 to 3) |
+| +0.3 to 0.6 s (catch) | deck knocks 1112 / 1115 / 1118 (548 to 552 + 530 to 535) |
+| +0.95 s (landing) | 1095 (396 to 404, ~1 s) + one impact family of 1052/1055/1058 + wheel skid |
+| getting on the board | 1126 (422 to 426) + 1054 + 1095 + knock 1119 |
 
-Measured levels (linear, retail mix): knocks 0.36–0.57, pop/landing sets 0.2–0.46, board-down 1126 up to
+Measured levels (linear, retail mix): knocks 0.36 to 0.57, pop/landing sets 0.2 to 0.46, board-down 1126 up to
 0.76, ledge grind pieces ≤ 0.35, rail start 0.49, bail hits ≤ 0.26, Bodyslide ≤ 0.19, GRINDS ≤ 0.13,
 rolling grains p90 0.065. Our levels = retail × 2.0 (`cues::RETAIL_SCALE`), calibrated so retail's
 rolling level lands on our play-tested `ROLL_LEVEL`. Not decoded yet: how retail picks among the impact
-families 1050–1059 (surface/force); we choose by impact.
+families 1050 to 1059 (surface/force); we choose by impact.
 
 ### World emitters from the retail `.ems` files (`emitters.rs`, 2026-10-02)
 
 Replaces our own water placement (`water.rs`), which grouped water collision into bodies and started a
-random 1–2.5 s piece every 0.7–1.3 s. The pieces piled up 2–3 deep; the user heard the University plaza
+random 1 to 2.5 s piece every 0.7 to 1.3 s. The pieces piled up 2 to 3 deep; the user heard the University plaza
 water "overlapping or playing too many times".
 
 **Data (setup, `audio_formats.py` / `audio_export.py`, manifest version 4):**
@@ -230,7 +232,7 @@ water "overlapping or playing too many times".
   - `water_fountain`, `water_lapping`, `water_lapping_pond` and `ocean_wave_small` are two-voice relays of
     one-shots from per-voice shuffle bags, the next piece starting about 0.17 s before the current one ends;
   - `water_dam_*` and `fountains_waterlaps_*` are single loops;
-  - each has slow level and pitch modulation (e.g. fountain pitch 0.82–0.94).
+  - each has slow level and pitch modulation (e.g. fountain pitch 0.82 to 0.94).
 - `emitters.rs` `PROFILES` reproduces those measured patterns for the water banks until the AEMS evaluator
   is ported. Banks without a profile (trees, birds, HVAC, interiors, …) are not played yet.
 
@@ -246,9 +248,9 @@ random one-shot scheduler, not from placed emitters.
 - The game queries the district's world-painter region layer `audio_emitters` at the skater's x, z.
 - The layer is 128 m tiles of quadtrees in the `cSim_*.xsf` streams of `worldDIST_<district>.big`.
 - Each leaf holds the key of an `aud_wp_emitters` record (57 sets). Examples:
-  - `e_dwtn_office_buildings`: a sound every 2–5 s at level 0.2–1.0, 23 weighted sounds including city
+  - `e_dwtn_office_buildings`: a sound every 2 to 5 s at level 0.2 to 1.0, 23 weighted sounds including city
     sirens;
-  - `e_dwtn_spillway_brewery` (the Aletown spawn): every 4–8 s, 15 sounds including 5 sirens.
+  - `e_dwtn_spillway_brewery` (the Aletown spawn): every 4 to 8 s, 15 sounds including 5 sirens.
 - Setup exports the sets (`audio_export.random_sets`) and the region tiles (`audio_export.regions`,
   parser `audio_formats.region_layers`), and decodes their banks. The manifest now has 222 banks.
 
@@ -264,7 +266,7 @@ random one-shot scheduler, not from placed emitters.
   stay silent here as in retail.
 
 **Verified:**
-- A recomp trace at the Aletown spawn shows set `e_dwtn_spillway_brewery` firing a sound every 4.5–7.8 s,
+- A recomp trace at the Aletown spawn shows set `e_dwtn_spillway_brewery` firing a sound every 4.5 to 7.8 s,
   including `Siren_distant_2` and `Siren_city_8`.
 - Our region lookup returns the same set there, and `e_univ_megapark` at the University start, as the
   recomp does.
@@ -387,15 +389,15 @@ The ambience is confirmed in play on University; other maps not yet judged.
   without an immediate repeat; a member plays unless rand > probability; gain ± range; pitch random between
   1/s and s for spread s > 1; ids ≥ the record count are containers that pick one record.
 - **Validation of the ear-picked samples:** every group the user picked is exactly one retail record in
-  `Skate_Collisions`: pop 1074–1078 = record 818, landing 1088–1092 = records 824/825, heavy 1097–1100 =
-  records 832/833, board-down 0/1/2 = records 125/126/127, splash 476–478 = part of record 869.
+  `Skate_Collisions`: pop 1074 to 1078 = record 818, landing 1088 to 1092 = records 824/825, heavy 1097 to 1100 =
+  records 832/833, board-down 0/1/2 = records 125/126/127, splash 476 to 478 = part of record 869.
 - **Corrected 2026-10-02 from the retail Splice code** (`sub_82975CC8` / `sub_82976860`): member `+4` is the gain,
   `+8` the pitch, `+44` the gain spread, `+48` the pitch randomization, `+64` the probability (the field roles
   above and PR #4's were swapped); the native Splice player uses these (see "Board contacts, skid and squeaks").
-- **Splash now plays record 869** (three layers: 169 at 75 % probability + one of 476–478 + one of 171/172).
+- **Splash now plays record 869** (three layers: 169 at 75 % probability + one of 476 to 478 + one of 171/172).
 - Setup exports each SPLC bank's patch tree in `audio_manifest.json` (`patches`, manifest v3).
-- PR #4's own pop/landing ids are different, layered patches (e.g. container 1097 → records 745–750, each
-  5 single-member layers from 260–267 / 635–657 / 1000–1015); they come from game tuning values we do not
+- PR #4's own pop/landing ids are different, layered patches (e.g. container 1097 → records 745 to 750, each
+  5 single-member layers from 260 to 267 / 635 to 657 / 1000 to 1015); they come from game tuning values we do not
   read. Not adopted; the user's picks stay.
 
 ## How it was tuned (condensed session history)
@@ -409,11 +411,11 @@ Each step came from the user's report of an in-play session plus the `AUDIO_*` l
    `AudibleFootStepStrength` stay set for many ticks. That flood caused scratchiness, odd pick-up sounds and
    likely the hitches (now fixed). → rising edges, per-cue minimum gaps, preloading.
 3. **Footsteps:** a `SKATE_AUDIO_TRACE=1` run showed `AudibleFootStepStrength` is a **held level**
-   (2.5–4, higher when running), **not a step event**; a peak detector fired only when the level changed.
-   → foot strikes from foot clearance (planted 0.02–0.04 m, swing up to 0.4–0.55 m; 56 steps over ~16 s at
+   (2.5 to 4, higher when running), **not a step event**; a peak detector fired only when the level changed.
+   → foot strikes from foot clearance (planted 0.02 to 0.04 m, swing up to 0.4 to 0.55 m; 56 steps over ~16 s at
    ~6 m/s). Footstep clips are ~10 dB quieter than impacts → the headroom rule replaced "volume ≤ 1".
 4. **Foot drag:** `brake_contact` foot-down **repeats every tick** while braking (47 and 139 ticks seen),
-   then foot-up repeats while lifting (24–28 ticks); bit 28 is set by both, so the first latch also dragged
+   then foot-up repeats while lifting (24 to 28 ticks); bit 28 is set by both, so the first latch also dragged
    on foot-up. → drag only between foot-down ticks, above 0.5 m/s, overlapping 0.2 s scuffs.
 5. **Rolling:** grain files are speed sweeps → 6 bands. Then 53 restarts in one session (band jumps right
    after landings, concrete seams flickering) → smoothing, holds. On University's plywood ramp the sound
@@ -424,24 +426,24 @@ Each step came from the user's report of an in-play session plus the `AUDIO_*` l
    Confirmed better in play.
 6. **Board down:** every touch-down after stepping on played `land`, because the physical state leaves
    BipedGround a few ticks before the filtered category reaches Air → "began on foot" = on foot within 0.5 s;
-   level by impact (0.18–0.45 m/s seen for gentle set-downs).
-7. **Deck family (found by the user):** the user picked out `Skate_Collisions` 1066–1092 as "noises heard a
-   lot while skating". Measured: 0.13–0.37 s knocks, most energy at 400–2500 Hz (the deck), unlike the low
-   thumps either side (1060–1065, 1093–1100; 70–90 % of energy under 400 Hz). Pop = sharpest
+   level by impact (0.18 to 0.45 m/s seen for gentle set-downs).
+7. **Deck family (found by the user):** the user picked out `Skate_Collisions` 1066 to 1092 as "noises heard a
+   lot while skating". Measured: 0.13 to 0.37 s knocks, most energy at 400 to 2500 Hz (the deck), unlike the low
+   thumps either side (1060 to 1065, 1093 to 1100; 70 to 90 % of energy under 400 Hz). Pop = sharpest
    (1074-1078, 5-20 ms attack); land = 1088-1092; weight = 1097-1100. Pop and landing confirmed in play.
-   Earlier rejected landings: 35–40 (harsh), 18–20.
+   Earlier rejected landings: 35 to 40 (harsh), 18 to 20.
 8. **Splash (found by the user):** a full decode of all 7,434 streams scored for splash shape found no
-   long splash; candidates (`water_misc`, `Skate_Collisions` 741–762) were rejected ("not water related at
+   long splash; candidates (`water_misc`, `Skate_Collisions` 741 to 762) were rejected ("not water related at
    all"). The user found **`Skate_Collisions` 476** ("literally a splashing noise") on a candidate page;
-   477–478 are its variations (same length 1.6–2.0 s and spectrum). 473–475 (shorter) were tried for small
-   falls and rejected → always 476–478. Each water entry also played a bail ~20 ms later → bail suppressed
+   477 to 478 are its variations (same length 1.6 to 2.0 s and spectrum). 473 to 475 (shorter) were tried for small
+   falls and rejected → always 476 to 478. Each water entry also played a bail ~20 ms later → bail suppressed
    in water. Wading in then falling gave no fresh fast contact → a wipeout in water splashes by itself.
 9. **Grinds:** sound followed the named state, which lags the selector → `grinding_316` / `leaving_317`.
    A University rail sounded like wood: `Skate_Metal` has no clip ≥ 1 s, so `GRINDS` (123 clips,
-   1.4–2.6 s) holds every material. **By tonality** (energy share of the strongest 1 % of spectral bins)
-   9 and 11 are among the least tonal (0.30–0.36), **54–56 the most tonal and brightest** (0.65–0.85,
-   4–5.6 kHz) → 54–56 on metal.
-10. **Bail:** `Bodyslide` 0–15 is three blocks of five (one longer slide + four hits), heard as rising
+   1.4 to 2.6 s) holds every material. **By tonality** (energy share of the strongest 1 % of spectral bins)
+   9 and 11 are among the least tonal (0.30 to 0.36), **54 to 56 the most tonal and brightest** (0.65 to 0.85,
+   4 to 5.6 kHz) → 54 to 56 on metal.
+10. **Bail:** `Bodyslide` 0 to 15 is three blocks of five (one longer slide + four hits), heard as rising
     impact → tiers. In play they sound like **additions to a fall, not the body impact** → kept as a quiet
     sweetener layer (0.25) until a main impact is chosen (EA's scripts
     name body impacts per body part: `body_imp_Torso`, `_leg`, `_Head`, `_foot`).
@@ -631,7 +633,7 @@ repeats and cross-faded with square-root fades, rescheduled every 256-frame bloc
   generator seeded with the image constants). `runtime.rs` renders the bed on the block clock after the
   AEMS voices.
 - Game (`SKATE_AEMS=1` only; the default path is unchanged): `native.rs` loads the MixMap and runs
-  `mixmap_frame` before the cue systems (fixed 1/60 s steps): inputs Master.in1–4 / Music.in1, 2, 5 /
+  `mixmap_frame` before the cue systems (fixed 1/60 s steps): inputs Master.in1 to 4 / Music.in1, 2, 5 /
   Reverb.in5 = 32767, Pause.in0 while the menu is open, the local player's PlayerPhysics speed words
   (image scales, clamped), no-contact, wheel count, brake and id 9 = 0, its two 3DObjPos blocks (board seen
   from the camera, 0.25 m pull-back), Contacts.in1 on landings, the board owner's 0/4/6 pulses. The 5
@@ -659,15 +661,15 @@ repeats and cross-faded with square-root fades, rescheduled every 256-frame bloc
   entries and the four float constants).
 - **Grain picks: all 16 golden sequences** (A and B params × positions 0 / 0.25 / 0.63 / 1 × generator
   from zero and from the image seed, 24 picks each) **and the 3 candidate tilings identical** to the PoC's
-  vectors; **positions bit-exact on all 31 POS rows** (concrete_rough_hard and default, 0–80 km/h) after
+  vectors; **positions bit-exact on all 31 POS rows** (concrete_rough_hard and default, 0 to 80 km/h) after
   using retail's factored Bézier rounding.
 - The 14 disc members parse (`tests/disc_grains.rs`): single-entry seek tables, pre-roll 384, stored
   durations; `cues::grain_for` agrees with the install's own AudioSurfaceMap for every grain surface
-  (tags 0–127).
+  (tags 0 to 127).
 - Board outputs with our inputs (`examples/board_mix_probe.rs`): grain pitch 0.790 at rest, 0.864 at
   1 m/s, 0.996 from 5 km/h (retail medians 3209 / ~3500 / ~4080 of 4096); high-pass 77 Hz and low-pass
   24971 Hz (retail modal 77 / 24971; 1109 Hz with id 9 = 32767, which is how id 9 = 0 for the local
-  player was confirmed); gain A 0.23–0.26 from 5 km/h (retail p90 7859 = 0.24).
+  player was confirmed); gain A 0.23 to 0.26 from 5 km/h (retail p90 7859 = 0.24).
 - Whole bed headless (`examples/grain_bed_render.rs`, concrete_rough_hard): 6.6 grain starts/s after the
   bind (retail modal 6/s for one truck), at most 4 voices, stereo RMS −40.7 dBFS at 5 km/h rising to
   −33.3 dBFS at 40 km/h (the recording's own rise plus the MixMap).
@@ -691,7 +693,7 @@ examples `mixmap_golden`, `board_mix_probe`, `grain_bed_render`, `game_audio/gra
 - MixMap inputs without a game source yet stay 0: Jitter (random every frame in retail), VU meter,
   Menu/NIS (non-interactive sequence, a cutscene)/HOM/Challenge flags, Contacts 2/6, Rail, OffBoard, HandGrabs, PlayerPhysics 3/5/6/11/12/13, the
   skater-frame azimuths (camera frame used for both), relative speeds (no Doppler), the second player.
-  Retail's medians of gain A (0.06 at 5 km/h, 0.08–0.17 above) are lower than ours (0.23–0.26, near
+  Retail's medians of gain A (0.06 at 5 km/h, 0.08 to 0.17 above) are lower than ours (0.23 to 0.26, near
   retail's p90); the missing inputs (Jitter scales A63, for one) are the first suspects.
 - Bed: turn intensity (state +204 not mapped), slope, the seam-pattern envelope and the special latch are
   not wired, so player B (the turning / downhill layer) is silent; FrequencyShiftSsb (allpass
@@ -726,11 +728,11 @@ owner's outputs and redelivers them.
   (brake, manual brake, bail, balance), trick active / hippy jump (the score packet's scorable id with
   flag bits 24/25), feet in the deck box (Skeleton 600/601), soft wheels (wheel hardness
   Processed+2764 < 0.5), latched grind family / material.
-- `inputs.rs`: PlayerPhysics 0–14 (3 = 0 and 13 = 0, see below; 11 = the bail-camera byte held 110
+- `inputs.rs`: PlayerPhysics 0 to 14 (3 = 0 and 13 = 0, see below; 11 = the bail-camera byte held 110
   frames after a bail: PR #4's capture shape, writer unidentified), Contacts (1 landing pulse, 2 the
   landing class from the per-wheel air buckets of `sub_824B2350`: ≥ 1 s air → 32767, ≥ 0.62 s →
   16000; 6 the landing-flag material), Rail 0/1, OffBoard 0.
-- `jitter.rs`: `SFXObj_Jitter`, 24 bounded random walks from the vault (6 write inputs 0–5), own
+- `jitter.rs`: `SFXObj_Jitter`, 24 bounded random walks from the vault (6 write inputs 0 to 5), own
   instance of the title generator.
 - `objpos.rs`: the 3DObjPos writer as retail binds it: 60010010 follows the skater's COM (with its
   velocity), 60010020 the board; camera distance from the camera itself, frame-A azimuth from the
@@ -773,7 +775,7 @@ outside combos).
   (+0.32 dB), 40 km/h 2074 / 2017 (+0.24 dB); test `wind_level_matches_the_retail_medians`.
 - **Components through the real banks, MixMap and voice graph** (test
   `components_play_their_retail_banks`, 3 s each; gain = master × dry): Class_grind metal 6 m/s
-  median 0.018 / max 0.199, ledge (family 0, two layers) 0.026 / 0.237; retail Class_grind 0.004–0.11
+  median 0.018 / max 0.199, ledge (family 0, two layers) 0.026 / 0.237; retail Class_grind 0.004 to 0.11
   / ≤ 0.28 (session 20261001_211347, deleted, re-verify on clean data), GRINDS 0.004 / p90 0.027 / max 0.083 (all_20261002_163809);
   wind + rattle 55 km/h 0.033 / 0.132, 40 km/h 0.004 / 0.015; retail sense_of_speed 0.003 / p90 0.093
   / max 0.387; foot drag 4 m/s 0.023 / 0.057; retail FOOT_DRAG 0.006 / p90 0.075 / max 0.281.
@@ -794,11 +796,11 @@ outside combos).
 | 45 | 0.253 | 0.224 / 0.242 / 0.251 | 0.242 | 0.146 / 0.283 |
 
 - Jitter (A63, A69: small ducks scaled by Jitter.in0/in2/in3) lowers gain A by 1.7 dB at 5 km/h and
-  0.4 dB from 30 km/h; the p90 under Jitter (0.217–0.251) sits on retail's level(1) p90 of 0.240.
+  0.4 dB from 30 km/h; the p90 under Jitter (0.217 to 0.251) sits on retail's level(1) p90 of 0.240.
   So the MixMap side matches retail.
-- Retail's lower medians (0.06 at 5 km/h, 0.07–0.17 above, PR #4's table) are of the *record* gain:
+- Retail's lower medians (0.06 at 5 km/h, 0.07 to 0.17 above, PR #4's table) are of the *record* gain:
   level(1) × (1 − max(I, Bk)) × special × seam, pooled over a session with turning, braking, manuals
-  and mixed surfaces; a turn of 0.5 alone takes gain A to 0.13–0.15. The 163809 session's per-start
+  and mixed surfaces; a turn of 0.5 alone takes gain A to 0.13 to 0.15. The 163809 session's per-start
   grain levels (A and B pooled, idle and air time included) are lower still (asphalt_smooth_hard
   median 0.000 / p90 0.032; concrete_rough_hard 0.009 / 0.071), as expected when every start at rest
   or in the air counts. **Not settled:** a straight-roll retail measurement at turn 0 (GREC hook: our recomp trace line for the rolling bed's per-frame state, grain
@@ -819,13 +821,13 @@ engine `aud_traffic_engine`; vehicle positions in VEHSTATE lines for Doppler val
 skitch sounds) and pedestrian speech (not AEMS: streamed from `livingworldspeech.big` with
 `*_Events.evt` / `hdr.big` / `sth.big` event tables; reaction → clip map in
 `speech_161849.txt`; summary in [doc 15](15-world-audio.md) and
-`audio-specs/npc-livingworld-re.md` §5b–§6e). AI skaters are full skaters with their own board
+`audio-specs/npc-livingworld-re.md` §5b to §6e). AI skaters are full skaters with their own board
 objects (voice budget question). Retail sessions with per-bank levels: `all_20261002_163809`, `all_20261002_164620` (clean trace; traffic horn / skid /
 engine-class and ped-footstep levels for the world stages).
 
 **In-game listening checklist** (`SKATE_AEMS=1`; `SKATE_AEMS_PLAYER=0` to hear the interim cues
 instead):
-1. Roll straight at 10–30 km/h on asphalt: the bed is 1–2 dB quieter at a crawl than before (Jitter)
+1. Roll straight at 10 to 30 km/h on asphalt: the bed is 1 to 2 dB quieter at a crawl than before (Jitter)
    and breathes slightly.
 2. Carve left/right at ~15 km/h: a second, slightly different-sounding layer (player B) comes in with
    the turn and the main layer dips; straight again → B fades out within ~10 frames.
@@ -833,7 +835,7 @@ instead):
 4. Roll down a slope / pump a transition: when `+712` (our pumping absorption; what retail means by it
    is UNCERTAIN) goes negative the bed gets a little louder (A79, up to +244 mB) and B joins in;
    listen for a bed that swells on every pump (that would mean the mapping is wrong).
-5. Ride over a spidercrack pavement: one dip of the bed (to 0.6–0.8) per pattern change.
+5. Ride over a spidercrack pavement: one dip of the bed (to 0.6 to 0.8) per pattern change.
 6. Change the board's wheels to soft (hardness < 0.5): the soft grain members play.
 7. Grind a metal rail and a concrete ledge: GRINDS loops (native) plus the interim start / scrape
    pieces; the old interim metal loop is gone.
@@ -859,7 +861,7 @@ known `pipelines_accept_valid_group_outputs_when_fingerprint_changes` failure. P
 **needs the listening check above.**
 
 ### Board contacts, skid and squeaks; the end-to-end PoC comparison (2026-10-02, `skate_audio::splice`, `player::contacts`)
-**User listening check of the previous stage** (native build staged 16:59, `SKATE_AEMS=1`): "definitely closer,
+**Listening check of the previous stage** (native build staged 16:59, `SKATE_AEMS=1`): "definitely closer,
 but it still needs tuning"; rolling "wasn't quite right as far as sync and being too loud"; grinds "sounded ok but …
 not at the right octave … just wasn't the same sound"; overall "pretty underwhelmed". Decision: "the PoC sounded
 closer, use it as a reference" → the end-to-end PoC comparison harness below. A note on the reference: on one launch
@@ -888,7 +890,7 @@ interim samples at interim levels, and the rolling bed dominated the mix.
   manual landing `sub_824BB330` → touchdowns `sub_824B86E0` → process `sub_824B90D8` (pop `sub_824B9CC8` on entering
   the air with an audio trick other than −1/31/32/35/36; landing `sub_824BA630`) → update `sub_824BE1B8` after the
   tick. Pop: selector 2/1/0 by the jump velocity `+468` (|Air+112|/2.65 while Air440) over 0.42/0.25, ids
-  1097–1099 (1103–1105 on a hollow surface), gain trunc(level(2) × [0.5, 0.75, 1.0]) (hollow [0.58, 0.76, 0.99]);
+  1097 to 1099 (1103 to 1105 on a hollow surface), gain trunc(level(2) × [0.5, 0.75, 1.0]) (hollow [0.58, 0.76, 0.99]);
   roll 1111 above 4 m/s; ollie 1096 and landing impact 1095 for the local player (levels 12/13). Touchdowns: per wheel
   the conditioner's landed latch (`sub_82772FD8`) and the bridge bucket `+448`; kind 0 four wheels, 1 a pair from
   nothing, 2 the last pair, 3 one wheel, 4 manual landing; set = table[tier][3·kind + variant] (tier `sub_824BA310` =
@@ -942,35 +944,35 @@ Ours vs PoC, RMS dB of the common fold:
 Causes of the remaining differences, each checked against retail rather than the PoC:
 - **Grinds:** the PoC plays every grind as surface 2 (its "user-accepted interim" policy, GRINDS samples 94/95);
   retail's GRINDS voices in all_20261002_164620 / 20261001_211347 / long_dt_c (the last two deleted: re-verify on
-  clean data) are samples 13/14, 20–23, 55/56
-  (= our surfaces 0/1 and 4–9 through the program, the local tool `grind_census.py`), never 94/95, with pitch ratio
-  p50 0.98–1.00 and low-pass (LPF) 24971 / high-pass (HPF) 0 like ours (`tools/recomp-trace/retail_voices.py`). So **pitch and sample choice are retail;
+  clean data) are samples 13/14, 20 to 23, 55/56
+  (= our surfaces 0/1 and 4 to 9 through the program, the local tool `grind_census.py`), never 94/95, with pitch ratio
+  p50 0.98 to 1.00 and low-pass (LPF) 24971 / high-pass (HPF) 0 like ours (`tools/recomp-trace/retail_voices.py`). So **pitch and sample choice are retail;
   the PoC's grind is not**. Retail's grind sound is mostly the collision manager's Splice layers (ledge start 954 with
-  464 events, 968, 958, 969, 876–878 in 164620, levels 0.1–0.4) with GRINDS underneath (p50 0.007, p90 0.15): those
+  464 events, 968, 958, 969, 876 to 878 in 164620, levels 0.1 to 0.4) with GRINDS underneath (p50 0.007, p90 0.15): those
   layers are the next port (below) and the likely reason ours "isn't the same sound". **Corrected in the next
   section:** 954 / 955 / 956 are body-impact (skin / denim / arm) sounds, mostly outside grinds; the collision
   manager's grind part is one start contact (board / truck against the grind material).
 - **Carve:** our B layer follows the turn input (`sub_824C8588`, from the retail code); the PoC's B record stays 0 in
-  this harness even with its SkateBoard level(2) at 0.68–0.71. Retail's capture medians of gain B (0.01–0.10) are
+  this harness even with its SkateBoard level(2) at 0.68 to 0.71. Retail's capture medians of gain B (0.01 to 0.10) are
   pooled over mostly straight frames. Not changed; checking it needs the GREC hook below.
 - **Manual:** ours applies the grain spec's special gain 0.65 to gain A in a manual (−3.7 dB); the PoC does not. Kept
   (retail code reading); a GREC session settles it.
 - **Rolling level ("too loud"):** the native bed equals the PoC's to ±0.4 dB at every speed, so the bed itself is not
   louder than the PoC. What differs is the host: our stereo fold is the title's table (0.707·L + 0.5·C + 0.5·Ls, spec)
   while the PoC trims its downmix (0.6 × (L + 0.707·C + 0.5·Ls), not retail): ours is 1.4 dB (front) to 4.4 dB
-  (surround) hotter for the same mix, and until this stage the impacts that retail puts 17–23 dB over the bed were
+  (surround) hotter for the same mix, and until this stage the impacts that retail puts 17 to 23 dB over the bed were
   missing, so the bed was all there was. Against the retail capture (`tools/recomp-trace/retail_windows.py`) the bed cannot be
   isolated: the capture's floor at rest is −32 dBFS (ambience, emitters) and only three clean straight-roll windows
-  exist; the per-voice levels agree (retail grain voices p50 0.15 / p90 0.27, ours gain A 0.21–0.24).
+  exist; the per-voice levels agree (retail grain voices p50 0.15 / p90 0.27, ours gain A 0.21 to 0.24).
 - **"Sync":** nothing headless shows a lag (our and the PoC's envelopes follow the same speed sweep); the in-game
   path adds the device buffer and the bed is fed per rendered frame. The audio state log replays real play into both
   stacks to look at this with the user's own runs.
 
 **Contacts against retail** (all_20261002_164620 report, per-sample audible level medians): roll 1111 retail
-0.13–0.18, ours 0.16–0.24; pop selector 1 (1098) retail 0.07–0.40, ours 0.15–0.35; touchdown kind 0 (1052) retail
-0.42–0.64, ours 0.22–0.48. Ollie 1096 and landing impact 1095 are silent outside combos in both: their outputs 12/13
+0.13 to 0.18, ours 0.16 to 0.24; pop selector 1 (1098) retail 0.07 to 0.40, ours 0.15 to 0.35; touchdown kind 0 (1052) retail
+0.42 to 0.64, ours 0.22 to 0.48. Ollie 1096 and landing impact 1095 are silent outside combos in both: their outputs 12/13
 carry the envelope F[Global.135] triggered by Music.in3 (the combo emphasis), which no one writes yet; retail's
-medians (0.01–0.12) are consistent with that.
+medians (0.01 to 0.12) are consistent with that.
 
 **Not modeled / open:** the owner buses of the Splice voices (eEQChain presets, Contacts levels 14/15 as send levels):
 they mix dry; the landing's collision-manager pair contact; foot taps / scuffs on the deck (`sub_824B95A0`,
@@ -1012,7 +1014,7 @@ components}.rs`; `game_audio/{mod,library,native,player_audio,grain_bed,skate_ev
 `tools/asset_pipeline/audio_export.py` (+ tests). The PoC probe (`player_audio/e2e.rs` in the PoC worktree) is local.
 
 ### Collision manager, wheel spin, foot taps; the second listening test and the retail bed data (2026-10-02, `player::collision`, `player::wheels`)
-**User's second listening test** (native build 18:02, `SKATE_AEMS=1`): (1) carving "too
+**Second listening test** (native build 18:02, `SKATE_AEMS=1`): (1) carving "too
 easily triggered, just turning a little bit causes them to trigger"; (2) background ambience and noises like cars "a
 little loud and don't sound like they're in the distance enough"; (3) "when jumping the rolling sound continues to
 play"; (4) "manuals sound completely wrong"; (5) falling in water "almost right, maybe a tiny bit too loud"; (6)
@@ -1031,15 +1033,15 @@ aren't being recreated".
 - Clean retail level sessions only (`all_20261002_163809`, `all_20261002_164620`, `all_20261002_180430`); the
   sessions with malformed trace lines were deleted by the user (see "re-verify" notes in this document).
 
-**The bed's low-speed level ("~5–6 dB too loud"): not confirmed.** The pooled straight-roll medians (`grec_level.py`:
-0.104 at 5–10 km/h, 0.114 at 10–15, 0.188 at 15–20, 0.233 at 30–35) mix in frames the bed is meant to be quiet
+**The bed's low-speed level ("~5 to 6 dB too loud"): not confirmed.** The pooled straight-roll medians (`grec_level.py`:
+0.104 at 5 to 10 km/h, 0.114 at 10 to 15, 0.188 at 15 to 20, 0.233 at 30 to 35) mix in frames the bed is meant to be quiet
 in: the `+336` word (brake, push) and the `+340` word (balance, **grinding**, trick) are not filtered, a paused game
-(material 4 at 25–30 km/h: speed fixed at 7.9362 m/s for ~10 s, gain 0), the seam envelope (`+1456` 0.74–0.98 on
-material 1), a second board owner (`40C34020`, material 65) and Doppler moments (pitch A 1.18–1.24). On **clean**
+(material 4 at 25 to 30 km/h: speed fixed at 7.9362 m/s for ~10 s, gain 0), the seam envelope (`+1456` 0.74 to 0.98 on
+material 1), a second board owner (`40C34020`, material 65) and Doppler moments (pitch A 1.18 to 1.24). On **clean**
 frames (`tools/recomp-trace/grec_clean.py`: four wheels, |turn| ≤ 0.02, I/Bk ≈ 0, both words 0, 30 settled
-rows, gain ÷ seam envelope) retail's level(1) is 0.219 (material 2, 5–10 km/h), 0.21 (material 40, 10–15), 0.229–0.244
-(20–30), 0.245–0.25 (30–50): our MixMap gives 0.231–0.256 at the test camera (3.5 m), i.e. within ~1 dB (Jitter −0.4
-dB). On clean carves A/(1−I) = 0.20–0.27 (= level(1)) and B/I = 0.61–0.83 (ours level(2) 0.62–0.78): the bed formula
+rows, gain ÷ seam envelope) retail's level(1) is 0.219 (material 2, 5 to 10 km/h), 0.21 (material 40, 10 to 15), 0.229 to 0.244
+(20 to 30), 0.245 to 0.25 (30 to 50): our MixMap gives 0.231 to 0.256 at the test camera (3.5 m), i.e. within ~1 dB (Jitter −0.4
+dB). On clean carves A/(1−I) = 0.20 to 0.27 (= level(1)) and B/I = 0.61 to 0.83 (ours level(2) 0.62 to 0.78): the bed formula
 is retail's. Not changed. Open: the board's camera distance (B[Player.2] roll-off: 5 m −0.6 dB, 7 m −1.8, 10 m −3.9) is
 not in GREC; adding the `0x60010020` block's input 1 to the hook would settle the residual. Analysis:
 `grec_180430_clean.txt`.
@@ -1061,8 +1063,8 @@ a **spin-down recording started part-way in**, t0 = 14 s × (1 − clamp01(speed
 `0x03B710C80E1AC13E`), slot 0 in the air, slot 1 **while balancing (manuals)**, the jump and manual recordings
 alternating, gain Wheels level(1) (level(5) while balancing), pitch(2); stopped on landing / when the manual ends.
 Retail levels (164620): `Whls_spins_Jump_1` 92 starts median 0.240, `Whls_spins_Man_1` 81 / 0.264. Ours on the user's
-log: manual 0.20–0.21 (level(5)), air 0.21–0.24 after the pop. In manuals the bed itself matches retail (GREC manual rows gain A
-0.141–0.157 at 10–40 km/h; ours 0.13–0.15); the missing spinning wheels were the wrong part. The +150 Hz frequency
+log: manual 0.20 to 0.21 (level(5)), air 0.21 to 0.24 after the pop. In manuals the bed itself matches retail (GREC manual rows gain A
+0.141 to 0.157 at 10 to 40 km/h; ours 0.13 to 0.15); the missing spinning wheels were the wrong part. The +150 Hz frequency
 shift of the special state is still not modeled.
 
 **(6) Grinding: the collision manager** (`CSTATEMGR_Collision`, our port `player/collision.rs`; full mechanism in the
@@ -1088,17 +1090,17 @@ ragdoll `sub_824E3BE0`); only 29 of 464 events of 954 in 164620 fall within 1.5 
 grind start (954) and the re-fired "scrape pieces" (955 every 63 ms) were body sounds, which is part of why grinds were
 "not the same sound"; with the native contacts they are now silent. Retail's grind = Class_grind's GRINDS loop
 (native since the previous stage) plus this start contact. Retail pitch of the start samples (163809 MOD lines):
-streams 690–692 p10 0.44 / p50 0.61–0.95; the material's pitch word 2096 (0.51) shows in retail too. The body
+streams 690 to 692 p10 0.44 / p50 0.61 to 0.95; the material's pitch word 2096 (0.51) shows in retail too. The body
 posters are **not ported**: they need the skeleton's per-region contacts (Collision+80..195, `sub_82BD60C8`), which
 the engine does not compute. "Sync" of the continuous grind layer: GRINDS starts on the grind's first frame in the
 log replay (`log_grind`).
 
 **Foot taps and scuffs** (`sub_824B95A0` → `sub_824B9508` / `sub_824B9268`, `sub_824B9948` / `sub_824B97A8`, updates
 `sub_824BEBD8` / `sub_824BF4A8`): a foot coming back into the deck box (Skeleton 600/601) after more than 25 ms out
-taps the deck: first foot 1112–1114, second 1115–1117, both 1118–1120 by toe speed (≥ 2 / ≥ 5 m/s, Skeleton+196/+212),
-hippy-jump set 1176–1178, at Contacts level(8); a foot in the box moving faster than 0.35 m/s across the deck (max |x|,
+taps the deck: first foot 1112 to 1114, second 1115 to 1117, both 1118 to 1120 by toe speed (≥ 2 / ≥ 5 m/s, Skeleton+196/+212),
+hippy-jump set 1176 to 1178, at Contacts level(8); a foot in the box moving faster than 0.35 m/s across the deck (max |x|,
 |z| of its local velocity) scuffs it (`sk8_foley` 95 / 94) at level(9). Retail (164620): board knocks 1112 ×152 / 1115
-×132 (sample medians 0.11–0.41), sk8_foley 94/95 ×434/×488 (0.06–0.25); ours on the log 0.2–0.3. The engine already
+×132 (sample medians 0.11 to 0.41), sk8_foley 94/95 ×434/×488 (0.06 to 0.25); ours on the log 0.2 to 0.3. The engine already
 publishes the toe velocities (`FootPhysicalOutput.local_velocity`). The soft variants (`+484` from the unidentified
 `+769` flag) are unused.
 
@@ -1115,7 +1117,7 @@ hot relative to retail's balance. With the native player components running the 
 measured level (`Voices.scale` = 1/RETAIL_SCALE, `native::follow_volume`); the default path is unchanged. Measured
 remainder (open, item 7 of the plan): our native host folds 6 channels to stereo with the title's table, so a mono voice
 at per-voice gain g reaches each ear at 0.5 g (front) … 0.35 g (rear) (`examples/pan_fold_probe.rs`), while an
-interim Bevy voice reaches 0.75 g (spatial, near) or g (beds); the interim layer is still ~3–6 dB above the native
+interim Bevy voice reaches 0.75 g (spatial, near) or g (beds); the interim layer is still ~3 to 6 dB above the native
 one. The distance cue retail adds through the emitters' positional send (MixMap out8 into the send buses) is not
 modeled (buses not ported).
 
@@ -1126,7 +1128,7 @@ keeps running on COM speed. Needs the user's timestamp (or a fresh state log) of
 **Music.in3 ("combo emphasis"): a game-mode flag, not a gap.** `SFXObj_Music`'s process `sub_824D1208` writes in3 =
 32767 when `sub_824898C8` holds: a bit of `*(0x83083C38)+0x2F0D0` (bit 13), or the manager's `+932` with `+476`, or the
 manager's mode `+1060` = 8. None is part of free skating, so outputs 12/13 (ollie 1096, landing impact 1095) stay
-gated; retail 164620: 1095 69 events, sample medians 0.002–0.115. Left at 0.
+gated; retail 164620: 1095 69 events, sample medians 0.002 to 0.115. Left at 0.
 
 **First-trigger rule.** The grain recordings are now decoded when the bed is created (`grain_bed::Bed::new`), not at
 first use; the wheel-spin streams and the Skate_Metal / sk8_foley Splice banks are decoded at start like
@@ -1177,7 +1179,7 @@ owner buses / eEQChain presets and the emitters' send buses, the HOM override (g
 LRU (we use the post order), Class_Seams (next), rolling rattle, Class_rolling, footsteps, cloth / body slide,
 flips / treatment, the +150 Hz special shift, the turn input (animation), camera distance in GREC.
 
-### Listening tests 3–5, the native-audio stutter, the riderless board (2026-10-02, `SKATE_AEMS=1`)
+### Listening tests 3 to 5, the native-audio stutter, the riderless board (2026-10-02, `SKATE_AEMS=1`)
 
 **Stutter (19:01 build).** Tricks with `SKATE_AEMS=1` stuttered so much that the game was hardly playable.
 No build was running at the time.
@@ -1228,17 +1230,17 @@ and a flush or OS stall blocked the frame.
   state) shows the bed is not lingering after takeoff: gain A drops to 0 within 3 frames of air.
 - The audible part came after the air phase. Our engine put the skater into Offboard (state 500) and Wipeout (300),
   and in those states the **riderless board's** contacts (`physics.riding.ground`) kept flickering: 1/8/12/15 wheels
-  at 3–7 m/s.
+  at 3 to 7 m/s.
 - At 39.3 s that produced a bed + Class_wheels_skid burst at **−28.8 dBFS**: skid voice gain 0.245, grain 0.176,
   against −53 dBFS in the air just before.
 - Retail's audio record reports no wheels through such stretches. The clean GREC sessions show whole stretches moving
   at speed with wheels 0, air 0 and material 143, with no flicker (e.g. 180430 at 246 s, 22 m/s for more than 1 s;
   five stretches over 20 frames).
-- Fix (`skate_events::board_unridden`, audio only): in states 300 and 500–502 the record gets wheel count 0, no wheel
+- Fix (`skate_events::board_unridden`, audio only): in states 300 and 500 to 502 the record gets wheel count 0, no wheel
   or deck contacts, materials 143 and seam 0. Ground speed is kept, as retail does. The interim cues see
   `rolling = false` there too.
 - After the fix: **−79 dBFS**, then silence. In state 300 the bed stops at once.
-- UNCERTAIN: the record writer itself (+152 bits 20–22) is not located; this rests on the measured retail behavior.
+- UNCERTAIN: the record writer itself (+152 bits 20 to 22) is not located; this rests on the measured retail behavior.
 - Physics note: the user called these "mid-air tricks", but our engine moved the skater into
   Offboard or Wipeout.
 
@@ -1255,7 +1257,7 @@ optimization pass.
   speed above 12 / 8 / 4 m/s, vault `C26949FCB638A2CA`, or byte +344).
 - Our "+344" stand-in is `audio_trick ≥ 0`. Retail's +344 is record+148 bit 23, meaning unrecovered. All three ids
   are 1111, so this changes nothing.
-- The audible in-air voice is SFXObj_Wheels' spin-down: 0.21–0.36, against retail's Whls_spins_Jump_1 median 0.240.
+- The audible in-air voice is SFXObj_Wheels' spin-down: 0.21 to 0.36, against retail's Whls_spins_Jump_1 median 0.240.
   It is a recording of wheels spinning down, entered 5.6 s in at 30 km/h, and can sound like rolling. It is retail's
   mechanism, the same in all 8 tricks.
 - At landing: #3 lands on a new surface (tag 3 → 4), so the grain bed rebinds, as retail's does.
@@ -1312,15 +1314,15 @@ The specs come from our reading of the TU3 code in two research passes: `audio-s
 **eEQChain buses** (`bus/eqchain.rs`; `sub_82490CA0`, resolver `sub_82491108`, re-roll `sub_824916E8`, clear
 `sub_82491180`):
 - *Graph.* Eight buses (order 253): DCl0 → PI20 → PI20 → SFX Master. Index 8 = SFX Master itself.
-- *Buses 0–4* (vault `AA801D9FC0ADBBBF`, records from the image table 0x8224DC78) re-roll all six EQ values on the
+- *Buses 0 to 4* (vault `AA801D9FC0ADBBBF`, records from the image table 0x8224DC78) re-roll all six EQ values on the
   first create-flagged use after each clear. Each value is b + (k·(a − b))·0.1, with k = r mod 11 from our instance
   of the title generator (no draw when a == b). Validated against retail: every non-default PEAK line of
-  buses 0–2 sits on that grid (all_163809: 228/228, 207/207, 2013/2016).
-- *Buses 5–7* take the shared jitter walk's values: keys `E17029CE…` and five more. These are channels of our
+  buses 0 to 2 sits on that grid (all_163809: 228/228, 207/207, 2013/2016).
+- *Buses 5 to 7* take the shared jitter walk's values: keys `E17029CE…` and five more. These are channels of our
   existing `SFXObj_Jitter` table, now exported with their keys.
 - *Clear.* Every second game frame, or every frame when frames are longer than 20 ms.
 - *Who uses which bus:*
-  - routing records 0–7 / 10–17 (+10 = may re-roll) on AEMS voices. GRINDS → bus 5, skid → 5, foot drag / wind /
+  - routing records 0 to 7 / 10 to 17 (+10 = may re-roll) on AEMS voices. GRINDS → bus 5, skid → 5, foot drag / wind /
     rattle → 7, as the programs' records say;
   - pop → owner bus at Contacts level(14), then bus 0;
   - touchdowns and the manual landing → owner bus at level(15), then bus 0;
@@ -1376,8 +1378,8 @@ though retail does not run it. No change.
 
   sense_of_speed: the programs post property 5 = 0 in our evaluator; the source of retail's value is not found
   (open). Skate_Collisions: retail's Splice voice graph has a Send A, its level rule is not recovered (open).
-- *Seams through the real bank.* Sidewalk pattern at 10 / 20 / 30 km/h: voice gain median 0.045–0.049, p90
-  0.054–0.063. square_8 at 20 km/h: 0.027 / 0.050. Retail Seams_Bank per voice (163809): non-zero p10 0.010 /
+- *Seams through the real bank.* Sidewalk pattern at 10 / 20 / 30 km/h: voice gain median 0.045 to 0.049, p90
+  0.054 to 0.063. square_8 at 20 km/h: 0.027 / 0.050. Retail Seams_Bank per voice (163809): non-zero p10 0.010 /
   median 0.074. First hit = later hits.
 - *Cost.* Env network about 21 µs per block. All buses add about 105 µs per block at p50 (render p50 19 → 124 µs,
   budget 5,333). The eEQChain buses filter every block and are the main share: an optimization-pass item.
@@ -1420,8 +1422,8 @@ gated them by `in_contact`, so every contact flicker was a material change, and 
 (AudioSurfaceMap word 9 + 5, a different sound) on every change.
 - Retail (GREC, `tools/recomp-trace/grec_material.py`, 180430, 683 s rolling): wheel 0 keeps its material on 100 % of
   3-wheel frames and 96 % of 2-wheel frames; it changes 0.9 times a second.
-- Ours (contact-gated): wheel 0 changed 5.0 / 8.9 / 6.6 times a second in the 20:08 / 20:13 / 19:29 logs, 19–27 changes
-  a second over all wheels (the park's wheel mask changes 16–19 times a second).
+- Ours (contact-gated): wheel 0 changed 5.0 / 8.9 / 6.6 times a second in the 20:08 / 20:13 / 19:29 logs, 19 to 27 changes
+  a second over all wheels (the park's wheel mask changes 16 to 19 times a second).
 - Fix: `skate_events::audio_state` takes both from the lines (still 143 / 0 for the riderless board). The state log has
   a new `lines` column; `e2e.rs` replays it (older logs: every line hits while a wheel is down; `E2E_CONTACT_MATERIALS=1`
   replays the old gating).
@@ -1434,17 +1436,17 @@ sync"), and `BED_RECORDS` fired the deck knocks 1112 / 1115 / 1119 and the scuff
 foot taps / scuffs play; the interim `CATCH` knock (1115, 0.22 s after a flip) doubled the native taps too. All
 silent now when the native player / contacts run (`cues::bed_record_native`).
 
-**Hit rate on brick: not above retail.** Ours on tag 66 / pattern 13 at ~8 m/s: 100–220 Class_Seams hits a second
+**Hit rate on brick: not above retail.** Ours on tag 66 / pattern 13 at ~8 m/s: 100 to 220 Class_Seams hits a second
 (the 0.08 m grid; 116 a second over the brick window, 224 in the 30 km/h sweep), heard as about 11 seam voices a second: the program sees the
 one-frame w7 pulse only at its 32 ms walks, as in retail. Retail on the same material (wheel-0 material 65 = tag 66,
-180430 seconds 443 / 451 / 452): 27–40 Seams_Bank voices a second, per-voice gain median 0.088 (ours 0.07–0.09).
+180430 seconds 443 / 451 / 452): 27 to 40 Seams_Bank voices a second, per-voice gain median 0.088 (ours 0.07 to 0.09).
 
 **Sample variety (resolved in Listening test 8: the missing `Start_up_Play_ctl` boot utility, no trace needed).** A sweep of the packet words through the real program
 (`player_audio::tests::seam_samples_by_words`, `SEAM_SWEEP=word:value`) shows the program picks one sample per
 (surface w10, speed w8, soft w11): surface 1 → sample 80 (72 at speed word 0, 88 at 10000), soft → 170. So at a steady
 speed ours repeats one or two samples (80 / 32 on the brick). Retail on tag 66 plays 45, 83, 170, 80, 176, 34 … in
 the same seconds: the soft-wheel set (170 / 176) and other surface blocks appear. Which words differ in retail is not
-known: a recomp hook on the Class_Seams packet (`sub_824C1DF8` / `sub_824C1F18`, words 7–18 per wheel) would settle it.
+known: a recomp hook on the Class_Seams packet (`sub_824C1DF8` / `sub_824C1F18`, words 7 to 18 per wheel) would settle it.
 
 **Reverb in the park: retail's preset, strong echoes.** The University's `audio_reverb` region gives preset
 `407AFA1D6C7CEAD8` everywhere the user rode (DownTown: `68A9E6020DF2076D`). Retail used it too: in 163809 the env
@@ -1456,7 +1458,7 @@ checked against retail *output* (no trace of the network's return); a capture of
 
 ### Listening test 7: rolling "busy", "continues into jumps", "rougher than it is" (2026-10-02)
 
-The user reported that rolling can sound faster or busier than what is happening, that the rolling-on-ground
+Play reports said that rolling can sound faster or busier than what is happening, that the rolling-on-ground
 sound sometimes continues while jumping, and that some materials sound rougher than they are. Logs
 `state_20261002_203746.tsv` / `_204047.tsv` (University, 0 malformed lines), plus a recomp trace-all session at the
 same spot (`all_20261002_204336`, clean).
@@ -1465,7 +1467,7 @@ same spot (`all_20261002_204336`, clean).
 The interim bed table (`cues::BED_CUES`) still fired random `Rolling_Rattles` (0.31/s × bed rate, level 0.44) and
 `PatchBank_Rolling_Surfaces` (0.14/s) samples under `SKATE_AEMS=1`. In 21 s of riding that is about 7.7 rattles and
 3.5 surface one-shots. Retail posts the rattle only on a push and plays the surface layers as continuous textures
-gated by the MixMap. These samples last 0.3–1.9 s, so one started just before takeoff rang on into the jump: about a
+gated by the MixMap. These samples last 0.3 to 1.9 s, so one started just before takeoff rang on into the jump: about a
 1 in 3 chance per jump for a rattle at this session's speeds. `skate_events.rs` now skips both entries whenever the
 native rattle / rolling layers run (`PlayerAudio::rattle_on` / `rolling_on`). The native layers themselves go quiet
 within 10 frames of takeoff: SkateBoard MixMap levels 1, 6, 7, 9 and 10 are 0 with no wheels down
@@ -1482,7 +1484,7 @@ parity with retail. Retail keeps the riding speed during jumps (±5 km/h).
 
 ### Listening test 8: concrete "too rough", brick "firing too often, sounds faster" (2026-10-02, build 21:04)
 
-User (build with the grain chain, board layers, seams taken from the wheel lines, interim cues off): rolling was
+Listening check (build with the grain chain, board layers, seams taken from the wheel lines, interim cues off): rolling was
 "much better", but "the same concrete still sounds too rough"; brick "sounds better but is still firing too much or
 too often and sounds like you're going faster than you are". Logs `state_20261002_210721.tsv` (University, 22.8 s on
 tag 4 at a mean 31 km/h) and `_210845.tsv` (University, then DownTown; 21.6 s on tag 66 / seam pattern 13 at a mean
@@ -1495,18 +1497,18 @@ table(surface w10) + table(speed w8) + soft wheels + one of three globals, `send
 program calls the function `rnd_call` on a hit. Only `Common.abk` implements that function, through its class
 `Start_up_Play_ctl`. Retail posts that class once at audio boot, after `c_emitter_utility` and before
 `c_foley_utility` (retail's three boot POSTs; upstream PR #4's player does the same). On each call it runs three
-RandomShuffle draws over 0–9 and writes them into the globals. We neither loaded nor posted it, so the globals stayed
+RandomShuffle draws over 0 to 9 and writes them into the globals. We neither loaded nor posted it, so the globals stayed
 at their defaults (7 / 0 / 0) and each (surface, speed, soft) word set always played sample 0 of its block of eight:
-- brick played 80 and 32 every time; retail 180430 plays all of 32–39 and 80–87;
-- concrete played 32, 104 and 112; retail 204336 plays all of 32–39, 104–111 and 112–119.
+- brick played 80 and 32 every time; retail 180430 plays all of 32 to 39 and 80 to 87;
+- concrete played 32, 104 and 112; retail 204336 plays all of 32 to 39, 104 to 111 and 112 to 119.
 
-At 20–30 hits a second, the same transient repeated as a regular buzz, which reads as "too often", "faster" and
+At 20 to 30 hits a second, the same transient repeated as a regular buzz, which reads as "too often", "faster" and
 "rough".
 
 **What matched already (no change):**
 - *Speed word.* w8 = clamp01((state+208 − 0.5) × 0.08) × 10000, with +208 in m/s. Constants `0x8209975C` 0.5 and
   `0x8208EDA4` 0.08 come from `sub_824C1F18`; ours is identical. The speed table moves the block 72 → 80 → 88 with
-  speed; retail plays 80–87 at 30 km/h, as ours does.
+  speed; retail plays 80 to 87 at 30 km/h, as ours does.
 - *Seam hit gating.* We re-read `sub_824C1698` (per axle: one wheel, minimum frames since the partner wheel's hit,
   frame counter per axis), `sub_824C1CA0` (grid cell, surface-3 scale only for class 10) and `sub_824C1BA8`
   (rotation). They match the port.
@@ -1515,10 +1517,10 @@ At 20–30 hits a second, the same transient repeated as a regular buzz, which r
 
   | surface | retail | ours, after the fix |
   |---|---|---|
-  | concrete, pattern 8, 30–40 km/h | 21 voices/s, 16 walks/s | 28 voices/s, 18 frames/s (36 km/h) |
-  | concrete, pattern 8, 40–50 km/h | 28 voices/s | n/a |
-  | brick (material 65), 30 km/h | 27–40 voices/s | 29–31 voices/s |
-- *Per-voice level.* Ours is 0.045–0.053 on concrete against retail's 0.052–0.074 (by block), and 0.08–0.09 on brick.
+  | concrete, pattern 8, 30 to 40 km/h | 21 voices/s, 16 walks/s | 28 voices/s, 18 frames/s (36 km/h) |
+  | concrete, pattern 8, 40 to 50 km/h | 28 voices/s | n/a |
+  | brick (material 65), 30 km/h | 27 to 40 voices/s | 29 to 31 voices/s |
+- *Per-voice level.* Ours is 0.045 to 0.053 on concrete against retail's 0.052 to 0.074 (by block), and 0.08 to 0.09 on brick.
   Ours is not louder than retail.
 - *Concrete's other layers.* The spidercrack layer 5 only plays on seam pattern 1; these windows are on patterns
   2 / 8 / 11. Graph 3 (the high-speed copy) only starts above 46 km/h; these windows top out at 44.7 km/h.
@@ -1532,7 +1534,7 @@ At 20–30 hits a second, the same transient repeated as a regular buzz, which r
 
 **Verification:**
 - Hits are unchanged (722 in brick21).
-- Each eight-sample block is now used evenly. In brick21, 32–39 and 80–87 each get 2–10 starts.
+- Each eight-sample block is now used evenly. In brick21, 32 to 39 and 80 to 87 each get 2 to 10 starts.
 - Whole-mix level: −0.6 to +0.05 dB.
 - `E2E_SEAM_UTILITY=0` renders are byte-identical to the 21:04 renders.
 - New test `player_audio::seam_hits_shuffle_their_samples`: 146 voices in 5 s on brick at 30 km/h, all 16 samples.
@@ -1560,7 +1562,7 @@ Specs (our reading of the TU3 code in research passes): `audio-specs/aems-board-
   rolling layers are off.
 - *Class_rolling* (constructor `sub_824C4C18`): the non-grain rolling surfaces 7, 8, 10, 11, 12, 13 post a
   per-surface patch (selectors 1, 2, 10, 12, 11, 9) instead of a grain; this replaces the interim stand-ins in
-  `cues::grain_for` (tags 8 / 10 / 70 → aggregate, 37 / 67–69 → metal) on the native path. Rolling surface 0
+  `cues::grain_for` (tags 8 / 10 / 70 → aggregate, 37 / 67 to 69 → metal) on the native path. Rolling surface 0
   (tag 90) binds asphalt_rough_hard with the `default` collection's tuning (open question closed).
 - *Held layers 0 and 3* (posted once at board create, `sub_824C9830` / `sub_824C9948`) and *layer 5* while wheel 0
   is on the spidercrack pattern (`sub_824C9F68` / `sub_824CA038`).
@@ -1570,17 +1572,17 @@ Specs (our reading of the TU3 code in research passes): `audio-specs/aems-board-
   rider bails or walks. The `up_dot` vectors are UNCERTAIN (deck up · world up stands in).
 - Every Class_rolling post reaches all four banks bound to the class, so setup now exports
   `PatchBank_SpiderCracks`, `PatchBank_Objects` and `PatchBank_RocksBounce` (and `Treatments`).
-- Levels through the real banks (per-start peaks, `tests/rolling_banks.rs`): Rolling_Rattles 0.34–0.37
-  (retail p90 0.30–0.36, max 0.37); SpiderCracks max 0.355 (retail max 0.29–0.35); held layer slot 15 median 0.030,
-  p90 0.046 (retail 0.007–0.010 / 0.044–0.121); Objects up to 0.20 (retail p90 0.03–0.22); board_scrapes max
-  0.06–0.10 (retail p90 0.10–0.12). First rattle = later rattles. In the air every layer is silent within 10 frames
+- Levels through the real banks (per-start peaks, `tests/rolling_banks.rs`): Rolling_Rattles 0.34 to 0.37
+  (retail p90 0.30 to 0.36, max 0.37); SpiderCracks max 0.355 (retail max 0.29 to 0.35); held layer slot 15 median 0.030,
+  p90 0.046 (retail 0.007 to 0.010 / 0.044 to 0.121); Objects up to 0.20 (retail p90 0.03 to 0.22); board_scrapes max
+  0.06 to 0.10 (retail p90 0.10 to 0.12). First rattle = later rattles. In the air every layer is silent within 10 frames
   (SkateBoard levels 1, 6, 7, 9, 10 are 0 without wheels).
 
 **The grain bus chain** (`sub_824C8878`; `dsp/fss.rs`, `dsp/shelf.rs`, `grain/chain.rs`):
 - *FrequencyShiftSsb* (`sub_82B22898`): two cascades of two allpass sections (fixed image constants at
   `0x82FCE2B0`) form an I/Q pair on the shared biquad kernel; out = I·cos φ − Q·sin φ with retail's polynomial
   sin / cos; at 0 Hz it is the I path (an allpass), never a bypass. Phase error of the Hilbert pair ±0.6° at
-  100 Hz–1 kHz.
+  100 Hz to 1 kHz.
 - *Values per frame* (`sub_824C9058`): A = (special ? +150 Hz : 0) + the push shift envelope + D × A's shift per slope;
   B = B's base shift (−10 Hz; wood −25, metal −20) + push shift + D × B's per slope. **This is the +150 Hz manual
   shift.**
@@ -1592,7 +1594,7 @@ Specs (our reading of the TU3 code in research passes): `audio-specs/aems-board-
   posts), graph-1 / graph-3 gain = the level ramp within 1e-4, wobble depth 0.290 / 0.240 against the caps 0.30 /
   0.25, only truck 0's graph-3 gains change.
 - e2e: **manual15 went from −4.0 dB to +0.1 dB against the PoC** (A × 0.65 and +150 Hz; centroid 652 → 763 Hz, PoC
-  77x). Rolling scenarios unchanged (≤ 0.1 dB). Graph 3 adds about +5.7 dB at 60–85 km/h (not compared with a
+  77x). Rolling scenarios unchanged (≤ 0.1 dB). Graph 3 adds about +5.7 dB at 60 to 85 km/h (not compared with a
   retail capture).
 
 **Tricks and Class_Treatment** (`player/tricks.rs`, `player/treatment.rs`):
@@ -1603,15 +1605,15 @@ Specs (our reading of the TU3 code in research passes): `audio-specs/aems-board-
   `player_tuning.audio_tricks_2`) when the trick ends.
 - *Class_Treatment* (`sub_824DD408` / `sub_824B0080` / `sub_824DD6F0`): posted once, streams the predicted time to
   landing (Air+184) and jump height; its landing streams 13 / 14 start ~0.37 s before touchdown.
-- Levels through the real banks vs retail: flip whooshes 0.370 (retail 0.347–0.365), flips slot 5 0.133 (0.134),
-  cloth_trick 0.18–0.24 (0.21–0.25), Treatments 13 / 14 0.0736 / 0.0184 (0.0746 / 0.0186). First flip = second.
+- Levels through the real banks vs retail: flip whooshes 0.370 (retail 0.347 to 0.365), flips slot 5 0.133 (0.134),
+  cloth_trick 0.18 to 0.24 (0.21 to 0.25), Treatments 13 / 14 0.0736 / 0.0184 (0.0746 / 0.0186). First flip = second.
 - Treatments slots 16 / 17 (the long-air layer) play in the recomp too, at our level (section "Treatments slots
   16 / 17" below). The game-mode globals (G+96, X+1060, G+4) are free-skate defaults.
 - The interim `cues::FLIP` is silent with the native Tricks.
 
 **Effect returns and the other bus leftovers** (`bus/flange.rs`, `bus/zones.rs`, mixer Send B):
 - *FlangeSub returns* (`sub_82490270`, presets `sub_824DDF58`, levels `sub_824DF220`): Del0 (≤ 15 ms) → PI20 → env
-  send → Gai0 → Pn21 → SFX Master, the delay swept 0.2–3.8 ms at 0.5 Hz (A) / 0.2–0.8 ms at 0.25 Hz (B). Routing
+  send → Gai0 → Pn21 → SFX Master, the delay swept 0.2 to 3.8 ms at 0.5 Hz (A) / 0.2 to 0.8 ms at 0.25 Hz (B). Routing
   4096 → A: GRINDS; 8192 → A: WHEEL_SKID_BANK; 16384 → B: Flips. Send B = the post-gain mono at property 11; retail
   GRINDS 0.0499 / skid 0.0561 (= Rail out6 / SkateBoard out20, which our components post). On a grind the return
   is a centered copy 26 dB under the dry voice. Presets exported as `bus_tuning.flange`.
@@ -1620,7 +1622,7 @@ Specs (our reading of the TU3 code in research passes): `audio-specs/aems-board-
   script that attributed every line to an owner's last PLAY of the session (local script `senda_bank_fixed.py`
   is the corrected one). Nothing to port.
 - *Collision SubMix* (`sub_824D25E0`): collision voices play mono into their submix with an env send at the
-  category's Collision output (≈ 0.100 near the camera, as in the trace) and the AudioSurfaceMap words 12–16 eEQChain bus
+  category's Collision output (≈ 0.100 near the camera, as in the trace) and the AudioSurfaceMap words 12 to 16 eEQChain bus
   (all 8 = SFX Master in the vault). On by default (`SKATE_AEMS_SUBMIX=0` = the old direct route).
 - *SFXObj_Reverb's selector* (`sub_824DE548`, zone blend `sub_824DEEF0`) runs in retail's order (`env.update`): the
   first region preset fades in over 1 s from reverb01. The reverb-zone emitters (`.ems` attribute type 5) are not
@@ -1634,7 +1636,7 @@ Specs (our reading of the TU3 code in research passes): `audio-specs/aems-board-
 `audio-specs/aems-offboard-clothing-spec.md`):
 - *SFXObj_OffBoard* (`sub_824E9270`, poster `sub_824E9FD8`, updater `sub_824EAEA8`): two held
   `playercharacter_footstep` packets (25 words) plus the foot-down Splice sounds (surface layers `sub_82493E60`,
-  step layers `sub_82493690`), the walking voices (`sk8_foley` 62 / 63 / 64; Skate_Collisions 1121–1123 with the
+  step layers `sub_82493690`), the walking voices (`sk8_foley` 62 / 63 / 64; Skate_Collisions 1121 to 1123 with the
   board in hand) and the jump take-off / apex voices. On the board the push plants and the brake count as feet
   down, so this also plays the push steps.
 - *Clothing* (`sub_824DBB68`): `c_cloth_falls` at a bail, the push foley `sk8_foley` 73 / 74 (eEQChain bus 0),
@@ -1645,8 +1647,8 @@ Specs (our reading of the TU3 code in research passes): `audio-specs/aems-board-
 - Caller 824D8164 (the 1017 `sk8_foley` 62/63/64 events in 164620) is `SFXObj_PedestrianSFX`: pedestrian footsteps,
   not the player.
 - Levels vs retail per-voice medians: walking foley 62 / 63 0.387 / 0.244 (retail 0.387 / 0.244); step layer 82 equal
-  per sample; board in hand 0.155–0.28 (0.17–0.34); metal surface 0.082 (0.082); push foley 0.257 (0.18–0.26);
-  hand on 0.125–0.153 (0.13–0.16), hand off 0.062–0.070 (0.071–0.081); Foley_Cloth +7 dB (guessed inputs below).
+  per sample; board in hand 0.155 to 0.28 (0.17 to 0.34); metal surface 0.082 (0.082); push foley 0.257 (0.18 to 0.26);
+  hand on 0.125 to 0.153 (0.13 to 0.16), hand off 0.062 to 0.070 (0.071 to 0.081); Foley_Cloth +7 dB (guessed inputs below).
 - Engine inputs: feet down (OffBoard 306 / 307, Air 449 / 450, push flags, brake), the feet's surfaces
   (`processed.right/left_surface`), toe world speeds, footstep strength, the hand targets: published. APPROXIMATE:
   the feet's vertical speeds (toe world velocity y), the body speed (COM speed). Not published: the step code
@@ -1662,9 +1664,9 @@ Specs (our reading of the TU3 code in research passes): `audio-specs/aems-board-
 the interim bed's Rolling_Rattles / PatchBank_Rolling_Surfaces / Seams_Bank / sense_of_speed cues and its knocks /
 scuffs, `STEP` / `RUN_STEP` / `PUSH` / `BOARD_DOWN` (native replacements, not user-confirmed). The tables stay for the default path (native off).
 
-**Cost.** Render p50 87–117 µs → 114–178 µs per block over the e2e scenarios (the grain chain ≈ +27 µs per bound
-truck, mostly `mul_add` library calls); game thread p50 32–38 µs → 35–38 µs per frame. `voice_load_probe 96`: p50
-512–520 µs with or without the returns (budget 5,333).
+**Cost.** Render p50 87 to 117 µs → 114 to 178 µs per block over the e2e scenarios (the grain chain ≈ +27 µs per bound
+truck, mostly `mul_add` library calls); game thread p50 32 to 38 µs → 35 to 38 µs per frame. `voice_load_probe 96`: p50
+512 to 520 µs with or without the returns (budget 5,333).
 
 **e2e against the PoC (all on).** Unchanged within 0.3 dB everywhere except manual
 (−4.0 → +0.1 dB, the chain) and the slide (st101 segments +3.0 → +2.2, +0.8 → +0.8, −0.2 → +0.6 dB against the PoC: the skid's flange
@@ -1675,7 +1677,7 @@ host now posts.
 
 ### Listening after the components stage (2026-10-02, builds 21:04 and 21:12)
 
-User verdicts, verbatim:
+Listening verdicts, verbatim:
 - Rolling "is much better, it just has issues with certain surfaces":
   - University concrete (session `state_20261002_210721`, tag 4, about 31 km/h): "the same concrete still sounds too
     rough on our engine".
@@ -1705,7 +1707,7 @@ Consequences:
 - UNCERTAIN: Sen0 #2's level (never posted, 1.0) and Pn21's law (class defaults); the release
   de-click of a voice goes to SFX Master as for the other buses.
 - Effect: the step layers keep the slot's open EQ, so they come out as before. A replay of the
-  user's walking (state log 21:22, rows 462–948) differs by 5e-8. The EQ records apply to the
+  user's walking (state log 21:22, rows 462 to 948) differs by 5e-8. The EQ records apply to the
   surface layers (metal surface 5, special surface 7, and materials with their own footstep record).
 
 **The engine inputs the components were missing** (no `skate-core` change; read from what the engine
@@ -1737,8 +1739,8 @@ record writer (`sub_827A1B78`) read back from the TU3 code:
 
   | presets | input |
   |---|---|
-  | 1–5 | in4 |
-  | 6–8 | in0 |
+  | 1 to 5 | in4 |
+  | 6 to 8 | in0 |
   | 9, 13, 14, 17, 18 | in1 |
   | 10 | in2 |
   | 21 | in3 |
@@ -1785,9 +1787,9 @@ first, from the optional banks).
 
   | input | ground | first air tick | in the air | landing tick | after |
   |---|---|---|---|---|---|
-  | `+240` predicted time to landing | 0 | the whole prediction (0.70–0.77 s ollies, 2.01 s ramp) | −1/60 per tick | still counting (0.019, can go below 0) | 0 |
+  | `+240` predicted time to landing | 0 | the whole prediction (0.70 to 0.77 s ollies, 2.01 s ramp) | −1/60 per tick | still counting (0.019, can go below 0) | 0 |
   | `+236` air time | 0 | 1/60 | +1/60 per tick | still counting (0.767) | 0 |
-  | `+260` jump height | 0 | 0.22 m | rises to 1.19–1.21 m (ollies) | held | 0 |
+  | `+260` jump height | 0 | 0.22 m | rises to 1.19 to 1.21 m (ollies) | held | 0 |
   | `+224` (G+4 byte) | 0 | 0 | 0 | 0 | 0 |
 
   Values change per 60 Hz physics tick; the recomp updates the packet about 345 times a second. Our
@@ -1806,9 +1808,9 @@ first, from the optional banks).
     | the recomp | 18 | 18 | 1 | 18 | 18 |
     | ours (replay) | 18 | 18 | 1 | 20 | 20 |
 
-  - In the 15 airs of 0.6–1.0 s, both play 16 and 17 once per air. The recomp starts them a median
-    87 ms after takeoff, ours a median 88 ms after (42–380 ms).
-  - Peak gains: the recomp 0.0042–0.0287 (median 0.0149), ours 0.0054–0.0320 (median 0.0155, +0.3 dB).
+  - In the 15 airs of 0.6 to 1.0 s, both play 16 and 17 once per air. The recomp starts them a median
+    87 ms after takeoff, ours a median 88 ms after (42 to 380 ms).
+  - Peak gains: the recomp 0.0042 to 0.0287 (median 0.0149), ours 0.0054 to 0.0320 (median 0.0155, +0.3 dB).
 - *Change.*
   - No change to 16 / 17 or `+240`.
   - `retail_voices.py` now resolves duplicate samples by sample address (`play_resolve_all.json`;
@@ -1831,7 +1833,7 @@ first, from the optional banks).
     - the `+236` hold alone is bit-identical too, even with Treatments playing (it also gives identical
       voices in the replay);
     - with the air words on, `ollie20` / `ollies_log` gain Treatments 13 / 14 at 0.0746 / 0.0186 (the
-      recomp: 0.0746 / 0.0186) and 16 / 17 at 0.013–0.030 (+0.01 dB overall).
+      recomp: 0.0746 / 0.0186) and 16 / 17 at 0.013 to 0.030 (+0.01 dB overall).
 
 **Evidence.**
 - skate-audio: 180 lib tests plus the data tests pass (new: submix ×2, Reverb inputs).
@@ -1849,21 +1851,21 @@ first, from the optional banks).
 **Treatments 16 / 17: the two remaining differences are the recomp, not the mechanism.**
 - *Problem.* On the ~2 s ramp air (session `all_20261002_223306`, 102.0 s) the recomp started 16 / 17 538 / 577 ms
   after takeoff at gains 0.051 / 0.026. Ours started them at once, at 0.10. In 2 of 7 airs under 0.5 s ours also
-  played a 0.004–0.005 voice where the recomp played none.
+  played a 0.004 to 0.005 voice where the recomp played none.
 - *Root cause, the late start.* The recomp's audio thread stalled. The trace has **no audio lines at all
   (PLAY / GAIN / SEND / MOD / XMA) from 101499 to 102500 ms**, while the game thread logged 1,724 GREC / TREAT lines.
   At 102500 about 40 voices start in the same millisecond. The second late start in the long session
   (`all_20261002_223613`, 443.4 s: 16 / 17 at 1113 ms, gain 0.005) follows a 1055 ms stall in the same way. That
   session has 11 stalls > 250 ms, most of them about 1.0 s.
   - Replaying the TREAT rows through our Class_Treatment with no audio rendered during that interval gives 17 / 16 at
-    650–680 / 780–810 ms after the blip, gains 0.062 / 0.046. Without the stall: 70–130 / 160–260 ms, 0.075–0.080.
+    650 to 680 / 780 to 810 ms after the blip, gains 0.062 / 0.046. Without the stall: 70 to 130 / 160 to 260 ms, 0.075 to 0.080.
   - The 30 ms air blip before the takeoff plays no part: without the stall both renders start 16 / 17 in the
     second air.
 - *The short airs.* Whether a short air opens 16 / 17 depends on where the program's 32 ms walks fall against the
   packet changes and on the shared random generator. Row-by-row replays at the recomp's cadence play none on the two
   airs in question. Over both sessions the rate is the same: airs under 0.5 s with a 16 / 17 voice, ours (60 Hz
-  replay) 11 of 22, the recomp 10 of 22. In the long session's airs of 0.85–3.3 s both start 16 / 17 a median
-  50–90 ms after takeoff at matching levels (3 s airs: 0.15–0.19 in both).
+  replay) 11 of 22, the recomp 10 of 22. In the long session's airs of 0.85 to 3.3 s both start 16 / 17 a median
+  50 to 90 ms after takeoff at matching levels (3 s airs: 0.15 to 0.19 in both).
 - *Change.* None to the component.
 - *Tools.*
   - The local script `audio_gaps.py SESSION` lists audio stalls.
@@ -1877,7 +1879,7 @@ first, from the optional banks).
 
 | session | sense_of_speed voices (old → fixed) | streams 3 / 4 (old → fixed) | Treatments 16 / 17 (hidden before) | Send A lines (non-zero) |
 |---|---|---|---|---|
-| 163809 | 645 → 624 | 125 / 124 → 114 / 114 | 11 / 10 | 282 (11, values 0.08–0.55) |
+| 163809 | 645 → 624 | 125 / 124 → 114 / 114 | 11 / 10 | 282 (11, values 0.08 to 0.55) |
 | 164620 | 1941 → 1827 | 299 / 303 → 244 / 244 | 55 / 59 | 801 (40) |
 | 223306 | 269 → 233 | 43 / 43 → 25 / 25 | 18 / 18 | 72 (2) |
 | 223613 | none → 1059 | none → 128 / 128 | 24 / 26 | 440 (9) |
@@ -1889,7 +1891,7 @@ first, from the optional banks).
   ground speed, so the wind is approximate in the air.
   - Voice counts: 1068 for ours, 1059 for the recomp.
   - Streams 0 / 1 / 3 / 4: 124 / 215 / 130 / 130 for ours, 111 / 219 / 128 / 128 for the recomp.
-  - 5–9: 24 in both. 10–14: 72 for ours, 61 for the recomp. 15 + 16: 343 for ours, 347 for the recomp.
+  - 5 to 9: 24 in both. 10 to 14: 72 for ours, 61 for the recomp. 15 + 16: 343 for ours, 347 for the recomp.
   - Streams 3 / 4 peak gain p90: 0.054 / 0.050 for ours, 0.058 / 0.056 for the recomp.
   - **No difference to fix.** Before the fix the recomp seemed to play 3 / 4 about 20 % more often than our replay
     would have.
@@ -1977,7 +1979,7 @@ overplaying itself and doubling or restarting? its hard to tell." Session `state
 **What played.** The state log puts the user off board and still at (344.5, −322.5) from 29 s to 119 s. In that window
 the only water is `.ems` record #27, `water_fountain` (13 × 7 × 61 m ellipsoid, patch 81), posted once and never
 re-posted (03:59:08 → 04:01:00). Record #50, `fountains_waterlaps_left` (6 × 4 × 47 m, patch 347), was reached only
-while walking along the channel (20.7–26.7 s, 46.1–47.2 s, 122.7–131.5 s). Its 4 m vertical semi-axis around y = 67.7
+while walking along the channel (20.7 to 26.7 s, 46.1 to 47.2 s, 122.7 to 131.5 s). Its 4 m vertical semi-axis around y = 67.7
 puts the listener (the camera) near its edge.
 
 **Double-play candidates, all ruled out headless.**
@@ -1994,9 +1996,9 @@ puts the listener (the camera) near its edge.
 
 **What the programs do** (`crates/skate-audio/examples/emitter_scene_probe.rs`, real banks and WAVs, redelivered every
 60 Hz frame as `emitters.rs` does):
-- `water_fountain` is a two-player relay of ten 1.6–2.5 s one-shots at pitch 0.82–0.94. Each player has its own op-8
+- `water_fountain` is a two-player relay of ten 1.6 to 2.5 s one-shots at pitch 0.82 to 0.94. Each player has its own op-8
   shuffle bag (two op 8 blocks, 316 and 540).
-- The next piece opens when the current one has about 0.17 s of source time left: 0.19–0.26 s before it ends in wall
+- The next piece opens when the current one has about 0.17 s of source time left: 0.19 to 0.26 s before it ends in wall
   time.
 - Over 15 minutes that gives 14.4 starts per 30 s. The same piece plays twice in a row 11 % of the time (48 / 432),
   because the two bags are independent. Each bag avoids its own repeats (0 repeats one start apart).
@@ -2004,16 +2006,16 @@ puts the listener (the camera) near its edge.
   every post.
 
 **Retail, earlier sessions.** `tools/recomp-trace/retail_relay.py` lists a bank's PLAYs with their gaps.
-- `water_fountain`: retail starts every 1.73–2.53 s, about one piece length apart (gap / length 0.99–1.07 at
+- `water_fountain`: retail starts every 1.73 to 2.53 s, about one piece length apart (gap / length 0.99 to 1.07 at
   the traced rate). That matches the relay above. No back-to-back repeat in the 5 retail transitions, which is too
   few to tell from 11 %.
-- `fountains_waterlaps_left`: retail re-posts it on fresh players 2–14 s apart as the listener crosses its edge, the
+- `fountains_waterlaps_left`: retail re-posts it on fresh players 2 to 14 s apart as the listener crosses its edge, the
   same restart-on-entry as ours.
 
 **Retail at the spot (WATERRELAY, `all_20261002_222155`, clean).** The user walked to the channel and stood at
 (346.0, −325.7) from about 61 s to 104 s. The fountain was posted once (c_emitter POST at 47.76 s, first piece 34 ms
 later) and played 24 pieces. Run `retail_relay.py SESSION water_fountain [--from MS]`.
-- **Steady stretch while standing (66.8–102.2 s), 18 starts:**
+- **Steady stretch while standing (66.8 to 102.2 s), 18 starts:**
   - Each relay turn draws from its own bag: A = 6 7 1 4 5 3 0 8 2 9 | 0 7, B = 6 7 1 8 2 9 0 5 3 4 | 6 8 (the first
     three of each come from the approach stretch). Each is a complete pass of all ten pieces with no repeat. The
     first pick of the next pass is never the last pick of the pass before. This is op 8 exactly as ported (avoid
@@ -2023,9 +2025,9 @@ later) and played 24 pieces. Run `retail_relay.py SESSION water_fountain [--from
     transitions, retail's count is consistent with 11 % (P(≤ 1) ≈ 0.43).
   - Cadence: gap / piece length p10 / p50 / p90 0.99 / 1.07 / 1.09, against ours 0.99 / 1.04 / 1.08. That is
     15.3 starts per 30 s against our 14.4. The two retail outliers (1.19 and 1.58) sit on a recomp stall: no PLAY
-    and a 411 ms GREC gap at 76.4–77.6 s.
-- **Approach stretch (47.8–64.2 s, listener walking in):** the first six pieces came in identical pairs (6 6 7 7
-  1 1): both bags made the same first three picks. They were also slow (gap / length 1.10–1.88, no overlap). Ours
+    and a 411 ms GREC gap at 76.4 to 77.6 s.
+- **Approach stretch (47.8 to 64.2 s, listener walking in):** the first six pieces came in identical pairs (6 6 7 7
+  1 1): both bags made the same first three picks. They were also slow (gap / length 1.10 to 1.88, no overlap). Ours
   doesn't do this. A fresh post draws both bags in its first walk and B's draw is never played (`PROBE_SHUFFLES=1`
   prints every draw). Two explanations failed: a shared bag (ruled out by the steady stretch), and a slower relay
   from the pitch word alone (w4 2600 slows ours but keeps the bags apart). The session has no MOD (pitch) lines, so
@@ -2036,7 +2038,7 @@ later) and played 24 pieces. Run `retail_relay.py SESSION water_fountain [--from
   instead of ~20 ms, probably retail reloading the bank (it unloads banks no node uses; we keep them until the map
   changes).
 
-**Verdict.** No doubling bug, and no code change. In the standing case the user reported, our relay matches retail
+**Verdict.** No doubling bug, and no code change. In the reported standing case, our relay matches retail
 in mechanism (per-player op-8 bags, wrap rule), repeat rate and cadence. The "restarting" is authored:
 - each piece's attack lands over the previous piece's tail;
 - now and then the same splash plays again about 0.2 s before it ends;
@@ -2087,13 +2089,13 @@ MixMap tick, then update (+20).
 - So a hit's pulse lasts one rendered frame, and that length decides how many hits the program sees and which of its two
   players start.
 
-Every hit starts a "base" block (samples 32–47, the same on every surface) and a surface block (80–87 on brick, 104–119
+Every hit starts a "base" block (samples 32 to 47, the same on every surface) and a surface block (80 to 87 on brick, 104 to 119
 on concrete). The share of base-block voices works as a fingerprint of the pulse length:
 
 | pulse length | base-block share |
 |---|---|
-| one 60 Hz tick | 2–32 % |
-| 3–5 ms | 45–57 % |
+| one 60 Hz tick | 2 to 32 % |
+| 3 to 5 ms | 45 to 57 % |
 | 33 ms | every hit is seen |
 
 **The recomp is not the console.** The recomp renders uncapped. In 223306 it calls the process every 2.9 ms (frame-time
@@ -2102,15 +2104,15 @@ field median 2.5 ms). The speed changes on 18 % of calls (the 60 Hz physics step
 they last one 33.3 ms frame.
 
 Measured in the recomp:
-- Base-block share: 41–50 % in all sessions.
-- Rates: 25–36 voices/s on brick (tag 66), 21–30 on concrete (tag 4, pattern 8).
-- Pattern 11 (sidewalk), **settled.** The recomp reads `+636` = 11 there (SEAMPAT). It fires 15–21 hits a second at
-  20–40 km/h, but plays only about 0.5 voices per hit: 7.5 voices/s in 223306, about 3 in 214346. The sparse sidewalk
+- Base-block share: 41 to 50 % in all sessions.
+- Rates: 25 to 36 voices/s on brick (tag 66), 21 to 30 on concrete (tag 4, pattern 8).
+- Pattern 11 (sidewalk), **settled.** The recomp reads `+636` = 11 there (SEAMPAT). It fires 15 to 21 hits a second at
+  20 to 40 km/h, but plays only about 0.5 voices per hit: 7.5 voices/s in 223306, about 3 in 214346. The sparse sidewalk
   comes from its short pulse, not from the pattern.
 - Our cell computation matches retail's. From the logged positions, 400 of 520 grid hits coincide with a cell change of
   that wheel on the same call.
 
-**Change: the console cadence at any frame rate.** The user's decision: match the shipped game's 30 fps
+**Change: the console cadence at any frame rate.** Decision: match the shipped game's 30 fps
 cadence, scaled to account for the higher frame rates the Rust engine runs at.
 - **Virtual calls.** `player::seams::Seams::frame` runs on every rendered frame (`PlayerAudio::seam_frame`, from
   `native::mixmap_frame`). It makes virtual process calls on a fixed 30 Hz grid of real time.
@@ -2129,14 +2131,14 @@ cadence, scaled to account for the higher frame rates the Rust engine runs at.
 **Proof of frame-rate independence.** E2E `E2E_FPS=f` runs the game's host at f fps. Over all straight rolling above
 10 km/h in both logs, voices per second and base-block share per tag:
 
-| tag | 30 fps family (30 / 29.7 / 30.3 / 20) | 59–370 fps (59, 60, 61, 140, 144, 150, 240, 360, 365, 370) |
+| tag | 30 fps family (30 / 29.7 / 30.3 / 20) | 59 to 370 fps (59, 60, 61, 140, 144, 150, 240, 360, 365, 370) |
 |---|---|---|
-| 3 | 16.9–20.6, 50–59 % | 17.5–21.0, 47–60 % |
-| 5 | 32.9–37.6, 10–30 % | 28.0–41.0, 7–32 % |
-| 66 brick | 18.4–20.7, 10–15 % | 16.6–21.0, 3–22 % |
-| 4 concrete | 17.4–20.1, 20–26 % | 17.7–22.7, 19–38 % |
+| 3 | 16.9 to 20.6, 50 to 59 % | 17.5 to 21.0, 47 to 60 % |
+| 5 | 32.9 to 37.6, 10 to 30 % | 28.0 to 41.0, 7 to 32 % |
+| 66 brick | 18.4 to 20.7, 10 to 15 % | 16.6 to 21.0, 3 to 22 % |
+| 4 concrete | 17.4 to 20.1, 20 to 26 % | 17.7 to 22.7, 19 to 38 % |
 
-- Grid hits are the same at every frame rate: 2121–2141 (brick log) and 1189–1207 (University log).
+- Grid hits are the same at every frame rate: 2121 to 2141 (brick log) and 1189 to 1207 (University log).
 - Per-voice gain is the same at every frame rate.
 - The 30 fps spread is phase noise in the program's shuffle, and every higher frame rate falls inside it.
 - Unit test `seams::tests::console_cadence_is_frame_rate_independent`:
@@ -2149,9 +2151,9 @@ cadence, scaled to account for the higher frame rates the Rust engine runs at.
 
 | | ours, console cadence | the recomp |
 |---|---|---|
-| brick | ~19 voices/s, base ~14 % | 25–36 voices/s, 46–50 % |
-| concrete | ~19 voices/s, base ~23 % | 21–30 voices/s, 41–49 % |
-| sidewalk | 14–32 voices/s (every hit is seen) | 3–7.5 voices/s (short pulses) |
+| brick | ~19 voices/s, base ~14 % | 25 to 36 voices/s, 46 to 50 % |
+| concrete | ~19 voices/s, base ~23 % | 21 to 30 voices/s, 41 to 49 % |
+| sidewalk | 14 to 32 voices/s (every hit is seen) | 3 to 7.5 voices/s (short pulses) |
 
 A per-call model run at the recomp's own rate matched the recomp within about 20 % on rate and share, so the mechanism
 reproduces both machines. No console capture exists to check the 30 fps numbers directly.
@@ -2168,11 +2170,11 @@ reproduces both machines. No console capture exists to check the 30 fps numbers 
 - Octave spectrum above 125 Hz: within about 2 dB. The recomp's capture also holds ambience bass.
 
 **Open.**
-- **Grain pitch.** The recomp's GREC pitch is about 0.97 (0.966–0.991 by band). Ours is 0.995 in e2e, where the
+- **Grain pitch.** The recomp's GREC pitch is about 0.97 (0.966 to 0.991 by band). Ours is 0.995 in e2e, where the
   listener is synthetic and gives no Doppler. SkateBoard pitch(3) carries the MixMap's Doppler term, so in game the
   camera decides it. Not yet measured in our game.
-- **Hit prominence.** A hit's high-frequency rise over the rolling median is 2.8–6.0 dB in the recomp's capture and
-  5.5–11 dB in ours. Voice gain matches, so the cause is downstream: pitch, bus or masking. *Re-measured in "The MixMap
+- **Hit prominence.** A hit's high-frequency rise over the rolling median is 2.8 to 6.0 dB in the recomp's capture and
+  5.5 to 11 dB in ours. Voice gain matches, so the cause is downstream: pitch, bus or masking. *Re-measured in "The MixMap
   on the console cadence; seam-hit prominence re-measured": the recomp figures were taken ~110 ms before the hits.*
 - **Other per-frame rules.** On the console the whole audio manager is per rendered frame at 30 fps. That covers the
   MixMap tick (dt 1/30), the eEQChain jitter every second frame (15 Hz on the console, 30 Hz in ours), the Doppler slew
@@ -2200,9 +2202,9 @@ reproduces both machines. No console capture exists to check the 30 fps numbers 
 
 **Problem.** Listening test 9 left two items open. First, the per-frame host rules other than Class_Seams (the MixMap
 tick, the eEQChain jitter, the Doppler slew, wheel 0's landed latch) still ran on our 60 Hz step instead of the shipped
-console's cadence. The user's decision for that: match the shipped game's 30 fps cadence, scaled
+console's cadence. Decision: match the shipped game's 30 fps cadence, scaled
 to account for the higher frame rates. Second, the seam hits measured more prominent above the rolling bed in ours
-than in the recomp's capture (5.5–11 dB vs 2.8–6 dB high-frequency rise), and ours showed more high-frequency onsets.
+than in the recomp's capture (5.5 to 11 dB vs 2.8 to 6 dB high-frequency rise), and ours showed more high-frequency onsets.
 
 **Mechanism (asm, `sub_82485190`, the audio manager; reference reading only).** The manager runs once per rendered
 frame with that frame's dt and splits its work into two halves.
@@ -2265,7 +2267,7 @@ frames in the air" are physics steps on the console too, so our per-60 Hz-step l
   | 60 / 144 / 240 / 365 | 0.2012 / 0.2488 (all four identical) | 0.9912 | 1.1074 |
 
   - The MixMap-driven quantities are identical from 60 to 365 fps.
-  - Between 60 and 365 fps only the seams' shuffle phase moves: 18.3–20.0 seam starts/s, against 18.0–19.0 at 29.7–30.3.
+  - Between 60 and 365 fps only the seams' shuffle phase moves: 18.3 to 20.0 seam starts/s, against 18.0 to 19.0 at 29.7 to 30.3.
   - The 60+ fps values sit in the 30 fps band or within 0.0005 of it.
 - The remaining 30-vs-60 fps difference in per-second levels was already there with the old cadence: median
   |Δ| 0.61 / 0.24 dB old vs 0.42 / 0.18 dB new. It comes from the components' process running once per real frame below
@@ -2277,46 +2279,46 @@ frames in the air" are physics steps on the console too, so our per-60 Hz-step l
 
 **Seam-hit prominence, re-measured (no change made).** Local tools: `windows.py`, `perhit.py`,
 `lag.py` (event-triggered average), `jitter.py`.
-- **The old comparison was misaligned.** `hit_prominence.py` took the recomp's high-frequency peak 0–40 ms after the
+- **The old comparison was misaligned.** `hit_prominence.py` took the recomp's high-frequency peak 0 to 40 ms after the
   logged PLAY time.
   - An event-triggered average of the capture's >2 kHz envelope around ~500 hits per session puts the hits **~110 ms
     after** the logged time in every session (214002, 214346, 223306, 223613).
   - Isolated strong hits spread from 75 to 160 ms (interquartile), so the capture's alignment jitters by about ±45 ms.
   - Ours peak at +40 ms (the voice log is per 60 Hz frame).
-  - So the recomp's "2.8–6 dB" was mostly the bed before the hit.
+  - So the recomp's "2.8 to 6 dB" was mostly the bed before the hit.
 - **Aligned comparison.** Event-triggered peak over the local median, by band (four recomp sessions vs our two renders):
 
   | band | the recomp | ours |
   |---|---|---|
-  | 0.5–1 kHz | 2.3–3.7 dB | 5.5–5.8 dB |
-  | 1–2 kHz | 3.4–5.0 dB | 7.0–7.5 dB |
-  | 2–4 kHz | 5.0–6.4 dB | 8.3–8.6 dB |
-  | 4–8 kHz | 6.4–7.7 dB | 8.8–10.0 dB |
-  | 8–16 kHz | 7.3–8.3 dB | 11.5–13.2 dB |
+  | 0.5 to 1 kHz | 2.3 to 3.7 dB | 5.5 to 5.8 dB |
+  | 1 to 2 kHz | 3.4 to 5.0 dB | 7.0 to 7.5 dB |
+  | 2 to 4 kHz | 5.0 to 6.4 dB | 8.3 to 8.6 dB |
+  | 4 to 8 kHz | 6.4 to 7.7 dB | 8.8 to 10.0 dB |
+  | 8 to 16 kHz | 7.3 to 8.3 dB | 11.5 to 13.2 dB |
 
-  The recomp's figures are blurred by its alignment jitter. Adding Gaussian jitter of 30–60 ms to our hit times moves
-  ours by at most about 1 dB (the hits are dense), so a gap of about 2–3 dB below 2 kHz and 3–5 dB above 8 kHz remains.
+  The recomp's figures are blurred by its alignment jitter. Adding Gaussian jitter of 30 to 60 ms to our hit times moves
+  ours by at most about 1 dB (the hits are dense), so a gap of about 2 to 3 dB below 2 kHz and 3 to 5 dB above 8 kHz remains.
 - **Mechanism checks, all equal or not the cause:**
   - **Pitch.** Seam voice pitch p10/50/90: the recomp 0.98 / 1.10 / 1.18 (163809 MOD); ours 0.99 / 1.08 / 1.16.
-  - **Record levels.** Seam voice gain over the bed's gain A while rolling at 20–50 km/h: the recomp −9.0 to −13.1 dB,
+  - **Record levels.** Seam voice gain over the bed's gain A while rolling at 20 to 50 km/h: the recomp −9.0 to −13.1 dB,
     ours −11.1 to −13.4 dB. Ours is not louder at the record level.
   - **Bus.** The seams post to eEQChain 8 = the default bus input (no EQ), like the bed's graph 2.
   - **Voices per hit.** The same distribution (about 60 % single, 25 % pairs; identical samples per hit alike).
   - **Fold.** 99 % of our render's energy is in C (the board ahead of the camera), so the capture's fold weights don't
     change the comparison.
-  - **Bed spectrum.** Away from hits, relative to its 0.5–1 kHz band, the bed is within about 1.5 dB per octave up to
+  - **Bed spectrum.** Away from hits, relative to its 0.5 to 1 kHz band, the bed is within about 1.5 dB per octave up to
     16 kHz.
   - **Low-pass.** The recomp's seam voices often play low-passed: 54 % of their starts set the LPF below 24 kHz (down
     to 8,990 Hz). The Seams program maps w15 = |turn·1000| (state +204, slewed ±100 per write) to the voice LPF:
     w15 ≤ 200 → 24,971 Hz, 300 → 20,177, 600 → 15,382, 1000 → 8,990 (`program_trace`). Ours does the same. Our rolling
-    |turn| is distributed like the recomp's (both p75 0, >0.25 on 4–18 % vs 13–31 % of frames), so on straight rolling
+    |turn| is distributed like the recomp's (both p75 0, >0.25 on 4 to 18 % vs 13 to 31 % of frames), so on straight rolling
     the filter is open in both.
   - **Grain start fades.** The fade request's curve is 1.0 (`0x8231A844` in `sub_828EC2F8`) → GaF0's square-root
     curve, as ported. The window picks are bit-exact with the PoC vectors.
   - **Onsets.** Our high-frequency onsets coincide with grain starts no more often than chance: 45 % and 41 % within
     ±25 ms, with ~9 grain starts/s across both trucks' players, where chance is ~45 %.
-- The remaining 2–5 dB has no mechanism found. Candidates: what else the capture holds around the board (ambience at
-  6–17 dB below the bed in high frequencies, other skaters, the recomp's 25–36 seam voices/s raising the local median)
+- The remaining 2 to 5 dB has no mechanism found. Candidates: what else the capture holds around the board (ambience at
+  6 to 17 dB below the bed in high frequencies, other skaters, the recomp's 25 to 36 seam voices/s raising the local median)
   and the bed's post-record chain. No level change: retail parity needs a mechanism, not a fitted weight.
 
 **Files.**
@@ -2343,7 +2345,7 @@ passes; the e2e identity and frame-rate band are above.
 
 **Problem.** The traces had already found retail's ped voices, ped footsteps, traffic engines, horns, alarms and skids
 (todo `audio-world-npc.md`). The engine has no living world (no peds, no traffic), so none of them could play. The
-user asked for the foundation: the retail sound objects ported and ready, so that a future ped or vehicle system
+goal here is the foundation: the retail sound objects ported and ready, so that a future ped or vehicle system
 only has to publish state.
 
 **Root cause.** These sounds are not emitters. Each comes from a per-object SFX owner on its own MixMap slot:
@@ -2365,7 +2367,7 @@ Each owner is driven by its game object's state, so the owners need that state b
     instance unless w14 is its own number**, so every post sounds in exactly one bank. The recomp agrees: the starts of
     session `all_20261002_164620` are single-bank.
 - **TrafficHorn / car alarm / TrafficSkids:**
-  - Horn: posts `TRAFFIC_HORN` with a random variant 0..8. The kind is the vehicle's horn state 1–5, and a record with
+  - Horn: posts `TRAFFIC_HORN` with a random variant 0..8. The kind is the vehicle's horn state 1 to 5, and a record with
     patch 0 never honks.
   - Car alarm: horn state 6 posts `c_car_alarm` (variant 0..3).
   - Skids: post `TRAFFIC_SKID`, which plays on the vehicle's skid flag.
@@ -2376,7 +2378,7 @@ Each owner is driven by its game object's state, so the owners need that state b
 - **Speech:**
   - The state graphs send a speech value on state entry (`SendSpeechEvent`). PedestrianSpeech hands it to the speech
     manager on change (values 7 / 8 remapped).
-  - The clips stream from `livingworldspeech.big`: 3,011 clips × 1–48 takes, mono XMA2 at 36 kHz. Each take's offset and
+  - The clips stream from `livingworldspeech.big`: 3,011 clips × 1 to 48 takes, mono XMA2 at 36 kHz. Each take's offset and
     SNR header are in the nested `livingworldsth.big`.
   - Which reaction plays which event was measured in the recomp: warn → 501, slam nearby → 104, collision nearby → 205 /
     204 / 202, trick nearby → 101, flee → 108, greet → 1901 / 806 / 807.
@@ -2398,7 +2400,7 @@ Each owner is driven by its game object's state, so the owners need that state b
   - The 13 world banks join the decoded set.
   - The manifest gets `world_tuning` (the `aud_traffic_engine` records and the ped footstep fields).
   - `speech/livingworld.json` holds the clip index (2.3 MB).
-  - Decoding the speech is always on since 2026-11-23 (USER-ASKS 720; no Ped Speech row any more; `SKATE_SETUP_SPEECH=0` by hand skips it for one setup run): about 2.4 GB of PCM for the free-roam events.
+  - Decoding the speech is always on since 2026-11-23 (no Ped Speech row any more; `SKATE_SETUP_SPEECH=0` by hand skips it for one setup run): about 2.4 GB of PCM for the free-roam events.
   - Dev install tools: `stage_extra_banks.py --tag world …` and the local tool `stage_world_audio.py`.
 
 **Verification.**
@@ -2408,9 +2410,9 @@ Each owner is driven by its game object's state, so the owners need that state b
     - the engine pitch shows the Doppler shift: 4182 approaching, 4007 receding (4096 = 1.0);
     - the front layer peaks at the closest approach and is gone beyond ~45 m;
     - the RPM settles at 12·4000/14.
-  - Patches 0–9 through all eight banks: patch n sounds only in `C0n`; 2 and 9 are silent.
+  - Patches 0 to 9 through all eight banks: patch n sounds only in `C0n`; 2 and 9 are silent.
   - A ped walks past and plants its feet: an AEMS step and a `sk8_foley` step per plant.
-    - The sample groups our evaluation produces for shoe classes 2–5 cover **4,798 of retail's 4,949**
+    - The sample groups our evaluation produces for shoe classes 2 to 5 cover **4,798 of retail's 4,949**
       `fstep_livingworld` starts (session 164620).
   - A bumped business man (voice 59) resolves to a `501` warn line of his own voice; the take renders for its 5.49 s.
 - Unit tests:
@@ -2426,7 +2428,7 @@ Each owner is driven by its game object's state, so the owners need that state b
   - which PedestrianSpeech output sets the speech level.
 - **Assignment and positions:**
   - retail's instance assignment (ours: nearest N);
-  - which points the traffic position blocks 4.1–4.3 follow (ours: all three at the body).
+  - which points the traffic position blocks 4.1 to 4.3 follow (ours: all three at the body).
 - **Fields not traced:** vehicle `+112` / `+144`, `TrafficCarPhysics.in0`, the ped model → shoe class / voice.
 - **Not ported:**
   - PedBodyFall;
@@ -2520,7 +2522,7 @@ Each owner is driven by its game object's state, so the owners need that state b
 
 #### NPC skaters' board sounds (2026-10-03, overnight; `world::skaters`, `game_audio/npc_skaters.rs`)
 
-**Problem.** The AI skaters (4–14 around the player in the user's sessions) had no board sounds, and which MixMap slot
+**Problem.** The AI skaters (4 to 14 around the player in the user's sessions) had no board sounds, and which MixMap slot
 retail uses for them was open: the Player slot has only 2 instances in free skate.
 
 **Root cause.** Retail does not give every AI skater sounds. `CSTATEMGR_Player` owns exactly two records, one per
@@ -2548,9 +2550,9 @@ list that comes within 30 m of the camera while the record is free. It runs ever
   slewed by 100 /s, × 32767 / 35. The vault class is `0xC1831BDB6CB1B1EA`.
 - **The recomp:**
   - The CONTACT hook's second Contacts object (`0x40C710A0`) fires in bursts that match a nearby AI board's speed and
-    landing. Session `all_20261002_164620`: 326–329 s = board `468B18F0`, 25 m away, 10–11 m/s; the local player is still.
+    landing. Session `all_20261002_164620`: 326 to 329 s = board `468B18F0`, 25 m away, 10 to 11 m/s; the local player is still.
     The earlier note that both contact objects were the player's was wrong.
-  - The user's board is hard. Soft grain members play 0.6–4.9 voices/s around those bursts, against 0.3–0.9/s over
+  - The user's board is hard. Soft grain members play 0.6 to 4.9 voices/s around those bursts, against 0.3 to 0.9/s over
     the session. Their GAIN × SEND p50 / p90: `concrete_smooth_soft` 0.026 / 0.172, `concrete_aggregate_soft` 0.012 /
     0.090, `asphalt_rough_soft` 0.002 / 0.106. The local's `concrete_smooth_hard` reads 0.238 / 0.737.
   - Tool: the local script `instance1_voices.py SESSION`.
@@ -2586,8 +2588,8 @@ list that comes within 30 m of the camera while the record is free. It runs ever
   front of the camera at 7 m/s, ollies onto a metal rail, grinds and lands, through the real banks, MixMap, Splice and
   buses at the 30 Hz evaluation cadence:
   - claimed at 30.0 m, released at 30.06 m; nothing opens a second after the release;
-  - Seams_Bank voices peak at 0.046–0.065 near the camera and 0.017 at 22–30 m;
-  - GRINDS 0.087–0.094 at 8 m, Skate_Metal on / off 0.10–0.12, the landing (Skate_Collisions) 0.205;
+  - Seams_Bank voices peak at 0.046 to 0.065 near the camera and 0.017 at 22 to 30 m;
+  - GRINDS 0.087 to 0.094 at 8 m, Skate_Metal on / off 0.10 to 0.12, the landing (Skate_Collisions) 0.205;
   - the seam packets carry the soft word 1 with hard local wheels and 0 with soft ones.
 - Identity: `e2e_bench.sh` before / after the change (13 scenarios and 4 real sessions, row and fps300) → every output
   hash identical (`compare_runs.sh npc-pre npc-post`). skate-audio tests and `game_audio::` (60) pass.
@@ -2602,24 +2604,24 @@ list that comes within 30 m of the camera while the record is free. It runs ever
 
 ### Optimization pass over the native runtime (2026-10-03, overnight)
 
-**Problem.** The final stage of the plan: make the native audio cheaper without changing a single output bit (user:
-"optimize only with proof of identical behavior"). The audio thread renders each 256-frame block while it holds the
+**Problem.** The final stage of the plan: make the native audio cheaper without changing a single output bit,
+with proof of identical behavior. The audio thread renders each 256-frame block while it holds the
 runtime lock. The game thread waits for that lock several times per frame (`game_lock_wait`), so render time turns
 straight into frame-time jitter at 300+ fps.
 
 **Measured first.**
 - *Real play* (`SKATE_AUDIO_TIMING=1`, sessions 21:37, 21:58, 22:47):
-  - `render_block` averages 263–292 µs, with a per-second maximum of ~470 µs median and 680–830 µs p90.
-  - The game thread takes the lock 490–1,170 times a second (~3.5 per frame). In most seconds one of those waits
-    is about one render long: `game_lock_wait` per-second maximum median 276–332 µs.
-  - `mixmap_frame` averages 21–37 µs per frame (lock waits included); the MixMap tick itself is ~45 µs at 30 Hz.
-  - `emitters` has 3–36 ms spikes, a few per session (below).
+  - `render_block` averages 263 to 292 µs, with a per-second maximum of ~470 µs median and 680 to 830 µs p90.
+  - The game thread takes the lock 490 to 1,170 times a second (~3.5 per frame). In most seconds one of those waits
+    is about one render long: `game_lock_wait` per-second maximum median 276 to 332 µs.
+  - `mixmap_frame` averages 21 to 37 µs per frame (lock waits included); the MixMap tick itself is ~45 µs at 30 Hz.
+  - `emitters` has 3 to 36 ms spikes, a few per session (below).
 - *Headless.* The new bench (`tools/audio-bench/e2e_bench.sh`) runs the 13 e2e scenarios and four
-  whole user sessions (state logs 21:37:57, 21:42:24, 21:58:43, 22:47:47; 24,264 rows), in `row` and `E2E_FPS=300`
+  whole play sessions (state logs 21:37:57, 21:42:24, 21:58:43, 22:47:47; 24,264 rows), in `row` and `E2E_FPS=300`
   modes, and hashes every `.f32` render and voice log. Render per block on the real sessions: p50 210 µs, p99
-  340–377 µs.
-- *Where it goes* (temporary per-stage timers, real play, µs per block): eEQChain buses 95–104, grain bed 70–77 (its
-  FrequencyShiftSsb 59), env network 22–25, voices 8–20, evaluator 5–7.
+  340 to 377 µs.
+- *Where it goes* (temporary per-stage timers, real play, µs per block): eEQChain buses 95 to 104, grain bed 70 to 77 (its
+  FrequencyShiftSsb 59), env network 22 to 25, voices 8 to 20, evaluator 5 to 7.
 - *Root cause.* Every `f32::mul_add` without the `fma` target feature is a call into the C runtime's (CRT) `fmaf`. A
   256-sample biquad channel costs 1.4 µs that way and 0.43 µs with hardware FMA (fused multiply-add); an FSS (frequency shift) `sin` costs 19 ns against
   ~1 ns. The eEQChain filters 8 buses × 6 channels × 2 peaking EQs every block, mostly on silence. The FSS evaluates
@@ -2634,8 +2636,8 @@ straight into frame-time jitter at 300+ fps.
    - *Silent tail:* on silent input, after the history's inputs reach +0, each feed-forward form equals the 1e-18
      bias exactly. This is checked at run time with the kernel's own expressions, so only the two feedback FMAs run.
 2. `PeakingIir2::process`: a silent channel whose history is bit-identical to an earlier silent channel's copies that
-   channel's output and history (jittered buses 5–7 idle with six equal histories).
-3. `FrequencyShift::process`: a lane whose value is bit-identical to its previous group's (a 0 Hz shift, 40–45 % of
+   channel's output and history (jittered buses 5 to 7 idle with six equal histories).
+3. `FrequencyShift::process`: a lane whose value is bit-identical to its previous group's (a 0 Hz shift, 40 to 45 % of
    chain blocks) reuses its `sin` / `cos`.
 4. `dsp::wrap` instead of `%` in the reverb combs and the delay lines. It equals `%` for every input, overflowed
    ones included.
@@ -2650,7 +2652,7 @@ straight into frame-time jitter at 300+ fps.
   and `E2E_FPS=1000` (frame-rate extremes).
 - *Test-only references, bit for bit:*
   - `dsp::biquad::kernel_block_matches_the_plain_kernel`: every coefficient set, including NaN / ∞ / zero ones and
-    the FSS allpasses; lengths 0–264; silent, −0.0, constant, 8-periodic and noise blocks; fresh, noisy, settled and
+    the FSS allpasses; lengths 0 to 264; silent, −0.0, constant, 8-periodic and noise blocks; fresh, noisy, settled and
     non-finite histories; 3,000-block decays. It also asserts that both shortcuts ran.
   - `dsp::peaking::silent_shortcuts_match_the_plain_kernel`: the old process as reference, with bus-like 6-channel
     traffic, jitter, re-rolls, bypass and a NaN frequency.
@@ -2665,20 +2667,20 @@ straight into frame-time jitter at 300+ fps.
 
 | Set | before p50 / p90 / p99 | after p50 / p90 / p99 |
 |---|---|---|
-| Real sessions, row | 210 / 250–260 / 340–377 | 131 / 167 / 233 |
-| Real sessions, 300 fps | 211–214 / 250–293 / 347–417 | 128 / 166 / 231 |
-| Scenarios, row | 120–122 / 210 / 281–288 | 84 / 140 / 193–198 |
+| Real sessions, row | 210 / 250 to 260 / 340 to 377 | 131 / 167 / 233 |
+| Real sessions, 300 fps | 211 to 214 / 250 to 293 / 347 to 417 | 128 / 166 / 231 |
+| Scenarios, row | 120 to 122 / 210 / 281 to 288 | 84 / 140 / 193 to 198 |
 
 Total render time on the real sessions is down 39 % (17.1 s → 10.4 s per 75,826 blocks). The spread between runs
-is a few µs at p50 / p99. The maxima (10–38 ms) move between runs and blocks in both builds: OS preemption on a
-shared machine, not code. The game-thread side is unchanged (p50 30–35 µs per tick call). The in-game lock wait
+is a few µs at p50 / p99. The maxima (10 to 38 ms) move between runs and blocks in both builds: OS preemption on a
+shared machine, not code. The game-thread side is unchanged (p50 30 to 35 µs per tick call). The in-game lock wait
 should shrink with the render; check `game_lock_wait` / `render_block` in the next `SKATE_AUDIO_TIMING` session.
 
 **Rejected or left for the user.**
 - *Hardware FMA* (`-C target-feature=+fma`, measured in a separate build): render p50
   130 → 52 µs, p99 233 → 130 µs. Every e2e output is byte-identical: the fused result is unique, and 100 M random
   `fmaf` cases agree too. It would raise the CPU baseline to FMA3 (Intel Haswell 2013 / AMD Piledriver 2012) for
-  the whole game. **Done as runtime dispatch** (user decision "option 1"): see "Hardware FMA dispatch" below.
+  the whole game. **Done as runtime dispatch** (option 1): see "Hardware FMA dispatch" below.
 - *A safe software fma* (f64 product and sum, f32 midpoint check, library fallback): exact, but no faster (the
   kernel is latency-bound). Dropped.
 - *`a * b + c` instead of `mul_add`:* not bit-identical. Never.
@@ -2686,8 +2688,8 @@ should shrink with the render; check `game_lock_wait` / `render_block` in the ne
   bit-for-bit, so it is not skippable. Dropped.
 - *Merging the game thread's lock sections:* it changes which intermediate states a render can see. Not provably
   identical. Dropped.
-- *Emitter bank loads* (the 3–36 ms `emitters` spikes): `Native::ensure_bank` read and decoded a world emitter
-  bank's WAVs on the game thread when its first emitter started. That cost 2.6–5.4 ms warm per bank (3.8–8.7 MB of
+- *Emitter bank loads* (the 3 to 36 ms `emitters` spikes): `Native::ensure_bank` read and decoded a world emitter
+  bank's WAVs on the game thread when its first emitter started. That cost 2.6 to 5.4 ms warm per bank (3.8 to 8.7 MB of
   f32), more from a cold disk. **Done in a follow-up:** a distance prefetch on a worker thread, see "Emitter bank
   prefetch" below.
 
@@ -2703,9 +2705,9 @@ prefetch is done (below).
 
 #### Emitter bank prefetch (2026-10-03, follow-up)
 
-**Problem.** The `emitters` system took 3–36 ms on a few frames per session (`AUDIO_TIMING`, 22:47 session:
+**Problem.** The `emitters` system took 3 to 36 ms on a few frames per session (`AUDIO_TIMING`, 22:47 session:
 `emitters=4129/23us`). When a world emitter of a bank started for the first time, `Native::ensure_bank` read the
-bank's `.abk` and decoded every WAV to planar f32 on the game thread. That costs 2.6–5.4 ms per bank with a warm disk
+bank's `.abk` and decoded every WAV to planar f32 on the game thread. That costs 2.6 to 5.4 ms per bank with a warm disk
 cache and more from a cold disk.
 
 **Retail.** No question about retail timing arises: the change never delays or defers a start. Every start happens on
@@ -2717,7 +2719,7 @@ emitter_bank_memory.py`) take:
 - University: 41 banks, 161 MiB;
 - DownTown: 44 banks, 210 MiB;
 - Industrial: 51 banks, 249 MiB;
-- each park: 0–7 MiB.
+- each park: 0 to 7 MiB.
 
 Prefetching a whole district would cost too much. Instead the prefetch follows the listener:
 - A bank is queued when the listener comes within `AHEAD` = 60 m of the bounding sphere (largest extent) of one of its
@@ -2734,7 +2736,7 @@ resident memory (prefetched, not yet loaded):
 | state 21:58:43 | University | 3 banks, 17.8 MiB | 20.1 MiB |
 | state 22:47:47 | University | 6 banks, 28.6 MiB | 19.3 MiB |
 
-The other settings tried: 40 / 70 m gave a peak of 11–30 MiB, and 100 / 140 m gave 27–43 MiB.
+The other settings tried: 40 / 70 m gave a peak of 11 to 30 MiB, and 100 / 140 m gave 27 to 43 MiB.
 
 **Change.**
 - `library.rs`: a new `BankSource` (`Library::bank_source`) holds the root, `.abk` path and WAV paths, detached from the
@@ -2777,12 +2779,12 @@ The other settings tried: 40 / 70 m gave a peak of 11–30 MiB, and 100 / 140 m 
   text, there is one slot per bank, and drop and clear work.
 
 **Speed (headless, 66 banks, warm cache, 5 runs).**
-- `ensure_bank` on the game thread (the old path): median 2.2–2.4 ms, max 5.7–16 ms.
-- Prefetched: median 0.001 ms, max 0.009–0.018 ms.
+- `ensure_bank` on the game thread (the old path): median 2.2 to 2.4 ms, max 5.7 to 16 ms.
+- Prefetched: median 0.001 ms, max 0.009 to 0.018 ms.
 - `prefetch_near` over DownTown's 176 emitters / 44 banks (3,520 calls):
   - mean 0.44 µs;
-  - the first call 52–61 µs (it starts the worker thread);
-  - the rest at most 14–48 µs (queuing requests).
+  - the first call 52 to 61 µs (it starts the worker thread);
+  - the rest at most 14 to 48 µs (queuing requests).
 - The e2e render and frame timings of both builds are the same within run-to-run noise. The e2e harness doesn't run
   this code.
 
@@ -2823,11 +2825,11 @@ The other settings tried: 40 / 70 m gave a peak of 11–30 MiB, and 100 / 140 m 
 
 **Real play still to check.** Look at the `emitters` per-second maximum in the next `SKATE_AUDIO_TIMING=1` session.
 
-#### Hardware FMA dispatch (2026-10-03, follow-up; user decision "option 1")
+#### Hardware FMA dispatch (2026-10-03, follow-up)
 
 **Problem.** Without the `fma` target feature every `f32::mul_add` is a call into the C runtime's `fmaf`. That was
 the main render cost left after the optimization pass (above). `-C target-feature=+fma` halved the render with
-byte-identical output, but it would raise the CPU baseline for the whole game. The user's decision: one exe that picks
+byte-identical output, but it would raise the CPU baseline for the whole game. Decision: one exe that picks
 hardware FMA or the plain code at start-up, with `skate-audio` staying `#![forbid(unsafe_code)]`.
 
 **Which loops.** Only the loops that call `mul_add` per sample: the Direct Form I biquad kernel and its silent-tail
@@ -2856,13 +2858,13 @@ build reaches the whole-crate `+fma` build's render time (p50 ~54 µs vs 52 µs)
   and before the first render.
 
 **Proof.**
-- *e2e byte identity:* 13 scenarios + 4 whole user sessions, row and `E2E_FPS=300`, `compare_runs.sh`. Three trees:
+- *e2e byte identity:* 13 scenarios + 4 whole play sessions, row and `E2E_FPS=300`, `compare_runs.sh`. Three trees:
   (a) the tree before the change, from a snapshot; (b) the new tree with `SKATE_AUDIO_FMA=0`;
   (c) the new tree with FMA. All IDENTICAL: every `.f32` render and every voice log, a-b, a-c and b-c, in 9 runs
   (`fma_base{,2,3}`, `fma_plain{,2,3}`, `fma_on{,2,3}`).
 - *Both copies called directly* (`skate-audio-fma/src/tests.rs`):
   - biquad and feedback: 4,000 random rounds with wild coefficients / histories / inputs (NaN, ±∞, denormals, ±0,
-    random bits) at lengths 0–1000; plus 60 stable filters × 400 blocks of finite input, compared exactly.
+    random bits) at lengths 0 to 1000; plus 60 stable filters × 400 blocks of finite input, compared exactly.
   - `sin` / `cos`: 4 M points of the oscillator range, 4 M random bit patterns and the edge values.
   - `fss_mix`: 3,000 rounds. `resample`: 3,000 rounds; step 0, 1×, 4× and random.
 - *Whole runtime on both paths* (`skate-audio/tests/fma_paths.rs`, own binary): the `render_alloc` scene (24 voices
@@ -2915,11 +2917,11 @@ change an observable output:
 
 | Set | before (base, 3 runs) p50 / p90 / p99 | plain (clean runs) p50 / p99 | FMA (runs 1, 3) p50 / p90 / p99 |
 |---|---|---|---|
-| Real sessions, row | 129 / 174–177 / 286–316 | 128–137 / 327–339 | 54–58 / 87–109 / 158–209 |
-| Real sessions, 300 fps | 130–140 / 178–215 / 312–392 | 128–130 / 280–355 | 55–59 / 88–102 / 153–178 |
-| Scenarios, row | 86–91 / 142–166 / 228–278 | 84–85 / 228–253 | 38–40 / 67–73 / 117–141 |
+| Real sessions, row | 129 / 174 to 177 / 286 to 316 | 128 to 137 / 327 to 339 | 54 to 58 / 87 to 109 / 158 to 209 |
+| Real sessions, 300 fps | 130 to 140 / 178 to 215 / 312 to 392 | 128 to 130 / 280 to 355 | 55 to 59 / 88 to 102 / 153 to 178 |
+| Scenarios, row | 86 to 91 / 142 to 166 / 228 to 278 | 84 to 85 / 228 to 253 | 38 to 40 / 67 to 73 / 117 to 141 |
 
-The total render time on the real sessions (row) drops from 10.4 s to 4.5–5.2 s per 75,826 blocks (−50 to −56 %). The plain
+The total render time on the real sessions (row) drops from 10.4 s to 4.5 to 5.2 s per 75,826 blocks (−50 to −56 %). The plain
 path matches the old code. The game-thread side is unchanged.
 
 **Open.**
@@ -2953,7 +2955,7 @@ retail. Recomp figures below are from the nine clean sessions 163809 … 223613,
 - The Contacts' push-foot plant / lift sounds (sk8_foley 84 / 85 …) never played.
 - Bails had a few body impacts where the recomp has a dense layer of skin / denim / arm / leg / head / torso hits, plus
   the interim `bail_hit` / `bail_soft..hard` cues on top in native mode.
-- Grinds had no on / off contact sounds (Skate_Collisions 1135–1175, Skate_Metal 525–564).
+- Grinds had no on / off contact sounds (Skate_Collisions 1135 to 1175, Skate_Metal 525 to 564).
 
 **Root causes.**
 - *Push plant (#1).* The audio-state bridge `sub_824B0DA8` sets `+335` on State55's rise (the foot plant), and `+333` /
@@ -2981,7 +2983,7 @@ retail. Recomp figures below are from the nine clean sessions 163809 … 223613,
 | per push (the recomp: 137 pushes / 917 riding s; ours: 4 user logs, 32 pushes / 236 riding s) | the recomp | ours before | ours after (feet proxy) |
 |---|---|---|---|
 | plant foley sk8_foley 74, lag after the stroke | +548 ms | +0 ms | +550 ms (p10/p90 450/600) |
-| rattle, lag after the stroke | +558–660 ms | +33–50 ms | +600 ms (p10/p90 433/650) |
+| rattle, lag after the stroke | +558 to 660 ms | +33 to 50 ms | +600 ms (p10/p90 433/650) |
 | rattle per riding minute (`rattle_attr.py`, level > 0.05) | 31.3 (24.3 "other", 6.4 push) | 9.4 (0 other, 9.1 push) | 37.1 (26.7 other, 9.4 push) |
 | rattle level p50 | 0.326 / 0.355 | 0.325 | 0.326 |
 
@@ -3002,7 +3004,7 @@ in ours. The remaining rate gap is +19 % (the foot-down proxy, not the game's ow
 |---|---|---|
 | plant on pushes | 130 / 137 (95 %), +548 ms (498 / 682), level p50 / p90 0.220 / 0.463 | 29 / 32 (91 %), +550 ms (450 / 617), 0.222 / 0.490 |
 | lift on pushes | 130 / 137, +664 ms (580 / 748), level 0.155 / 0.423 | 28 / 32, +683 ms (583 / 717), 0.213 / 0.493 |
-| ids | 84 > 88 > 92 (materials 1–5) | 84 / 88 / 92 by kind |
+| ids | 84 > 88 > 92 (materials 1 to 5) | 84 / 88 / 92 by kind |
 
 *#4 Body poster* (`player::contacts::body`, messages into the collision manager).
 - Gate: runs unless the rider is bailing with `+677` set.
@@ -3036,11 +3038,11 @@ in ours. The remaining rate gap is +19 % (the foot-down proxy, not the game's ow
 - Off: `SKATE_AEMS_BODY_IMPACTS=0` / `E2E_BODY_IMPACTS=0`.
 - **The recomp, per bail** (38 bails, `fixes/bail_splc.py`):
   - 137 collision-manager voices.
-  - Ids 955 25.4, 954 20.7, 956 19.2, 947 13.0, 958 8.7 (concrete), 948 6.0, 949–953 (torso / head) 14, 1031 / 1030 /
+  - Ids 955 25.4, 954 20.7, 956 19.2, 947 13.0, 958 8.7 (concrete), 948 6.0, 949 to 953 (torso / head) 14, 1031 / 1030 /
     1032 (tier 2) 5.
 - **Ours.** The user's logs carry no region records yet, so no real bail can be replayed. A synthetic bail
   (`fixes/e2e_bail_on`, region impacts set by hand) plays 31 collision voices instead of 3: torso, legs, denim and
-  skin, per-voice peaks 0.10–0.25. The recomp's mean is ≈ 0.15 (Σg² 4.3 over 185 voices). This shows the chain, not
+  skin, per-voice peaks 0.10 to 0.25. The recomp's mean is ≈ 0.15 (Σg² 4.3 over 185 voices). This shows the chain, not
   the retail density. That needs a state log with the new `rimp*` / `rtag*` columns.
 
 *#5 Grind on / off* (`components::Grind::sounds` / `update_sounds`, `sub_824C42A8`).
@@ -3106,10 +3108,10 @@ retail, the footsteps while running / walking included. Local tools:
   | strokes (State56 rise) / riding min | 6.3 (4) | 8.8 (135) |
   | plants (State55 rise) / riding min | 14.1 (9) | 27.0 (412 plant posts) |
   | plants per stroke | 2.25 | 3.05 |
-  | strokes followed by a plant within 1.2 s | 4 / 4, lag p50 500 ms (400–517) | 116 / 135, lag +548 ms |
+  | strokes followed by a plant within 1.2 s | 4 / 4, lag p50 500 ms (400 to 517) | 116 / 135, lag +548 ms |
   | plants with no stroke in the 1.2 s before | 5 (≈ 1 s apart, a foot rhythm) | 296 |
 
-  Riding = states 100–299 with wheels, plus air: 38 s here. The brief's 28 s / 19 per minute used a narrower riding set.
+  Riding = states 100 to 299 with wheels, plus air: 38 s here. The brief's 28 s / 19 per minute used a narrower riding set.
 - *Bails (2): the state-log side.*
   - Bail 1 at 18.25 s comes from off-board air (501 → 300, 6.5 m/s). Bail 2 at 36.23 s comes from 500 → 300 at
     7.6 m/s, after an air.
@@ -3132,7 +3134,7 @@ retail, the footsteps while running / walking included. Local tools:
   - Compare: the local script `bails_cmp.py - <scenario folder>:real_084712`. It reports
     voices per bank, Σg², records → ids and regions per bail.
   - Watch-point: with impacts ≤ 0.2 the bands may never reach tier 2, which the recomp plays at about 5 per bail
-    (ids 1030–1032). If ours lacks them, compare `skate_events::region_impacts` (Δv · normal · mass × 10) against the
+    (ids 1030 to 1032). If ours lacks them, compare `skate_events::region_impacts` (Δv · normal · mass × 10) against the
     recomp before changing the poster.
 
 #### Bail density: ours rendered, the impact scale checked (2026-10-03, analysis only; no code change)
@@ -3159,15 +3161,15 @@ head's 953 (3 in bail 2). The recomp's posts by material and tier (`fixes/bail_s
 | torso 98 (0.1 / 0.25; 0.002) | 949: 3.9 | 950: 3.2 | 951: 1.8 | 949: 7 |
 | legs 99 (0.1 / 0.35; 0.002) | 947: 13.0 | 948: 6.0 | 1031: 2.5 | 947: 9 |
 | arms 100 (0.2 / 0.65; 0.005) | 956: 19.2 | 957: < 0.6 | 1030: 1.2 | 956: 6 |
-| skin 107 / denim 108–109 (cloth, tier 0) | 954: 20.7 / 955: 25.4 | | | 954: 7 / 955: 25 |
+| skin 107 / denim 108 to 109 (cloth, tier 0) | 954: 20.7 / 955: 25.4 | | | 954: 7 / 955: 25 |
 | concrete 3 (1.0 / 1.85; 0.12) | 958: 8.7 | 1047: none | 991: none | 958: 0 |
 
-In the recomp 40–60 % of the head / torso / leg posts are tier 1 or 2, so its region impacts are often above 0.1 and
-several times per bail above 0.25–0.65. Ours never exceeds 0.21 in the whole log (bail 1 max 0.086).
+In the recomp 40 to 60 % of the head / torso / leg posts are tier 1 or 2, so its region impacts are often above 0.1 and
+several times per bail above 0.25 to 0.65. Ours never exceeds 0.21 in the whole log (bail 1 max 0.086).
 
 **What scale retail expects: [0, 1], the scale we already have.** The thresholds are not in an AEMS program. The poster
 picks the id by the collision material's impact bands (the AudioSurface records, `impact_band`), and the AEMS program
-only plays the id. The body bands sit inside [0, 1] (floors 0.002–0.005, tier 2 at 0.25–0.65). The concrete record's
+only plays the id. The body bands sit inside [0, 1] (floors 0.002 to 0.005, tier 2 at 0.25 to 0.65). The concrete record's
 tier 1 / 2 (> 1.0 / > 1.85) cannot be reached by a clamped region impact, and the recomp never posts 1047 / 991 in a
 bail, while 958 (> 0.12) plays 8.7 times. So retail's impacts are clamped to [0, 1] too. Re-read of `sub_82BD60C8`'s
 region loop (0x82BD68F0…0x82BD69D4) matches `skate_events::region_impacts` term by term:
@@ -3182,8 +3184,8 @@ region loop (0x82BD68F0…0x82BD69D4) matches `skate_events::region_impacts` ter
 `+4560` is the raw bone-box product that `82BEBAA8` normalizes (`SkeletonAnimationMasses::part_weights`). Same
 indices, same constants. **So the poster and the impact formula are not the gap. The input is:** ours has small
 per-step velocity changes of the ragdoll parts along the contact normal. Rough sizes (full-extent bone boxes ≈ 0.003
-arm … 0.015 torso m³): tier 2 needs Δv·n per 1/60 s step of about 1.7 m/s (torso) to 4–5 m/s (head, legs). Ours peaks
-near 2 m/s, though the regions touch the ground for 1–2 s per bail (58–114 contact frames, sliding at 3–7 m/s). In
+arm … 0.015 torso m³): tier 2 needs Δv·n per 1/60 s step of about 1.7 m/s (torso) to 4 to 5 m/s (head, legs). Ours peaks
+near 2 m/s, though the regions touch the ground for 1 to 2 s per bail (58 to 114 contact frames, sliding at 3 to 7 m/s). In
 our ragdoll the parts land and slide smoothly. Retail's give sharp per-step stops and bounces.
 
 **Not changed:** the mechanism on the audio side is already retail. Scaling the impacts or the bands would be a guessed
@@ -3200,7 +3202,7 @@ Caveats:
 1. Measure retail's impacts directly: a recomp hook logging Collision `+80..+100` (or the audio state `+496..+516`)
    and the touched parts' SkeletonState `+4048` Δv per physics step during bails. This would run alongside the
    planned `PLAY_TRACE_AUDIOX.bat bail` session (the user's session). It would say whether retail's per-step Δv is
-   really 2–3× ours, and whether that comes from the contact solve or from the bail drives.
+   really 2 to 3× ours, and whether that comes from the contact solve or from the bail drives.
    *Hook built 2026-10-03 (recomp `research-hooks`, category `audiox`; session pending).* Kinds `BAILSTEP` / `BAILREG`
    log per pass of `sub_82BD60C8`, only during the local player's bails. For each of the **8** regions with a part they
    log the impact the game wrote (Collision `+80 + 4i`; the loop runs 8 times, so `+80..+108`), |Δv·n|, the signed
@@ -3226,12 +3228,12 @@ Caveats:
      owner.~~ (Wrong: 15 of 18 sessions had the second owner, an NPC skater; the hooks now gate on local72; see "The
      per-player recomp hooks logged an NPC skater too" below.) GREC / GRECX / TREAT / SEAMPAT readers should filter by owner (GREC's published local state alternates
      too, so the TREAT / SEAMPAT local-mask bit 2 is unreliable when a second owner exists).
-   - **10 local bails**, 3.6–7.9 s from +676 rising to clearing. +677 (end) rises 1.4–4.0 s in and clears ≈ 1.0 s before
+   - **10 local bails**, 3.6 to 7.9 s from +676 rising to clearing. +677 (end) rises 1.4 to 4.0 s in and clears ≈ 1.0 s before
      +676 clears.
-   - **B+16 rises in the same frame as +676** in all 10 bails, and clears 33–34 ms before +677 clears. So the first-hit
+   - **B+16 rises in the same frame as +676** in all 10 bails, and clears 33 to 34 ms before +677 clears. So the first-hit
      byte is "bail in progress" for the whole bail, not a single first contact. Its rising edge is the bail start.
    - **B+24 is not 0.0000.** It resets to 0 at the bail start and then rises monotonically in steps about 17 ms apart
-     (8–41 steps per bail) to a final value of 0.42–1.0 (clamped at 1.0 in 3 bails). It reaches that value 0.5–4.0 s in
+     (8 to 41 steps per bail) to a final value of 0.42 to 1.0 (clamped at 1.0 in 3 bails). It reaches that value 0.5 to 4.0 s in
      and holds it until the next bail. It is an accumulated bail strength, not a per-hit value.
    - **Body posts per bail** (SPLC, window bail start −0.5 s … +676 clear; ids by tier as in the table above):
 
@@ -3265,18 +3267,18 @@ Caveats:
    - **The impact formula is confirmed line by line.** In 4763 / 4763 BAILREG lines, the impact the game wrote equals
      clamp01(max(0.001, |Δv·n| × mass × 10)) within 0.002, with Δv = SS `+4048`, n = SC `+1008`, mass = SS `+4560` and
      cfg `+164` = 10.
-   - **Update interval.** The ragdoll step runs at 60 Hz in the recomp too: step p50 16.6 ms (p10–p90 15.9–17.4) and
+   - **Update interval.** The ragdoll step runs at 60 Hz in the recomp too: step p50 16.6 ms (p10 to p90 15.9 to 17.4) and
      the SS `+5220` dt is always 0.01667. So retail's per-step Δv and ours (1/60 s) compare directly, despite the
      recomp's ~345 fps render.
-   - **|Δv·n| per step, the recomp vs ours.** The recomp, all bails of the ok runs, per region: p90 0.01–1.7 m/s, **p99 1.8–13
-     m/s, max 7.6–20 m/s** (e.g. ok run: regions 3 / 5 / 6 / 7 p99 5.6 / 6.4 / 4.2 / 3.9, max 17 / 9.9 / 14.8 / 20).
-     Ours peaks near 2 m/s. The tier-2 needs (≈ 1.7 m/s torso, 4–5 m/s head / legs at our masses) are reached
+   - **|Δv·n| per step, the recomp vs ours.** The recomp, all bails of the ok runs, per region: p90 0.01 to 1.7 m/s, **p99 1.8 to 13
+     m/s, max 7.6 to 20 m/s** (e.g. ok run: regions 3 / 5 / 6 / 7 p99 5.6 / 6.4 / 4.2 / 3.9, max 17 / 9.9 / 14.8 / 20).
+     Ours peaks near 2 m/s. The tier-2 needs (≈ 1.7 m/s torso, 4 to 5 m/s head / legs at our masses) are reached
      several times per bail in the recomp. The largest steps are contact stops: in the top 10 % per region, the
-     into-surface v_old·n (−2 … −20 m/s) mostly goes to near 0 or reverses in one step ("stop" share 25–100 %). So the
+     into-surface v_old·n (−2 … −20 m/s) mostly goes to near 0 or reverses in one step ("stop" share 25 to 100 %). So the
      gap is the physics: retail's parts hit the ground fast and stop in one step, while ours land and slide.
    - **Masses (SS `+4560`, the recomp)** by part: 1 0.0052, 3 / 7 0.00034, 4 / 8 0.0017, 5 0.0031, 9 0.0031, 6 / 10 0.0015,
      13 0.0058, 15 / 19 0.00031, 16 / 20 0.0010, 17 / 21 0.0051, 18 / 22 0.0067, 23 0.0098. They are smaller than
-     the ≈ 0.003–0.015 bone-box estimate above, so they are worth checking against ours (`part_weights`) too.
+     the ≈ 0.003 to 0.015 bone-box estimate above, so they are worth checking against ours (`part_weights`) too.
    - The bail / end bits of the stack entry match +676 / +677 (BAILSTEP fields). With the GREC-state gate, a bail of the
      second owner `40C34020` also opens the window for the local X (one 0.6 s stretch with bits 0 / 0 in run ok2). Filter
      those passes by the bits.
@@ -3302,7 +3304,7 @@ stall windows excluded. Tools: local scripts.
   - get their level from the one updater `sub_824BF268`: level(6) × 1/32767, pitch(1), raw(0), dt, 0, 1.
 - Contacts level(6) is MixMap E27 (`-600 + B[Player.2] + B[Player.0] + C[Player.8]`). It has no plant- or lift-specific
   duck: F9, the duck on Contacts.in6, feeds out3, not out6. So a lift plays at the plant's level(6). The only per-sound
-  differences are the splice records: lift id 85 is record 31 (gains up to 2.83); 89 is record 35 (members 0.35–0.40).
+  differences are the splice records: lift id 85 is record 31 (gains up to 2.83); 89 is record 35 (members 0.35 to 0.40).
 - *The gap came from the measurement.* The review's figure took the first `sk8_foley` voice within 60 ms of each push
   edge, from any record (the clothing foley plays there too). It also pooled the sessions' different material mixes.
   `left/plantlift_ids.py` matches every post to the voices of its own record's samples instead:
@@ -3331,9 +3333,9 @@ stall windows excluded. Tools: local scripts.
 - *The delay is in the data.* The off records' members carry authored delays. For example, Skate_Collisions record 835
   has group 2 at 11 ms (+ up to 25 ms random) and group 1 at 50 ms (+ up to 50 ms). The splice player honors them.
 - The recomp's PLAY lines after each off post (`left/grind_off_delay.py`, sample-matched) put the first audible member
-  at p10 / p50 / p90 = 4 / 14 / 47 ms. Its delayed groups play late as authored: d57 → 64–72 ms, d64 → 80–101 ms,
-  d162 → 176–190 ms.
-- Ours: the first member comes 0–1 frames (0–17 ms) after the post in all 7 grinds, and the 50 ms groups come 3–6
+  at p10 / p50 / p90 = 4 / 14 / 47 ms. Its delayed groups play late as authored: d57 → 64 to 72 ms, d64 → 80 to 101 ms,
+  d162 → 176 to 190 ms.
+- Ours: the first member comes 0 to 1 frames (0 to 17 ms) after the post in all 7 grinds, and the 50 ms groups come 3 to 6
   frames later.
 - `fixes/grind_cmp.py` took the first run in its list, which is in completion order, not the earliest. Fixed to take
   the earliest: the off lag p50 is 0 ms (7 / 7).
@@ -3391,14 +3393,14 @@ stall windows excluded. Tools: local scripts.
 - *Hook added (2026-10-03):* `FIRSTHIT` in the recomp's research hooks (category `audiox`, sampled from the board
   update hook, local player): B, the B+16 byte, the B+24 float and the audio state's bail / end bytes (`+676` / `+677`),
   logged when any of them changes plus once a second. It gives the timing and strength but not the writer (the hook
-  framework has no write-watch). A short bail session (4–5 different bails in the same area) is queued. Until then the first-hit message and the Contacts.in7 pulse stay
+  framework has no write-watch). A short bail session (4 to 5 different bails in the same area) is queued. Until then the first-hit message and the Contacts.in7 pulse stay
   unported (our Contacts.in7 / in8 stay 0, as with B+16 clear).
 - *Measured 2026-10-03* (the user's session 094336 and the scripted bail runs; details under "Bail density … Open 1"):
-  - B+16 rises in the same frame as the audio state's +676 at every bail start. It clears 33–34 ms before +677 clears,
+  - B+16 rises in the same frame as the audio state's +676 at every bail start. It clears 33 to 34 ms before +677 clears,
     so it means "bail in progress".
-  - B+24 resets to 0 at the bail start and accumulates in ~17 ms steps to 0.42–1.0 (clamped).
+  - B+24 resets to 0 at the bail start and accumulates in ~17 ms steps to 0.42 to 1.0 (clamped).
   - The first-hit torso post (COLLPOST from `sub_824BCEB0`, return `0x824BCFC8`) fires **once per bail**: torso 98
-    against 143, tiers 1 / 1, 0.16–0.28 s after the bail start (1.77 s once). It happens for an NPC skater's bail too
+    against 143, tiers 1 / 1, 0.16 to 0.28 s after the bail start (1.77 s once). It happens for an NPC skater's bail too
     (local72 0).
   - Port: on the rising edge of our bail flag, latch; at the first region contact with region ≠ 1 and tier ≥ 1, post
     98 / 143 once and pulse Contacts.in7. In8 = B+24 × 32767 needs the accumulated strength, whose writer is still
@@ -3420,7 +3422,7 @@ builds. e2e doesn't run the changed code: `world_sources` is not in the harness,
 
 ### Silent cliff fall: the body hits played at the board (2026-10-08, `player::contacts`)
 
-**Problem.** The user reported (2026-10-07) a silent fall: after jumping off a cliff, landing balled up
+**Problem.** Reported in play (2026-10-07), a silent fall: after jumping off a cliff, landing balled up
 or spread eagle made no sound.
 
 **Root cause.** The body poster (`Contacts::body`) posted every body-region hit at `board_position`. In that fall the
@@ -3481,7 +3483,7 @@ other `EventRow` site: `ambience`, `emitters`, `mod_rules`, `mod_voices`, `world
 
 ### Landing into a manual: retail parity checked, a per-landing diagnostic line (2026-10-08, `player::contacts`)
 
-**Problem.** The user reported (2026-10-07) no landing sound when landing in a manual, then that silent
+**Problem.** Reported in play (2026-10-07): no landing sound when landing in a manual, then that silent
 landings are not always manuals. There is no session with a manual landing in it yet, so the check works from the
 retail code.
 
@@ -3537,7 +3539,7 @@ session. The new line tells these apart from one session.
   four wheels and some roll off into the air; report any silent one with the time, then read its `AUDIO_LANDING` line.
 
 **Open questions.**
-- Which of the outcomes a silent manual landing shows in a user session (`AUDIO_LANDING`): `novoice` points at the
+- Which of the outcomes a silent manual landing shows in a play session (`AUDIO_LANDING`): `novoice` points at the
   voice cap (54cf8f5), `started` everywhere points at levels or the mix, a missing line at the physics inputs.
 - `sub_824B86E0` returns early when a game flag (`*(0x830CFDC4)` `+564`, then a hash lookup) is set for the local
   player with `+64` clear; not modeled, it would only make retail quieter.
@@ -3673,7 +3675,7 @@ holder fields, the owner bus builder and the Class_Seams function map. No code f
   assignment; the traffic 3DObjPos binding; ped model → shoe class / voice; PedBodyFall, Tazer (op 38), NPC skaters' grain bed / wheels / foley (foundation in "NPC skaters' board sounds"),
   event PA / crowds / music zones ("World sound sources").
 - Main bail body-impact sound (Bodyslide is only a layer); landing weight layer level; metal grind pick
-  (54–56) by ear; powerslide, wheel spin, push sound, fountain bank, caveman jump-on: not yet confirmed.
+  (54 to 56) by ear; powerslide, wheel spin, push sound, fountain bank, caveman jump-on: not yet confirmed.
 - Surface → grain follows retail; `Class_rolling`, tag 90, the soft-wheel grains and the FlangeSub send are ported ("Rolling leftovers: the grain chain's FlangeSub send").
 - Retail plays rolling granularly; the default path plays banded loops, `SKATE_AEMS=1` plays the native
   granular bed (player B silent until turn/slope inputs exist; FSS, graph 3, wobble not modeled).
@@ -3687,7 +3689,7 @@ holder fields, the owner bus builder and the Class_Seams function map. No code f
   (0 in free skate), so the ollie voice and the landing impact stay gated as in retail.
 - The turn input (`Turn` animation attribute) is almost binary in our engine (29 % of riding frames at 1.0 vs
   retail 16 %; 7 % in between vs 25 %): carving layers trigger too easily (user, 18:02 build). Animation side.
-- The interim layer still bypasses the native host's 6→2 fold (~3–6 dB above native voices of the same per-voice
+- The interim layer still bypasses the native host's 6→2 fold (~3 to 6 dB above native voices of the same per-voice
   level); the send buses (distance cue) are not modeled.
 - User listening check 2026-10-02 (native build 16:59): rolling "too loud" and "not in sync", grinds "not the
   same sound"; see "Board contacts, skid and squeaks; the end-to-end PoC comparison" for what the measurements
@@ -3704,8 +3706,8 @@ holder fields, the owner bus builder and the Class_Seams function map. No code f
 - Buses (2026-10-02): the FlangeSub effect returns (GRINDS routes to one), reverb-zone emitters (type 5), the grain
   chain's graph-2 env send, the Splice voices' own Send A (retail Skate_Collisions median 0.0146) and Collision SubMix,
   sense_of_speed's FXWET0 (retail median 0.015, ours 0), the reverb module's timer delay; SFX Master's DCl0 level.
-- The riderless-board gate (states 300 / 500–502 report no wheels) rests on retail's measured record; the writer of
-  record +152 bits 20–22 is not located.
+- The riderless-board gate (states 300 / 500 to 502 report no wheels) rests on retail's measured record; the writer of
+  record +152 bits 20 to 22 is not located.
 - rodio 0.20's spatial panning is mirrored (the default path still uses it; native mode swaps the ears).
 - 19:38 air tricks #1 / #3: the audible in-air voice is retail's wheel spin-down; a retail ollie at ~30 km/h would
   settle whether ours sounds like it.
@@ -3741,15 +3743,15 @@ splash is native".)
 
 ### Seam-hit prominence: closed (2026-10-03)
 
-The remaining 2–5 dB gap between our seam hits and the recomp's capture (after the 110 ms alignment fix) has no
+The remaining 2 to 5 dB gap between our seam hits and the recomp's capture (after the 110 ms alignment fix) has no
 mechanism. Pitch, per-voice level, bus, voices per hit and the bed spectrum all match. The user closed it as a
 likely recomp artefact: the recomp's frame rate is uncapped, its audio thread stalls, and its capture includes
 ambience and the other seam voices. The user hears the seams as "WAY BETTER". No levels were changed.
 
 ### Interim cue tables retired; the water splash is native (2026-10-03, `player::footsteps::Splash`)
 
-After the listening check of build 04:20 the user asked to remove the interim cues, then, on hearing some were
-still in use, ruled that the work is not done while they are. Decisions: splash: port it natively first;
+After the listening check of build 04:20 the interim cues were to be removed, and the work was not done
+while any of them was still in use. Decisions: splash: port it natively first;
 the riding bed: remove it, then check it against the recomp; installs without the data: require it (no fallback).
 
 **Listening (2026-10-03, bin\ 10:06, session `state_20261003_101640`, 0 malformed):** no difference from retail
@@ -3780,8 +3782,8 @@ right.
   `sub_82498140` sends [OffBoard level(13) (entry) / level(16) (board) / 32767, pitch(14) / 4096, raw(0) × 360/65535,
   dt, 0, 1] and the env send level(15) / 32767 (as the grind on / off sounds: the last update's env level is latched
   at each start). A sound that ended is released.
-- Cross-check: 1197 is the container of **record 869**, which is exactly the sound the user found by ear (476–478,
-  with 169 at 75 % and one of 171 / 172). 1187 → record 868 (170–172 + 169); 1198 → record 870 (473–475, the set the
+- Cross-check: 1197 is the container of **record 869**, which is exactly the sound the user found by ear (476 to 478,
+  with 169 at 75 % and one of 171 / 172). 1187 → record 868 (170 to 172 + 169); 1198 → record 870 (473 to 475, the set the
   user had rejected for small body falls: retail plays it for the board). The 2026-10-01 measured retail splash
   (475 + 478 + 172 + 169) is 1197 + 1198.
 - Port: `skate_audio::player::footsteps::Splash` (state `in_water` / `under_water` / `board_in_water`, set in
@@ -3794,11 +3796,11 @@ right.
   (≈ 0.45), 16 = 14401, env 15 = 862, pitch 14 = 4086.
 
 **2. The riding bed removed, checked against the recomp.** Under native the random bed still played Skate_Collisions
-947–968 and sk8_foley 62 / 73 / 74 / 84 / 85 / 88 / 89 as interim voices. All of that is gone (below). Riding = GREC
+947 to 968 and sk8_foley 62 / 73 / 74 / 84 / 85 / 88 / 89 as interim voices. All of that is gone (below). Riding = GREC
 / state-log context roll + carve, audible voices (> 0.002), first-voice levels
 (local scripts `bed_vs_recomp.py`, `riding_posters.py`):
 
-| per riding second | the recomp (6 sessions, 682 s) | ours native (5 user sessions, 229 s) | the removed bed (expected, same frames) | ours before (native + bed) |
+| per riding second | the recomp (6 sessions, 682 s) | ours native (5 play sessions, 229 s) | the removed bed (expected, same frames) | ours before (native + bed) |
 |---|---|---|---|---|
 | Skate_Collisions voices | 8.95 | 2.80 | 5.78 | 8.58 |
 | Skate_Collisions Σg² | 0.424 | 0.218 | 0.120 | 0.338 |
@@ -3824,13 +3826,13 @@ poster (the recomp, riding):
   0 malformed lines; summary `tools/recomp-trace/collision_posts.py`).* Each line has the posting
   function (from the return address), its object, the object's audio state `[object+32]`, the GREC owner of that state,
   `[[object+28]+72]` (local72), the materials, the tiers and the caller chain. Findings:
-  - **Clean pushing and carving on open ground: no body posts from the local rider.** Segment 1 (straight, 25.6–35.6
+  - **Clean pushing and carving on open ground: no body posts from the local rider.** Segment 1 (straight, 25.6 to 35.6
     s) had none. Every local body-poster post (31, local72 = 1, owner `40C33020`) came in bursts at 52.7 s and
-    70.5–74.8 s, when the rider brushed and hit a rock wall at the edge of the park (screenshots). They paired legs 99
-    (tiers 0–2) against materials 2 / 65 / 143 with the denim cloth 108 / 143.
+    70.5 to 74.8 s, when the rider brushed and hit a rock wall at the edge of the park (screenshots). They paired legs 99
+    (tiers 0 to 2) against materials 2 / 65 / 143 with the denim cloth 108 / 143.
   - **The other owner is an NPC skater.** The second GREC owner `40C34020` (doc above) posts with local72 = 0 through its
     own Contacts object. Its bail at ≈ 38 s produced the run's body burst (39 posts, 34 body SPLC 956 / 954 / 955 /
-    947 at 38.2–38.4 s) while the local rider rode normally. So `[[object+28]+72]` tells the local rider from other
+    947 at 38.2 to 38.4 s) while the local rider rode normally. So `[[object+28]+72]` tells the local rider from other
     skaters, where GREC's `[[owner+16]+72]` does not.
   - Deck impacts (`sub_824BD000`, deck 95 against the ground): local 1.28/s, the NPC 0.34/s.
   - The 48-byte message's +32 / +36 words are not SPLC ids: mostly 0, otherwise 4-hex-digit values, e.g. 0x6590. The
@@ -3838,9 +3840,9 @@ poster (the recomp, riding):
   - Conclusion: while riding, retail's body-material sounds come from other skaters' bails and from the rider touching
     walls, not from riding contacts. Ours having ~none on open ground matches. The 1.7/s in the user's riding
     sessions likely include NPC skaters (no COLLPOST in those sessions; the session review's PCU / park sessions had
-    AI skaters). To check in a user session: `PLAY_TRACE_AUDIOX.bat` now logs COLLPOST.
+    AI skaters). To check in a play session: `PLAY_TRACE_AUDIOX.bat` now logs COLLPOST.
 - **sk8_foley:** every poster is ported. The rates differ with riding style. The recomp's riding has 0.42 plant /
-  lift posts per second; ours 0.19 / 0.16 (the user confirmed the 19 plants are correct; they did not ride fast). Push-driven
+  lift posts per second; ours 0.19 / 0.16 (the 19 plants are correct; the ride was not fast). Push-driven
   sounds scale with that: the Clothing push foley 74 / 73 (ours 0.16/s, the recomp 0.79/s) and the on-board
   footsteps. Shoe scuffs 94 / 95: ours 1.61/s, the recomp 2.71/s (both p50 0.061). The pedestrians' sk8_foley 62 / 63
   (0.53/s in the recomp, `SFXObj_PedestrianSFX`) are a world layer we can't have yet. No mechanism gap found; not
@@ -3923,8 +3925,8 @@ with Δv·n = v_new·n − v_old·n from each line, clamp01(max(0.001, |Δv·n| 
   negative ones; above 0.1 it is 8 of 166, above 0.25 4 of 46.
 - What it does to ours: about a quarter of the above-floor region contacts read 0.001, under every body floor (0.002
   head / torso / legs, 0.005 arms) and the concrete floor (0.12). Those contacts post nothing. It barely touches tier 1
-  / 2 (5 % of the impacts above 0.1). So it costs mostly tier-0 posts: a small part of the 4–5× gap, which stays the
-  ragdoll's small per-step Δv (open items 1–2).
+  / 2 (5 % of the impacts above 0.1). So it costs mostly tier-0 posts: a small part of the 4 to 5× gap, which stays the
+  ragdoll's small per-step Δv (open items 1 to 2).
 - Not changed (this task was report-only). The fix is audio-side, not physics: `along.abs()` in `region_impacts`
   (the doc's "matches term by term" missed the `vandc`). It changes the bail renders, so it needs the user's go.
   *Applied 2026-10-03 with the user's approval: see "Region impacts take |Δv·n|" below.*
@@ -3932,7 +3934,7 @@ with Δv·n = v_new·n − v_old·n from each line, clamp01(max(0.001, |Δv·n| 
 ### The per-player recomp hooks logged an NPC skater too; measurements re-checked (2026-10-03, recomp hooks + analysis; no engine change)
 
 **Problem.** GREC / GRECX / FIRSTHIT / SKID / TREAT / SEAMPAT / SEAMHIT were meant to log the local rider only. Once an
-NPC skater spawned (20–80 s into a session), they also logged its board, treatment and seams objects, interleaved per
+NPC skater spawned (20 to 80 s into a session), they also logged its board, treatment and seams objects, interleaved per
 frame. The earlier note "earlier sessions had one owner" was wrong: 15 of the 18 sessions with these hooks had the
 second owner (local script `owner_scan.py`); only `all_20261002_204336`, `all_20261002_232153` and
 `bailrun_verify_20261003_095507` are clean. In `all_20261002_180430` (the bed-level session) the NPC owner is 227,295 of
@@ -3962,21 +3964,21 @@ scripts in the same folder; the local object is the first one each trace logs, c
 
 | measurement (session) | as published | local rider only | conclusion |
 |---|---|---|---|
-| Retail turn input: share of riding frames at full / in between (180430) | 16 % / 25 % | **17 % (0.95–1.0, median 0.992) / 8 %**; release ≥ 0.9 → 0 in a median 34 ms | **Changes.** The 25 % was the NPC's steering (81 % of its frames in between). Retail's local input is as binary as ours (29 % / 8 %, release 50 ms in `state_20261002_181631`). |
+| Retail turn input: share of riding frames at full / in between (180430) | 16 % / 25 % | **17 % (0.95 to 1.0, median 0.992) / 8 %**; release ≥ 0.9 → 0 in a median 34 ms | **Changes.** The 25 % was the NPC's steering (81 % of its frames in between). Retail's local input is as binary as ours (29 % / 8 %, release 50 ms in `state_20261002_181631`). |
 | I vs \|turn\| medians 0.1 / 0.3 / 0.5 / 1.0 (180430) | 0.066 / 0.185 / 0.30 / 0.60 | 0.062 / 0.180 / 0.301 / 0.600 | Holds. Retail's I is 0 by 50 ms after the input reads 0 (p90 0.000, 366 releases). |
-| Wheel-0 material changes while rolling (180430, `grec_material.py`) | 0.9 /s | **0.45 /s** (keep rates 100 % / 96 % unchanged) | Value changes; the fix it supported (materials from the wheel lines; ours was 5–9 /s) holds and is stronger. The comment in `skate_events.rs` (≈ line 543) still says 0.9. |
+| Wheel-0 material changes while rolling (180430, `grec_material.py`) | 0.9 /s | **0.45 /s** (keep rates 100 % / 96 % unchanged) | Value changes; the fix it supported (materials from the wheel lines; ours was 5 to 9 /s) holds and is stronger. The comment in `skate_events.rs` (≈ line 543) still says 0.9. |
 | Trucks: neither running / (1,0)↔(0,1) swaps (180430, `grec_running.py`) | 621 of 310 k / 39 k swaps | **9 of 233 k / 86 direct swaps** (+ ~310 through both-running) | "Never stops the last sounding truck" holds. The 39 k swaps were the two owners alternating; the hand-over is rare. |
-| Clean straight-roll level(1) per material (180430) | 0.219 (mat 2, 5–10), 0.21 (40, 10–15), 0.229–0.244, 0.245–0.25 | 0.219, 0.215, 0.228–0.246, 0.243–0.250 | Holds (ours within ~1 dB). Material 65's low 5–15 km/h values (0.079 / 0.024) were the NPC; local 0.208. |
-| Manual rows gain A, 10–50 km/h (180430) | 0.141–0.157 | 0.139–0.158 | Holds. |
+| Clean straight-roll level(1) per material (180430) | 0.219 (mat 2, 5 to 10), 0.21 (40, 10 to 15), 0.229 to 0.244, 0.245 to 0.25 | 0.219, 0.215, 0.228 to 0.246, 0.243 to 0.250 | Holds (ours within ~1 dB). Material 65's low 5 to 15 km/h values (0.079 / 0.024) were the NPC; local 0.208. |
+| Manual rows gain A, 10 to 50 km/h (180430) | 0.141 to 0.157 | 0.139 to 0.158 | Holds. |
 | Class_Seams cadence (223306, `seampat.py`) | calls every 2.9 ms, frame field 2.5 ms; speed changes 18 %, positions 37 % | 3.0 ms, 3.0 ms; 19 %, 41 % | Holds (~3 ms pulses). The old `mask & 2` filter kept only 14,861 of 33,785 local calls. |
-| Pattern 11 hits (223306) | 15–21 /s at 20–40 km/h | 15–29 /s | Holds (sparse sidewalk = short pulse). |
+| Pattern 11 hits (223306) | 15 to 21 /s at 20 to 40 km/h | 15 to 29 /s | Holds (sparse sidewalk = short pulse). |
 | Grid hits on a cell change of that wheel (223306, `seamhit_match.py`) | 400 of 520 | 2,677 of 3,156 (85 %); pattern 11: 470 of 619 | Holds. |
 | TREAT replay, air-time +236 changes (223306), sense_of_speed replay (223613) | 860 of 5,094 | same | Already filtered by object (`40C581A0`, `40C33020`). The "57,323 lines" count includes the NPC (local 33,786, ~305 /s). |
 | Clean carves A/(1−I), B/I; bed per material (`review/bed.py`) | n/a | n/a | Already filtered by owner (`rlib` / local owner). |
 
 **Not separable:** voice-based figures (PLAY, SPLC: the riding Skate_Collisions / sk8_foley rates, seam voice rates
 and levels) include an NPC's sounds whenever one was near, and these sessions have no COLLPOST. That was already noted
-for the 1.7 /s body posts; a user session with `PLAY_TRACE_AUDIOX.bat` (COLLPOST) settles it.
+for the 1.7 /s body posts; a play session with `PLAY_TRACE_AUDIOX.bat` (COLLPOST) settles it.
 
 **Open items (no engine change made):**
 - "(1) Carving": the turn input is not the difference. If ours really keeps I up for ~13 frames after the stick
@@ -4033,11 +4035,11 @@ calls), and the bail hook measured the ragdoll pass at 60 Hz in the recomp too. 
 | three banks (Collisions + Metal + Bodyslide) voices / bail | 52.0 | 48.5 | 29.0 | 28.8 |
 | three banks Σg² / bail | 1.895 (1.95, 1.84) | 2.114 (1.74, 2.49) | 0.954 | 0.997 |
 
-The longer cooldown removes 11–14 % of the body messages, far less than the "up to 2×" bound: in our bails few
-regions are hit again within 0.25–0.5 s. The voice counts drop slightly. Σg² moves both ways, because the posts that
+The longer cooldown removes 11 to 14 % of the body messages, far less than the "up to 2×" bound: in our bails few
+regions are hit again within 0.25 to 0.5 s. The voice counts drop slightly. Σg² moves both ways, because the posts that
 remain fall on different steps of the impact curve (bail 2 of 084712 now posts on a stronger step: peak 0.715 →
 0.976). The bail-density gap against the recomp (≈ 208 Skate_Collisions voices, Σg² 4.7 per bail) stays. Its cause is
-the ragdoll's per-step Δv (open items 1–2) and, for a quarter of the floor crossings, the missing |Δv·n| (section
+the ragdoll's per-step Δv (open items 1 to 2) and, for a quarter of the floor crossings, the missing |Δv·n| (section
 above). The recomp's post counts are inflated by its ~345 fps cadence (cooldown ≈ 43 ms there), so it is not the
 reference for this rate either; the console's 0.5 s is.
 
@@ -4045,8 +4047,8 @@ reference for this rate either; the console's 0.5 s is.
 `crates/skate-game/src/game_audio/{player_audio,e2e,npc_skaters}.rs`.
 
 **Open.** The deck-impact poster `sub_824BD000` has the same shape (a 6-frame cooldown counted per process), and the
-other Contacts / component processes still run per 60 Hz step. Not changed here (not asked; extending the rule is the
-user's call).
+other Contacts / component processes still run per 60 Hz step. Not changed here (extending the rule is a
+separate decision).
 
 ### NPC skaters' second grain bed (2026-10-03, `grain::GrainBed`, `Runtime::npc_grains`, `game_audio/{grain_bed,npc_skaters}.rs`)
 
@@ -4095,7 +4097,7 @@ bed. The local tests (`[owner+16]+72`) in the bed's helpers, read one by one:
   retail builds none for the NPC). A bed on a shared generator renders exactly like one owning that state, and its own
   generator never moves.
 - `npc_skaters::tests::npc_skater_rolls_on_its_own_grain_bed` (real install; the synthetic pass of the existing NPC
-  test): the second bed binds `concrete_smooth_soft` (local wheels hard → soft member), 2–4 voices while held, record
+  test): the second bed binds `concrete_smooth_soft` (local wheels hard → soft member), 2 to 4 voices while held, record
   A gain 0.004 at 29 m → 0.096 at 10 m → 0.009 at 29 m (the instance's MixMap distance roll-off), nothing after the
   release, the local bed never bound. In the air before the rail, the fixture's "no material" wheels rebind
   `asphalt_smooth_soft` (surface 3): the routing's known UNCERTAIN air behavior (grain spec §2.10).
@@ -4125,7 +4127,7 @@ bed. The local tests (`[owner+16]+72`) in the bed's helpers, read one by one:
 
 ### Region impacts take |Δv·n|; the deck poster on the console cadence (2026-10-03, user-approved follow-up)
 
-The user approved both follow-ups of the sections above: retail's |Δv·n| and the console cadence for the deck poster.
+Both follow-ups of the sections above are in: retail's |Δv·n| and the console cadence for the deck poster.
 
 **1. |Δv·n| in `skate_events::region_impacts`.**
 - Change: `along = (Δv · n).abs()`, matching the `vandc128` sign mask in `sub_82BD60C8`. A part pulled away from the
@@ -4139,7 +4141,7 @@ The user approved both follow-ups of the sections above: retail's |Δv·n| and t
 - **The e2e can't show it.** The harness replays the impacts the game logged (`rimp0..5`), and the two bail sessions
   were logged with the signed formula. Re-rendered 084712 / 101640 at `E2E_FPS=60` with the new build (and the deck
   cadence off): byte-identical to the current state. So the per-bail change (Skate_Collisions voices, Σg², tiers) needs
-  a new user session with this build.
+  a new play session with this build.
   - What it acts on: in the logs, contact region-frames at the 0.001 floor are 1,035 of 1,237 (084712) and 649 of
     1,042 (101640), after the 4-step max. Some of these are negative steps that will now read their |Δv·n|.
   - In the recomp, 26 % of the above-floor steps are negative, mostly small: 8 of 166 above 0.1.
@@ -4200,8 +4202,8 @@ The user approved both follow-ups of the sections above: retail's |Δv·n| and t
 
 Spec: `audio-specs/ragdoll-contact-spec.md` (retail mechanism, ours, decision points). Summary:
 
-- **The retail Δv figures above (p99 1.8–13 m/s, max 7.6–20) are not comparable with our bails.** The scripted runs at
-  the Mega-Park spawn bailed into the gap or slid down the MegaRamp roll-in, so the body hit at 11–23 m/s (screenshots;
+- **The retail Δv figures above (p99 1.8 to 13 m/s, max 7.6 to 20) are not comparable with our bails.** The scripted runs at
+  the Mega-Park spawn bailed into the gap or slid down the MegaRamp roll-in, so the body hit at 11 to 23 m/s (screenshots;
   e.g. foot v·n −23 → −12 → −1 m/s). In the ordinary-height tumbles of run `bailx3_20261003_110208` (first 2 s of each
   bail) retail's |Δv·n| is p90 2.3, max 3.7 m/s, approach speeds ≥ −4.3 m/s: the size of ours. The ragdoll solve
   (Horus solver, 50 iterations, restitution 0, ragdoll friction 0.9, angular drag 0.5 × 60, ragdoll masses) is ported in
@@ -4217,14 +4219,14 @@ Spec: `audio-specs/ragdoll-contact-spec.md` (retail mechanism, ours, decision po
 - **Not changed** (needs the user's go): port the curve in `skate_events` (audio only; skate-core untouched), together
   with the |Δv·n| abs and the body poster's 30 fps cadence; then re-measure bail density against the recomp.
   *Ported 2026-10-03 (the user's go): see "The bridge's speed curve on the body impacts" below.*
-- Script: `bail_ledge.txt` now uses `lt rt l3 r3` (6 / 6 bails; user tip), with an X jump + mid-air `l3 r3 lt rt` fallback.
+- Script: `bail_ledge.txt` now uses `lt rt l3 r3` (6 / 6 bails), with an X jump + mid-air `l3 r3 lt rt` fallback.
 
-### The bridge's speed curve on the body impacts (2026-10-03, user decision "Port it"; `player::contacts`, `skate_events`)
+### The bridge's speed curve on the body impacts (2026-10-03; `player::contacts`, `skate_events`)
 
-The user decided (2026-10-03): port retail's speed curve on the body impacts ("Port it"); the ragdoll physics item is
+Decided (2026-10-03): port retail's speed curve on the body impacts; the ragdoll physics item is
 closed with no physics change.
 
-**Listening before the curve** (user, session `state_20261003_110725`, build with |Δv·n| and the body / deck posters on
+**Listening before the curve** (session `state_20261003_110725`, build with |Δv·n| and the body / deck posters on
 the console cadence, no curve): "bails sounded good, a bit soft like you said. Deck hits sound really good and seem to
 be either equal to retail or almost perfect to retail." The deck hits are approved, so the curve must leave the deck
 posts alone (shown below).
@@ -4243,7 +4245,7 @@ posts alone (shown below).
 - **Units.** The entry's `+108` is written by `sub_827A1B78`: the length (`vmsum3fp128` + `vrsqrtefp128` with two
   Newton steps) of the vector at `[r30 + 36] + 16`. That is SystemReckoning `+16`, the COM velocity, in m/s. It is the
   same quantity as our `AudioState::com_speed()` (the footsteps' walk curve reads it too).
-- The BANDQ floor queries agree with m/s. A lying body posts 0.00101–0.00116, i.e. ×1.0–1.16, and the graph gives that
+- The BANDQ floor queries agree with m/s. A lying body posts 0.00101 to 0.00116, i.e. ×1.0 to 1.16, and the graph gives that
   below 0.37 m/s.
 - **Interpolation** (`sub_82481E10`, already ported for the footsteps' 16-point curves):
   - below x0 → y0; from x7 on, or for an unordered input → y7;
@@ -4319,7 +4321,7 @@ bail clear, as the recomp's 094336 summary; voices / Σg² = `bails_cmp.py`, −
 | three banks Σg² | ≈ 5.1 | 1.79 → 2.52 | 0.98 → 1.03 | 1.58 → 1.78 |
 | peak impact the poster read (max over the bails) | 4.9 (bailx3) | 0.21 → 1.03 | 0.32 → 1.59 | 1.00 → 5.00 |
 
-- What changed: the tier-1 / 2 hits and concrete 1047 now occur. The posts per bail rise 30–60 %: floor contacts
+- What changed: the tier-1 / 2 hits and concrete 1047 now occur. The posts per bail rise 30 to 60 %: floor contacts
   0.001 × 5 = 0.005 pass the arm floor, and more regions clear their bands.
 - Concrete 991 (> 1.85, i.e. a region impact > 0.37 while moving) still doesn't occur in our bails.
 - The gap to the recomp's 71 posts stays, but the recomp is not the reference for counts. Its ~345 fps cadence makes
@@ -4363,15 +4365,15 @@ bail clear, as the recomp's 094336 summary; voices / Σg² = `bails_cmp.py`, −
 - So the recomp's I is back to 0 in ~10 calls ≈ 30 ms. That is the "0 by 50 ms" figure, a recomp artefact. On the
   30 fps console the same 10 steps take ~333 ms.
 - Ours: `TurnIntensity::step` with `frames = dt × 60` takes 0.06 per 1/60 s.
-  - In 110725 / 101640 our input (the animation's Turn) falls from ≥ 0.9 to 0 in 3 frames (p50; p90 4–5), like
-    retail's 34–50 ms.
-  - Our I then reaches 0 in 8 frames (p50; p90 9–10, simulated from the log at cap 0.6): the "~13 frames" from the
+  - In 110725 / 101640 our input (the animation's Turn) falls from ≥ 0.9 to 0 in 3 frames (p50; p90 4 to 5), like
+    retail's 34 to 50 ms.
+  - Our I then reaches 0 in 8 frames (p50; p90 9 to 10, simulated from the log at cap 0.6): the "~13 frames" from the
     release start.
   - That is already half the console's time, not a linger.
 - The retail mechanism on the console-cadence rule would be 0.06 per console frame (`frames = dt × 30`; the brake slew
   `BRAKE_STEP` has the same shape). That doubles our fall time to ≈ 330 ms and changes the rolling bed in every riding
-  scenario. Not changed: it is the opposite of the reported symptom and needs the user's call.
-  **Decided 2026-10-03 ("lets go for like retail"): see "The turn and brake slews on the console cadence" below.**
+  scenario. Not changed: it is the opposite of the reported symptom.
+  **Decided 2026-10-03, as retail: see "The turn and brake slews on the console cadence" below.**
 
 **Leftovers.**
 - `skate_events.rs`: the wheel-material comment now says 0.45 changes / s (local rider only).
@@ -4388,7 +4390,7 @@ bail clear, as the recomp's 094336 summary; voices / Σg² = `bails_cmp.py`, −
 
 ### The turn and brake slews on the console cadence (2026-10-03; `grain::board::OwnerSlews`, `game_audio/grain_bed.rs`)
 
-Decision on the open item of "The turn intensity after release" above: do it like retail.
+Decided on the open item of "The turn intensity after release" above: as retail.
 
 **Retail's mechanism (TU3 recompilation, reference only).**
 - The SkateBoard process `sub_824C6A78` (vtable `0x822FC780`, called with the frame's dt in f1) runs, in order:
@@ -4481,12 +4483,12 @@ row at the peak; the eight sessions pooled; `E2E_FPS=60`, the same at 30):
 |---|---|---|
 | turn, peak ≥ 0.5 | n 193, p50 217 ms, p90 400 ms | n 61, p50 367 ms, p90 800 ms |
 | turn, peak ≥ 0.3 | n 320, p50 167 ms, p90 300 ms | n 168, p50 267 ms, p90 500 ms |
-| brake (sessions, n 2–3) | 333 ms | 517–533 ms |
+| brake (sessions, n 2 to 3) | 333 ms | 517 to 533 ms |
 | brake20 scenario | 1 → 0 in 333 ms, 0 → 1 in 333 ms | 667 ms each (the scenario ends at 0.25, 30 rows after the release) |
 | turn from the cap 0.6, input to 0 (theory) | 11 steps = 183 ms | 10 console frames = 333 ms (+ 1 for the f32 remainder) |
 
 - Fewer releases reach 0 after: with the slower fall the rider often turns again before I is back at 0.
-- The long tails (≈ 1–5 s) are slow input ramps, not the slew.
+- The long tails (≈ 1 to 5 s) are slow input ramps, not the slew.
 
 **Files.** `crates/skate-audio/src/grain/board.rs`,
 `crates/skate-game/src/game_audio/{grain_bed,native,npc_skaters,e2e}.rs`.
@@ -4528,17 +4530,17 @@ our grind tags at the same places:
 
 | retail material B | positions (x, z) | our tag there | GRINDS samples, retail | Skate_Metal voices, retail |
 |---|---|---|---|---|
-| 65 | (255, −257), (198, −206), (150, −213), (259, −239…−189) | 66 | 13–23 | 0 in 17 grinds |
-| 2 | (149, −390), (266, −246), (230, −232) | 3 | 13–23 | 0 |
-| 4 | (175, −116) | 5 | 4–8, 14 | 0 |
-| 15 | (237, −413), (84, −403) | 16 | 55–65 | 5–17 per grind |
+| 65 | (255, −257), (198, −206), (150, −213), (259, −239…−189) | 66 | 13 to 23 | 0 in 17 grinds |
+| 2 | (149, −390), (266, −246), (230, −232) | 3 | 13 to 23 | 0 |
+| 4 | (175, −116) | 5 | 4 to 8, 14 | 0 |
+| 15 | (237, −413), (84, −403) | 16 | 55 to 65 | 5 to 17 per grind |
 
 Every retail value is our tag − 1. Retail also never reads 66 or 3 here.
 
 Our replay of the session's tag-66 grinds (e2e, `E2E_FPS=60`):
-- before: GRINDS 55–65 (the metal layer) plus 3–11 Skate_Metal voices per grind;
-- after: GRINDS 13–23, no Skate_Metal, as retail;
-- tag 16 rails: unchanged (GRINDS 55–65 plus Skate_Metal).
+- before: GRINDS 55 to 65 (the metal layer) plus 3 to 11 Skate_Metal voices per grind;
+- after: GRINDS 13 to 23, no Skate_Metal, as retail;
+- tag 16 rails: unchanged (GRINDS 55 to 65 plus Skate_Metal).
 
 **Change.**
 - `skate_events::audio_state`: `grind_material = material_of_tag(Grinds+216)`, as the wheels, the deck and the feet
@@ -4673,7 +4675,7 @@ eval/tests.rs,formats/abk.rs,runtime.rs,dsp/pan.rs}`, `skate-audio/tests/render_
 - The world / NPC hosts keep NodeIds across `unload_map_banks` (not fixed here; the world build-out step).
 - Needs the user's listening check at a low or uneven frame rate (pushes) and after a menu pause.
 
-### World audio hook-in, phases P0–P2: the map-change fix, the engine / mod surface, the dev test mod (2026-10-03, headless)
+### World audio hook-in, phases P0 to P2: the map-change fix, the engine / mod surface, the dev test mod (2026-10-03, headless)
 
 Full write-up, field tables and examples: [doc 15](15-world-audio.md). Design: `audio-specs/world-audio-hookin-spec.md`.
 
@@ -4697,7 +4699,7 @@ Full write-up, field tables and examples: [doc 15](15-world-audio.md). Design: `
     to the pre-refactor capture, and the builder equals `observe` on every step.
   - `AudioState::rolling(&LiteSkater)` is the documented minimal fill for skaters not simulated with the player's
     physics.
-- **User decisions included** (2026-10-03):
+- **Decisions included** (2026-10-03):
   - mod cars may opt in to retail traffic engine sounds (`body=`);
   - remote multiplayer players take the NPC skater instance, first in the list (non-retail; a lite state with the
     ground's material);
@@ -4708,7 +4710,7 @@ Full write-up, field tables and examples: [doc 15](15-world-audio.md). Design: `
   objects per mod, 64 in all; an object is parked after 0.5 s without updates; everything is cleaned up on disable,
   reload or failure. The existing `sdk.audio.*` is unchanged.
 - **P2, the dev test publisher** `mods/world-audio-test/`:
-  - 16 cars (c00–c08 records, honks, skids, F8 alarm);
+  - 16 cars (c00 to c08 records, honks, skids, F8 alarm);
   - 20 peds (walk / jog / run, warn / cheer / slam);
   - a ghost NPC skater replaying a window of one of the user's state logs (`logs/<name>.tsv` or
     `SKATE_AUDIO_STATE_LOGS`);
@@ -4722,9 +4724,9 @@ Full write-up, field tables and examples: [doc 15](15-world-audio.md). Design: `
   Treatment are local only; OffBoard creates packets but plays no steps. Instance 1 changes hands often (12× in
   74 s).
 
-### A/B switches removed (2026-10-03, user decision; separate change after the world audio P0–P2)
+### A/B switches removed (2026-10-03; separate change after the world audio P0 to P2)
 
-**Decision (the user):** remove the 15 verdict-settled A/B env switches. Their ON behavior becomes the only
+**Decision:** remove the 15 verdict-settled A/B env switches. Their ON behavior becomes the only
 behavior.
 
 **Removed:**
@@ -4773,9 +4775,9 @@ per-tick seams.
   They now call `seam_frame` before each pass, as `mixmap_frame` does, and pass with the same picture (pattern 11
   at 10 / 20 / 30 km/h: 39 / 67 / 93 voices; brick: all 16 samples).
 
-### World audio P3–P5: ped speech plays, the NPC instance's wheels / clothing / grunt, traffic, retail's order (2026-10-03, headless)
+### World audio P3 to P5: ped speech plays, the NPC instance's wheels / clothing / grunt, traffic, retail's order (2026-10-03, headless)
 
-Full write-up: [15](15-world-audio.md), section "P3–P5". In short:
+Full write-up: [15](15-world-audio.md), section "P3 to P5". In short:
 
 - **Ped speech plays.** It goes through the speech manager, the library and the living world's two streams
   (interrupt by tuning `+13` / `+14`, a 16-request queue, the 200 / 60-frame cut).
@@ -4812,8 +4814,8 @@ Full write-up: [15](15-world-audio.md), section "P3–P5". In short:
 Full write-up: [15](15-world-audio.md), section "Gaps closed". In short:
 
 - **Tazer** (`SFXObj_Tazer` decoded): `c_tazer` held while the ped tazes. Recomp 164620: 19 starts per 2 s hold
-  against 10 / 20 / 19, the same gaps (192 / 192 / 128 / 96 ms vs 190 / 190 / 130 / 90–100) and order, first-start
-  gain recomp / ours 0.85–1.00.
+  against 10 / 20 / 19, the same gaps (192 / 192 / 128 / 96 ms vs 190 / 190 / 130 / 90 to 100) and order, first-start
+  gain recomp / ours 0.85 to 1.00.
 - **PedBodyFall** (decoded; trigger = the animation's `BodyFallType`): 75 recorded starts (Splice, not POST);
   containers 73 / 73 by type; voice gain recomp / ours p50 0.79.
 - **Speech:** the stream voice's PEAK = azimuth curves (6 / 6 recomp pairs on them); the per-voice float; the
@@ -4889,7 +4891,7 @@ running. A full world (about 85 voices) roughly tripled the render. The rule for
 output, measured before and after, and an adversarial review of every change.
 
 **Identity reference.** `p2base` (a4ec831) and `p2pre` (the tree before this pass) are byte-identical to each
-other. Every state of the pass was compared with them: 13 e2e scenarios + 8 user sessions, `row` and
+other. Every state of the pass was compared with them: 13 e2e scenarios + 8 play sessions, `row` and
 `fps300`, 84 outputs per run.
 
 The data-gated world / NPC / speech tests were also run before and after:
@@ -4900,25 +4902,25 @@ Their printed tables were diffed; only the elapsed-time lines differ.
 
 **Timing method.** Other builds and runs used the machine during the pass, so the timing of a whole bench
 run was unusable (one reference run came out +30 % p50 with identical output). Before / after numbers come
-from saved test binaries run alternately (A B A B …, 3–4 rounds):
+from saved test binaries run alternately (A B A B …, 3 to 4 rounds):
 - two whole sessions (`real_143434`, `real_115334`, 180,638 blocks) in `row` mode;
 - the full-world host bench: 64 vehicles + 64 peds, full pools, 88.5 voices and 39 instances per block.
 
 All timing runs used one local measurement patch on both sides. The patch is a counting allocator plus
 per-block walk / voices / allocation stats in the e2e harness and a timed world-host test, and it was never
-landed. Rounds that another build disturbed show up as one side jumping by 15–40 %. They are named
+landed. Rounds that another build disturbed show up as one side jumping by 15 to 40 %. They are named
 below and not counted.
 
 | # | Change | Result | Kept |
 |---|---|---|---|
 | 0 | `AUDIO_TIMING` render load per block: `block_voices` (mixer voices), `block_instances` (live AEMS instances), `block_grains` (grain voices), as `name=max/avg×blocks` | output identical; `audio_timing_summary.py` prints them | yes |
-| 1 | Render allocations: the subscriber lists read in place (`call_function`, `set_global`); the Player op's input records on the stack; ControlClass / CallFunction parameters in a 255-word stack buffer (the readers' counts are u8); post reads the constructor list in place; instance memory and node client lists recycled through pools (best fit) | render allocations per block 0.17–0.63 → ≤ 0.001 in the 8 sessions (the rest is pool growth, 0–8 per whole session); world bench 1.825 → 0.004; game thread −0.15 per frame; time neutral | yes |
+| 1 | Render allocations: the subscriber lists read in place (`call_function`, `set_global`); the Player op's input records on the stack; ControlClass / CallFunction parameters in a 255-word stack buffer (the readers' counts are u8); post reads the constructor list in place; instance memory and node client lists recycled through pools (best fit) | render allocations per block 0.17 to 0.63 → ≤ 0.001 in the 8 sessions (the rest is pool growth, 0 to 8 per whole session); world bench 1.825 → 0.004; game thread −0.15 per frame; time neutral | yes |
 | 2 | Evaluator walk: the self-contained opcodes straight to `ops::run` with one instance lookup for the op and its copy pairs, the bank's `Arc` instead of the program's | no measurable gain: walk − plain block 34.0 / 35.6 µs (before) vs 34.0 / 34.3 µs, the same within run spread | **dropped** |
 | 3a | Voice source read: when the block's last frame index (position + ((frac + step·256) >> 16) + 1) is inside the sample and no stop fade runs, the resampler reads the channel slice directly instead of `Voice::sample` | sessions p50 −0.6 / −1.3 / −0.7 µs (3 rounds); world p50 −1 µs | yes |
 | 3b | Voice scratch planes: the source and panner planes live in the mixer (12 KiB, allocated with it), not as two zeroed 6 × 256 stack arrays per voice; only the voice's own channels are read, and each is written in full first | world p50 112.4 → 105.6 µs in a clean round (with 3a) | yes |
-| 4 | eEQChain silent-bus memo: a silent bus from the state of an earlier silent block that left the state unchanged adds the stored output (state and output keyed on bits) | counted first: 77 % of bus-blocks silent, 38–40 % would hit; then no gain: sessions p50 +0.8 µs, world +1–3 µs (the extra silence scans and key compares cost what the skipped EQs saved) | **dropped** |
+| 4 | eEQChain silent-bus memo: a silent bus from the state of an earlier silent block that left the state unchanged adds the stored output (state and output keyed on bits) | counted first: 77 % of bus-blocks silent, 38 to 40 % would hit; then no gain: sessions p50 +0.8 µs, world +1 to 3 µs (the extra silence scans and key compares cost what the skipped EQs saved) | **dropped** |
 | 5 | MixMap `tick`: the held-input save list kept between ticks | −1 allocation per evaluation | yes |
-| 6 | `Jitter::process_each` (same draws, same write order; the MixMap writes don't touch the walk) instead of collecting a `Vec` per frame | −1 allocation per frame; with 5: game thread 18.0–18.9 → 16.4–17.2 allocations per frame | yes |
+| 6 | `Jitter::process_each` (same draws, same write order; the MixMap writes don't touch the walk) instead of collecting a `Vec` per frame | −1 allocation per frame; with 5: game thread 18.0 to 18.9 → 16.4 to 17.2 allocations per frame | yes |
 | 7, 8 | first emitter start after a load; per-frame map-name / tuning clones | not touched: cosmetic or ≈ 0, as the baseline said | no |
 
 The rest of item 6 was left out: making every component's `Command { words: Vec<i32> }` allocation-free.
@@ -4926,16 +4928,16 @@ The rest of item 6 was left out: making every component's `Command { words: Vec<
 that PR. The world host's ~100 allocations per evaluation are the same pattern.
 
 **Counts behind the choices** (local counters, `real_143434` / `real_215843` / `ollies_log`):
-- Voice HPF active in 13–25 % of voice renders, LPF in 1–1.4 %, both in 1–1.4 %. Most voices bypass both
+- Voice HPF active in 13 to 25 % of voice renders, LPF in 1 to 1.4 %, both in 1 to 1.4 %. Most voices bypass both
   filters, so a fused HPF → LPF cascade kernel (an idea for item 3) would buy nothing and was not written.
-- eEQChain: 77–92 % of bus-blocks silent; busy channels about 10 % of all bus channels. The EQs are active on
-  72–75 % of bus-blocks, silent ones included.
+- eEQChain: 77 to 92 % of bus-blocks silent; busy channels about 10 % of all bus channels. The EQs are active on
+  72 to 75 % of bus-blocks, silent ones included.
 - No item-5 output restructuring was attempted. `write_outputs` + outputs are integer-only and spread over
   1,044 outputs with no dominant path.
 
 **Before / after (the pass as a whole, pre-pass binary vs the final one, alternated).**
-- Sessions, block p50: 61.9 / 62.7 / 60.4 / 59.8 µs → 58.7 / 58.8 / 58.0 / 59.6 µs (mean 66.9–72.5 → 63.8–68.2).
-  Rounds 1–2 of the pre-pass side were partly disturbed, so the clean gain is 0.2–2.4 µs p50 (≈ 1–4 %).
+- Sessions, block p50: 61.9 / 62.7 / 60.4 / 59.8 µs → 58.7 / 58.8 / 58.0 / 59.6 µs (mean 66.9 to 72.5 → 63.8 to 68.2).
+  Rounds 1 to 2 of the pre-pass side were partly disturbed, so the clean gain is 0.2 to 2.4 µs p50 (≈ 1 to 4 %).
 - Full world (88.5 voices), clean rounds 3 and 4:
   - render p50 129.4 / 117.8 → 111.7 / 105.2 µs (−11 to −14 %);
   - p90 203.1 / 186.5 → 180.7 / 163.8 µs;
@@ -5021,9 +5023,9 @@ Full write-up: [15](15-world-audio.md), section "Follow-ups". In short:
   30 / 51 stop the speaker's playing line before the new request; value 29 requests 141 and then 136. The crash's
   "cameraman line" is the announcer's `480_slam_pro` (announcer channel not ported).
 - **NPC bed:** the Player slot's level lookups read the camera's distance and azimuth, as the port already did;
-  the data test now uses each recomp row's geometry: 10–20 m 0.050 / 0.054, 20–30 m 0.0091 / 0.0111, row median
+  the data test now uses each recomp row's geometry: 10 to 20 m 0.050 / 0.054, 20 to 30 m 0.0091 / 0.0111, row median
   0.94 (was 0.045 / 0.065 and 0.005 / 0.014 with the NPC always dead ahead). No engine change.
-- **NPC board slide observed** in session 180430 (an NPC bail, two posts, `board_scrapes` 62–68 ms later).
+- **NPC board slide observed** in session 180430 (an NPC bail, two posts, `board_scrapes` 62 to 68 ms later).
 - Local player byte-identical (e2e bench, all sets).
 
 ## Code reference: player/hand_grabs.rs
@@ -5072,7 +5074,7 @@ Retail parity for every audio surface tag 0..127, hard and soft wheels: tag → 
   `.mus` stream (EA SNR/SNS around XMA2, 44.1 kHz stereo): `ipod` (the licensed soundtrack, 1380 segments, 172 MiB),
   `world` (the interactive DJ music, 5725 segments, 210 MiB), `game` (chase and race, 1074 segments, 27 MiB), plus
   `overlays.big`. vgmstream decodes each segment as a subsong of the `.mpf`.
-- Decision (user, 2026-11-10): setup decodes once and stores FLAC, one bank file per set (not one file per segment);
+- Decision (2026-11-10): setup decodes once and stores FLAC, one bank file per set (not one file per segment);
   XMA2 kept as is would be ~430 MB but needs a runtime decoder (FFmpeg's as a native dependency, or a pure Rust port of
   its WMA Pro / XMA2 decoder): the bank's codec word leaves room for that later.
 - Format (`skate_audio::music::bank`): `SKMB`, version 1, codec 1 (FLAC), count, then per segment {offset u64, size,
@@ -5102,7 +5104,7 @@ Retail parity for every audio surface tag 0..127, hard and soft wheels: tag → 
   volume directly (which MixMap output scales retail's music is open), no ducking, no zones, no menu music.
 - Bank version 2 (2026-11-10): the header adds the track table's offset and size; the table lists tracks (first segment,
   segment count, name, artist; UTF-8). Version 1 banks still read (no tracks).
-- The player's own music (mod music, user ask 2026-11-10): `skate3rust --pack-music-folder <folder> <out.bank>` packs
+- The player's own music (mod music, 2026-11-10): `skate3rust --pack-music-folder <folder> <out.bank>` packs
   every music file in a folder, sorted by name, one track per file: `music_pack.rs` decodes with Symphonia `=0.5.4`
   (pure Rust, MPL-2.0; MP3, AAC / M4A, ALAC, Ogg Vorbis, FLAC, WAV, AIFF, MKV / WebM audio) a packet at a time into 10 s
   16-bit segments (each file keeps its rate; more than two channels fold to front left / right); names from the tags,
@@ -5137,17 +5139,17 @@ Retail parity for every audio surface tag 0..127, hard and soft wheels: tag → 
   the Interactive Mode (a new profile's mode) plays the zones in free roam (see "Free skate music by mode" below). `SKATE_MUSIC=0` turns music off; `SKATE_MUSIC_PLAYLIST=<playlist.json>` plays a
   playlist (test aid until the mod API). Each queued segment carries a stream id; when a track's first segment starts
   playing the host sends `MusicTrackStarted` (title, artist, custom). Base level `MUSIC_LEVEL` = 0.35 under the Music
-  option (user: full scale was too loud; NOT RETAIL YET, the retail MixMap output is open).
+  option (full scale was too loud; NOT RETAIL YET, the retail MixMap output is open).
 - Replay music (2026-11-10, retail `8249F718`, research b1015 / b1016): while a replay runs the soundtrack plays its replay section (ipod.mpf `ipodsection` = 2, entry `$replay`: a shorter excerpt of the same song, event 0x37F4CB); when the replay ends the song starts again at its entry (0x16D750), and a track that starts during a replay starts in the replay section (`Sequencer::set_replay`, followed from `Replay.active` in `music::frame`). A music bank track has no sections and plays on. Mods can post the same events through `sdk.music`. Test: `a_replay_plays_the_soundtracks_replay_section_and_back`. Open: whether retail keeps music going while a replay is paused (ours: the whole output pauses).
 - <a id="music-level"></a>Music level (2026-12-30, replaces the fixed 0.35): the stream plays at the music object's MixMap output times the track's own gain (`824A0118`, clamped to 0..1 by `824A0040`). The output depends on what plays (`824A02E0`; the slot order is `824D17F0`): race out1, DJ zone out3, song zone out25, menus out4, Music Player out5, challenge out18 (chase out0, state 8 out2 and park out21 have no music of ours yet). The track's gain is its playlist entry (songs 0.7 to 1.1, DJ pieces 1.3 to 2.9); the Music Player takes it from the every-song playlist `E7CC11BB107155EC` (`8249C8D0`). The Music option (Master.in1) scales every output, so it is no longer multiplied on top. Outputs with all volumes full (`skate-audio --example music_outputs`): out0 18384, out1 9097, out2 12286, out3 7715, out25 13014 of 32767, so a DJ zone plays at about 0.3 to 0.68 and a song zone near 0.4. As fractions, the others: menus out4 0.251, Music Player out5 0.314, challenge out18 0.354, park out21 0.316. Speech changes none of them; the Music option scales them in proportion (half gives half). Ours: `music.rs` `output`, `TrackMix`, `heard_mix`; the gain is applied per segment, the output follows the track that is heard. A mod's volume and a player's own songs (gain 1) work as before; without a MixMap the old 0.35 x option stays. Not heard in game yet.
-- Soundtrack track names (2026-11-10): setup exports the IPOD enum names (the table after `IPOD_INVALID`, 0x8302E048; 46 names in track order) as menu-tables `ipod_tracks`, for the Music Player menu; the disc-gated test `menu_tables` checks the count and order. A track's text is the disc language table's `IPOD_<NAME>_TITLE` / `_ARTIST` / `_ALBUM` (`sub_82D147F8`). Decision (user, 2026-11-10): no now-playing popup for the disc soundtrack; only a player's own bank shows its caption (`music_caption`).
-- Music-video caption (user ask 2026-11-10, ours): `game_audio::music_caption` shows a custom bank's title and artist
+- Soundtrack track names (2026-11-10): setup exports the IPOD enum names (the table after `IPOD_INVALID`, 0x8302E048; 46 names in track order) as menu-tables `ipod_tracks`, for the Music Player menu; the disc-gated test `menu_tables` checks the count and order. A track's text is the disc language table's `IPOD_<NAME>_TITLE` / `_ARTIST` / `_ALBUM` (`sub_82D147F8`). Decision (2026-11-10): no now-playing popup for the disc soundtrack; only a player's own bank shows its caption (`music_caption`).
+- Music-video caption (2026-11-10, ours): `game_audio::music_caption` shows a custom bank's title and artist
   as a lower third (bottom left, translucent band), fade in 0.5 s, hold 6 s, fade out 0.8 s; not for the soundtrack;
   style in `MusicCaptionStyle`. Other scripts (`ui_fonts.rs`): the first text beyond Latin loads 12 Windows script
   fonts (67 MB; Segoe UI, symbols, emoji, Microsoft YaHei, Yu Gothic, Malgun Gothic, Nirmala UI, Leelawadee UI,
   Ebrima, Gadugi, Myanmar Text) on a worker thread into the text engine's database, where its Windows fallback finds
   them; a caption that needs them waits until they are in. Desktop: the user's LoFi playlist played on DownTown, three
-  tracks back to back at the right times (2026-11-10, user listened); a Japanese title rendered (screenshot). Second
+  tracks back to back at the right times (2026-11-10, checked by ear); a Japanese title rendered (screenshot). Second
   listening run with `MUSIC_LEVEL` 0.35 and the captions (master 40): the user judged it much better than full scale.
 - Mod entry (2026-11-10, `sdk.music`, capability `music` 1; sdk/ENGINE_API.md "Music"): play / queue a playlist in the
   mod's folder (canonical path checked inside the package), the soundtrack (one track or all), stop, skip, a volume
@@ -5164,7 +5166,7 @@ Retail parity for every audio surface tag 0..127, hard and soft wheels: tag → 
   during a track whose successor was already decoded skipped that successor too (High Shimmer -> Mid Pulse, Low Hum
   lost). A skip now puts the started-but-unheard tracks back first (`Sequencer::back`); unit test
   `a_skip_goes_to_the_track_after_the_heard_one_not_after_the_one_decoded_ahead`.
-- Custom Music mod (user ask 2026-11-10, ours): `mods/custom-music` (off by default) plays the player's playlist from
+- Custom Music mod (2026-11-10, ours): `mods/custom-music` (off by default) plays the player's playlist from
   `playlists/` in its folder (ignored by git), replacing the soundtrack or mixed with it (`play_playlist` options
   `soundtrack` and `shuffle`), with volume and caption settings. The copyright note is for whoever makes banks and stays quiet: one line in the
   packer's output and a short Sharing section in the README; nothing in game or in the mod menu (decided
@@ -5197,9 +5199,9 @@ Retail parity for every audio surface tag 0..127, hard and soft wheels: tag → 
 
 **Moddability.** The playlist and mode are plain settings fields; mods keep `sdk.music` (their queue wins while it runs); `MusicPlayerLink` is the engine-facing entry point.
 
-**A mod's music in the Music Player (2026-11-15, ask 675; not retail).** While a mod's own queue plays (`Music.owner` set: Stream-safe Music, Custom Music), the screen lists that queue's songs (title, artist, the mod's id as the album) in place of the soundtrack: A plays the picked song now (`MusicRequest::PlayIndex`), X turns songs off and Back applies them to that queue only (`MusicRequest::SetOff`; skipped while at least one stays on; the soundtrack's saved playlist is untouched), and the screen's next-song call skips. The PC overlay's Audio group shows **Skip Song** only while a mod plays its music. The off list lasts while the queue does (a new playlist starts with every song on). Every mod gets this without code of its own. A picked song is queued at once and heard when the menu closes (game audio is paused in menus); its first segment is announced (`Music.announce`) so the caption and `music_track_started` follow, which also fixed the soundtrack's own A Play. Verification (2026-11-15, desktop, scripted keys, settings restored and hash-checked): the screen lists the stream-safe queue's 53 songs with title and artist; A on row 3 logs `play queue track 3 now: started`, and "Chill Wave" starts as the pause menu closes. Unit test `turned_off_songs_are_skipped_and_a_picked_song_plays_now`.
+**A mod's music in the Music Player (2026-11-15; not retail).** While a mod's own queue plays (`Music.owner` set: Stream-safe Music, Custom Music), the screen lists that queue's songs (title, artist, the mod's id as the album) in place of the soundtrack: A plays the picked song now (`MusicRequest::PlayIndex`), X turns songs off and Back applies them to that queue only (`MusicRequest::SetOff`; skipped while at least one stays on; the soundtrack's saved playlist is untouched), and the screen's next-song call skips. The PC overlay's Audio group shows **Skip Song** only while a mod plays its music. The off list lasts while the queue does (a new playlist starts with every song on). Every mod gets this without code of its own. A picked song is queued at once and heard when the menu closes (game audio is paused in menus); its first segment is announced (`Music.announce`) so the caption and `music_track_started` follow, which also fixed the soundtrack's own A Play. Verification (2026-11-15, desktop, scripted keys, settings restored and hash-checked): the screen lists the stream-safe queue's 53 songs with title and artist; A on row 3 logs `play queue track 3 now: started`, and "Chill Wave" starts as the pause menu closes. Unit test `turned_off_songs_are_skipped_and_a_picked_song_plays_now`.
 
-**Free skate music by mode (2026-11-15, ask 677; research b1024 parts 1 and 2, checked in the recomp).**
+**Free skate music by mode (2026-11-15; research b1024 parts 1 and 2, checked in the recomp).**
 - A new profile is in the Interactive Mode: profile reset 825009F0 writes options +0xD4 = 1 [code + recomp: `li r26,1` / `stw r26,212(r28)`]. Ours: `MusicMode::default()` is the Interactive Mode, and a saved 0 (files from before, without a choice: the tabs only set 1 and 2) loads as it; a saved 1 or 2 stays.
 - Retail has no shuffle switch: GetIsShuffle 825B3C80 returns false (`li r3,0`), SetIsShuffle 825BC5A8 does nothing; the Music Player always picks a random song not played yet (825E46B0) and clears its played table when all were played. Ours answers false; our shuffled queue gives the same order rule.
 - The next-track rule (music system vtable 822FBED8, +0x50 = 82499B68) follows each playlist's ePlayListMode (setup data `music_zones.playlists[*].mode`): 0 in order and wrapping, 1 random among the unplayed, 2 random first then in order, 3+ the first unplayed from the cursor.
@@ -5327,7 +5329,7 @@ start the race-start, billboard and OTS scenes is not ported.
 
 ## Spotify passthrough
 
-**Problem.** A player listening to Spotify heard it over the game's music. (ask 679, 2026-11-15)
+**Problem.** A player listening to Spotify heard it over the game's music. (2026-11-15)
 
 **Change.** When Spotify plays on the same PC, it takes over: the game's music is silenced (a music volume request
 owned by `spotify`, cleared when Spotify pauses or closes, so the game's music comes back where its queue is) and each

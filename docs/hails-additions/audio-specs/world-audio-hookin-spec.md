@@ -1,6 +1,6 @@
 # World audio hook-in: design spec (2026-10-03)
 
-Goal (user, 2026-10-03): build out everything the game engine can easily hook into once those systems
+Goal (2026-10-03): build out everything the game engine can easily hook into once those systems
 are added, and make that this PR's goal. The world audio (traffic, peds, ped speech, NPC
 skaters' boards) becomes complete and trivially hookable by future engine systems (peds, vehicles, AI skaters) that
 the engine does not have yet. It stays in **PR #32** (branch `gameplay/audio`). Implementation comes after the
@@ -15,7 +15,7 @@ Code read: `crates/skate-audio/src/world/*`, `game_audio/{world_sources,npc_skat
 
 | where | what | relevance |
 |---|---|---|
-| Upstream SK8-ENGINE PRs (#1–#35), issues (#2–#34), branches (`main`, `audio-integration` = main, `skyline-driving-update` merged) | **No ped / traffic / AI-skater / NPC system, open or closed, and no issue asking for one.** `gh search` "npc", "traffic" → only our #32. | Nothing to fit, nothing to duplicate. The API defines the contract. |
+| Upstream SK8-ENGINE PRs (#1 to #35), issues (#2 to #34), branches (`main`, `audio-integration` = main, `skyline-driving-update` merged) | **No ped / traffic / AI-skater / NPC system, open or closed, and no issue asking for one.** `gh search` "npc", "traffic" → only our #32. | Nothing to fit, nothing to duplicate. The API defines the contract. |
 | Upstream `skate_data::skate_map::Route { rail, skaters, speed, spacing }` (`.skate` maps) and `skate_world.rs:367` "SKATE LIMITATION: N NPC routes parsed; supplied game has no NPC controller." | The custom map format already carries **AI-skater routes** (a rail, a skater count, speed and spacing). Nothing consumes them. | The likeliest first AI-skater system is "skaters following `map.routes`". The NPC-skater API must work for a route follower. The dev publisher can use the same routes. |
 | Upstream `crates/skate-dynamics` (Rapier island: bodies, kinematic proxies, joints) and `mods/Skyline_Drive_Mod` (a Lua-composed, player-driven car with its own WAV engine sound through `sdk.audio`) | Player-driven vehicles only, built in Lua. No traffic. | Traffic cars would likely be kinematic proxies on skate-dynamics. A mod car *could* publish as a traffic vehicle (optional, not retail: question Q5). |
 | Upstream PR #15 (laaledesiempre, open) "Dynamic props" | DMO props as live instances with rigid bodies | Adjacent only: DMO impacts are a different audio path (not in this spec). |
@@ -36,15 +36,15 @@ Legend: **done** = ported and harness-tested headless; **partial**; **missing**.
 
 | source | retail object(s) | state | what is missing |
 |---|---|---|---|
-| Traffic engine | SFXObj_TrafficEngine (4.0), `TRAFFIC_CAR`, `C00`–`C08` by patch | **done**: RPM model (gears, wobble, slew, rise / fall), the patch override, the front / rear split, Doppler through MixMap B0–B2 | **settled 2026-10-03 (§7.3 G1), to port:** the model → record table (entity → vehicle spec → `aud_traffic_engine`), `+112` = heading, `+144` = acceleration m/s², the `TrafficCarPhysics.in0` writer (slewed relative speed / 35, opens the A11 gate). Still open: the 3DObjPos 4.1 / 4.2 / 4.3 binding (front / rear points at ±1 m found, R+80 / R+96) |
-| Horns | SFXObj_TrafficHorn, `TRAFFIC_HORN` | **done**: posted once, variant `rand()%9`, kind = horn state 1–5, patch 0 never honks | the AI's honk decision (engine side: blocked lane, the player in the way; `IsBeingHonkedAt` ped+5896) |
+| Traffic engine | SFXObj_TrafficEngine (4.0), `TRAFFIC_CAR`, `C00` to `C08` by patch | **done**: RPM model (gears, wobble, slew, rise / fall), the patch override, the front / rear split, Doppler through MixMap B0 to B2 | **settled 2026-10-03 (§7.3 G1), to port:** the model → record table (entity → vehicle spec → `aud_traffic_engine`), `+112` = heading, `+144` = acceleration m/s², the `TrafficCarPhysics.in0` writer (slewed relative speed / 35, opens the A11 gate). Still open: the 3DObjPos 4.1 / 4.2 / 4.3 binding (front / rear points at ±1 m found, R+80 / R+96) |
+| Horns | SFXObj_TrafficHorn, `TRAFFIC_HORN` | **done**: posted once, variant `rand()%9`, kind = horn state 1 to 5, patch 0 never honks | the AI's honk decision (engine side: blocked lane, the player in the way; `IsBeingHonkedAt` ped+5896) |
 | Car alarms | TrafficHorn state 6, `c_car_alarm` (`car_alarms`) | **done** | the trigger (car hit) and the 8 s stop (vehicle +3716) are AI behavior → the bridge offers an `Alarm` event with retail's 8 s (§3.4) |
 | Skids | SFXObj_TrafficSkids, `TRAFFIC_SKID` | **done**: plays on the skid flag | the AI's skid flag (hard braking / swerve) |
 | Woosh | SFXObj_TrafficWoosh (4.3) | n/a: no MixMap E record writes its outputs, so retail leaves it unused | nothing |
 | Doppler / drive-by | MixMap Traffic B lookups | **done** (ObjPos rates) | velocity must be continuous: a teleporting proxy needs `AudioVelocity` (§3.2) |
 | Traffic lights | `sub_826B1540` phases 7 / 1 / 0.5 / 0.4 s | no audio object found in the traces | **none:** Skate 3 has no traffic-light or crossing sounds; nothing to build. |
 | Instance assignment (4 traffic, 15 peds) | retail's SFX object manager | **partial**: nearest-N (`owners::Pool`) | **confirmed 2026-10-03 (§7.3):** peds = the first 15 of a nearest-first list cut at 50 m (manager `sub_824F2890`); traffic holders were the 4 nearest (horizontal) in 311 / 311 holder-seconds, list cut at 40 m (horizontal). Add the 50 m / 40 m cuts |
-| Ped footsteps | PedestrianSFX (5.1): `livingword_footstep` × 2 + `sk8_foley` steps | **done**: 97 % of retail's `fstep_livingworld` starts fall in our sample groups | **settled 2026-10-03 (§7.3 G2), to port:** per model (= voice id) shoe class / kind / type / variant / far threshold from `aud_characteristics`; `+68` = the 3 nearest peds. Still open: `[obj+28]+144` (dynamic 1–5, not a model weight), `sub_824D8E60` flag, the 3 % of slots (w9 / w11 / jump / collision combinations) |
+| Ped footsteps | PedestrianSFX (5.1): `livingword_footstep` × 2 + `sk8_foley` steps | **done**: 97 % of retail's `fstep_livingworld` starts fall in our sample groups | **settled 2026-10-03 (§7.3 G2), to port:** per model (= voice id) shoe class / kind / type / variant / far threshold from `aud_characteristics`; `+68` = the 3 nearest peds. Still open: `[obj+28]+144` (dynamic 1 to 5, not a model weight), `sub_824D8E60` flag, the 3 % of slots (w9 / w11 / jump / collision combinations) |
 | Ped speech request | PedestrianSpeech (5.0) | **done**: value change → request, 7 / 8 remap, near / far flag. **Not done**: value 49 (`sub_824D9C70`), the value 29 photographer timer | |
 | Speech manager + library | `TheSpeechSystem`, `.evt` rules | **done** (`speech_manager.rs`, `speech_rules.rs`); the recomp's take reads agree 57 / 57 clips, 15 / 15 sequences | **not wired in the host**: `world_sources` only logs `AUDIO_WORLD speech …`. The library's request queue (16 slots, 8 streams, priority, timeout) and the interrupt by priority (`sub_824A73F0`) are not ported. **Level / pan mapping unknown** (which PedestrianSpeech output sets the stream's gain). `+148` / `+156` (the near / far pair) = distance to the listener / the model's far threshold (20 m for peds; §7.3 G2). Takes decode only opt-in (`SKATE_SETUP_SPEECH=1`, about 2.4 GB of PCM for the free-roam events). |
 | PedBodyFall | 5.2 | **missing** (object not decoded) | decode the object; knock-down trigger from the ped system |
@@ -284,11 +284,11 @@ because a full `AudioState` cannot come from Lua. The mod asks for it with
 the local player's `AudioState`. The behavior below is the same whichever side runs it.
 
 - **Cars:** four lanes around the spawn locator (or the player position at enable). Each is a closed loop of
-  straights at 8–15 m/s with accelerate / brake phases (`load` ±, skid on hard braking), models cycling through
-  `c00_heavy01 … c08_family03`. One car honks every 10–15 s (kind 1–5), and one parked car fires `VehicleAlarm` on a
+  straights at 8 to 15 m/s with accelerate / brake phases (`load` ±, skid on hard braking), models cycling through
+  `c00_heavy01 … c08_family03`. One car honks every 10 to 15 s (kind 1 to 5), and one parked car fires `VehicleAlarm` on a
   debug key. Sixteen cars in all, so the nearest-4 pool and its hand-over are exercised.
 - **Peds:** 20 peds on back-and-forth lines, walking at 1.3 m/s (some jogging at 4 and one running at 8), so all
-  three `sk8_foley` ids play. Foot plants come from a gait clock (dev only, not retail), with shoe classes 2–5 and
+  three `sk8_foley` ids play. Foot plants come from a gait clock (dev only, not retail), with shoe classes 2 to 5 and
   voices cycled over the 40 voices that have 501 lines. Speech: a warn (11) when the player passes within 1.5 m
   above 3 m/s, trick nearby (23) on the local player's landed trick within 10 m, and slam (25) on the player's bail.
   It uses the existing `Cues`.
@@ -300,7 +300,7 @@ the local player's `AudioState`. The behavior below is the same whichever side r
   (holder or not), plus a 30 m circle around the camera.
 - Logs: `AUDIO_WORLD` / `AUDIO_NPC` lines, as today, plus `world_bridge` counts once a second.
 
-### 3.11 Verifying against the recomp (no new user sessions needed for 1–3)
+### 3.11 Verifying against the recomp (no new play sessions needed for 1 to 3)
 1. **Harness** (headless, existing `tests/world_sources.rs` style, real banks):
    - the map-change regression (§2.1);
    - bridge unit tests in a minimal Bevy `App`: components → `WorldOwners` / `NpcSkaters`, despawn → release, and
@@ -314,12 +314,11 @@ the local player's `AudioState`. The behavior below is the same whichever side r
 3. **Trace-replay publisher** (headless test + research tool): drive vehicles / peds / the NPC skater from an
    existing session's VEHSTATE / PEDXYZ / SKATEB lines (positions; speeds from position differences; landings).
    The listener is the session's own **`WPPOS`** (the listener in world coordinates, 2 Hz; checked: 164620 at
-   100.2 s puts WPPOS at (−199, 4, 639) among PEDXYZ / VEHSTATE / SKATEB points 20–60 m away), or `GRECX` (the
+   100.2 s puts WPPOS at (−199, 4, 639) among PEDXYZ / VEHSTATE / SKATEB points 20 to 60 m away), or `GRECX` (the
    listener every frame) in the audiox sessions. Compare starts per bank and sample group, GAIN × SEND against
    distance, and the instance-1 contact bursts (`instance1_voices.py`) with the session's own audio lines.
    **Section 7 maps every source to the session that validates it.**
-4. **User listening** in game with the dev publisher (the user's verdicts quoted verbatim in doc 11 / the #32
-   description), then regression-check (all maps) before calling it ready.
+4. **Listening in game** with the dev publisher (the verdicts are quoted in doc 11), then regression-check (all maps) before calling it ready.
 
 ## 4. Phases (all in PR #32, after the code-fix pass)
 - **P0: map-change fix.** The epoch reset in `WorldHost` / `NpcHost`, `saturating_sub` on ticks, and the regression
@@ -335,12 +334,12 @@ the local player's `AudioState`. The behavior below is the same whichever side r
   2. NPC instance Wheels / Tricks / Treatment / footsteps / Clothing / board slide; the NPC bail grunt and
      SkaterSpeech;
   3. PedBodyFall (decode), Tazer (AEMS op 38);
-  4. the TrafficCarPhysics.in0 writer, the 3DObjPos 4.1–4.3 binding, vehicle `+112` / `+144`;
+  4. the TrafficCarPhysics.in0 writer, the 3DObjPos 4.1 to 4.3 binding, vehicle `+112` / `+144`;
   5. the retail instance managers (traffic / ped) replacing nearest-N; the ped `+68` footsteps-on rule and the
      `+148` / `+156` pair; the model → engine record / shoe class / weight / voice tables from `livingworld_models`
      (setup export, so the engine names a model and gets the rest);
   6. process / update into `mixmap_frame` (§3.8).
-- **P4: the wider mod surface** (§8.2–§8.4): the content layer (bank / sample / program / speech overrides),
+- **P4: the wider mod surface** (§8.2 to §8.4): the content layer (bank / sample / program / speech overrides),
   mod emitters on the native voice graph, the tuning read / write, and audio event hooks. `sdk.world_audio.*`
   (§8.1) moves into P1 / P2, because the dev publisher is a mod.
 - **P5: verification + docs** (§3.11, §7), the doc 11 sections, PULL-REQUESTS row, and the #32 description
@@ -357,7 +356,7 @@ documented as such, until it is traced.
 
 ## 6. Open questions (research)
 - What retail posts when the skater hits a car (a collision material class for vehicles?).
-- `sub_824D8E60`; the ped owner `[obj+28]+144`; the horn kinds (traffic AI); the 3DObjPos 4.1–4.3 binding. (`+148` /
+- `sub_824D8E60`; the ped owner `[obj+28]+144`; the horn kinds (traffic AI); the 3DObjPos 4.1 to 4.3 binding. (`+148` /
   `+156`, `+68`, vehicle `+112` / `+144` and the TrafficCarPhysics writer: settled, §7.3.)
 - The speech stream gain / pan; the living-world queue (why lines overlap).
 - What the inactive Player instance's inputs hold after a release.
@@ -365,18 +364,18 @@ documented as such, until it is traced.
   or without the 30 m gate. `sub_824F1FB0` gates only NPCs by distance, so remote humans might take it without the
   gate. Our remote state carries body / pose only, not a full `AudioState`.
 
-## 7. Data plan: the existing recordings first (user, 2026-10-03)
+## 7. Data plan: the existing recordings first (2026-10-03)
 
 The user: the play sessions provided so far should hold most of the data needed to get most of it
 done. So the build-out and its checks use the recordings we already have. A short **scripted background**
-recomp run is proposed only for the gaps in §7.3. A user session is never needed.
+recomp run is proposed only for the gaps in §7.3. A play session is never needed.
 Before any use, run `py -3.13 tools/recomp-trace/trace.py <trace>`: **0 malformed lines**, or the
 session is deleted (project rule "bad data is unusable"). Every number is "the recomp", not "retail" (the recomp runs uncapped
 and stalls; the logic is the strong evidence and timings are weaker).
 
 ### 7.1 What is on disk (local recomp sessions, counted 2026-10-03)
 Times are the trace's ms. "Listener" = the camera position: `WPPOS` (2 Hz, world coordinates; checked: 164620 at
-100.2 s puts it at (−199, 4, 639), with PEDXYZ / VEHSTATE / SKATEB points 20–60 m away) or `GRECX` (every frame).
+100.2 s puts it at (−199, 4, 639), with PEDXYZ / VEHSTATE / SKATEB points 20 to 60 m away) or `GRECX` (every frame).
 
 | session | length | living-world content | audio | listener | NPC-owner caveat |
 |---|---|---|---|---|---|
@@ -384,11 +383,11 @@ Times are the trace's ms. "Listener" = the camera position: `WPPOS` (2 Hz, world
 | `all_20261002_164620` | 496 s | PEDXYZ 18,194, PEDSEE 9,016, MOODOUT 631, PEDTIMER 603, SECTAZE 9, **VEHSTATE 10,018**, TRAFENGINE 4,480 (first-pass), SKATEB 7,361, SKATER 267 | PLAY 43 k, GAIN 90 k, SEND 78 k, READ 726; report.md: Traffic_Horn 115, Traffic_Skid 139, car_alarms 12, fstep_livingworld 4,949 starts | WPPOS | no GREC; the reference session (single writer, 0 malformed) |
 | `all_20261002_180430` | 676 s | PEDXYZ 7,706, VEHSTATE 1,742, SKATEB 9,040, MOODOUT 102 | PLAY 40 k, GAIN 97 k, CONTACT 28,626 | WPPOS | **GREC 460,476, of which the NPC owner = 227,295** (the NPC's grain bed per frame) |
 | `all_20261002_223306` / `223613` | 124 s / 488 s | PEDXYZ 3,963 / 1,813, SKATEB 1,510 / 1,872 | GAIN 10 k / 48 k | WPPOS | GREC 57 k / 352 k; 223613 also TREAT 352 k, SEAMPAT 139 k, SEAMHIT 4 k, with NPC rows |
-| `all_20261002_214002`, `214346`, `222155` | 56–104 s | PEDXYZ 1–3 k, VEHSTATE 655 (214002), MOODOUT 9–115 | GAIN 4–8 k | WPPOS | GREC 14–35 k, with NPC rows |
+| `all_20261002_214002`, `214346`, `222155` | 56 to 104 s | PEDXYZ 1 to 3 k, VEHSTATE 655 (214002), MOODOUT 9 to 115 | GAIN 4 to 8 k | WPPOS | GREC 14 to 35 k, with NPC rows |
 | `all_20261002_204336`, `232153` | 58 s / 234 s | small | small | WPPOS | **clean** (no NPC owner) |
 | `audiox_grind_20261003_120315`, `audiox_ride_20261003_141046` | 493 s / 275 s | n/a | GAIN 53 k / 23 k, CONTACT, **COLLPOST 2,398 / 554** | **GRECX** | after the local72 fix: GREC / GRECX are local only. COLLPOST `local72 = 0` rows are the **NPC skater's contact / collision posts**, with positions. |
-| `bailx*`, `bandq`, `localtest*`, `riderun`, `bailrun_ok3` (2026-10-03, scripted, Mega-Park spawn) | 76–140 s | n/a | COLLPOST 186–1,216 | GRECX | `localtest2`: the NPC appears at 21.6 s (LOCALTEST proves the gate) |
-| `audiox_20261003_095054`, `audiox_bail_094336`, `bailrun_*` before 10:30 | 52–193 s | n/a | GREC / GRECX | GRECX (both owners) | pre-fix: NPC rows mixed in |
+| `bailx*`, `bandq`, `localtest*`, `riderun`, `bailrun_ok3` (2026-10-03, scripted, Mega-Park spawn) | 76 to 140 s | n/a | COLLPOST 186 to 1,216 | GRECX | `localtest2`: the NPC appears at 21.6 s (LOCALTEST proves the gate) |
+| `audiox_20261003_095054`, `audiox_bail_094336`, `bailrun_*` before 10:30 | 52 to 193 s | n/a | GREC / GRECX | GRECX (both owners) | pre-fix: NPC rows mixed in |
 
 The 2026-10-02 sessions that older notes cite (`all_…153038`, `…160126`, `…161849`, `npc_*`) are no longer on disk.
 Their extracts remain locally (`ped_chase_*.txt`, `speech_*.txt`, `veh_*.txt`). Our own state logs
@@ -405,14 +404,14 @@ object, Treatment and Class_Seams, which no new run would give more cheaply.
 | source | session(s) | what it validates (counts / levels / timings / rules) |
 |---|---|---|
 | Engine bank choice by patch | 164620 (+ 163809, 180430) | every TRAFFIC_CAR start sounds in one `C0n` bank; the share of 7 / 8 against 1 and of 6 against 3 (the `rand()%100` overrides, per vehicle spawn; VEHSPAWN ids join the posts) |
-| Engine RPM / Doppler / levels | 164620 VEHSTATE (position + forward, ≤ 4/s → speed) + WPPOS + PLAY / GAIN / SEND for the `C0n` voices | GAIN × SEND against distance (the ~45 m front-layer cut-off, the B7 4–90 m layer); pitch against speed (gear steps at 7 / 14 / 21 / 28 m/s) and the approach / recede shift. Trace-replay: publish the VEHSTATE path headless and compare the per-voice level curves. |
+| Engine RPM / Doppler / levels | 164620 VEHSTATE (position + forward, ≤ 4/s → speed) + WPPOS + PLAY / GAIN / SEND for the `C0n` voices | GAIN × SEND against distance (the ~45 m front-layer cut-off, the B7 4 to 90 m layer); pitch against speed (gear steps at 7 / 14 / 21 / 28 m/s) and the approach / recede shift. Trace-replay: publish the VEHSTATE path headless and compare the per-voice level curves. |
 | Front / rear split, heading `+112` | same | the w1 / w2 level ratio against dot(forward, pos − listener): if VEHSTATE's forward explains it, `+112` = heading |
-| 3DObjPos 4.1–4.3 binding | same | per-layer level against distance to the body / front / rear points (whichever fits best) |
+| 3DObjPos 4.1 to 4.3 binding | same | per-layer level against distance to the body / front / rear points (whichever fits best) |
 | Horns / alarms / skids | 164620 (115 / 12 / 139 starts) + VEHSTATE (`+3716` alarm, maneuver `+4396`, target speed) | alarm: starts when `+3716` arms and stops 8 s later, variants spread over 4; horn: variants spread over 9, none from heavy01 (patch 0); skid starts against VEHSTATE decelerations |
 | Instance assignment (4 / 15) | 164620 / 163809: concurrent `C0n` voices and footstep owners against WPPOS distances | at most 4 engines at once, and whether they are the nearest 4. This settles nearest-N or shows that another rule is needed. |
 | Ped footsteps | 164620 (4,949 `fstep_livingworld` + `sk8_foley` starts) + PEDXYZ (→ speed) + WPPOS | sk8_foley ids 62 / 63 / 64 against ped speed (2.5 / 7.5 m/s); steps per second against speed; GAIN × SEND against distance (p50 0.000 / p90 0.024); the sample groups per class (2, 4, 5 seen); the 151 unexplained starts against MOODOUT times (the jump / collision words) |
 | Ped speech: reactions, lines, takes | 163809, 164620 (READ + MOODOUT) + the `speech_*.txt` extracts | event per reaction, start 0.03 s after MOODOUT; the take history (57 / 57 already); `_n` / `_f` against the speaker's distance. The MOODOUT ped address = the PEDXYZ address, measured against WPPOS, which is the join `speech_nearfar.py` lacked. **`+148` / `+156` is likely a distance and its threshold**, fit from the data. |
-| Speech level / pan | **163809** (dsp on: GAIN 36 k; the speech voice GAIN 0 → 1, PITCH 0.52–0.70) + the speaker's PEDXYZ + WPPOS | the speech voice's GAIN against speaker distance → which PedestrianSpeech output it follows (B2 out2 / B20 2–70 m) |
+| Speech level / pan | **163809** (dsp on: GAIN 36 k; the speech voice GAIN 0 → 1, PITCH 0.52 to 0.70) + the speaker's PEDXYZ + WPPOS | the speech voice's GAIN against speaker distance → which PedestrianSpeech output it follows (B2 out2 / B20 2 to 70 m) |
 | Speech overlap / queue | every session with READ (`overlap.py`) | concurrent living-world lines and the per-speaker spacing (the timers) |
 | Tazer | 163809 (SECTAZE 18), 164620 (SECTAZE 9; 49 Tazer starts) | c_tazer / c_tazer_grn_play start / stop against SECTAZE draw / zap: the check for the op-38 port |
 | PedBodyFall | 163809 (SECTAKE 360: takedowns knock peds down) | the POST / PLAY lines at takedown times → which class / bank PedBodyFall posts; decode the object against them |
@@ -425,7 +424,7 @@ object, Treatment and Class_Seams, which no new run would give more cheaply.
 | Model tables (record / class / weight / voice) | `vlt_livingworld_models.json`, `vlt_livingworld_vehicle_characteristics.json`, `fieldxref*.txt` | whether the record key, shoe class and voice can be read as data; if no field has a reading code site → G1 / G2 |
 
 ### 7.3 Gaps the recordings could not close → scripted background runs (DONE 2026-10-03: G1, G2 and G3)
-The user approved the runs on 2026-10-03. Each gap got one guarded, read-only hook in skate3recomp `research-hooks`
+The runs were made on 2026-10-03. Each gap got one guarded, read-only hook in skate3recomp `research-hooks`
 (uncommitted), fixed field counts in `tools/recomp-trace/trace.py` `FIELD_COUNTS`. Runner `recomp_script_run.sh`,
 `BACKGROUND=1 MUTE=true SKATE3_TRACE=audio,npc,traffic`, autostart 8000, one game at a time. Sessions (all 0 malformed
 lines, generic check and fixed-layout check): `gapproof_20261003_152333` (Crystal Towers 30 s: both hooks fire),
@@ -473,10 +472,10 @@ Hook line formats:
 
   | entity (and children) | vehicle spec | engine record (patch) |
   |---|---|---|
-  | sedan, sedan01–04, old_sedan, hatchback01 | vehicle_spec_family01 | c01_family01 (1 → 7 / 8 by `rand()%100`) |
-  | sports, sports01–03, muscle01, z_pipeline_lw_vih | vehicle_spec_sports01 | c03_sports01 (3 → 6 at 50 %) |
+  | sedan, sedan01 to 04, old_sedan, hatchback01 | vehicle_spec_family01 | c01_family01 (1 → 7 / 8 by `rand()%100`) |
+  | sports, sports01 to 03, muscle01, z_pipeline_lw_vih | vehicle_spec_sports01 | c03_sports01 (3 → 6 at 50 %) |
   | taxi, taxi01, patrol01 | vehicle_spec_taxi01 | c04_taxi01 (4) |
-  | suv, suv01–02, pickup01–02 | vehicle_spec_truck01 | c05_truck01 (5) |
+  | suv, suv01 to 02, pickup01 to 02 | vehicle_spec_truck01 | c05_truck01 (5) |
   | minivan01 | vehicle_spec_minivan01 | c05_truck01 (5) |
   | vehicles / pickup / hatchback / muscle / minivan (abstract parents) | default | default (patch 2: silent) |
 
@@ -497,7 +496,7 @@ Hook line formats:
 
 #### G2 result: the ped audio state (settled)
 - **Instance manager `sub_824F2890`** (vtable slot at `0x822FD618`, called once per frame): reads the packed 20-byte **ped
-  audio entries** at `[G+0x2F070+56]` (count `[G+0x2F070+60]`; zero in game modes 18–20 or when `[*(0x830CFDC4)+560]` ≠
+  audio entries** at `[G+0x2F070+56]` (count `[G+0x2F070+60]`; zero in game modes 18 to 20 or when `[*(0x830CFDC4)+560]` ≠
   1), takes the first min(count, 15), and fills each held instance's state S (instances matched by S+64 == entry +12;
   unmatched instances are deactivated through vfunc 28, new entries claim one through the manager's vfunc 3):
   - S+136 = entry +0 & 0x7F (the speech value); S+73 = bit 29 (foot B), S+74 = bit 14 (foot A), S+71 = bit 13;
@@ -522,19 +521,19 @@ Hook line formats:
     (so "kind 64" = the three `security_guard_*` records, the close-range level output); S+124 = field
     `68BB61E508841729` (1 female, 2 male); S+156 = field `A27215A909135B62`; S+88 = the voice variant bit
     (1 << (n − 1) for the `_n` record: business_male_1/2/3 → 1/2/4, adult_female_4 → 8); S+152 = a per-voice float
-    (`sub_824A9E48`(voice), 0.80–1.15, e.g. 53 → 0.80, 94 → 1.15; probably the speech pitch, unconfirmed).
-  - Trace: 20 models seen over both runs, every S+96 and S+132 equals the database (e.g. 41 → 1 / 5, 59–61 → 4096 / 5, 66 → 8192 / 4,
+    (`sub_824A9E48`(voice), 0.80 to 1.15, e.g. 53 → 0.80, 94 → 1.15; probably the speech pitch, unconfirmed).
+  - Trace: 20 models seen over both runs, every S+96 and S+132 equals the database (e.g. 41 → 1 / 5, 59 to 61 → 4096 / 5, 66 → 8192 / 4,
     52 → 4 / 4, 73 → 16 / 2, 87 → 16384 / 2, 91 → 512 / 2).
-  - Shoe classes in the database: 2 for most; 3 security_guard_1–3 and adult_male_3; 4 business_female_2/3,
-    adult_female_3, granny_2; 5 business_male_1–3, adult_male_1, tourist_male_1 (all 112 records checked, with
+  - Shoe classes in the database: 2 for most; 3 security_guard_1 to 3 and adult_male_3; 4 business_female_2/3,
+    adult_female_3, granny_2; 5 business_male_1 to 3, adult_male_1, tourist_male_1 (all 112 records checked, with
     inheritance). **No model uses class 1 (silent).**
   - Full table: the local tool `vlt_show.py aud_characteristics` (written by
     `vlt_resolve.py '^aud_characteristics$'`).
-- **O+144 is not a per-model weight:** it is 1 for every ped beyond ~12 m and 2–5 for some peds close to the listener
+- **O+144 is not a per-model weight:** it is 1 for every ped beyond ~12 m and 2 to 5 for some peds close to the listener
   (model 73 within 12 m: 2 / 3 / 4 / 5), so it is dynamic per ped (meaning open: a gait / animation LOD state?). O+128 is a
-  noisy per-frame speed (corr 0.38–0.41 with position differences; p50 0.3–0.8 m/s for walking peds).
+  noisy per-frame speed (corr 0.38 to 0.41 with position differences; p50 0.3 to 0.8 m/s for walking peds).
 - **Materials:** S+140 / S+144 were 0 in every line (Aletown and Crystal Towers pavements), never 143.
-- Speech values seen: 3 (most), 1, 2, 4, 33, 36, 38–41, 48, 56, 63.
+- Speech values seen: 3 (most), 1, 2, 4, 33, 36, 38 to 41, 48, 56, 63.
 
 #### G3 result: what the NPC skater's Player instance plays (settled 2026-10-03)
 The older `POST` lines do not name the instance (class slot, fresh payload pointer, caller chain; the posters are the
@@ -572,7 +571,7 @@ deactivation); handovers between skaters are frequent at the park (one 0.1 s and
 | Contacts Splice | 243 (1.6/s): sk8_foley 94 / 95 / 92 / 93, Skate_Collisions 1112 / 1115 / 1095 / 1060 … | 264 (3.6/s): the same families (sk8_foley 95 / 94 / 92 / 93, Skate_Collisions 1112 / 1115 / 1111 / 1079 / 1091 / 1124 / 1126 …) | as ported (non-local branches in `player::contacts`) |
 | Contacts foot drag (slot 0) | 1 | 0 | n/a |
 | **Bail grunt** (`sub_824BF5F8`) | called once, does not post (local72 = 1) | **called once and posts** the speech message (8206 / 115) at an NPC bail (140.3 s, with the NPC's Clothing body slide and cloth falls posts) | reachable: port in the speech stage (PlayerSpeech record of that skater) |
-| **Wheels** spin streams (`SFXObj_Wheels`) | 14 starts, all layer 0 (state `+332` = in the air), level 4.2–13.7 | **18 starts: layer 0 × 17, layer 1 (`+340`) × 1**, level 0–12.9 (p50 6.3); each stopped (layer off), plus a stop-all at each release | **runs for the NPC**: port Wheels for instance 1 (key `0x40010820`); layer 2 (on foot / `+308` / `+760`) and the extra parameter writes after a start are gated by `[[obj+16]+72]` = local only |
+| **Wheels** spin streams (`SFXObj_Wheels`) | 14 starts, all layer 0 (state `+332` = in the air), level 4.2 to 13.7 | **18 starts: layer 0 × 17, layer 1 (`+340`) × 1**, level 0 to 12.9 (p50 6.3); each stopped (layer off), plus a stop-all at each release | **runs for the NPC**: port Wheels for instance 1 (key `0x40010820`); layer 2 (on foot / `+308` / `+760`) and the extra parameter writes after a start are gated by `[[obj+16]+72]` = local only |
 | **Tricks** (Class_Flips slot 4, cloth_trick slot 22) | 12 posts | **0** | **local only**: the Tricks process `sub_824CBEB0` returns at once when local72 = 0 (static) → no NPC trick sounds |
 | **Treatment** (slot 9) | 1 | **0** | **local only**: the Treatments process `sub_824DD408` returns at once when local72 = 0 (static) |
 | **OffBoard** | 2 footstep-packet creations; 38 Splice starts (Skate_Collisions 963, sk8_foley 86 / 105 / 107) | 24 packet creations (2 per claim), **0 Splice starts** | the packets exist per instance, but the per-foot step sounds require local72 (spec `aems-offboard-clothing-spec.md` §2.1) → no NPC footsteps. The walking / jump voices (`sub_824E9D10` / `sub_824E9678`) are not gated (local72 only selects one start-block float) but the NPC was never on foot in the run: unobserved |
@@ -596,7 +595,7 @@ to the calling mod; per-mod and global limits; validation before allocation; com
 dropped; disabling or reloading a mod removes everything it published or overrode, and the retail behavior comes
 back deterministically. The existing `audio_preload / play / update / stop / stop_all` keep working unchanged.
 
-### 8.1 World objects and their one-shots (Phase 1–2)
+### 8.1 World objects and their one-shots (Phase 1 to 2)
 ```lua
 -- spawn / update / remove: kind = 'traffic' | 'ped' | 'skater'
 sdk.world_audio.spawn('car1', 'traffic', {engine='c04_taxi01', position={x,y,z}, heading=h})
@@ -658,7 +657,7 @@ sources need it too, so it is designed once here:
   return `suppress` or layer its own post. Callbacks get these as plain data; nothing AEMS-internal is exposed.
 
 ### 8.5 Example mod = the dev test publisher
-`mods/world-audio-test/` (`mod.json` api 2, `main.lua`; dev only, not shipped upstream unless the user asks). It does
+`mods/world-audio-test/` (`mod.json` api 2, `main.lua`; dev only). It does
 §3.10 in Lua:
 - cars on loops around the player's position at enable, honking, skids on braking, an alarm on a menu button;
 - peds on lines with a gait clock and speech on proximity / tricks (reads the player state from the existing
@@ -668,7 +667,7 @@ sources need it too, so it is designed once here:
 - UI: a small mod window with toggles and the `read()` audible flags.
 
 `check_mod` validates it. The mod-making guide gets a "World audio" section and the "Planned audio modding" block
-is updated. Phase 4 adds a second example, a "louder horns / custom engine" mod using §8.2–§8.3.
+is updated. Phase 4 adds a second example, a "louder horns / custom engine" mod using §8.2 to §8.3.
 
 ### 8.6 What is not moddable yet (input for later passes; read from the code 2026-10-03)
 | hard-coded today | where | what a mod cannot do |
@@ -691,7 +690,7 @@ is updated. Phase 4 adds a second example, a "louder horns / custom engine" mod 
 ## 10. Gaps closed (2026-10-03, doc 15 "Gaps closed")
 - **Tazer** ported: `SFXObj_Tazer` decoded (`world-ped-audio.md` "Tazer and PedBodyFall ported"); `c_tazer` held
   while `S+80`. vs 164620: 19 starts per 2 s hold (recomp 10 / 20 / 19 = 49), gaps 192 / 192 / 128 / 96 vs
-  190 / 190 / 130 / 90–100, first-start gain recomp / ours 0.85–1.00, order 8, 7, shuffles of 0–6.
+  190 / 190 / 130 / 90 to 100, first-start gain recomp / ours 0.85 to 1.00, order 8, 7, shuffles of 0 to 6.
 - **PedBodyFall** ported: the trigger is the animation's `BodyFallType` (`S+76`); the recordings hold 75 starts
   (SPLC, not POST). 73 / 73 containers by type; voice gain recomp / ours p50 0.79.
 - **Speech** (`world-speech.md` "Speech details resolved"): PEAK = azimuth head-shadow curves (6 / 6 recomp pairs on
@@ -728,7 +727,7 @@ Session marker posts: `sub_82898FC8` action 42 → `0D6C88A3B91C828F` (`cellphon
 (`cellphone_goto_marker`); `sub_826682B0` (cellphone UI, state 2, input 4) → `47FE75BF61F19941`
 (`cellphone_activate`). Records: 235 / 0.5, 237 / 1.0, 209 / 1.0, 236 / 1.0 (sk8_menu id / level).
 
-Measured (SPLC bank index 5 = sk8_menu, user sessions `audiox_bail_20261003_094336`, `audiox_20261003_095054` and
+Measured (SPLC bank index 5 = sk8_menu, play sessions `audiox_bail_20261003_094336`, `audiox_20261003_095054` and
 scripted bail runs; 50 / 11 / 18 events): steady gains activate 58 0.6288 / 59 0.1572; place 58 0.8892 / 40 peak
 0.3048 / 59 0.6288; go-to 58 0.6288 / 36 0.4446 / 40 peak 0.2223 / 59 0.6288 = member gain × record gain × level ×
 14568 / 32767. Delays after the post 10 / 46; 13 / 77 / 144; 8 / 162 / 189 / 278 ms (members' `+20` delays).
@@ -758,7 +757,7 @@ for the next recording; doc 15 "Follow-up 2: the far return". Resolved below (th
 **The far-return noise: Class_Treatment's teleport crackle (2026-10-04, ported; doc 15 "Follow-up 3").** User, after
 a recording with the marker hooks: "it played the noise! its the first return in the recomp run i just finished". The
 noise is not a front-end sound. It comes from the skater's `Class_Treatment` (bank `Treatments`, the packet posted
-once and held), which plays slots 1–12 while the teleport effect is on and slot 0 when the effect reaches 1.0.
+once and held), which plays slots 1 to 12 while the teleport effect is on and slot 0 when the effect reaches 1.0.
 
 | Step | Code | What |
 |---|---|---|
@@ -767,22 +766,22 @@ once and held), which plays slots 1–12 while the teleport effect is on and slo
 | Build | `sub_827AAF10` | amount ≥ 0.0 (`0x82165A10`) → the presentation packet's header slot 3 carries it; after each build `+48` = −1.0 (`0x8216DEE0`) |
 | Decode | `sub_827AB790` | presentation block `B+16`: `+148` = slot 3 present, `+152` = the amount (`B = *(*(0x83083C38)+0x2FCB4)`; reset `sub_827AB6E0`), i.e. `B+164` / `B+168` |
 | Read | `sub_824DD6F0` | Class_Treatment update: `B+164` → w12 = 1, w13 = trunc(`B+168` × 10000); else w12 = 0 (w13 keeps) |
-| Play | Treatments program | slots 1–12 while w12 = 1 (one every 30–130 ms), slot 0 when w13 reaches 10000 |
+| Play | Treatments program | slots 1 to 12 while w12 = 1 (one every 30 to 130 ms), slot 0 when w13 reaches 10000 |
 
 Measured (`audiox_marker_20261004_125320`, 0 malformed):
 - **The 1559 m return** (hold 1.0 s, 61 `TPFX`): 15 crackles from +40 ms to +811 ms after the first message, then
-  slot 0 5.5 ms after the go-to. Peak gains 0.02–0.28, slot 0 0.1229.
+  slot 0 5.5 ms after the go-to. Peak gains 0.02 to 0.28, slot 0 0.1229.
 - **The 593 m return** (0.638 s) and a released hold (to 0.70) have it too; the released hold has no slot 0.
-- **All 10 go-tos of three earlier sessions:** 3–5 crackles in each 0.2 s hold, slot 0 5–33 ms after the go-to
+- **All 10 go-tos of three earlier sessions:** 3 to 5 crackles in each 0.2 s hold, slot 0 5 to 33 ms after the go-to
   (0.1229 on 10 of 12). Over 68 crackles: median peak 0.1870, max 0.2842.
-- **The capture over the 1 s hold:** 250–4000 Hz rises 12–15 dB above a standing bed, peaks at 600–750 ms, almost
+- **The capture over the 1 s hold:** 250 to 4000 Hz rises 12 to 15 dB above a standing bed, peaks at 600 to 750 ms, almost
   nothing above 4 kHz.
 - **Both marker returns loaded** (`TPSTREAM` 0 → loading state `0x82707508`; the mix is muted from ~+420 ms to the
   end of the load). The crackle does not depend on that: its trigger is the hold (amount present), and the distance
-  sets only the hold's length (0.2–1 s).
+  sets only the hold's length (0.2 to 1 s).
 
 Port: `crate::ui_audio::TeleportEffect` (session marker → the frame's amount; a mod's through
 `sdk.audio.teleport_effect`), `PlayerAudio::teleport_effect` → `TreatmentGlobals { flag_164, value_168 }`. The screen
 static reads the same resource. Proof: `teleport_crackle_follows_the_recomp` (onset, count, slot 0's time and gain,
-median / max peak) and an e2e render of a standing hold (`E2E_TELEPORT`) folded like the capture: within 1.3–1.9 dB
+median / max peak) and an e2e render of a standing hold (`E2E_TELEPORT`) folded like the capture: within 1.3 to 1.9 dB
 per band over the hold. The bench is byte-identical. Not ported: the load's mute (no streaming load in our engine).

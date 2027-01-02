@@ -105,6 +105,9 @@ pub(crate) struct FtlData {
     pub prefilm_time: Option<f32>,
     #[serde(default)]
     pub total_film_time: Option<f32>,
+    /// The film timer also runs in single player (Skate 2).
+    #[serde(default)]
+    pub film_timer: bool,
     #[serde(default)]
     pub film_low_limit: Option<i32>,
     #[serde(default)]
@@ -324,6 +327,7 @@ pub(crate) fn params(d: &FtlData) -> Params {
         countdown_delay: d.countdown_delay.unwrap_or(base.countdown_delay),
         prefilm_time: d.prefilm_time.unwrap_or(base.prefilm_time),
         total_film_time: d.total_film_time.unwrap_or(base.total_film_time),
+        simul_play: d.film_timer,
         film_low_limit: d.film_low_limit.map_or(base.film_low_limit, |v| v as f32),
         out_of_bounds_time: d.out_of_bounds_time.unwrap_or(base.out_of_bounds_time),
         owned_display_time: d.owned_display_time.unwrap_or(base.owned_display_time),
@@ -1661,7 +1665,7 @@ mod tests {
     fn volume_row(key: &str, volume: &str) -> ObjectiveData {
         let mut triggers = vec![false; 14];
         triggers[12] = true;
-        ObjectiveData { key: key.into(), activation: 0, fraction_total: 0, master: false, triggers, points_valid: None,
+        ObjectiveData { key: key.into(), activation: 0, activation_volume: None, fraction_total: 0, master: false, triggers, points_valid: None,
             condition: serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectiveTrigger.IsInVolume",
                 "args": [{"lit": "1"}, {"lit": format!("DIST_DownTown|{volume}")}]}}]}),
             failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false }

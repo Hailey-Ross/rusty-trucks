@@ -1,8 +1,10 @@
 # 26: Living world: NPC skaters, pedestrians and traffic
 
-Details: [`living-world/`](living-world/) (designs and the data formats of milestone 1).
+Branch: `world/living-world` (built on all the audio work, #32, which it publishes sounds into). All
+of it is in `hails-additions`. Details: [`living-world/`](living-world/) (designs and the data formats of milestone 1).
 
-Status: in the game. What is still open is listed in each file below.
+**Status: in `hails-additions`.** The first version was feature complete on 2026-10-10 and has been played and extended
+since; the files below say what is still open.
 
 This doc is split into the files below so each topic can be read on its own. Every section keeps its heading, so
 an old link `26-living-world.md#<section>` becomes `<file>#<section>` with the same anchor. New sections go into

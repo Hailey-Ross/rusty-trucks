@@ -792,7 +792,7 @@ keyed by the NPC skater's stable id.
 - **Ours before:** `place` set the push as the velocity at the placement, every placement held 0.5 s, and the path
   branch re-tested the push every tick from the deck, which sits 0.20 to 0.46 m off the node (all 19 laptop
   handovers), so it never fired again.
-- **Change (user 2026-10-17: the handover holds one tick, functionally the same as retail, no visible stop):**
+- **Change (2026-10-17: the handover holds one tick, functionally the same as retail, no visible stop):**
   - placed at rest (zero velocity); the hold counts only once the placement teleport has landed;
   - on the hold's last tick the push (`ai_record::spawn_push`) is applied once when the skater is still within the
     radius of where it stood when the hold started (retail: of the node it was placed on; respawns do so since
@@ -1084,7 +1084,7 @@ keyed by the NPC skater's stable id.
 
 ## Simulated NPC skaters at every distance (2026-10-19)
 
-Problem (PR #52 next item 3): retail simulates every ambient skater; ours switched an NPC from replay to physics only
+Problem: retail simulates every ambient skater; ours switched an NPC from replay to physics only
 within 40 m of an observer and handed it back beyond 44 m.
 
 Retail [code, research b303; verified skater vtable `0x82300910`
@@ -1106,7 +1106,7 @@ Open: whether anything inside retail's per-skater physics thins out far skaters 
 
 ## Riding tail first: the fakie rule's input lines up with the deck (2026-10-19)
 
-Question (PR #52 next item 5, b199 / b200 / b201): NPC skaters sometimes stalled riding tail first; b201 found the
+Question (b199 / b200 / b201): NPC skaters sometimes stalled riding tail first; b201 found the
 fakie rule's input (effective animation root Z) not lined up with the deck and listed debug fields to decide which side
 was wrong. Retail's writer of the riding-fakie byte is known (b200, `sub_82DB6EC0`).
 Change (diagnostics only): `NPC_SKATER_STEER` (debug, `SKATE_NPC_TRACE_TICKS`) now also logs `flipped` (the packet's
@@ -1124,7 +1124,7 @@ run), and whether retail's slow-backwards wait matches ours at 0.3 to 1.1 m/s.
 
 ## A spawn push does not read as Bumped, as retail (recomp check, 2026-10-19)
 
-Question (PR #52 next item 4, b194 O1 / b195 / b196): after its spawn push, does a retail AI skater read as Bumped
+Question (b194 O1 / b195 / b196): after its spawn push, does a retail AI skater read as Bumped
 (`IsBumped` `82BA7310`), which would keep it from tricking? Ours avoids the spike by pre-filling the observed-velocity
 history with the pushed value (`GamePhysics::push_context_velocity`, since 505dc2ef); retail's push `82C04168` does not
 touch the history (b194 [code]), so ours is our own mechanism and needed the retail outcome to judge it.
@@ -1140,7 +1140,7 @@ engine behavior change. The hooks go to the recomp fork's research-hooks branch 
 
 ## NPC skater hitches of ~200 ms: a failed first step dropped a pooled body (2026-10-19)
 
-Problem (laptop sessions 2026-10-19 10:08 / 10:16, hails-local, NPC physics on; the user reported a large hitch near the
+Problem (laptop sessions 2026-10-19 10:08 / 10:16, hails-local, NPC physics on; reported in play: a large hitch near the
 beginning): three FRAME_HITCH of 203 to 213 ms, all in npc_sim (normal 0.5 to 3.8 ms).
 Cause [trace + code]: each hitch is an `NPC_SKATER_SIM_LOAD` of 192 to 201 ms on the game thread, right after
 `NPC_SKATER_SIM #N: physics error, back to replay: KnownAir requires a completed selected trajectory`, which came on
@@ -1206,7 +1206,7 @@ plans fail at the same spots (nodes 69 and 36).
   The controller settings are mod-reachable now ("The NPC skater controllers are mod-reachable" below).
 
 ## The NPC skater controllers are mod-reachable (2026-10-19)
-- **Why:** ask 80 follow-up and the moddability rule: only `npc_simulated.walk_arrive_distance` / `walk_stuck_ticks`
+- **Why:** the moddability rule: only `npc_simulated.walk_arrive_distance` / `walk_stuck_ticks`
   reached a mod; the walk-back controller (controller B) and the line controller (stuck tracker, re-snap, reposition,
   safe node) kept their retail values out of reach. Research b330.
 - **Change:** two `living_world` world-tuning keys, the same pattern as `npc_avoid`:
@@ -1238,7 +1238,7 @@ plans fail at the same spots (nodes 69 and 36).
 
 ## AI skaters push when slower than their line (2026-10-19)
 
-**Problem.** Laptop session 2026-10-19 16:11 (USER-ASKS 112): an NPC skater sped up uphill without pushing. b338
+**Problem.** Laptop session 2026-10-19 16:11: an NPC skater sped up uphill without pushing. b338
 found the speed-up is retail's board path pulling toward the recorded line speed; the open question was whether
 retail also plays a push there.
 
@@ -1566,7 +1566,7 @@ Retail's analog steer of an AI skater in the air (research b123): `sub_8246ACF0`
 
 Pure and deterministic. Retail tunables are the defaults (data, a mod may change them).
 
-On by default since 2026-10-25 (retail has no gate on the call; b616, ask 354): with it off, sim skaters landed recorded 180s and quarter pipe airs backwards and were bailed by the stuck tracker. Mod keys and the A/B are in [26c "Air steer"](26c-living-world-npc-skaters.md#verification).
+On by default since 2026-10-25 (retail has no gate on the call; b616): with it off, sim skaters landed recorded 180s and quarter pipe airs backwards and were bailed by the stuck tracker. Mod keys and the A/B are in [26c "Air steer"](26c-living-world-npc-skaters.md#verification).
 
 ## Code reference: physics/board_path.rs
 
@@ -1616,7 +1616,7 @@ nodes back) are in research b523; the retail checks it proposes are open.
   normalized in 3D (ours took the next node's step, normalized flat). The side was already retail's. Test
   `the_lost_test_uses_the_nodes_own_direction`.
 - Not play-tested.
-## The record's lane flags as retail: NPC skaters steer back onto their line (2026-10-25, USER-ASKS 345, research b600 to b602)
+## The record's lane flags as retail: NPC skaters steer back onto their line (2026-10-25, research b600 to b602)
 
 Problem (NPC skaters run around trying to get onto a line far more than in retail; play sessions of
 2026-10-25, 5 sessions, about 53 min): 42 `NPC_SKATER_LOST` walk-backs against 10 stuck stage 3 ones. The lost /

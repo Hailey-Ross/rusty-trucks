@@ -49,6 +49,8 @@ impl Plugin for GhostPlugin {
                     present::<StandardMaterial>,
                     present::<crate::customiser_material::SkaterMaterial>,
                     present::<crate::retail_character::CharacterMaterial>,
+                    present::<crate::skate1_character::Skate1CharacterMaterial>,
+                    present::<crate::skate2_character::Skate2CharacterMaterial>,
                 )
                     .after(crate::retail_character::CharacterUpdateSet),
             );

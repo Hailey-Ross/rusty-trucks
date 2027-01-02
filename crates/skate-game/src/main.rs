@@ -219,6 +219,8 @@ mod page_path;
 mod video_screens;
 mod movie_player;
 mod retail_character;
+mod skate1_character;
+mod skate2_character;
 mod retail_exposure;
 mod retail_bloom;
 mod area_grading;

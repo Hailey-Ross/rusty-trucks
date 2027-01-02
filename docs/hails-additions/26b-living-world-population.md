@@ -89,7 +89,7 @@ Change:
   `LivingWorldSpawn` / `LivingWorldDespawn`. `SKATE_LIVING_WORLD=0` turns it off, `SKATE_LIVING_WORLD_DEBUG=1`
   logs a summary every 5 s.
 
-Multiplayer seams (user's decision, 2026-10-04: build everything with multiplayer support, without adding
+Multiplayer seams (decided 2026-10-04: build everything with multiplayer support, without adding
 multiplayer yet, so it is ready to be added later): a decision is a pure function of (config, seed, tick,
 observers, slot budget); it runs in one place (`NetRole` Standalone / Host; a Client never decides and mirrors
 records with `PopulationState::apply_records`). The core takes a list of observers (culls use all of them; the
@@ -126,7 +126,7 @@ Verification (milestone 2):
 
 ## NPCs vanishing in view (leave fade, census center), 2026-10-05
 
-**Problem.** The user reported that peds and skaters kept disappearing at random while still in sight, which
+**Problem.** Reported in play: peds and skaters kept disappearing at random while still in sight, which
 they do not remember happening often in retail.
 
 **Root cause.** (1) Replay NPC skaters were removed on the spot at the end of a line with no branch, a
@@ -356,7 +356,7 @@ deck 500 m off; every ped and car stays within cull range of the player and noth
 ## Frame drop with the board thrown away (hidden board scanned the whole map), 2026-10-05
 
 - **Problem:** throwing the board and walking away dropped the frame rate to 4 to 20 FPS; calling the board back
-  fixed it at once (user play test, 2026-10-05). The living world was not the cause: the log shows the population
+  fixed it at once (play test, 2026-10-05). The living world was not the cause: the log shows the population
   steady and physics at 60 ticks per second.
 - **Root cause:** beyond `MaxDistance` (30 m) the board controller hides the board (state 3: parked 1000 m above the
   player, every board collision volume disabled). The solve keeps only enabled volumes and called
@@ -379,7 +379,7 @@ deck 500 m off; every ped and car stays within cull range of the player and noth
 
 ## Opt-in switches in the PC overlay, 2026-10-11
 
-The user's decision: every opt-in gets a setting in the guide overlay that toggles it on and off, where it does not have one yet.
+Decision: every opt-in gets a setting in the guide overlay that toggles it on and off, where it does not have one yet.
 
 - **Problem:** the living world features still being tested (zombie mode, NPC skater physics, skitching, prop
   grab) could only be turned on with environment variables (`SKATE_ZOMBIE=1`, `SKATE_NPC_SIM=1`,
@@ -398,15 +398,14 @@ The user's decision: every opt-in gets a setting in the guide overlay that toggl
   mode is retail's cheat; this row stands in until the cheat screen exists.
 - **Verification:** tests `choices_round_trip_and_default_off`, `mod_reset_restores_the_players_choice`; the
   overlay row lists in `graphics_menu` tests include rows 40 to 43.
-- **Toggle events (2026-10-18):** laptop session 2026-10-18 22:01, the user asked that toggling an opt-in on or off
-  is logged as an event, especially during trace all. Every opt-in switch now also logs one event line,
+- **Toggle events (2026-10-18):** laptop session 2026-10-18 22:01, toggling an opt-in on or off
+  has to show in the log as an event, especially during trace all. Every opt-in switch now also logs one event line,
   `OPT_IN_CHANGED <name> <old> -> <new> by <player|mod>` (`opt_ins::opt_in_changed_line`): the living world ones
   (`zombie`, `npc_physics`, `visualize_grabs`) from `log_opt_ins` with the source (`mod` when the value in effect
   differs from the player's choice), and the overlay's `better_water`, `more_audible_world` and `decode_speech` at
   their toggle and reset. The `OPT_IN` summary line stays. Test `changes_name_each_toggle_and_its_source`.
 
-- **Every opt-in in one section (2026-10-25, USER-ASKS 336: "Ensure all optins are available in the guide
-  overlay"):** the Opt-Ins section now holds every feature that is off by default or not retail, grouped by header:
+- **Every opt-in in one section (2026-10-25):** the Opt-Ins section now holds every feature that is off by default or not retail, grouped by header:
   Living World (NPC Draw Distance, from Graphics), Water (Better Water, from Extras), Audio (More Audible World, Ped
   Speech), Replay (Extended Replays, Replay Length, from Extras), Objects (Better Object Mover, from Extras), Debug
   (Debug Menus, from Extras), Performance (Physics Step Threads, new: until now only in the Steam launcher), Opt-In
@@ -416,13 +415,12 @@ The user's decision: every opt-in gets a setting in the guide overlay that toggl
   example `SKATE_LIVING_WORLD=0`, `SKATE3_RETAIL_MENUS=0`, `SKATE_PRESENT_MODE`, `SKATE3_INPUT=xinput`), not opt-ins.
   Test: `pages_put_headers_in_front_of_their_groups`, `sections_expose_only_real_rows_and_all_maps` (no opt-in outside
   the Opt-Ins section), `physics_threads_default_single_and_load_saved`.
-- **Fly Cam opt-in (2026-10-27, user: make the Fly cam an opt-in toggle in the guide overlay):** a
+- **Fly Cam opt-in (2026-10-27):** a
   "Fly Cam" row under the Debug header (off by default, saved as `fly_cam` in `settings/graphics.json`). The debug fly
   cam's chord (D-pad Right + R3, `debug_cam.rs`) works only while it is on; switching it off while flying leaves the fly
   cam. Before, the chord was always live. Tests: `sections_expose_only_real_rows_and_all_maps`,
   `pages_put_headers_in_front_of_their_groups` (row order).
-- **On by default (2026-10-25, USER-ASKS 338: "Lets turn on by default with the ability to toggle it off: / - Ped
-  Speech / - NPC Skater Physics"):** both rows stay in Opt-Ins and switch off there or on the launcher's page.
+- **On by default (2026-10-25: Ped Speech, NPC Skater Physics):** both rows stay in Opt-Ins and switch off there or on the launcher's page.
   `OptIns::default` has `npc_physics` on (`LivingWorldSettings::default` keeps the run's variables until the saved
   choice arrives, as `npc_simulated` does); `SavedSettings::default` has `decode_speech` on, and setup decodes the
   speech unless the game passes `SKATE_SETUP_SPEECH=0` (a fresh conversion decodes it). Settings files saved before
@@ -431,7 +429,7 @@ The user's decision: every opt-in gets a setting in the guide overlay that toggl
   it, and a later "off" is kept. The audio group's fingerprint changes (`world_audio.py`), so the next Refresh Game
   Files redoes the audio step and decodes the speech (about 3.4 GB). Tests: `npc_physics_defaults_on_once_and_off_sticks`,
   `speech_decode_choice_reaches_setup`, `choices_round_trip_and_default_npc_physics_on`.
-- **Always on, no longer opt-ins (2026-11-23, USER-ASKS 720):** NPC Skater Physics and Ped Speech are part of the game
+- **Always on, no longer opt-ins (2026-11-23):** NPC Skater Physics and Ped Speech are part of the game
   now. Both rows are gone from the overlay's Opt-Ins section and from both launchers' Opt-ins pages.
   - NPC skater physics: `OptIn::NpcPhysics` and `OptIns::npc_physics` are removed; `SimulatedTierSettings::default`
     has `enabled` on (`SKATE_NPC_SIM=0` turns it off for one run, for benches). A mod may still switch it and tune it
@@ -640,14 +638,14 @@ Fix 14 (NPC skater jitter): exported lines ridden with the retail branch and cha
 
 Facing rules on the exported lines (fix 16, fix 23, fix 23 corrected). Every eighth line of the three districts is ridden for 40 s (branches and chains decided by the retail chooser) under three rules: the retail rule (`riding_entry`, mod option: recorded skater frame, turned while the flip latched on entering riding is set, held across switches), the fix 23 rule (`per_node`, the default, NOT RETAIL YET) and the fix 16 option (`keep_facing` on top of `per_node`, not retail). Counted per rule: settled frames drawn more than 135 deg against travel where the line's path frame does not oppose travel (`facing_check`, the `NPC_SKATER_BACKWARDS` diagnostic). The counts are reported, not tuned: the retail rule draws a recorder's switch stance as recorded, and the puppet has no stance mirror (NOT RETAIL YET), so its count measures that gap. Asserted: determinism, the fix 23 rule's own property (it folds every node onto the path frame), and that the fix 16 option rides more forward-recorded frames backwards than the fix 23 rule.
 
-## FPS Counter Position (2026-10-29, ask 404)
+## FPS Counter Position (2026-10-29)
 - User ask: a toggle for which top corner the FPS counter sits in: top left (default since 2026-10-23, when the HUD
   minimap took the top right) or top right (the earlier spot).
 - Change: Graphics > "FPS Counter Position" (Top Left / Top Right, saved as `frame_stats_right` in
   `settings/graphics.json`, older files default to Top Left); `frame_timing` keeps a right corner node and moves the
   counter between the corners (`place_overlay`); the refresh warning stays top left. Tests: the graphics menu row tests.
 
-## Session Timer (2026-11-04, ask 495)
+## Session Timer (2026-11-04)
 - User ask: a small session timer on screen, attached to the FPS overlay, so the moment something went wrong can be
   named in a report.
 - Change: Graphics > "Session Timer" (On / Off, saved as `session_timer` in `settings/graphics.json`, on by default,
@@ -656,6 +654,6 @@ Facing rules on the exported lines (fix 16, fix 23, fix 23 corrected). Every eig
   `FrameStack`, which `place_overlay` moves when the counter's corner changes; centered since 2026-11-08 evening), shown
   whether or not the counter is on. Its font is 2.4 % of the window height, at least
   14 (UI pixels carry the DPI scale, so it follows window size and DPI). Before 2026-11-08 it was a fixed 12 px box in
-  the bottom left corner, unreadable on a 2878x1738 laptop window (ask 539). It logs `SESSION_TIMER h:mm:00` at every full
+  the bottom left corner, unreadable on a 2878x1738 laptop window. It logs `SESSION_TIMER h:mm:00` at every full
   minute, so a time read off the screen maps to the log's wall clock. Mods read it as `frame.session_s` in the
   snapshot. Tests: `the_session_clock_reads_hours_minutes_seconds` and the graphics menu row tests.

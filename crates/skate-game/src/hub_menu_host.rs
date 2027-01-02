@@ -1,6 +1,7 @@
-//! Opens, drives and draws Skate 2's pause menu: docs/hails-additions/65-other-skate-games.md#pause-menu
+//! Opens, drives and draws the older games' pause menus: docs/hails-additions/65-other-skate-games.md#pause-menu
 use crate::hub_map::{MapData, MapHost, Step};
-use crate::hub_menu::{answers, Kind, Row, Runtime, Screen};
+use crate::hub_menu::{answers, options_state, Kind, Row, Runtime, Screen};
+use crate::game_audio::{AudioSettings, RetailVolume};
 use crate::retail_menus::RetailMenus;
 use crate::trick_guide_host::{TrickGuideData, TrickGuideHost, TrickGuideMods};
 use bevy::asset::RenderAssetUsages;
@@ -45,6 +46,65 @@ const ROWS: [(&str, Action); 5] = [
     ("ID_START_HUB_GAME_SETTINGS", Action::Settings),
     ("ID_START_HUB_QUIT_GAME", Action::Quit),
 ];
+
+/// The first Skate's rows in free skate, from its program.
+const FIRST_ROWS: [(&str, Action); 4] = [
+    ("ID_PAUSEMENU_RESUME", Action::None),
+    ("ID_PAUSEMENU_REPLAY", Action::Replay),
+    ("ID_PAUSEMENU_SETTING", Action::Settings),
+    ("ID_PAUSEMENU_QUIT", Action::Quit),
+];
+/// Its settings rows (text, the setting a switch steps). NOT RETAIL YET: the online page, brightness and visual effects
+/// do nothing.
+const FIRST_SETTINGS: [(&str, Option<&str>); 4] = [
+    ("ID_SETTINGS_AUDIO", None),
+    ("ID_SETTINGS_DISPLAY", None),
+    ("ID_SETTINGS_ONLINE_SETTINGS", None),
+    ("HASH_41649DE2", Some("ID_GAMESETTINGS_VIBRATION_TOGGLE")),
+];
+const FIRST_DISPLAY: [(&str, Option<&str>); 6] = [
+    ("ID_SETTINGS_SCREENBRIGHTNESS", None),
+    ("HASH_00E11227", Some("ID_GAMESETTINGS_SUBTITLE_TOGGLE")),
+    ("HASH_906392DC", Some("ID_GAMESETTINGS_HUD_TOGGLE")),
+    ("HASH_D12D3606", Some("ID_GAMESETTINGS_MINIMAP_TOGGLE")),
+    ("HASH_51A0FD2D", None),
+    ("HASH_9CDCF27B", Some("ID_GAMESETTINGS_UNITS_TOGGLE")),
+];
+const FIRST_VOLUMES: [RetailVolume; 3] = [RetailVolume::Music, RetailVolume::Sfx, RetailVolume::Dialog];
+
+/// The setting behind a row of the first Skate's settings pages.
+fn first_setting(state: usize, row: usize) -> Option<&'static str> {
+    match state {
+        options_state::SETTINGS => FIRST_SETTINGS.get(row)?.1,
+        options_state::DISPLAY => FIRST_DISPLAY.get(row)?.1,
+        _ => None,
+    }
+}
+
+fn first_rows(state: usize, audio: Option<&AudioSettings>, menus: Option<&RetailMenus>) -> Vec<Row> {
+    let switches = |rows: &[(&str, Option<&str>)]| rows.iter().map(|(text, setting)| {
+        let on = setting.and_then(|id| crate::retail_menus::setting(menus?, id)).is_some_and(|v| skate_core::menu_values::number(&v) != 0.0);
+        let value = match *text {
+            "HASH_51A0FD2D" => "ID_COMMON_ON",
+            "HASH_9CDCF27B" if on => "ID_SETTINGS_FEET",
+            "HASH_9CDCF27B" => "ID_SETTINGS_METERS",
+            _ if on => "ID_COMMON_ON",
+            _ => "ID_COMMON_OFF",
+        };
+        let kind = if text.starts_with("HASH_") { Kind::Choice(value.into()) } else { Kind::Link };
+        Row { text: (*text).into(), enabled: true, kind }
+    }).collect();
+    match state {
+        options_state::SETTINGS => switches(&FIRST_SETTINGS),
+        options_state::DISPLAY => switches(&FIRST_DISPLAY),
+        options_state::AUDIO => FIRST_VOLUMES.map(|volume| Row {
+            text: String::new(),
+            enabled: true,
+            kind: Kind::Slider(audio.map_or(0, |a| (a.retail_volume(volume) * 10.0).round() as i64)),
+        }).to_vec(),
+        _ => FIRST_ROWS.map(|(text, _)| Row::link(text, true)).to_vec(),
+    }
+}
 
 /// Positions in `HubMenu::pages`.
 const PAUSE: usize = 0;
@@ -146,16 +206,22 @@ fn settings_titles(assets: &std::path::Path) -> Vec<String> {
 fn setup(mut commands: Commands, config: Res<crate::config::Config>) {
     let root = crate::retail_menu_movies::set_root(&config);
     let file = |screen: &Screen| root.join("movies").join(format!("{}.json", screen.movie()));
-    if !file(&Screen::Pause).is_file() {
+    let first = Screen::Options { state: options_state::PAUSE, hint: 1 };
+    let screens = if file(&Screen::Pause).is_file() {
+        vec![Screen::Pause, Screen::quit(), Screen::Settings { title: String::new() }, Screen::LetterBox, Screen::Dimmer, Screen::TrickGuide, Screen::Map]
+    } else if file(&first).is_file() && file(&Screen::quit()).is_file() {
+        // Free skate has nothing to lose, so its question says less.
+        vec![first, Screen::Popup { title: "ID_COMMON_WARNING_TITLE".into(), text: "ID_QUIT_GAME_MESSAGE_NO_DATA_LOSS".into() }]
+    } else {
         return;
-    }
+    };
     let read = |path: &std::path::Path| -> Result<serde_json::Value, String> {
         serde_json::from_slice(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?).map_err(|e| e.to_string())
     };
     let loaded = (|| -> Result<HubMenu, String> {
         let shared = read(&root.join("shared.json"))?;
         let shared = shared.as_object().ok_or("shared.json")?;
-        let jsons = [Screen::Pause, Screen::quit(), Screen::Settings { title: String::new() }, Screen::LetterBox, Screen::Dimmer, Screen::TrickGuide, Screen::Map].into_iter()
+        let jsons = screens.into_iter()
             .map(|screen| Ok((crate::retail_menu_movies::merged(read(&file(&screen))?, shared), screen)))
             .collect::<Result<Vec<_>, String>>()?;
         let libraries = crate::hud_imports::HudLibraries::load(&root, &jsons.iter().map(|(json, _)| json).collect::<Vec<_>>());
@@ -186,7 +252,7 @@ fn setup(mut commands: Commands, config: Res<crate::config::Config>) {
     })();
     match loaded {
         Ok(menu) => {
-            info!("HUB_MENU ready: {} rows", ROWS.len());
+            info!("HUB_MENU ready: {}", menu.pages[PAUSE].screen.movie());
             commands.insert_resource(menu);
         }
         Err(e) => error!("HUB_MENU: {e}; Start opens the PC menu"),
@@ -224,6 +290,10 @@ impl HubMenu {
     }
 
     fn show_pause(&mut self) -> Result<(), String> {
+        if let Screen::Options { state, .. } = self.pages[PAUSE].screen {
+            self.show(PAUSE, first_rows(state, None, None))?;
+            return Ok(());
+        }
         let tricks = self.guide.is_some();
         self.show(PAUSE, ROWS.map(|(text, action)| Row::link(text, action != Action::TrickGuide || tricks)).to_vec())
     }
@@ -239,7 +309,7 @@ fn drive(
     mut sounds: MessageWriter<crate::ui_audio::FrontendSound>,
     mut exit: MessageWriter<AppExit>,
     mut menus: ResMut<RetailMenus>,
-    (tricks, trick_mods, mut travel): (Option<Res<TrickGuideData>>, Res<TrickGuideMods>, ResMut<crate::challenge_map::ChallengeMapTravel>),
+    (tricks, trick_mods, mut travel, mut audio): (Option<Res<TrickGuideData>>, Res<TrickGuideMods>, ResMut<crate::challenge_map::ChallengeMapTravel>, Option<ResMut<AudioSettings>>),
     time: Res<Time<Real>>,
 ) {
     let hub = &mut *hub;
@@ -255,6 +325,9 @@ fn drive(
     let Some(open) = hub.open.last_mut() else {
         if start && !menu.open && !menu.fe_suspended && !replay.active {
             hub.guide = tricks.as_deref().map(|data| std::sync::Arc::new(trick_mods.apply(&data.0)));
+            if let Screen::Options { hint, .. } = &mut hub.pages[PAUSE].screen {
+                *hint = 1 + (time.elapsed_secs_f64() * 1000.0) as u32 % crate::hub_menu::HINTS;
+            }
             match hub.show_pause() {
                 Ok(()) => {
                     menu.fe_suspended = true;
@@ -297,6 +370,52 @@ fn drive(
             return Ok(None);
         }
         let mut action = None;
+        if let Screen::Options { state, .. } = open.runtime.bindings.screen {
+            let back = pressed & 0x2000 != 0 || keys.just_pressed(KeyCode::Backspace);
+            let row = open.runtime.selected();
+            let select = pressed & 0x1000 != 0;
+            let to = match state {
+                options_state::PAUSE if back || start => Err(Action::None),
+                options_state::PAUSE if select => match FIRST_ROWS.get(row).map_or(Action::None, |r| r.1) {
+                    Action::Settings => Ok(Some(options_state::SETTINGS)),
+                    other => Err(other),
+                },
+                options_state::SETTINGS if back => Ok(Some(options_state::PAUSE)),
+                options_state::SETTINGS if select && row == 0 => Ok(Some(options_state::AUDIO)),
+                options_state::SETTINGS if select && row == 1 => Ok(Some(options_state::DISPLAY)),
+                options_state::AUDIO | options_state::DISPLAY if back => Ok(Some(options_state::SETTINGS)),
+                _ => Ok(None),
+            };
+            match to {
+                Err(Action::Quit) => return Ok(Some(Action::Quit)),
+                Err(action) => {
+                    open.closing = Some((0.0, action));
+                    open.runtime.close()?;
+                }
+                Ok(Some(state)) => open.runtime.options(state, first_rows(state, audio.as_deref(), Some(&*menus)))?,
+                Ok(None) => {
+                    let step = if pressed & 0x0004 != 0 { -0.1 } else if pressed & 0x0008 != 0 { 0.1 } else { 0.0 };
+                    if state == options_state::AUDIO && step != 0.0 {
+                        if let (Some(volume), Some(audio)) = (FIRST_VOLUMES.get(row), audio.as_deref_mut()) {
+                            let value = audio.retail_volume(*volume) + step;
+                            audio.set_retail_volume(*volume, value);
+                        }
+                        open.runtime.bindings.rows = first_rows(state, audio.as_deref(), None);
+                    }
+                    if let Some(id) = first_setting(state, row).filter(|_| step != 0.0) {
+                        let direction = if step < 0.0 { Direction::Left } else { Direction::Right };
+                        menus.act(MenuAction::Step { entry: EntryRef::setting(id), direction });
+                        open.runtime.options(state, first_rows(state, None, Some(&*menus)))?;
+                        return Ok(None);
+                    }
+                    // The movie reads the volume after the step.
+                    if let Some(key) = key(pressed).filter(|key| *key >= 12) {
+                        open.runtime.input(key)?;
+                    }
+                }
+            }
+            return Ok(None);
+        }
         if open.page == SETTINGS {
             let back = pressed & 0x2000 != 0 || keys.just_pressed(KeyCode::Backspace);
             let row = open.runtime.selected();
@@ -444,7 +563,7 @@ fn render(
     }
     let shown = hub.dimmer.iter().map(|dark| (DIMMER, dark)).chain(hub.letterbox.iter().map(|frame| (LETTERBOX, frame))).chain(hub.open.iter().map(|open| (open.page, &open.runtime)));
     let draws: Vec<_> = shown.flat_map(|(page, runtime)| {
-        let draws = crate::apt_scene::draw(&runtime.bindings.movie, &runtime.vm, &hub.pages[page].shapes).unwrap_or_default();
+        let draws = crate::apt_scene::draw(&runtime.bindings.movie, &runtime.vm, &hub.pages[page].shapes).unwrap_or_else(|e| { error_once!("HUB_MENU: a page is not drawn: {e}"); Vec::new() });
         if page == MAP { runtime.bindings.map.draw(draws) } else { draws }
     }).collect();
     for draw in &draws {

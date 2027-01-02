@@ -67,30 +67,30 @@ Quirk: slot 0's section starts at 0x44, so its first word overlaps slot 13's tab
 
 **A: MixCtl (input products).** Header `{count, count again (NumNewMixDataProcs), 0, 0}`.
 Record = (2 + n) words:
-- `w0` = input key (§3). Bits 24–27 are the curve kind applied to the input.
-- `w1` = bits 16–20: n, the number of scale references; low 16 bits: the **swing** (depth).
+- `w0` = input key (§3). Bits 24 to 27 are the curve kind applied to the input.
+- `w1` = bits 16 to 20: n, the number of scale references; low 16 bits: the **swing** (depth).
 - then n reference keys.
 
 **B: 3DMixCtl (distance/azimuth lookups).** Header `{count (low byte), 0, 0, 0}`. Record = 4 + 24·v bytes:
-- `w0` = controller selector: bits 24–27 = v (variants, always 1 here); slot/object bits name the SFXCTL
+- `w0` = controller selector: bits 24 to 27 = v (variants, always 1 here); slot/object bits name the SFXCTL
   controller whose input block is read (§3).
 - v × 24-byte variants (EA `st3DStateParams`):
-  - `+0`: bits 24–27 camera-state id; bits 16–23 slot; bits 12–15 distance select (0 → input 1,
-    1 → input 0, ≥ 2 → −1.0); bits 8–11 azimuth select (0 → input 3, 1 → input 2, ≥ 2 → 0);
+  - `+0`: bits 24 to 27 camera-state id; bits 16 to 23 slot; bits 12 to 15 distance select (0 → input 1,
+    1 → input 0, ≥ 2 → −1.0); bits 8 to 11 azimuth select (0 → input 3, 1 → input 2, ≥ 2 → 0);
     low byte = record index.
-  - `+4`: curve kind per quadrant: q0 bits 28–31, q2 bits 24–27, q3 bits 20–23, q1 bits 16–19. The low 16
+  - `+4`: curve kind per quadrant: q0 bits 28 to 31, q2 bits 24 to 27, q3 bits 20 to 23, q1 bits 16 to 19. The low 16
     bits are the Doppler speed constant c (0 = no Doppler).
-  - `+8, +12, +16, +20`: one range per direction d0..d3. Bits 0–14 = min distance; bits 16–30 = max
+  - `+8, +12, +16, +20`: one range per direction d0..d3. Bits 0 to 14 = min distance; bits 16 to 30 = max
     distance (integers, meters).
 
 **C: SubMixCh (clamped sums).** Header `{count, …}`. Record = (2 + n) words:
-- `w0` = `0xD0` top byte (type C), bits 16–23 = n, bits 8–15 = slot, low byte = index.
-- `w1` = bits 16–30: upper clamp; low 16 bits (signed): lower clamp.
+- `w0` = `0xD0` top byte (type C), bits 16 to 23 = n, bits 8 to 15 = slot, low byte = index.
+- `w1` = bits 16 to 30: upper clamp; low 16 bits (signed): lower clamp.
 - then n reference keys.
 
 **E: MasterMixCh (output sums).** Header `{count, number of distinct destination controllers
 (NumUniqueSFXOBJs), …}`. Record = (3 + n) words:
-- `w0` = top byte `0xC0 | type` (0 volume, 1 pitch, 2 filter); bits 16–23 = n; bits 8–15 = slot; low byte
+- `w0` = top byte `0xC0 | type` (0 volume, 1 pitch, 2 filter); bits 16 to 23 = n; bits 8 to 15 = slot; low byte
   = index.
 - `w1` = high 16 bits (signed): base value in mB/cents. The low half is always 0xD8F0 (−10000) and unread.
 - `w2` = destination controller key (§3). Records with the same destination are consecutive in this file.
@@ -98,27 +98,27 @@ Record = (2 + n) words:
 
 **G: Preset (output conversion list).** One entry per E record, in order. Each entry is a head word plus
 `count` output words:
-- head: bits 24–27 = type (same as E), 16–23 = slot, 8–15 = E index, 0–4 = count.
+- head: bits 24 to 27 = type (same as E), 16 to 23 = slot, 8 to 15 = E index, 0 to 4 = count.
 - output word:
   - bit 31: raw-azimuth flag;
-  - bits 26–30: output id (0..29);
-  - bits 21–25: special index (which B reference; ≥ the number of specials = none);
+  - bits 26 to 30: output id (0..29);
+  - bits 21 to 25: special index (which B reference; ≥ the number of specials = none);
   - low 16 bits (signed): offset added to the sum.
 
 **F: EvtMixCtl (envelopes).** Header `{count, …}`. Record = (6 + n) words (EA `stMixEvtParams`):
 - `w0`:
-  - bits 24–27: kind (0 = AR, 1 = AHR, 3 = ADSR; other kinds are inert);
-  - bits 16–23: slot;
+  - bits 24 to 27: kind (0 = AR, 1 = AHR, 3 = ADSR; other kinds are inert);
+  - bits 16 to 23: slot;
   - bit 10: retrigger;
   - bit 9: "linear", where the level is used directly as gain (no record in SK8 sets it);
   - bit 8: gate: hold while the trigger is on;
   - low byte: index.
-- `w1` = bits 16–19: n scale references; low 16 bits: the swing.
+- `w1` = bits 16 to 19: n scale references; low 16 bits: the swing.
 - `w2` = trigger key (§3). A non-zero value means "on".
-- `w3` = attack: bits 0–11 frames, bits 12–15 curve kind.
-- `w4` = decay frames in bits 16–27; low half: bits 0–11 hold frames, bits 12–15 decay curve kind.
-- `w5` = sustain level in bits 16–31 (signed Q15); release frames in bits 0–11; release curve kind in
-  bits 12–15.
+- `w3` = attack: bits 0 to 11 frames, bits 12 to 15 curve kind.
+- `w4` = decay frames in bits 16 to 27; low half: bits 0 to 11 hold frames, bits 12 to 15 decay curve kind.
+- `w5` = sustain level in bits 16 to 31 (signed Q15); release frames in bits 0 to 11; release curve kind in
+  bits 12 to 15.
 - then n reference keys.
 - Times are 60 Hz frames, converted to ms with the image float at `0x822F8F04` (16.6667). Attack and release
   of kinds 0/1/2, and hold of kind 1, are raised to at least 1 frame at build time.
@@ -127,12 +127,12 @@ Record = (2 + n) words:
 | slot | name | inst | A | B | F | C | E | output ids written |
 |---|---|---|---|---|---|---|---|---|
 | 0 | Global | 1 | 180 | 1 | 245 | 12 | 65 | Announcer, Music, Master, CameraMan, Reverb, NIS, Bloom |
-| 1 | Player | 2 | 122 | 14 | 37 | 18 | 92 | SkateBoard 0–27, Contacts 0–22, Wheels 0–7, Rail 0–6, Cracks 0–6, Tricks 0–8, Clothing 0–6, Treatments 0–6, SenseOfSpeed 0–5, OffBoard 0–16, HandGrabs 0–4, Takedown 0–5, DropIn 0–5 |
-| 2 | Ambience | 1 | 3 | 0 | 0 | 1 | 4 | Ambience 0–3 |
-| 3 | Collision | 10 | 2 | 2 | 1 | 1 | 5 | Collision 0–22 |
+| 1 | Player | 2 | 122 | 14 | 37 | 18 | 92 | SkateBoard 0 to 27, Contacts 0 to 22, Wheels 0 to 7, Rail 0 to 6, Cracks 0 to 6, Tricks 0 to 8, Clothing 0 to 6, Treatments 0 to 6, SenseOfSpeed 0 to 5, OffBoard 0 to 16, HandGrabs 0 to 4, Takedown 0 to 5, DropIn 0 to 5 |
+| 2 | Ambience | 1 | 3 | 0 | 0 | 1 | 4 | Ambience 0 to 3 |
+| 3 | Collision | 10 | 2 | 2 | 1 | 1 | 5 | Collision 0 to 22 |
 | 4 | Traffic | 4 | 12 | 14 | 0 | 4 | 19 | Engine/Skids/Horn/Woosh |
 | 5 | Pedestrian | 15 | 14 | 24 | 0 | 7 | 29 | Speech/SFX/BodyFall/Tazer |
-| 6 | Emitter | 5 | 0 | 1 | 0 | 2 | 8 | Emitter 0–8 |
+| 6 | Emitter | 5 | 0 | 1 | 0 | 2 | 8 | Emitter 0 to 8 |
 | 7 | Crowd | 5 | 2 | 3 | 0 | 2 | 3 | |
 | 8 | Dynamic | 5 | 1 | 1 | 0 | 2 | 9 | Dynamic, Moving |
 | 9 | Speaker | 3 | 12 | 12 | 0 | 1 | 12 | |
@@ -151,13 +151,13 @@ and base: `outputs.txt`.
 
 | bits | meaning |
 |---|---|
-| 29–31 | type: 000 A, 001 C/E (bit 28: 1 = C, 0 = E), 010 SFXObj controller, 011 SFXCTL controller, 100 B, 101 F |
-| 24–27 | input keys: curve kind (0–9). In records: other per-type fields. |
-| 16–23 | slot |
-| 11–15 | instance ("group"); always 0 in the file, filled in at build |
-| 4–10 | controller keys: object id within the slot |
-| 0–3 | controller keys: input id (0–15) |
-| 0–7 | node keys (A/B/C/E/F): record index in that slot's table |
+| 29 to 31 | type: 000 A, 001 C/E (bit 28: 1 = C, 0 = E), 010 SFXObj controller, 011 SFXCTL controller, 100 B, 101 F |
+| 24 to 27 | input keys: curve kind (0 to 9). In records: other per-type fields. |
+| 16 to 23 | slot |
+| 11 to 15 | instance ("group"); always 0 in the file, filled in at build |
+| 4 to 10 | controller keys: object id within the slot |
+| 0 to 3 | controller keys: input id (0 to 15) |
+| 0 to 7 | node keys (A/B/C/E/F): record index in that slot's table |
 
 - Controller identity = key & `0xE0FFFFF0` (type + slot + group + object).
 - SFXObj keys look like `0x4SSG GOO0`, SFXCTL keys `0x6…`. For example `0x40020000` = Ambience,
@@ -225,7 +225,7 @@ Q15 linear (0..32767), mB (1/100 dB, 602 per halving), or cents.
 - **shape(x, kind)**, x a Q15 input:
   - kind 0: i = x>>6. If i < 0 or i ≥ 511 → 0. Otherwise
     t + (((CURVE[i+1] − t) · frac) >> 15), with t = CURVE[i] and frac = 1023 + 1024·((x>>1) & 15).
-    Retail quirk: frac only uses x bits 1–4, so it interpolates at most halfway between entries.
+    Retail quirk: frac only uses x bits 1 to 4, so it interpolates at most halfway between entries.
   - kind 1: shape(32767−x, 0)
   - kind 2: s0² >> 15
   - kind 3: kind 2 of (32767−x)
@@ -294,7 +294,7 @@ Read the instance's SFXCTL input block `in` (§7.3).
   - This slews per evaluation, regardless of dt.
 - Also tracked, but unused: previous distance and |Δdistance|.
 - File facts:
-  - Distances span 0–100 m; c ∈ {275, 340, 380, 520, 554, 866, 1557, 3740}.
+  - Distances span 0 to 100 m; c ∈ {275, 340, 380, 520, 554, 866, 1557, 3740}.
   - Only the select pairs (0,0), (0,1) and (1,0) occur.
   - No range has min = max (that would divide by zero).
 
@@ -359,7 +359,7 @@ v = value + offset; b = the special B reference, if any.
 | 3 / ≥5 raw | clamp(v, 0, 25000) | the sum unchanged |
 | any + raw-azimuth bit | n/a | b.azimuth & 0xFFFF |
 
-- Type 4 behaves as type 0. Only types 0–2 occur in this file.
+- Type 4 behaves as type 0. Only types 0 to 2 occur in this file.
 - Disabled block: only the record's first output id is written: −10000 for volume (owners read it as
   0x58F0 = 22768!), 0 for pitch, 25000 for filter.
 - Typical offsets: filter −1 or −2 cents → 24985 / 24971 Hz (LPF open); −19931 → clamped to −10000 → 77 Hz
@@ -378,7 +378,7 @@ Owner virtuals 52/56/60/64 read `[[owner+12]+12]` = that object's output block:
 | vfunc60 | `sub_824AF240` | half & 0x7FFF | gains and sends, /32767 |
 | vfunc64 | `sub_824AF240` | half & 0x7FFF | filter cutoffs in Hz |
 
-Controller slot +16 (`sub_8294BCC0`, type 0–4) does the same conversions.
+Controller slot +16 (`sub_8294BCC0`, type 0 to 4) does the same conversions.
 
 ### 6.2 Ambience (`0x40020000`, 1 instance). Input 0 is written by the bed state machine `sub_824D3C28`.
 The fade: 0 = bed fully up, 32767 = silent.
@@ -445,18 +445,18 @@ Common pattern for each SFX object:
 - Filter outputs: −1/−2 (LPF open) or −19931 (HPF 77 Hz), some with A/F sweeps.
 
 Per-packet word mapping (which vfunc id lands in which AEMS word) is in PR #4's
-`docs/player-audio-retail-drivers.md` §3–§4; for example rolling w1 = vfunc52(0), w2 = vfunc56(8),
+`docs/player-audio-retail-drivers.md` §3 to §4; for example rolling w1 = vfunc52(0), w2 = vfunc56(8),
 w11 = vfunc60(7), and grain gain vfunc60(1)/(2). Not repeated here.
 
 Player B lookups:
-- B0: 3DObjPos `0x60010010`, 4–30 m, 1−sin.
-- B1: 3DObjPos, 4–60 m, cos, the Doppler source (c 275).
-- B2: 3DObjPos#2 `0x60010020`, directional 4–50 / 4–40 / 1–30 / 4–40 m, (1−sin)².
-- B4: #2, 4–60 / 2–50 / 1–40 / 2–50 m.
+- B0: 3DObjPos `0x60010010`, 4 to 30 m, 1−sin.
+- B1: 3DObjPos, 4 to 60 m, cos, the Doppler source (c 275).
+- B2: 3DObjPos#2 `0x60010020`, directional 4 to 50 / 4 to 40 / 1 to 30 / 4 to 40 m, (1−sin)².
+- B4: #2, 4 to 60 / 2 to 50 / 1 to 40 / 2 to 50 m.
 - Others are listed in `catalog.txt`.
 
 ### 6.5 Ducking catalog (Global section; all AHR envelopes, gated on a controller input)
-- **Master.in1–in4** are category gains:
+- **Master.in1 to in4** are category gains:
   - via A4/A0 → Music;
   - A5/A1 → nearly every SFX sum;
   - A3/A2 → Announcer, NIS, CameraMan speech;
@@ -465,11 +465,11 @@ Player B lookups:
     everything is −100 dB.**
 - **Pause.in0:** F11, F13 and others ramp the player, ambience and emitter levels to silence. In retail
   capture: down over ≈175 ms, back over ≈88 ms.
-- **Menu.in0–8, NIS.in0–13, HOM.in0–4, Challenge.in1–12, Speech.in0–4, Announcer.in0, CameraMan.in0,
-  Reverb.in0–6, Music.in3/5/8/9, VU.in0:** each drives one or more AHR ducks with its own A/H/R times
+- **Menu.in0 to 8, NIS.in0 to 13, HOM.in0 to 4, Challenge.in1 to 12, Speech.in0 to 4, Announcer.in0, CameraMan.in0,
+  Reverb.in0 to 6, Music.in3/5/8/9, VU.in0:** each drives one or more AHR ducks with its own A/H/R times
   (e.g. HOM.in0 drives 15 envelopes). Full list in `catalog.txt` (`trig=`).
 - **Music.in3/in6** are the combo-multiplier emphasis. They raise SkateBoard 21/22, Wheels 4, Rail 6 and
-  Tricks 6–8 (see PR #4 `MusicEmphasis`).
+  Tricks 6 to 8 (see PR #4 `MusicEmphasis`).
 
 ---------------------------------------------------------------------------------------------------------
 ## 7. Inputs: who writes what (game side; from PR #4 docs + our notes, not re-verified here)
@@ -494,7 +494,7 @@ Player B lookups:
 ### 7.2 Per-object inputs
 - SkateBoard 0/2/3/4/6; Contacts 1/2/6/7; Rail 0/1; OffBoard 0; HandGrabs 0.
 - Collision: input 15 bit 0 is the bus switch (PR #4 defect note).
-- See PR #4 `mixmap/inputs.rs` docs and `player-audio-retail-drivers.md` §1–§2.
+- See PR #4 `mixmap/inputs.rs` docs and `player-audio-retail-drivers.md` §1 to §2.
 
 ### 7.3 3DObjPos SFXCTL (`sub_824AEC70` / `sub_824AEB28` / `sub_824AEE60`), the block B reads
 - in0 = f32 |followed point (skater) − emitter|;
@@ -507,9 +507,9 @@ Player B lookups:
 
 ### 7.4 Globals
 Free-skate values (PR #4 capture statistics):
-- Master in1–in4 = 32767; Music in1, in2, in5 = 32767; Reverb in5 = 32767;
+- Master in1 to in4 = 32767; Music in1, in2, in5 = 32767; Reverb in5 = 32767;
 - Pause in0 = 32767 while the pause menu is up;
-- Music in3/in6 from the combo multiplier; Jitter in0–4 random every frame; VU in0 = output meter level.
+- Music in3/in6 from the combo multiplier; Jitter in0 to 4 random every frame; VU in0 = output meter level.
 - Everything else is 0 in free skate.
 
 ### 7.5 Ambience in0 = the bed fade; emitter SFXCTL `0x60060000`: writer not traced (see §10).
@@ -530,7 +530,7 @@ Free-skate values (PR #4 capture statistics):
 9. Envelope time constants are 60 Hz frames × 16.6667 ms. The "too short" threshold is 16.666 ms
    (`0x822F8ADC`), a different float.
 10. f32 rounding matters (B ratios, curve01, cents tables). Use f32 for every float step.
-11. Master.in1–in4 must be written as 32767.
+11. Master.in1 to in4 must be written as 32767.
 
 ---------------------------------------------------------------------------------------------------------
 ## 9. Validation plan
@@ -577,7 +577,7 @@ Free-skate values (PR #4 capture statistics):
     `sub_824B0890`, `sub_824B25A0`, `sub_824B2688`, `sub_824B2EE0`, `sub_824B3570`…`sub_824B3A58`,
     `sub_824B6098`…`sub_824B6B40`.
   - Hook MXSET to settle it.
-- Meaning of Master.in1–in4 (option volume sliders?) and of Reverb.in1/in2/in6 (indoor/underwater/zone?).
+- Meaning of Master.in1 to in4 (option volume sliders?) and of Reverb.in1/in2/in6 (indoor/underwater/zone?).
   These are the inputs behind the ambience/emitter low-pass and Reverb.in1 dry mute.
 - Instance counts come from the capture, not from code; other modes (career, online) may differ.
 - The camera-state mode word (manager+4) is never seen changing. That is harmless for this file (1 variant).

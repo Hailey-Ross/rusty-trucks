@@ -203,6 +203,67 @@ fn play_script(l: &Launcher, v: &Value) -> PathBuf {
     l.version_dir(v).join(if cfg!(windows) { "PLAY.bat" } else { "PLAY.sh" })
 }
 
+/// Can this version's engine start the older game `id`? An older engine would start Skate 3 or stop with an error.
+fn plays_older_game(l: &Launcher, v: &Value, id: &str) -> bool {
+    let d = l.version_dir(v);
+    let setup = if id == "skate" { "skate1_setup.py" } else { "setup.py" };
+    // A checkout, and the Linux and macOS packages; the Windows package holds the converters in its setup program.
+    if d.join("tools").join("older_games").join(setup).is_file() {
+        return true;
+    }
+    std::fs::read_to_string(crate::ensure::release_exe(&d).with_file_name("release.json"))
+        .or_else(|_| std::fs::read_to_string(d.join("release.json"))).ok()
+        .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
+        .is_some_and(|r| release_plays(&r, id))
+}
+
+/// A release names the converter version of each older game; the first ones had a single text, for Skate 2.
+fn release_plays(release: &Value, id: &str) -> bool {
+    match release.get("older_games") {
+        Some(Value::Object(games)) => games.get(id).and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
+        Some(Value::String(version)) => id == "skate2" && !version.is_empty(),
+        _ => false,
+    }
+}
+
+/// What an older game is started with: its name, and the player's disc for the first start.
+fn older_args(id: &str, games: &[crate::games::Game]) -> Result<Vec<std::ffi::OsString>, String> {
+    use crate::games::{Console, State};
+    let game = games.iter().find(|g| g.title.older_id() == Some(id) && g.console == Console::Xbox360)
+        .ok_or("this game was not found. Add it under Your games")?;
+    let mut args = vec!["--game".into(), id.into()];
+    if game.state == State::Found {
+        args.extend(["--source".into(), game.path.clone().into_os_string()]);
+    }
+    Ok(args)
+}
+
+/// Starts an older game and waits for it. The play scripts always name Skate 3's files, so this starts the engine.
+fn run_older(l: &Launcher, v: &Value, args: &[std::ffi::OsString], envs: &[(String, String)]) -> Result<(), String> {
+    let d = l.version_dir(v);
+    let (exe, mods) = if l.use_release(v) { (crate::ensure::release_exe(&d), None) } else { (d.join("bin").join(crate::cli::GAME_EXE), Some(d.join("mods"))) };
+    let logs = d.join("logs");
+    std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+    let stamp = now("%Y%m%d-%H%M%S");
+    let log = |end: &str| std::fs::File::create(logs.join(format!("game-{stamp}{end}"))).map_err(|e| e.to_string());
+    let mut c = crate::proc::cmd(&exe);
+    c.args(args).current_dir(&d).stdout(log(".log")?).stderr(log(".stderr.log")?).envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    if let Some(mods) = mods {
+        let _ = std::fs::create_dir_all(&mods);
+        c.env("SKATE3_MODS", mods);
+    }
+    let status = c.status().map_err(|e| e.to_string());
+    wait_game_tree();
+    match status?.code() {
+        Some(0) => Ok(()),
+        code => {
+            let text = std::fs::read_to_string(logs.join(format!("game-{stamp}.stderr.log"))).unwrap_or_default();
+            let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no message");
+            Err(format!("the game ended with exit code {}: {last}", code.map_or("none".into(), |c| c.to_string())))
+        }
+    }
+}
+
 /// `Send-Sessions`: the after-session send ("" when none is set up).
 pub fn send_sessions(l: &Launcher, envs: &[(String, String)]) -> String {
     let Some(script) = l.config.get("after_session").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| resolve_local(l, s)) else { return String::new() };
@@ -362,7 +423,9 @@ fn powershell_passthrough(script: &Path, args: &[&str]) -> Option<i32> {
 /// a way the command line reports with exit code 1 (a tool's build or refresh).
 pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: &str) -> bool {
     let all = crate::entries::entries(l);
-    let Some(e) = all.iter().find(|e| e.id == key) else {
+    // `rust-game <id>`: an older game with the version's normal play entry.
+    let older = (key == "rust-game").then_some(label);
+    let Some(e) = all.iter().find(|e| e.id == if older.is_some() { "rust-play" } else { key }) else {
         save_result(l, &format!("Unknown entry: {key}"));
         return true;
     };
@@ -391,6 +454,10 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
             save_result(l, &format!("Not started: {} could not be set up or built.{}", text(v, "name"), if log.is_empty() { String::new() } else { format!(" Build log: {log}") }));
             return true;
         }
+        if older.is_some_and(|id| !plays_older_game(l, v, id)) {
+            save_result(l, &format!("Not started: {} cannot play this game. Update it, or pick a newer version.", text(v, "name")));
+            return true;
+        }
         let d = l.version_dir(v);
         let disc = l.setting_path("disc");
         let stock = d.join("assets").join("private").join("stock");
@@ -398,7 +465,7 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
             if let Some(disc) = &disc {
                 envs.push(("SKATE3_SETUP_DISC".into(), disc.clone()));
             }
-        } else if let Some(disc) = disc.as_ref().filter(|p| Path::new(p).exists()).filter(|_| !stock.exists()) {
+        } else if let Some(disc) = disc.as_ref().filter(|p| Path::new(p).exists()).filter(|_| older.is_none() && !stock.exists()) {
             println!("  Converting the game files from {disc} (once; this takes a while)...");
             if cfg!(windows) {
                 let _ = powershell_passthrough(&d.join("tools").join("setup-dev-assets.ps1"), &["-Disc", disc]);
@@ -408,7 +475,7 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
             crate::submit::count(&l.state_dir, "setup.run", 1);
             if !stock.exists() { crate::submit::count(&l.state_dir, "setup.fail", 1); }
         }
-        if !l.use_release(v) && !stock.exists() {
+        if older.is_none() && !l.use_release(v) && !stock.exists() {
             let how = if cfg!(windows) {
                 format!("powershell -ExecutionPolicy Bypass -File \"{}\" -Disc <your Skate 3 ISO or default.xex>", d.join("tools").join("setup-dev-assets.ps1").display())
             } else {
@@ -426,8 +493,12 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
         }
         envs.push(("SKATE_FIXED_EXECUTOR".into(), crate::status::fixed_executor_pub(l).into()));
         envs.push(("SKATE_MAP_LOADS".into(), crate::submit::map_loads_file(&l.state_dir).display().to_string()));
-        crate::streamsafe::prepare(l, v);
+        // Its mod is for Skate 3 and lives in Skate 3's settings.
+        if older.is_none() {
+            crate::streamsafe::prepare(l, v);
+        }
     }
+    let mut failed = String::new();
     let since = std::time::SystemTime::now();
     let playing = l.state_dir.join("PLAYING.txt");
     let _ = std::fs::write(&playing, format!("entry={key} label={label} version={} started={}\r\n", text(v, "id"), now("%Y-%m-%d %H:%M:%S")));
@@ -436,6 +507,10 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
     let play = play_script(l, v);
     match key {
         "rust-play" => run_script(&play, "", &envs),
+        "rust-game" => {
+            let started = older_args(&label, &crate::games::found_for(l, v)).and_then(|args| run_older(l, v, &args, &envs));
+            failed = started.err().map(|why| format!("Not finished: {why}")).unwrap_or_default();
+        }
         "rust-statelog" => {
             let _ = std::fs::create_dir_all(&state_logs);
             envs.push(("SKATE_AUDIO_STATE_LOG".into(), state_logs.join(format!("state_{}.tsv", now("%Y%m%d_%H%M%S"))).display().to_string()));
@@ -497,6 +572,9 @@ pub fn launch(l: &Launcher, key: &str, label: &str, version_id: &str, path_arg: 
     println!("  Session ended.");
     let kind = entry_kind(e);
     let mut summary = check_session(l, kind, since, &l.version_dir(v));
+    if !failed.is_empty() {
+        summary = format!("{failed}\r\n{summary}");
+    }
     let repaired = crate::ensure::repair_all_asset_links(l);
     if !repaired.is_empty() {
         summary = std::iter::once(summary).chain(repaired).collect::<Vec<_>>().join("\r\n");
@@ -676,4 +754,18 @@ fn run_rpcs3(l: &Launcher, pe: &Value) {
     }
     let _ = crate::proc::cmd(&exe).args(args.split_whitespace()).arg(text(&r, "game"))
         .current_dir(Path::new(&exe).parent().unwrap_or(Path::new("."))).status();
+}
+
+#[cfg(test)]
+mod older_tests {
+    use super::*;
+
+    #[test]
+    fn a_release_plays_only_the_games_it_names() {
+        let plays = |older: Value, id| release_plays(&serde_json::json!({ "older_games": older }), id);
+        assert!(plays(serde_json::json!({ "skate2": "a", "skate": "b" }), "skate"));
+        assert!(!plays(serde_json::json!({ "skate2": "a" }), "skate"));
+        assert!(plays("a".into(), "skate2") && !plays("a".into(), "skate") && !plays("".into(), "skate2"));
+        assert!(!release_plays(&serde_json::json!({}), "skate2"));
+    }
 }

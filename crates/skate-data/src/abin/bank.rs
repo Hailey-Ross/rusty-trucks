@@ -57,6 +57,7 @@ impl Bank {
                         4,
                         r.u32(header.payload_offset)? as usize,
                         false,
+                        (header.codec() == Codec::Masked).then_some(1),
                     )?,
                 }),
                 4 => RecordData::Hierarchy(read_hierarchy(r, header.payload_offset)?),
@@ -110,6 +111,10 @@ impl Bank {
     }
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+    /// Whether this is a bank of the first Skate.
+    pub fn masked(&self) -> bool {
+        self.records.iter().any(|r| r.header.type_id == 2 && r.header.codec() == Codec::Masked)
     }
     pub fn records(&self) -> &[Record] {
         &self.records
@@ -201,6 +206,7 @@ fn read_clip(r: Reader<'_>, h: &RecordHeader) -> Result<Clip> {
             56,
             ((flags >> 8) & 31) as usize,
             flags & 0x2000_0000 != 0,
+            (h.codec() == Codec::Masked).then_some(f32::from_bits(r.u32(p + 36)?) as usize),
         )?,
         // Optional data (b1179): a channel table that does not read leaves the clip without channels.
         pose_channels: read_pose_channels(r, p, ((flags >> 13) & 31) as usize).unwrap_or_default(),
@@ -225,6 +231,8 @@ fn read_parts(
     table: usize,
     count: usize,
     channel: bool,
+    // The frame count, for a bank with masked parts.
+    masked: Option<usize>,
 ) -> Result<Vec<PartEntry>> {
     let size = count
         .checked_mul(4)
@@ -237,6 +245,8 @@ fn read_parts(
         let relative = word & 0x00ff_ffff;
         let part = if relative == 0 {
             None
+        } else if let Some(frames) = masked {
+            Some(read_masked_part(r, r.relative(base, relative, 32)?.start, frames, channel)?)
         } else {
             let offset = r.relative(base, relative, 16)?.start;
             let header_word = r.u32(offset)?;
@@ -277,6 +287,26 @@ fn read_parts(
         });
     }
     Ok(parts)
+}
+fn read_masked_part(r: Reader<'_>, offset: usize, frames: usize, channel: bool) -> Result<AnimationPart> {
+    let header_word = r.u32(offset + 24)?;
+    let compressed_data_relative = r.u32(offset + 28)?;
+    let channel_count = ((header_word >> 1 & 63) + 1) as u16;
+    let size = frames
+        .checked_mul((header_word >> 7 & 0x3_ffff) as usize)
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(|| Error::new(offset, "masked part size overflow"))?;
+    Ok(AnimationPart {
+        offset,
+        header_word,
+        compressed_size: size,
+        compression_header_relative: 0,
+        compressed_data_relative,
+        channel_count,
+        compression_header: offset..offset + 32,
+        compressed_data: r.relative(offset, compressed_data_relative, size as usize)?,
+        channel_weights: if channel { Some(r.relative(offset, 32, 4 * channel_count as usize)?) } else { None },
+    })
 }
 fn read_hierarchy(r: Reader<'_>, p: usize) -> Result<Hierarchy> {
     let bone_count = r.u16(p)?;

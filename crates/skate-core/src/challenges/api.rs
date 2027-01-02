@@ -357,7 +357,12 @@ impl Api for ObjectiveApi<'_> {
             }
             // 82C65A68: the argument as a number (anything else 0), compared with each ground id as a double.
             "DidSpecificGrind" => {
-                let id = match args.first() { Some(Value::Num(n)) => *n as f64, _ => 0.0 };
+                // A rail id written as text keeps all its digits.
+                let id = match args.first() {
+                    Some(Value::Num(n)) => *n as f64,
+                    Some(Value::Str(s)) => s.trim().parse().unwrap_or(0.0),
+                    _ => 0.0,
+                };
                 Value::Bool(self.objective.records.grinded.iter().any(|&g| g as f64 == id))
             }
             "IsLeftTriggerHeld" | "IsRightTriggerHeld" => {

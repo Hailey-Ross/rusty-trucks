@@ -1,6 +1,6 @@
 # DLC support: the player's own Skate 3 DLC packages
 
-The player's own DLC packages, read at setup.
+Status: in `hails-additions`. First written on branch `world/replay`.
 
 ## Problem
 
@@ -85,7 +85,7 @@ player's own files, like the disc.
 The host drives replay_editor3 when the manifest has it (b411): Y cycles the channel (state 23), the Tint channel's
 Up / Down move the component cursor (state 24), Left / Right post 6 with the retail steps; natives GetModeText,
 GetMode, GetModeValue, GetModeSliderValue, GetCurrentTint, GetCurrentTintValue and the four tint getters. CCF0007
-counts as owned on PC (user: look rows always on). Without the package: our own one-line channel / value overlay.
+counts as owned on PC (the look rows are always on). Without the package: our own one-line channel / value overlay.
 
 ## Next: DLC maps (b412, Maloof Money Cup 2010 NYC first)
 
@@ -148,7 +148,7 @@ data. Open: no recomp trace confirms retail plays the SkateSchool bed there.
 
 ## Open questions
 
-- Answered 2026-10-20 (user): converted DLC maps stay when the DLC folder is removed, until a refresh sees the packs
+- Answered 2026-10-20: converted DLC maps stay when the DLC folder is removed, until a refresh sees the packs
   again; since 2026-10-22 their teleporters, layouts, unlocks and audio stay too ("Kept DLC maps keep their side data").
 - Answered since: display names ("DLC maps in the map lists", "DLC location names in the menus"), teleport volumes
   ("Teleporters (disc and DLC maps)") and `.ems` audio ("DLC map audio"); see those sections.
@@ -201,7 +201,7 @@ data. Open: no recomp trace confirms retail plays the SkateSchool bed there.
   the user's video of Skate 3's challenge map with the packs shows "The Sanatorium"). Test `test_map_names`.
 - Audio (`audio_export.py`): the DLC rows join the disc's, the packs' `.ems` (7 files; Maloof's places the 7 disc loop
   banks b414 listed) and every DLC district's region layers keyed by label; the disc's 23 `.ems` are unchanged.
-  DLC beds and banks (research b432; user 2026-10-21 asked for them first): the bed table is built from data as retail
+  DLC beds and banks (research b432): the bed table is built from data as retail
   builds it (824D4630: `ambienceresident.big`'s index, bed number = the stream name's leading number, the first entry
   per number wins, which keeps `19_reclaimed_b_fix` and adds the index's `23_Press_start_screen`; 824D3990: a pack's
   loose `data/audio/<N>_dlc_ambience.snr` / `.sns` for a number the disc lacks, at most 16, never replacing a disc
@@ -294,9 +294,9 @@ data. Open: no recomp trace confirms retail plays the SkateSchool bed there.
 
 ## Teleporters (disc and DLC maps)
 
-Problem: the DLC maps' teleporters (user: the DLC maps have several, which make the tops of ramps easier to reach in some
+Problem: the DLC maps' teleporters (the DLC maps have several, which make the tops of ramps easier to reach in some
 cases and reachable at all in others) and the disc's (University to the Stadium and the other
-parks; user: include them) did nothing; the converter found no volumes for most of them.
+parks) did nothing; the converter found no volumes for most of them.
 
 Root cause (research b420, verified on the files): a retail teleporter is a challenge of the `teleports` group,
 not part of the map's world stream. Its bank row (`data/db/challengebanks/*`) has the title; its local data vault
@@ -334,7 +334,7 @@ Change:
   through `SignUpPoster.GetTeleportTitle`, state 0 when it goes. A set exported before the movie keeps our text line
   (no set version bump, so no forced refresh), and without the stage the confirm is skipped. Verified on University:
   "Enter Stadium skate.Park" in the retail font with the logo glyph.
-- Arrival (research b455, 2026-10-21) [code; user fact 2026-10-21: the user confirmed landing from the teleport
+- Arrival (research b455, 2026-10-21) [code; seen in retail play: the teleport lands the skater
   on the board]: the skater arrives on the board and at rest. The teleporter path `82D55280` passes IsOnBoard = 1
   (`li r6,1` into the vt+36 call, recomp checked) through `828646E0` -> `82864038` -> skater vt+0x70, and the arrival
   state is 100 (on board); the player teleport `82DB8998` -> `82C0D680` zeroes every body's linear and angular
@@ -522,7 +522,7 @@ The prompt is retail's action overlay (`actionoverlay2`, template 59 SignUpHUD, 
 
 ## Kept DLC maps keep their side data
 
-(2026-10-22, USER-ASKS 164 / 259)
+(2026-10-22)
 
 - **Problem:** a refresh without the DLC folder keeps a DLC map that still loads (`install.py`, the retained-map
   loop), but the steps that rebuild an aggregate file from the sources rebuilt it without that map: its teleporters
@@ -531,7 +531,7 @@ The prompt is retail's action overlay (`actionoverlay2`, template 59 SignUpHUD, 
   unlock lines (`dlc-unlocks.json`, empty without packages, so hidden-flag locations stay hidden) and the audio
   manifest (`audio/` is cleared and rebuilt, so the `*_dlc_ambience` beds and the map's regions went). Per-map files
   (sky, props, backdrop) already survived: the new installation starts as a copy of the previous one.
-- **User choice (2026-10-22):** "Carry old side data (Recommended)".
+- **Choice (2026-10-22):** carry the old side data.
 - **Change:** `tools/asset_pipeline/retained.py`. When the run has no DLC folder, the kept DLC maps are the previous
   installation's maps without a disc `worldDIST_*.big` that are still in `maps/` (`kept_dlc_maps`); `carry` adds
   their rows to `teleporters.json`, `teleports.json`, `park-layouts/worlds.json` and `park-layouts/teleporters.json`
@@ -547,7 +547,7 @@ The prompt is retail's action overlay (`actionoverlay2`, template 59 SignUpHUD, 
 
 ## Teleporters into skate.Park worlds load the world's layout
 
-(2026-10-22, USER-ASKS 264, research b532)
+(2026-10-22, research b532)
 
 - **Report:** the stadium entrance on the University map had no floating icon over its volume and loaded the wrong
   park; the right one is the stadium's full version.
@@ -570,7 +570,7 @@ The prompt is retail's action overlay (`actionoverlay2`, template 59 SignUpHUD, 
 
 ## Teleporter markers
 
-(2026-10-22, USER-ASKS 264 / 266, research b532 / b533)
+(2026-10-22, research b532 / b533)
 
 - **Retail [code + data]:** the challenge system's refresh (`82D53F70`) registers one visual indicator per active
   challenge (`82D4F0B0`, one entry per locator; an existing entry is kept). Its key is the bank field

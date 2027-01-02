@@ -82,12 +82,12 @@ create; patches `824C5F88` 2 / 14 / 14; layer 5 `824C9FE8` 1 / 0 / 108.
 ### Which bank answers (census `class_rolling_selector_census`, evaluator only)
 
 A post reaches PatchBank_Rolling_Surfaces, _SpiderCracks, _Objects and _RocksBounce. Slots opened (8 s):
-- always: Rolling_Surfaces 11, 12, SpiderCracks 0 / 11 (selectors 0–5) or 17 (6–15), Objects 9 / 12 / 15 (by speed):
+- always: Rolling_Surfaces 11, 12, SpiderCracks 0 / 11 (selectors 0 to 5) or 17 (6 to 15), Objects 9 / 12 / 15 (by speed):
   silent at the gains below (none shows in the rendered table);
 - surface word 3: Rolling_Surfaces 15 (the held layers' texture: retail's most played stream, 50 of 133);
-- selector 1: Rolling_Surfaces 0, 2 (4 at low speed); selectors 2–15 (except 9): 1, 3 (5 at low speed);
-- selector 9: Rolling_Surfaces 13, 14; selector 5: SpiderCracks 0–16; selectors 10, 11: Objects 0–2, 12–14 (5–7, 15–17
-  fast; 8–11 slow);
+- selector 1: Rolling_Surfaces 0, 2 (4 at low speed); selectors 2 to 15 (except 9): 1, 3 (5 at low speed);
+- selector 9: Rolling_Surfaces 13, 14; selector 5: SpiderCracks 0 to 16; selectors 10, 11: Objects 0 to 2, 12 to 14 (5 to 7, 15 to 17
+  fast; 8 to 11 slow);
 - RocksBounce never opens for these packets (other owners post it).
 
 ## 3. Rolling_Rattle_Class (12 words; holder `+1300`)
@@ -104,7 +104,7 @@ if `+1320 + 4·p` == 1 (primary truck kind grain) post `sub_824B0248(speed, code
 Update `sub_824C80C0` (while held): w0 32767, w10 level(6), w1 raw(0) ≤ 65535, w2 pitch(3) ≤ 8192, w7 level(16), w8
 filter(14), w9 filter(15). Never released except by the next push.
 
-Bank: sample = 3·code + (0, 1, 2) by speed word (thresholds between 4000–7000 and at 10000); code 5 reuses 6..8.
+Bank: sample = 3·code + (0, 1, 2) by speed word (thresholds between 4000 to 7000 and at 10000); code 5 reuses 6..8.
 
 ## 4. c_board_slide (12 words; holder `+1884`, bank board_scrapes)
 
@@ -114,7 +114,7 @@ clamp(eq), w10 clamp(mode, 0, 3), rest 0; eq field `F2B44F93BD91662E` = 7. Held 
 (0.5 = image `0x8209975C`, 15 = `C1831BDB6CB1B1EA`/`621090620F4F936A` field `9635B780C7472A6E`), w4 filter(25), w5
 filter(26), w6 level(27), w7 level(24), w11 = mode 2 ? `AB87C3D1EDDDDCBC` : `662CEE73D2E3FE2F` (both 15000).
 
-`+780` ("loose board"), bridge `sub_824B0DA8` from audio record `+156` bits 5–6, written by the conditioner
+`+780` ("loose board"), bridge `sub_824B0DA8` from audio record `+156` bits 5 to 6, written by the conditioner
 `sub_827A1B78` (`0x827A2A60..2B14`, cleared each frame): set when (record `+148` bit 5 = State`+59` (bail) **or**
 `+152` bit 30 = state 500 (on foot)) and `+148` bit 8 (= `[rec+24]+3475`, a deck-contact byte) and `+476` (=
 `[rec+24]+12` − 1, a material) < 94: dot(`[rec+0]+80`, `[rec+32]+80`) < −0.9 → 1, −0.1 < dot < 0.1 → 2.
@@ -154,12 +154,12 @@ GAIN × SEND per start (report "Levels per bank").
 | bank | ours (8 / 20 / 35 km/h) | retail 163809 med / p90 / max | 164620 |
 |---|---|---|---|
 | Rolling_Rattles (push on asphalt) | 0.336 / 0.354 / 0.366 | 0.007 / 0.301 / 0.366 | 0.032 / 0.362 / 0.370 |
-| PatchBank_SpiderCracks (layer 5) | p90 0.226–0.341, max 0.226 / 0.277 / 0.355 | 0.000 / 0.223 / 0.293 | 0.001 / 0.228 / 0.353 |
+| PatchBank_SpiderCracks (layer 5) | p90 0.226 to 0.341, max 0.226 / 0.277 / 0.355 | 0.000 / 0.223 / 0.293 | 0.001 / 0.228 / 0.353 |
 | PatchBank_Rolling_Surfaces held layers (surface 3, slot 15) | 0.030 / 0.046 / 0.102 | 0.007 / 0.044 / 0.074 | 0.010 / 0.121 / 0.388 |
 | Rolling_Surfaces patch surface 8 (slots 1, 3) | 0.024 / 0.120 / 0.115 (max 0.169) | n/a | slot 3 median 0.126, max 0.358 |
-| Rolling_Surfaces patch surface 13 (slots 11–14) | 0.106 / 0.111 / 0.115 | n/a | slot 14 max 0.174, 13 max 0.284 |
+| Rolling_Surfaces patch surface 13 (slots 11 to 14) | 0.106 / 0.111 / 0.115 | n/a | slot 14 max 0.174, 13 max 0.284 |
 | PatchBank_Objects (surfaces 10, 12) | 0.101 / 0.166 / 0.203 | 0.001 / 0.030 / 0.030 | 0.003 / 0.219 / 0.250 |
-| board_scrapes (loose 1/2, 6–15 km/h, per frame) | 0.057–0.058 median, max 0.060–0.099 | 0.002 / 0.096 / 0.256 | 0.004 / 0.121 / 0.346 |
+| board_scrapes (loose 1/2, 6 to 15 km/h, per frame) | 0.057 to 0.058 median, max 0.060 to 0.099 | 0.002 / 0.096 / 0.256 | 0.004 / 0.121 / 0.346 |
 
 Maxima and p90 agree; retail's low medians come from the session mix (rattles at a standstill: level(6) = 0 at 0
 km/h; quiet samples of other surface codes; landing swells raise level(1) for the higher retail maxima). First
@@ -167,7 +167,7 @@ trigger: the first rattle's peak equals the later ones (asserted).
 
 ## 8. What this replaces in the game (interim)
 
-- `cues::grain_for` tags 8 / 10 / 70 → concrete_aggregate_hard and 37 / 67–69 → metal_smooth_hard (INTERIM): with the
+- `cues::grain_for` tags 8 / 10 / 70 → concrete_aggregate_hard and 37 / 67 to 69 → metal_smooth_hard (INTERIM): with the
   native routing these surfaces bind **no grain**; their sound is the Class_rolling patch (selectors 2, 1, 1, 9, 10,
   11). Tag 90 binds asphalt_rough_hard with the `default` tuning (not wood_ramp_hard).
 - `cues::BED_CUES` `Rolling_Rattles` and `PatchBank_Rolling_Surfaces` entries: replaced by the rattle (per push) and
@@ -187,11 +187,11 @@ trigger: the first rattle's peak equals the later ones (asserted).
 
 Session `state_20261002_203746` (+ stderr log), headless analysis:
 - **My layers' interim stand-ins are responsible for part of it.** With `SKATE_AEMS=1` the interim bed still fires
-  `BED_CUES` `Rolling_Rattles` (random 0.31/s × `bed_rate`, level 0.44, samples 0.9–1.9 s) and
-  `PatchBank_Rolling_Surfaces` (0.14/s, samples 0.3–1.6 s): ~7.7 random rattles + 3.5 surface one-shots in 21 s of
+  `BED_CUES` `Rolling_Rattles` (random 0.31/s × `bed_rate`, level 0.44, samples 0.9 to 1.9 s) and
+  `PatchBank_Rolling_Surfaces` (0.14/s, samples 0.3 to 1.6 s): ~7.7 random rattles + 3.5 surface one-shots in 21 s of
   riding with 4 pushes. Retail posts a rattle only per push (and at a standstill level(6) = 0 → silent) and its
   Class_rolling layers are continuous MixMap-gated textures. The bed gate (`!airborne`) stops new interim fires in the
-  air, but a one-shot started up to ~1.2 s before takeoff rings on: P ≈ 0.33–0.43 per jump for a rattle, 0.14–0.19
+  air, but a one-shot started up to ~1.2 s before takeoff rings on: P ≈ 0.33 to 0.43 per jump for a rattle, 0.14 to 0.19
   for a surface one-shot at the session's takeoff speeds. Fix: skip those two `BED_CUES` when the native player runs
   (and once `rolling.rs` is integrated, they are replaced).
 - **The native layers go quiet in the air** (`layers_go_quiet_after_takeoff`: push at 30 km/h, takeoff 10 frames later:

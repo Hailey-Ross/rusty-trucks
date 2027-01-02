@@ -1,10 +1,7 @@
 # Living world: vehicles design (ambient traffic and skitching; part of doc 26)
 
-Status: design, 2026-10-04. V0 (vehicle data) done 2026-10-05: [`vehicles-data.md`](vehicles-data.md); findings below
-updated where V0 changed them.
-Part of the ONE living-world PR (user, 2026-10-04: start adding vehicles to the game, ask for more data when needed since
-automated runs to find vehicles will be hard; then the user added it to the living world
-work). Skitching is an explicit part of it (user, 2026-10-04).
+Status: built and in `hails-additions`; [doc 26](../26-living-world.md) describes what the game does today. This is the design of 2026-10-04,
+with the findings of its data step ([`vehicles-data.md`](vehicles-data.md), 2026-10-05) worked in. Skitching is part of it.
 Evidence: the local living world research note, §1, §2, §3, §6, §6b-6f and the new §7 (this pass);
 `../audio-specs/world-traffic-audio.md` (traffic audio port, car alarm trigger); `../audio-specs/world-audio-hookin-spec.md`.
 Tags: **[code]** retail code read in the TU3 (title update 3) static recompilation (reference only, addresses given), **[data]** the

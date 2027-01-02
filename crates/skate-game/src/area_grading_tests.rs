@@ -203,5 +203,5 @@ fn the_tone_shader_without_the_cubes_is_unchanged() {
         }
     }
     let hash = kept.join("\n").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
-    assert_eq!(hash, 0x1a15_34ca_9af0_4ef4);
+    assert_eq!(hash, 0xa5a9_e0a0_02f1_1301);
 }

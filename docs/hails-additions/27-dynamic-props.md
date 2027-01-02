@@ -1,7 +1,8 @@
 # 27. Dynamic props (movable DMOs) from upstream PR #15
 
-Status: in the game. This doc starts with the import of #15 and goes on with the ports of retail's own prop shader, solver,
-streaming, sounds and Object Dropper.
+Status: in `hails-additions` with the living world, and the retail DMO system (contact solver, sleep, per-type data, shader,
+streaming) was built on top of it; each section below says what was checked in game. First cherry-picked onto
+`world/dynamic-props` (from `world/living-world` 5127ae6).
 
 ## Credit
 
@@ -84,7 +85,7 @@ changes.
 
 ## Grabbing spins the player; dragging does not work (2026-10-05)
 
-**Problem.** The user reported that when grabbing objects the player spun and could not drag them around as
+**Problem.** Reported in play: when grabbing objects the player spun and could not drag them around as
 they should. Video `2026-10-05 11-43-41.mp4`: 0:06 to 0:11.5 the skater holds a shopping cart (HUD
 diamond cyan), bent over it in the MovingObjectNew pose, and skater and cart circle round each other on the spot
 while the camera swings round; 0:43 to 1:14 the same with a bin.
@@ -275,10 +276,10 @@ parse upgrade, `supported`, tests), `crates/skate-game/src/retail_world.wgsl`.
   2026-10-07, 0 to 58 s). Expect sun-facing sides lit with visible dents and corrosion from the normal / detail maps,
   sides away from the sun much darker (ambient 0.04), specular glints on metal, the player's shadow on props.
 
-## D9b: the props' world shadow and props as shadow casters (2026-11-14, ask 670)
+## D9b: the props' world shadow and props as shadow casters (2026-11-14)
 
-**Problem.** Props in a building's or bridge's shade were lit as if in full sun, so they stood out bright (user,
-2026-11-14: "some props are bright and stand out"). Props also cast into no shadow map.
+**Problem.** Props in a building's or bridge's shade were lit as if in full sun, so they stood out bright
+(2026-11-14). Props also cast into no shadow map.
 
 **Retail evidence (research b1022).** `shadowWorld` is not a static map: a 512 x 512 depth target (RenderMan+0xE94,
 created in 0x827F7CA8; the CSM atlas is 1536 x 512) redrawn every frame by `guess_ScenePipeMain_Render` 0x827F82F8
@@ -307,8 +308,8 @@ asm checked]:
 - Setup: `render_parameters.py` exports `rendering.cascade_shadowmap` ([self bias xyz, floor], [window]).
 - Engine: `PropWorldShadow` (retail_render.rs) from those rows, written to the new frame row `prop_world_shadow`
   (x floor, y window, w on); without the rows the term stays lit (no invented constants). Log `PROP_WORLD_SHADOW`.
-- Shader (`fam==15u`): `shade = min(step(N.L) * csm, max(world, 0.06))` as retail. The world term (2026-11-15, ask
-  671) reads a dedicated world shadow map: a light (`WorldShadowLight`, layer 26 = the world sections, tagged
+- Shader (`fam==15u`): `shade = min(step(N.L) * csm, max(world, 0.06))` as retail. The world term (2026-11-15)
+  reads a dedicated world shadow map: a light (`WorldShadowLight`, layer 26 = the world sections, tagged
   `WorldShadowCaster`) whose `ShadowMapOverride` (vendor patch, `vendor/README.md` "Per-light shadow map override")
   draws retail's 512 grid with retail's view from `world_shadow_view` (camera-centered box, texel snap, height depth
   padded 15%, reverse depth so the highest caster stays). Hardware 2x2 compare, lit outside the box. The frame row is
@@ -746,9 +747,9 @@ test that needs private data the setup does not have. skate-game 549 pass + 1 kn
 ## Object Dropper and reset moved objects (2026-10-08, research milestone + reset port)
 
 **Problem.** The LB phone menu (session marker, `crates/skate-game/src/session_marker/`) draws the Object Dropper row
-at 0.3 opacity and does nothing with it; retail also lets the player put moved objects back. The user asked to add to the living
-world todo: the object spawner in the LB menu (the option is there but not linked to anything yet), and
-retail's option to reset moved objects once they have been moved, which we want too.
+at 0.3 opacity and does nothing with it; retail also lets the player put moved objects back. Two things were
+missing: the object spawner in the LB menu (the option was there but not linked to anything), and
+retail's option to reset moved objects once they have been moved.
 
 **Evidence** (TU3 recomp generated code and the TU3 image; reference only, credit skate3recomp / rexglue / Xenia).
 [code] = read in the recomp, [data] = image strings / descriptors.
@@ -840,6 +841,9 @@ lookup8 name guesser).
 **Open questions.** The dropper catalog source and limits (manager 0x830854A8, `getCatalogMap`); what game modes
 4 / 5 are; where the per-object phone context comes from (nearest or held DMO); retail's reset transition; the
 "Reset All Objects" row handler; the fe sound names.
+
+<a id="object-dropper"></a>
+<a id="object-dropper-catalog-export"></a>
 
 ### Object Dropper catalog export (2026-12-27)
 
@@ -1230,7 +1234,7 @@ body against a prop, and only 17 kicked: one burst at 271717 to 271754 ms, 50 ms
 47BA3950 at 271667 ms). The hook's v1 kind / flag fields read the owner instead of the collidable and the IActor call,
 so they say nothing about the gate; v2 (recomp research hooks, PROPHIT `actor` / `actor_vfn14`) logs the real inputs.
 
-**User (2026-10-17).** About the moment at 271.7 s: a hit, then a bail as a result. About rolling into props:
+**From play (2026-10-17).** About the moment at 271.7 s: a hit, then a bail as a result. About rolling into props:
 it depends on the object; large dumpsters move less, smaller props move more easily, vending machines are heavy.
 
 **Reading.** Rolling into a resting prop moves it by mass (ordinary contact physics, as ours already does through
@@ -1247,7 +1251,7 @@ mag = 5.0. So a bail contact caps a prop's speed (and spin) rather than throwing
 pushing. Constants [data]: 5.0 (0x821F1790), 15.0, 200.0, 0.5, 0.25.
 
 **Open:** which actor state the gate byte `[[IActor vfn14()+0x1C]+0x4C]` is (bail / ragdoll from the timing and the
-user's account, not decoded; the PROPHIT v2 hook logs the IActor and its vfn14 for one bail-into-prop session);
+play report, not decoded; the PROPHIT v2 hook logs the IActor and its vfn14 for one bail-into-prop session);
 collidable kinds 3 / 4 / 5 (b206: maybe our skeleton part groups; we drop group 4 from world volumes,
 `physics/skeleton_colliders.rs:31-34`); then the port: after `push_from_skater` (`prop_dynamics.rs` actor loop),
 when the pushing actor bails, apply the clamp and wake the prop, values data-driven with these defaults.
@@ -1638,7 +1642,7 @@ Detail moved out of the fork-added code comments of `crates/skate-core/src/playe
 
 ## Skater vs prop mesh
 
-2026-10-22, living world todo `living-world-ramp-prop-ride.md` (USER-ASKS 255), research b501
+2026-10-22, living world todo `living-world-ramp-prop-ride.md`, research b501
 (research b501).
 
 - **Problem (laptop session 2026-10-22, Black Box park):** "Trying to skate one of the ramp props didn't work at all,
@@ -1658,7 +1662,7 @@ Detail moved out of the fork-added code comments of `crates/skate-core/src/playe
   (share of the closing speed through the reduced mass), not skater rows in the prop solve.
 - **Test:** `riding_up_a_ramp_prop_does_not_shove_it` (a wheel gliding up a wedge prop's slope leaves it in place).
 
-### Skater contacts as solver rows (2026-10-25, USER-ASKS 357, research b617)
+### Skater contacts as solver rows (2026-10-25, research b617)
 
 - **Problem (desktop session game-20261025-200102, Black Box park, DMO_Glbl_mediumQuarterPipe_1003, 250 kg):** "ramp
   prop on blackbox map still moves when I skate into it." "I tried to ride into it in its original position and it
@@ -1678,7 +1682,7 @@ Detail moved out of the fork-added code comments of `crates/skate-core/src/playe
   solve (`row_corrections`), solved in the same iterations as its floor rows: the volume is a body with its own
   velocity, its own reaction slot and mass `board_row_mass` (8 kg, our board solver's `board_mass`) for board volumes,
   the actor's push mass (75 kg default, peds 10) for body volumes; only the prop's correction is used. A closing touch
-  wakes a resting prop (OURS: retail's wake source is not found; the user's account is that props move by mass); 2026-10-28, asked whether riding into a resting cone or trash can without bailing moves it in retail, the user said yes, so research b619's bail-only reading is incomplete and is not ported). A
+  wakes a resting prop (OURS: retail's wake source is not found; in play, props move by mass); riding into a resting cone or trash can without bailing moves it in retail (from play, 2026-10-28), so research b619's bail-only reading is incomplete and is not ported). A
   bailing actor's contacts add no rows (the bail clamp handles them). The box fallback (props with no mesh) and
   `skater_rows = false` keep the impulse push. Mod keys `set_tuning('props', {solver = {skater_rows, board_row_mass}})`,
   validated (mass 0..=1000), read back, reset on mod disable.
@@ -1758,7 +1762,7 @@ Detail moved out of the fork-added code comments of `crates/skate-core/src/playe
   planes stay whole, chunks, determinism); the prop suites and the asset-gated Downtown prop tests pass with it on.
   Not play-tested.
 ## Prop sounds
-User report (2026-10-26, RPCS3 clip of a dumpster pushed through DownTown): props made no sound at all: no rolling,
+Play report (2026-10-26, RPCS3 clip of a dumpster pushed through DownTown): props made no sound at all: no rolling,
 no thumps going down stairs, no hits on other things. Retail has two sound objects per prop on MixMap slot 8
 ("Dynamic", 5 instances) fed by an audio-side table the physics fills every frame. Research: b625 (first pass,
 re-checked), the m-props findings, b628 (loop packets), b629 (loop banks), b630 (pushed prop object). Credit:
@@ -1855,7 +1859,7 @@ Test: `shared_prop_banks_are_prefetched_and_load_without_decoding` (data-gated).
 ### Mods
 World tuning domain `prop_sounds` ([doc 26a](26a-living-world-overview.md#world-tuning-domains)): `enabled` and per prop type key the record fields over the retail record (a type without one starts silent, so a mod can give a prop a sound); restored when the mod stops. Multiplayer: the posts are decided from fixed-step samples keyed by the stable prop instance id, so peers and the replay regenerate the same sounds.
 
-## Carried props keep their moveable sound (2026-10-28, USER-ASKS 389)
+## Carried props keep their moveable sound (2026-10-28)
 - Problem (2026-10-27): dragging the blue dumpster on wheels did not sound right, and the yellow metal dumpster was
   slightly off.
 - Root cause (session game-20261027-073605): the moveable object (start + main loop on the prop's own bank) runs only
@@ -1871,16 +1875,18 @@ World tuning domain `prop_sounds` ([doc 26a](26a-living-world-overview.md#world-
   (`prop_dynamics.rs`). Test `audio_samples_mark_the_carried_prop_pushed_for_the_whole_carry`.
 - Umbrella table "keeps its drag / roll sound in water": the table rested on the canal floor (0.88 m deep) and kept
   jiggling under the buoyancy samples, so it fired floor impacts and restarted its sliding loop. Same cause as the
-  sunk benches (USER-ASKS 390); fixed with that item, not here. Not play-checked.
+  sunk benches; fixed with that item, not here. Not play-checked.
 
-## Sunk props come to rest; moved props cull where they are (2026-10-28, USER-ASKS 390, 394, research b651)
-- Problem (user, 2026-10-27): the water bob may be too much; a metal bench pushed into the water bobbed
+<a id="sunk-props-come-to-rest-moved-props-cull-where-they-are-2026-10-28-user-asks-390-394-research-b651"></a>
+
+## Sunk props come to rest; moved props cull where they are (2026-10-28, research b651)
+- Problem (2026-10-27): the water bob may be too much; a metal bench pushed into the water bobbed
   oddly, and the benches pushed into the water were never cleaned up, though the dumpster was.
 - Jiggle, root cause (ours, Better Water): every buoyancy / drag sample went through `apply_impulse`, which wakes the
   body and resets its sleep counter; and a sunk prop resting on the canal floor got a fresh small velocity from the
   samples every step (about 0.004 m/s), so the integrator's energy test never counted toward sleep. Bench
   2079070948 logged 588 loop starts and dozens of small impacts in that state; the umbrella table's "sound in the
-  water" (ask 389) was the same.
+  water" was the same.
 - Change: water impulses use `add_impulse` (no wake); a prop denser than the water that touched the floor last step and
   moves slower than `prop_settle_speed` (Better Water setting, 0.2 m/s, mod key in the water look patch, 0..5) gets no
   water forces, so it rests and sleeps like on land. Test `a_prop_sunk_in_shallow_water_comes_to_rest`.
@@ -1895,7 +1901,7 @@ World tuning domain `prop_sounds` ([doc 26a](26a-living-world-overview.md#world-
   clusters; whether a push breaks retail's link is not read. A `dmo_stream` world tuning domain (cull 100, spawn 90,
   pool 49) for mods is not added yet. Not play-checked.
 
-## Live props evict farthest first (2026-10-29, ask 401, research b657)
+## Live props evict farthest first (2026-10-29, research b657)
 - Problem (follow-up of the 2026-10-14 churn report, local todo: living world follow-ups): which prop a full pool
   (49) evicts. Ours scored live non-keep props with `s1 = 250 x placement priority`, so the eviction front was ranked by
   priority and could be a near, in-view prop.

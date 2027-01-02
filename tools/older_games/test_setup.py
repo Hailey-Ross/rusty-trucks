@@ -40,7 +40,8 @@ class Setup(unittest.TestCase):
             if fail:
                 raise RuntimeError('broken disc')
             return [{'name': 'City', 'path': 'maps/City.skate'}]
-        with mock.patch.object(setup, 'convert_skate2', convert):
+        with mock.patch.object(setup, 'convert_skate2', convert), \
+                mock.patch.object(setup.skate1_setup, 'convert', convert):
             return setup.install(self.disc, self.data, lambda _: None)
 
     def tree(self, folder):
@@ -72,11 +73,34 @@ class Setup(unittest.TestCase):
         self.assertEqual(chosen.read_text(), '"maps/Other.skate"')
 
     def test_other_games_are_refused_before_anything_is_written(self):
-        for game in ('skate3', 'skate1'):
-            self.put(game)
-            with self.assertRaises(RuntimeError):
-                self.run_setup()
+        self.put('skate3')
+        with self.assertRaises(RuntimeError):
+            self.run_setup()
         self.assertEqual(self.tree(self.data), ['installation.json'])
+
+    def test_the_first_skate_gets_its_own_folder_and_converter(self):
+        self.put('skate')
+        ran = self.run_setup()
+        self.assertEqual(ran.parent.parent, self.data / 'skate')
+        marker = json.loads((self.data / 'skate/installation.json').read_text())
+        self.assertEqual(marker['game'], 'skate')
+        self.assertEqual(marker['pipelines']['older_games'], setup.fingerprint('skate'))
+
+    def test_a_first_skate_converter_does_not_age_skate_2(self):
+        here = self.root / 'converters'
+        here.mkdir()
+        for name in ('setup.py', 'skate1_map.py'):
+            (here / name).write_text('1')
+        with mock.patch.object(setup, 'HERE', here):
+            before = setup.fingerprint('skate2'), setup.fingerprint('skate')
+            (here / 'skate1_map.py').write_text('2')
+            after = setup.fingerprint('skate2'), setup.fingerprint('skate')
+        self.assertEqual(before[0], after[0])
+        self.assertNotEqual(before[1], after[1])
+
+    def test_an_incomplete_first_skate_disc_is_named(self):
+        with self.assertRaisesRegex(RuntimeError, 'skater.vlt'):
+            setup.skate1_setup.convert(self.disc, self.root, self.root, lambda _: None)
 
     def test_the_game_reads_progress_and_errors_from_the_progress_file(self):
         log = self.root / 'progress.jsonl'

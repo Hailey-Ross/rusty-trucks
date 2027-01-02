@@ -5,8 +5,8 @@
 Setup validated every converted map by launching the game once per map
 (`skate3rust --assets <stage> --map <map> --check-assets`, inside each
 `map_job` subprocess), plus a `--test-world --check-assets` launch before and
-after the map stage and one per recovered old map. Each launch cost ~7–8 s, of
-which only 0.1–2 s depended on the map: ~6 s was the same stock loading
+after the map stage and one per recovered old map. Each launch cost ~7 to 8 s, of
+which only 0.1 to 2 s depended on the map: ~6 s was the same stock loading
 (skater runtime 3.2 s, controls + camera 2.5 s) repeated every time.
 
 The check was also weak: a map passed as long as it loaded. It did not catch the
@@ -98,11 +98,11 @@ throughout (no fallback).
 | Step | Before | After |
 |---|---|---|
 | Pre-map stock check (`--test-world --check-assets` → validator start + `TEST_WORLD`) | ~6 s | ~1 s |
-| Per-map validation | ~7–9 s each, inside each map job | 0.28–1.79 s each, in the parent while other maps convert |
+| Per-map validation | ~7 to 9 s each, inside each map job | 0.28 to 1.79 s each, in the parent while other maps convert |
 | Map stage (convert + validate 10 maps) | ~217 s | 183 s |
 
 Per-map `phase_seconds.validate` in `maps.json`: University 1.54, DownTown 1.79,
-Industrial 1.11, parks 0.28–0.37 s. Afterwards `check_maps`-style validation of
+Industrial 1.11, parks 0.28 to 0.37 s. Afterwards `check_maps`-style validation of
 all maps: all ok, no warnings, collision triangles identical; baked spawns
 identical to the authored values (doc 4).
 
@@ -110,7 +110,7 @@ identical to the authored values (doc 4).
 
 - The ignored private test `private_extracted_map_supports_production_gameplay_startup`
   uses a fixed 24-tick window and fails on Industrial Skate Park, whose authored
-  start is 0.75 m above the floor (≈0.39 s ≈ 23–24 ticks of fall). The map is
+  start is 0.75 m above the floor (≈0.39 s ≈ 23 to 24 ticks of fall). The map is
   fine in play; the validator uses the settle rule above instead. The test was
   left unchanged.
 - Without PR E (collection index) every per-map check would still take ~5.8 s.

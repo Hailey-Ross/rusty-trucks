@@ -1,6 +1,8 @@
 # 44. Every OS: Windows, Linux and macOS
 
-Status: in `hails-additions`; not play-tested on Linux and macOS yet. Started 2026-11-10.
+Status: in `hails-additions`, started 2026-11-10. Every push to it builds the game and the Skate launcher for Windows, Linux
+and macOS and puts them on the release; the Linux and macOS builds run the engine and mod tests too. The launcher is
+one Rust program for all three ([switching launchers](#switching-launchers)).
 
 ## Goal
 
@@ -49,8 +51,7 @@ manager there (2026-12-17, found on SteamOS 3.8.14 in a test VM). With `SKATE_LA
 only) the build tools, libraries, Python and Rust are optional, so `--install` installs only the missing required
 items (Git, Vulkan) and no rustup. Python's own packages
 (numpy, Pillow) come from setup's venv bootstrap, which now finds the venv's Python on every OS. The Rust launcher
-will show it the same way as the Windows setup page. All of the launcher's features are ported (scope of the
-rewrite below); the doc 44a parity checklist decides when it replaces the old one.
+runs it as its first-time setup, as it runs `setup.ps1` on Windows.
 
 ## Fork builds and badges (2026-11-10)
 
@@ -67,12 +68,15 @@ rewrite below); the doc 44a parity checklist decides when it replaces the old on
   (`tools/publish_branch.py`); the release notes walk through the terminal steps.
 - The README shows a badge per OS: the existing Windows workflow (`rusty-trucks-win.yml`) and the two new ones.
 
-## Skate launcher on every OS (USER-ASKS 561)
+<a id="skate-launcher-on-every-os-user-asks-561"></a>
+
+## Skate launcher on every OS
 
 Decision (2026-11-10): the launcher (`tools/steam-launcher`: the WinForms window `SkateLauncher.cs` and the
 PowerShell backend `launcher.ps1`) is rewritten as one Rust app (egui window with the camcorder look of doc 41, the
 controller through SDL3, the backend actions in Rust). It reads the same state folder and `config.json`, so existing
-setups carry over. The current launcher keeps working until the new one matches it.
+setups carry over. The C# launcher kept working until the new one
+matched it; the new one has replaced it since ([below](#switching-launchers)).
 
 Steps: (1) the spec below; (2) the skeleton (window, controller, state folder); (3) the backend (versions, builds with
 progress, play, session checks, DLC import, Refresh Game Files, clear builds, size cap; tool installs through winget,
@@ -150,7 +154,7 @@ Windows, then Linux and macOS runs, then the Steam shortcuts move over.
   hold repeat, the 150 ms pad / key de-dup, hover selects, right-click back; direct mode for a bare launch option;
   `--snapshot <out> <screen>[@t][#seed] [WxH]` with the C# screens; text measuring with GDI's 1/6 em padding. Checked
   screen by screen against the C# snapshots; the remaining difference is line wrapping (GDI's hinted glyph widths).
-- Next: the Rust launcher's own release binary and self-update, the switchover from SkateLauncher.exe, wear that builds
+- Planned at this point: the Rust launcher's own release binary and self-update, the switchover from SkateLauncher.exe, wear that builds
   with use, the sticker picker in Tools, the stickers folder override, `--wear-test` / `--bench` / `--standby-test`,
   Linux / macOS gray-outs, more character stickers.
 
@@ -180,13 +184,13 @@ screen and how it calls the backend, the inputs and flags, the state folder file
 stays compatible), a per-OS table, the camcorder look's geometry, colors, fonts and timings, and a module layout
 with a parity checklist of about 35 lines.
 
-Hardest per-OS problems found:
+Hardest per-OS problems found when the spec was written:
 - Versions build through `scripts/Build.ps1` and play through a generated `PLAY.bat`; the Rust app runs cargo and the
   game itself on every OS.
 - The shaped see-through window and the fold-and-hide around a game are hard on Wayland and in Steam Deck game mode:
   a plain window is the fallback there.
-- Self-update and prebuilt versions: solved, every OS has its own package
-  ([44a](44a-launcher-spec.md#8-patch-updates-2026-11-13)).
+- Self-update and prebuilt versions: only a Windows release zip was published then. Solved: Linux and macOS packages and launcher
+  programs are on every release.
 - The backend shells out to PowerShell helpers (send, share, recomp share, `setup-dev-assets.ps1`): these move into
   Rust or get a shell twin.
 - The Skate 3 recomp is a Windows build: grayed out on Linux and macOS (RPCS3 runs on all three).
@@ -195,4 +199,4 @@ Hardest per-OS problems found:
 
 - Fork builds 2026-11-10 at `436c69e7`: Windows, Linux and macOS all pass (game build, engine / mod / setup tests). Still to
   do: a real play run on a Linux and a macOS machine.
-- Upstream: #7 and stev0760's work are their authors'; they are merged here with their authorship kept.
+- #7 and stev0760's work are their authors'; `hails-additions` carries them merged, with their authorship.

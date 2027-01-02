@@ -75,7 +75,7 @@ Totals over all routing records: 0: 211, 256: 3, 512: 160, 2048: 347, 4096: 6, 8
 
 ### 1.4 Presets `sub_824DDF58` → `sub_8248FE68` [R][VLT]
 - Vault class `4CDD7CDC1A955D5C`, two collections (first → type 12288 → A, second → 16384 → B):
-  - A = `C6290FFCB9E84CD9`, which drives the graph that sweeps 1200–1800 Hz in the trace;
+  - A = `C6290FFCB9E84CD9`, which drives the graph that sweeps 1200 to 1800 Hz in the trace;
   - B = `DFDFFAD67CCBA322` (constant 250 Hz).
 - Nine floats by record offset:
 
@@ -123,7 +123,7 @@ Totals over all routing records: 0: 211, 256: 3, 512: 160, 2048: 347, 4096: 6, 8
 - **Identity:** returns disabled → GRINDS and WHEEL_SKID `aems_render` WAVs byte-identical to the baseline; the
   mixer test renders an effect-routed voice identically to a plain one.
 - **Effect:** GRINDS render with the returns: the difference signal is −26.1 dB re the dry (a −26 dB center
-  copy, 0.2–3.8 ms, sweeping). Comb ripple ≈ ±0.4 dB.
+  copy, 0.2 to 3.8 ms, sweeping). Comb ripple ≈ ±0.4 dB.
 - **Cost:** `voice_load_probe 96 3000` p50 per block, three runs each:
   - baseline 516 / 515 / 516 µs;
   - ours, off: 521 / 522 / 521 (+5 µs, the larger Voice and the extra branch);
@@ -169,7 +169,7 @@ Totals over all routing records: 0: 211, 256: 3, 512: 160, 2048: 347, 4096: 6, 8
 - Sen0 #1 → env input; level = vfunc60(`sub_824D21D0`(material i)) / 32767, posted once at build.
   - Category → output: 0 → 3, 1 → 4, 2 → 5, 3 → 6, 4 → 7, 5 → 8, 6 → 2, 7 → 9, 9 → 11, else (8, material
     ≥ 143) → 10. Jump table 0x824D2214.
-  - MixMap E2: outputs 2–10 = −2000 / −2000 / −1622 / −2000 / −2000 / −1755 / −2000 / −2000 / −2000 mB +
+  - MixMap E2: outputs 2 to 10 = −2000 / −2000 / −1622 / −2000 / −2000 / −1755 / −2000 / −2000 / −2000 mB +
     B[Collision.1] (4…50 m) + C0 + A0, and out11 = −1600.
 - Sen0 #2 → `sub_82491108(mgr, sub_82497BF8(mat i, tier i, mat 1−i), create = message byte +41)`, level never
   posted (1.0).
@@ -320,7 +320,7 @@ State:
     to the center;
   - level +0 … +3 dB depending on its azimuth (the e2e camera sits behind the skater, so most are near the
     center: small);
-  - a new reverb tail at ≈ −20 dB (Collision outputs 2–11 / 32767) into the env network.
+  - a new reverb tail at ≈ −20 dB (Collision outputs 2 to 11 / 32767) into the env network.
 - **scale_frame with in5 = 0:** wet path −0.01 dB everywhere. With in5 = 32767: −4 dB (wrong, see §5.2).
 - **update instead of request / frame:** with no map (reverb01) identical. With a region preset ≠ reverb01 the
   start fades in over 1 s instead of applying at once, and fades start one frame later.
@@ -332,9 +332,9 @@ State:
 3. When retail processes a return. Evidence: A's modules log only in bursts. Ours: blocks with a sending voice;
    retail may keep a tail.
 4. (Closed 2026-10-02) Reverb.in0..6: `sub_824DF468` (first step of `sub_824DE548`) writes all seven 0, then 32767 into
-   the input of the target side's preset number (`sub_824DF390`, table 0x824DF3D0: 1–5 → in4, 6–8 → in0,
+   the input of the target side's preset number (`sub_824DF390`, table 0x824DF3D0: 1 to 5 → in4, 6 to 8 → in0,
    9/13/14/17/18 → in1, 10 → in2, 21 → in3, 11/12/15/16/22 → in5, 19/20/23/24 → in6). Applied with `scale_frame`.
-5. The Collision SubMix create byte (message +41; irrelevant while every AudioSurfaceMap word 12–16 is 8).
+5. The Collision SubMix create byte (message +41; irrelevant while every AudioSurfaceMap word 12 to 16 is 8).
 6. vfunc 28 of SFXObj_Reverb (no zone in mode 2 / no camera). (vfunc92 of the zone query: read 2026-10-02, §4.5.)
 7. Reverb-zone node record layout (+8 / +16 = x / z assumed from the `.ems` record layout).
 8. Flips / hom_slo_mo Send B levels (their components are not ported; retail flips showed level 0 in

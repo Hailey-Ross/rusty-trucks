@@ -1,4 +1,4 @@
-//! Own both stock skater banks once. Clip/tree names are disjoint; poses retain
+//! Own the stock skater banks once (the first Skate has one, without OffBoard). Clip/tree names are disjoint; poses retain
 //! their bank identity because the banks share several reference-pose names.
 use crate::{abin::Bank, animation_metadata::AnimationMetadata, sha256};
 use std::{path::Path, sync::Arc};
@@ -12,7 +12,11 @@ impl AnimationBanks {
         let mut banks = Vec::new();
         let mut identities = Vec::new();
         for name in ["OnBoard", "OffBoard"] {
-            let bank = Bank::load(&asset_root.join(format!("private/stock/data/anim/{name}.abin")))
+            let path = asset_root.join(format!("private/stock/data/anim/{name}.abin"));
+            if name == "OffBoard" && !path.is_file() && banks.iter().any(|b: &Arc<Bank>| b.masked()) {
+                break;
+            }
+            let bank = Bank::load(&path)
                 .map_err(|e| format!("{name}: {e}"))?;
             bank.validate_positional_parts()
                 .map_err(|e| e.to_string())?;
@@ -22,11 +26,11 @@ impl AnimationBanks {
         let first = banks[0]
             .hierarchy()
             .ok_or("OnBoard has no animation hierarchy")?;
-        let second = banks[1]
-            .hierarchy()
-            .ok_or("OffBoard has no animation hierarchy")?;
-        if !first.compatible_with(second) {
-            return Err("Skater animation bank hierarchies differ".into());
+        for bank in &banks[1..] {
+            let second = bank.hierarchy().ok_or("OffBoard has no animation hierarchy")?;
+            if !first.compatible_with(second) {
+                return Err("Skater animation bank hierarchies differ".into());
+            }
         }
         Ok(Self { banks, identities })
     }
@@ -36,11 +40,9 @@ impl AnimationBanks {
             "OnBoard.abin".into(),
             self.identities[0].clone(),
         )?;
-        result.merge(AnimationMetadata::from_bank(
-            &self.banks[1],
-            "OffBoard.abin".into(),
-            self.identities[1].clone(),
-        )?)?;
+        for (bank, identity) in self.banks.iter().zip(&self.identities).skip(1) {
+            result.merge(AnimationMetadata::from_bank(bank, "OffBoard.abin".into(), identity.clone())?)?;
+        }
         Ok(result)
     }
 }

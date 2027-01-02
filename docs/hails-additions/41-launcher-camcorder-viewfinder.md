@@ -1,10 +1,11 @@
 # 41. Launcher: the camcorder's LCD panel
 
-Status: in the Skate launcher (`tools/skate-launcher`).
+Status: in `hails-additions`. This doc describes the first version, drawn by the C# launcher. Today's launcher is a Rust program
+(`tools/skate-launcher`) with the same look on every OS ([doc 44](44-every-os.md#switching-launchers)).
 
 ## Problem
 
-The Skate launcher looked like a generic dark console menu. The goal (USER-ASKS 484 to 490) is a launcher that feels
+The Skate launcher looked like a generic dark console menu. The goal is a launcher that feels
 like skate culture through the flip-out LCD panel of a mid-2000s HD camcorder, seen first-person: the window is
 only the screen and its bezel (no camera body), it swings open from the hinge at the start and shut at the close, and
 the panel looks like it has been through years of sessions. Earlier steps (an overlay, then the whole camera on a

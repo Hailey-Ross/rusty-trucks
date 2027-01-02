@@ -91,6 +91,8 @@ pub struct Movie {
     /// Keep measured clip bounds until something below them changes. Only for hosts whose `property_changed` reports every
     /// `_width` and `autoSize` write in any letter case (the front-end stage).
     pub keep_bounds: bool,
+    /// Clip-depth shapes mask the clips above them (the first Skate); the later games draw them as plain shapes.
+    pub masks: bool,
     measured: std::collections::HashMap<usize, Measured>,
     states: BTreeMap<i32, Vec<DisplayList>>,
 }
@@ -153,6 +155,7 @@ impl Movie {
             characters: characters.into_iter().map(|c| (c.id, c)).collect(),
             parents: BTreeMap::new(),
             keep_bounds: false,
+            masks: false,
             measured: Default::default(),
             instances: BTreeMap::new(),
             actions: serde_json::from_value(json["actions"].clone()).map_err(|e| e.to_string())?,
@@ -1034,6 +1037,8 @@ impl Movie {
         let key = crate::apt_imports::library_key(key);
         let mut memo = BTreeMap::new();
         let mut linked = 0;
+        // Copies stay clear of the ids the movie's other imports are waiting for.
+        let reserved = resolution.bindings.iter().filter(|b| b.movie == key).map(|b| b.character_id).max().unwrap_or(0);
         for b in resolution.bindings.iter().filter(|b| b.movie == key) {
             if self.characters.contains_key(&b.character_id) {
                 return Err(format!(
@@ -1048,6 +1053,7 @@ impl Movie {
                 resolution,
                 libraries,
                 memo: &mut memo,
+                reserved,
             };
             self.copy_character(
                 &mut link,
@@ -1071,6 +1077,7 @@ impl Movie {
                 resolution,
                 libraries,
                 memo: &mut memo,
+                reserved,
             };
             for character in missing {
                 self.copy_character(&mut link, &lib_key, library, character, None, 0)?;
@@ -1121,7 +1128,7 @@ impl Movie {
             link.memo.insert((lib_key.to_string(), source), id);
             return Ok(id);
         };
-        let id = as_id.unwrap_or_else(|| self.fresh_character());
+        let id = as_id.unwrap_or_else(|| self.fresh_character().max(link.reserved + 1));
         link.memo.entry((lib_key.to_string(), source)).or_insert(id);
         // The library's linkage names travel with the copy, so a component's nested clips (highlight_option's
         // HighlightText) get the classes registered for them; the movie's own names win.
@@ -1193,6 +1200,7 @@ struct Link<'a> {
     resolution: &'a crate::apt_imports::Resolution,
     libraries: &'a BTreeMap<String, Movie>,
     memo: &'a mut BTreeMap<(String, i32), i32>,
+    reserved: i32,
 }
 
 #[cfg(test)]
@@ -1255,6 +1263,18 @@ mod import_tests {
         let mut vm = Vm::new();
         root.initialize(&mut vm).unwrap();
         assert!(root.instances.values().any(|i| i.character == child));
+        // A second import keeps its id while the first one's children are copied.
+        let import = |character_id| Import { file: "source/controls/lib".into(), name: "Button".into(), character_id };
+        let decl = MovieDecl { imports: vec![import(2), import(3)], exports: vec![], characters: [0].into() };
+        let two = resolve("two", decl, &mut decls);
+        let mut second = Movie::load(&serde_json::json!({
+            "characters": [{"id": 0, "type_name": "animation", "frames": [{"controls": [place(1, 2), place(2, 3)]}]}],
+            "actions": {},
+            "language": {}
+        }))
+        .unwrap();
+        assert_eq!(second.link_imports("two", &two, &libs).unwrap(), 2);
+        assert!([2, 3].iter().all(|id| second.characters[id].type_name == "sprite"));
         // Linking twice or without the library is an error, not a panic.
         assert!(root.link_imports("root", &r, &BTreeMap::new()).is_err());
     }

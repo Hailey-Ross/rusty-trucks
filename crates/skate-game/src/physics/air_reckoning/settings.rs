@@ -37,6 +37,8 @@ pub(super) fn load(data: &Collections) -> Result<(Settings, [Mode; 5]), String> 
             body_spin: BodySpinSettings {
                 derivative_floor: float("physics_bodyspin", "MinDerivativeScalar")?,
                 acceleration_limit: float("physics_bodyspin", "MaxDeltaOppositeDirection")?,
+                // Only the first Skate has it (tools/older_games/skate1_rows.py).
+                speed_share: float("physics_bodyspin", "SpeedShare").unwrap_or(1.0),
                 //Original82D8BE38 copies layouts160,240,320,480,400,80,0.
                 curves: [
                     negative_graph(data, "physics_bodyspin", "Hash_BEA30B5DC6AFF26A")?,

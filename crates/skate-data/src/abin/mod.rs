@@ -34,6 +34,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Codec {
     Raw,
     Vbr,
+    /// The first Skate's banks.
+    Masked,
     Other(u32),
 }
 impl Codec {
@@ -42,6 +44,7 @@ impl Codec {
         match word {
             0x0000_4452 => Self::Raw,
             0x0052_4256 => Self::Vbr,
+            1 | 3 => Self::Masked,
             v => Self::Other(v),
         }
     }

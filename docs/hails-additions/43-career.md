@@ -1,13 +1,14 @@
 # 43. Career mode
 
-Status: in the game (with doc 42): the career core, save, progression graphs, reward screens, milestones, team, the mod
-entry `sdk.career`, the first challenge of a new career, cutscenes and the retail Create-a-Skater. Each section lists what
-is still open.
+Status: in `hails-additions`, still being worked on. A career starts with the movies and the welcome screens, takes the result of
+every challenge ([doc 42](42-challenges.md)), pays board sales and money, unlocks, shows its milestones and saves
+(`crates/skate-game/src/career.rs`). The team, the skater photo, the lesson scenes and the retail Create-a-Skater are in. The
+sections below were written as the work went on; each says what was checked and what is open.
 
 ## Problem
 
-Retail Skate 3's career (board sales, milestones, unlocks, team, the career start and every challenge family) is not
-in the engine. The challenge work (doc 42) runs own the spot on its own, without paying anything into a career.
+Retail Skate 3's career (board sales, milestones, unlocks, team, the career start and every challenge family) was not
+in the engine. The challenge work (doc 42) ran own the spot on its own, without paying anything into a career.
 
 ## How retail does it (research, `.local/research/`)
 
@@ -417,7 +418,7 @@ defaults, load replay, start). Challenge results that arrive meanwhile wait and 
 - Events go to the mods through `on_event` (newest 64 kept).
 - Also `career_grant_unlock` (retail kind as `category`, since `kind` is the command tag), `career_grant_reward`
   (a reward row: unlock plus summary list) and `career_skip_start`.
-- Skip start (b887 U1, user ok 2026-11-06): the crossbar shows its welcome panel until `film_skpk_univ_01` and
+- Skip start (b887 U1, 2026-11-06): the crossbar shows its welcome panel until `film_skpk_univ_01` and
   `photo_univ_05` have a status, and M1 has no way to play them. Skip start arms the actions that wait for each gate
   (the start chain's graphs normally arm them), then completes the gate as owned through the normal result path (pay, checks, graphs: photo_univ_05's graph arms the milestones), as if the
   player had done the start chain. `sdk.career.skip_start()` or `SKATE_CAREER_SKIP_START=1` at load.
@@ -494,6 +495,8 @@ Vibration (ours off by decision) and units (retail Imperial, Metric on PAL; ours
   ShowMapTutorial reaches the screen and ends its group at once); DownTown runs mt1203b / mt1203d (2026-12-03): the
   video opened and showed in its first frame, the line (30, 8536) started, A closed it.
 
+<a id="change-the-skater-photo"></a>
+
 ## Change: the skater photo (2026-11-17)
 
 - Retail (research b1013): FE 67 builds the player's photo before its menu shows (82650BA0 states 1..6, request
@@ -566,7 +569,7 @@ Vibration (ours off by decision) and units (retail Imperial, Metric on PAL; ours
 
 - **Problem.** Accepting a Skate School lesson plays a demo in retail: a fisheye scene of Benny Fairfax doing the
   lesson's move (PS3 recording 2026-11-16, 10:40, about 22 s). Ours skipped it (the presentation's NIS event is a
-  logged stub, doc 42 "Tutorial presentation"), so the lesson looked like it had not started (ask 698).
+  logged stub, doc 42 "Tutorial presentation"), so the lesson looked like it had not started.
 - **Retail data** [data]. Every lesson's intro and restart lists play NIS `tut_sksc_NN` (challenges.json). The scene
   table `data/scene/scene_000.bin` (miscboot.big, big-endian): header {tag, version, 503 records, 1282 actors};
   104-byte records {name hash, kind, 7 floats (the last is the length in seconds), actor count, first actor,
@@ -1026,7 +1029,7 @@ line plays over the sting, a newer line replaces the older one, and with both sl
 
 <a id="create-a-skater"></a>
 
-## Change: the retail Create-a-Skater (FE 15), step 1 (2026-11-18, ask 697)
+## Change: the retail Create-a-Skater (FE 15), step 1 (2026-11-18)
 
 - **Problem.** "Customize Skater" opened our own compact customizer, not retail's Create-a-Skater.
 - **Retail** (research b1030 / b1031, derived; checked the template rows and the extracted tables):
@@ -1472,7 +1475,7 @@ line plays over the sting, a newer line replaces the older one, and with both sl
     `the_face_preset_row_steps_the_gender_s_presets_through_custom` and the vault test (21 rows, male last 10, eye /
     skin color keys in their zones, 19 morphs 0..1).
   - Sounds: core_nav_left / core_nav_right on each step (see "Sounds" below, 2026-11-20).
-- **Base Outfit opt-in** (2026-11-20, user ask 713; ours, not retail): with the living world opt-in "Base Outfit"
+- **Base Outfit opt-in** (2026-11-20; ours, not retail): with the living world opt-in "Base Outfit"
   (`SKATE_BASE_OUTFIT=1`, or the opt-ins page), Remove on a top (OuterTorso) or pants in the Merchandise grids leaves
   the base part on instead of an empty slot: the bare torso in the look's skin tone (the sports bra on a female
   skater) or the short shorts, the same parts the tattoo editors wear (`cas_host` `base_part`). Off, Remove clears the

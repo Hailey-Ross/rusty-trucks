@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The games `tools/older_games/setup.py` converts; the folder below `data` has the same name.
-const GAMES: [&str; 1] = ["skate2"];
+const GAMES: [&str; 2] = ["skate2", "skate"];
 
 fn value(args: &[OsString], name: &str) -> Option<OsString> {
     args.iter().skip_while(|a| *a != name).nth(1).cloned()
@@ -37,17 +37,24 @@ fn start(converted_by: Option<&str>, expected: Option<&str>, refresh: bool) -> S
     }
 }
 
+/// The folder the games' files live in: beside the program, or beside `bin/` in a checkout and in the Linux and macOS
+/// packages, whose updates replace `bin/`.
+fn data_dir(exe_dir: &Path) -> PathBuf {
+    exe_dir.parent().filter(|top| exe_dir.ends_with("bin") && top.join("tools/setup.py").is_file()).unwrap_or(exe_dir).join("data")
+}
+
 /// The game's asset folder, converted from the player's disc first when it is not there yet.
 pub(super) fn asset_root(game: &str) -> Result<PathBuf, String> {
     let args: Vec<_> = std::env::args_os().collect();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = exe.parent().ok_or("No executable directory")?;
-    let data = root.join("data");
+    let data = data_dir(root);
     let base = data.join(game);
     let expected = std::fs::read_to_string(root.join("release.json")).ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok())
-        .and_then(|release| release["older_games"].as_str().map(str::to_owned));
-    let existing = installed(&base)?.filter(|(assets, _)| assets.join("private/game.json").is_file());
+        .and_then(|release| release["older_games"][game].as_str().map(str::to_owned));
+    // A marker that cannot be read is no installation: setup writes a new one.
+    let existing = installed(&base).unwrap_or_else(|e| { eprintln!("SETUP: {game}: {e}"); None }).filter(|(assets, _)| assets.join("private/game.json").is_file());
     let version = existing.as_ref().map(|(_, marker)| marker["pipelines"]["older_games"].as_str().unwrap_or_default());
     if let (Start::Play { stale }, Some((assets, _))) = (start(version, expected.as_deref(), args.iter().any(|a| a == "--refresh-assets")), &existing) {
         if stale {
@@ -90,9 +97,21 @@ mod tests {
         assert_eq!(game(&args("exe --mute")), Ok(None));
         assert_eq!(game(&args("exe --game skate3")), Ok(None));
         assert_eq!(game(&args("exe --game skate2 --mute")), Ok(Some("skate2")));
+        assert_eq!(game(&args("exe --game skate")), Ok(Some("skate")));
         assert!(game(&args("exe --game ../elsewhere")).is_err());
         assert_eq!(value(&args("exe --source D:/disc"), "--source"), Some("D:/disc".into()));
         assert_eq!(value(&args("exe --source"), "--source"), None);
+    }
+
+    #[test]
+    fn the_games_files_stay_out_of_a_bin_folder_that_updates_replace() {
+        let top = std::env::temp_dir().join(format!("older-data-{}", std::process::id()));
+        std::fs::create_dir_all(top.join("tools")).unwrap();
+        assert_eq!(data_dir(&top.join("bin")), top.join("bin/data"), "no setup beside it");
+        std::fs::write(top.join("tools/setup.py"), "").unwrap();
+        assert_eq!(data_dir(&top.join("bin")), top.join("data"));
+        assert_eq!(data_dir(&top), top.join("data"));
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     #[test]

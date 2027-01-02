@@ -46,14 +46,14 @@ SETTINGS = (
 )
 
 
-def settings_tables():
+def settings_tables(settings=SETTINGS):
     """private/menu-tables.json with the settings rows only; the other tables are Skate 3's menus."""
     rows, screens = [], []
-    for _, entries in SETTINGS:
+    for _, entries in settings:
         screens.append(list(range(len(rows), len(rows) + len(entries))))
         rows += [{'id': f'ID_GAMESETTINGS_{name}', 'widget': widget} for name, widget in entries]
     return {'schema': 1, 'source_sha256': '', 'settings_rows': rows, 'settings_screens': screens,
-            'settings_titles': [title for title, _ in SETTINGS], 'categories': [], 'items': [], 'keys': [], 'modes': [], 'addresses': {}}
+            'settings_titles': [title for title, _ in settings], 'categories': [], 'items': [], 'keys': [], 'modes': [], 'addresses': {}}
 
 
 def tricks(game_exe, xex, assets, work, report):

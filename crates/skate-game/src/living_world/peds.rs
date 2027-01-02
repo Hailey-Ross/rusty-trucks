@@ -1347,7 +1347,26 @@ pub(crate) fn advance_peds(
                         }
                     }
                 }
-                None => body.player.intent = body.path.intent(dt, body.player.state),
+                None => {
+                    let path = body.path.intent(dt, body.player.state);
+                    body.player.intent = path;
+                    // The first Skate's maps have no navmesh: its graph's speed and goal steer the ped directly.
+                    if let Some(m) = mind.filter(|_| data.graph_of(&ped.entity).is_some_and(|g| g.first)) {
+                        use skate_core::living_world::peds::{anim::{moving_intent, Intent}, skate1_ops};
+                        let speed = m.brain.speed_suggestion;
+                        let goal = skate1_ops::free_goal(&m.brain, body.position.to_array(), observers.observers.first().map(|o| o.position)).filter(|_| speed != Some(0.0));
+                        let nav = if speed == Some(0.0) { Intent::Idle } else if goal.is_some() { Intent::Walk } else { path };
+                        let (intent, tier) = moving_intent(nav, m.brain.first.fleeing, speed, &set.speed_rows, settings.ped_brain.speed_bump);
+                        body.player.intent = intent;
+                        body.player.tier = tier;
+                        if let Some(p) = goal {
+                            use std::f32::consts::{PI, TAU};
+                            let error = ((p[0] - body.position.x).atan2(p[2] - body.position.z) - body.heading + PI).rem_euclid(TAU) - PI;
+                            let step = nav_settings.wander.turn_rate * dt;
+                            turn = error.clamp(-step, step);
+                        }
+                    }
+                }
             }
             // BlockChasee's strafe flag (b686): facing the chasee, a strafe turn (45 / 90) or a step toward the block
             // point; the clips' root motion turns and moves the ped (no steering, no face pivot).
@@ -1847,8 +1866,10 @@ pub(crate) fn present_ped_tints(
             };
             match (rows, lighting.as_ref(), lit_materials.as_mut()) {
                 (Some(rows), Some(lighting), Some(lit)) => {
+                    let mut params = super::ped_material::params(&rows, lighting.light, source.normal_map_texture.is_some());
+                    params.set_light(lighting.light, lighting.people_ambient().as_ref());
                     let h = lit.add(super::ped_material::PedMaterial {
-                        params: super::ped_material::params(&rows, lighting.light, source.normal_map_texture.is_some()),
+                        params,
                         diffuse: Some(texture),
                         normal: source.normal_map_texture.clone(),
                         alpha: AlphaMode::Opaque,
@@ -1880,10 +1901,11 @@ pub(crate) fn update_ped_light(lighting: Option<Res<crate::retail_character::Lig
     if !lighting.is_changed() {
         return;
     }
-    let stale: Vec<_> = materials.iter().filter(|(_, m)| m.params.light != lighting.light).map(|(id, _)| id).collect();
+    let sh = lighting.people_ambient();
+    let stale: Vec<_> = materials.iter().filter(|(_, m)| m.params.needs(lighting.light, sh.as_ref())).map(|(id, _)| id).collect();
     for id in stale {
         if let Some(m) = materials.get_mut(id) {
-            m.params.light = lighting.light;
+            m.params.set_light(lighting.light, sh.as_ref());
         }
     }
 }
@@ -2773,6 +2795,15 @@ pub(crate) fn think_peds(
     let world_seed = state.world.seed();
     // Live peds for the presence scan (`sub_82E3CA20`: every spawned, not torn-down ped counts).
     let ped_list: Vec<(u64, [f32; 3])> = list.iter().map(|(_, p, b, _)| (p.id.to_u64(), b.position.to_array())).collect();
+    // The first Skate's collision broadcasts of the last step, by the ped they reach.
+    let mut nearby: BTreeMap<u64, (u64, bool)> = BTreeMap::new();
+    for (_, p, b, m) in list.iter_mut().filter(|(.., m)| m.brain.first.broadcast.is_some()) {
+        let Some(cast) = m.brain.first.broadcast.take() else { continue };
+        let hit = p.id.to_u64();
+        for id in skate_core::living_world::peds::skate1_ops::nearby_peds(hit, b.position.to_array(), cast.radius, &ped_list) {
+            nearby.insert(id, (hit, cast.knockdown));
+        }
+    }
     let greeted_now = std::mem::take(&mut *greeted);
     // Who is busy this tick (check 8 of the mood results; players: not busy, unverified), and what a conversation
     // founder's offer test reads of the partner (in a plugin, its transfer view).
@@ -3123,6 +3154,55 @@ pub(crate) fn think_peds(
         if let Some(p) = mind.brain.locked_at {
             body.position.x = p[0];
             body.position.z = p[2];
+        }
+        // What the first Skate's graph reads of the world. It has no mood tables, so its contacts arrive here.
+        if graph.first {
+            use skate_core::living_world::peds::skate1_ops;
+            let brain = &mut mind.brain;
+            if brain.rng.is_none() {
+                brain.rng = Some(skate_core::living_world::Rng::new(skate_core::living_world::rng::derive(world_seed, &[0x4252_4e52, me])));
+            }
+            if hits.contains(&me) {
+                brain.begin_colliding = true;
+                brain.colliding = true;
+            }
+            if brain.colliding && !body.player.reacting() {
+                brain.colliding = false;
+            }
+            if let Some(&car) = honked.get(&me) {
+                brain.honker = Some(car);
+            }
+            if let Some(&(hit, knockdown)) = nearby.get(&me) {
+                brain.nearby_collision(hit, knockdown);
+            }
+            if brain.first.speeds.is_empty() {
+                if let Some(set) = data.anim_sets.get(&ped.anim_set).or_else(|| data.anim_sets.get("default")) {
+                    brain.first.speeds = set.speeds.clone();
+                }
+            }
+            let road = state.roads.as_ref().and_then(|r| {
+                let (segment, start) = skate_core::living_world::traffic::spawn::road_under(r, at)?;
+                r.segments[segment].pieces.iter().find(|p| p.start_distance == start)
+            });
+            let reach = skate1_ops::retail::LEAD_RADIUS;
+            brain.first.view = skate1_ops::View {
+                on_road: road.is_some(),
+                road_exit: road.map(|p| skate1_ops::road_exit([p.left_start, p.left_end], [p.right_start, p.right_end], at)),
+                velocity: body.velocity.to_array(),
+                target: body.nav.corners.get(body.nav.next).map(|c| [c[0], c[1], c[2]]),
+                neighbors: ped_list
+                    .iter()
+                    .filter(|(id, p)| *id != me && (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f32>() <= reach * reach)
+                    .take(skate1_ops::retail::LEAD_PEDS)
+                    .map(|&(id, position)| skate1_ops::Neighbor { id, position, velocity: velocity_of(id).unwrap_or_default() })
+                    .collect(),
+                skater_contact: touchers.get(&me).is_some_and(|t| *t >= PLAYER_TARGET_BASE),
+                knocked_down: body.player.knocked_down(),
+                // No source in the game yet: a mod's values stay.
+                on_intersection: brain.first.view.on_intersection,
+                leg: brain.first.view.leg,
+                phone: brain.first.view.phone,
+            };
         }
         while mind.ticks < due {
             mind.ticks += 1;

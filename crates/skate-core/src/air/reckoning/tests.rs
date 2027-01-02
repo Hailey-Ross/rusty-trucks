@@ -37,6 +37,7 @@ fn settings() -> Settings {
         body_spin: BodySpinSettings {
             derivative_floor: 0.4,
             acceleration_limit: 0.2,
+            speed_share: 1.0,
             curves: [curve(1.0); 7],
             input_fade_threshold: [f32::from_bits(0x37800000); 4],
         },

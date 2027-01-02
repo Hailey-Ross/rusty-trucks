@@ -6,9 +6,9 @@ controller, and see after each session whether it went fine. Built for testing f
 back to back, try a PR exactly as it was pushed, record a recomp trace session, without touching a keyboard.
 
 What it does:
-- **A real window, shaped like a camcorder's LCD panel:** `SkateLauncher.exe` is the flip-out screen of a mid-2000s
-  HD camcorder on your desktop (a borderless see-through window, drag it by its bezel) with a menu for the controller
-  (XInput), the keyboard, Steam's desktop layout (arrows, Enter, Esc / Space) and the mouse: the bezel's keys work too
+- **A real window, shaped like a camcorder's LCD panel:** `SkateLauncher.exe` (`skate-launcher` on Linux and macOS) is the flip-out screen of a mid-2000s
+  HD camcorder on your desktop (a borderless see-through window, drag it by its bezel) with a menu for the
+  controller, the keyboard, Steam's desktop layout (arrows, Enter, Esc / Space) and the mouse: the bezel's keys work too
   (HOME = back, the T / W rocker moves, SET selects, START/STOP plays, POWER closes). It swings open from its hinge when
   it starts and shut when it closes, and wears fresh skate-session scrawl and scuffs every start
   (`SkateLauncher.exe --wear-test <out.txt> <out.png>` checks one start's wear stays off the UI). It hides while a game runs, so the game gets the front and Steam's gamepad layout, and comes
@@ -26,8 +26,6 @@ What it does:
 - **Builds:** while a version builds, the window shows cargo's own step count as a progress bar, the crate being
   built, the warning count and, if it fails, the first error in a fixed-width block. The whole output goes to
   `<version>\logs\launcher-build-<id>-<time>.log` (the newest 10 per version are kept), named on the result screen.
-  `launcher.ps1` switches cargo's progress bar on only for the window (`SKATE_LAUNCHER_UI=2`); a terminal run keeps
-  cargo's normal output.
 - **Versions:** each version is its own git worktree with its own `bin\`, sharing this checkout's prepared assets.
   Two are always there: **hails-additions** (the fork's newest pushed branch) and **Upstream main** (SK8-ENGINE).
   Launching a version that isn't built yet, or whose branch has new pushed commits, fetches and builds it first
@@ -42,7 +40,7 @@ What it does:
   copied to `dlc\<pack name>\` in the state folder (`dlc_dir` in `config.json` moves it). Every game, setup and refresh
   the launcher starts gets that folder as `SKATE3_DLC_DIR`; run Refresh Game Files afterwards to convert what the packs
   add (the Create pack's replay editor, DLC maps as they are supported).
-- **First-time setup:** the first start opens **Set up the launcher** (USER-ASKS 461): the game folder (versions and
+- **First-time setup:** the first start opens **Set up the launcher**: the game folder (versions and
   their builds: `storage_root`, then `target_root` = `<folder>\builds`, `build_cap_dir` = `<folder>` and, standalone,
   `versions_root` = `<folder>\versions`), the space builds may use (`build_cap_gb`), the Skate 3 ISO or `default.xex`
   (`disc`: Play converts the game files from it when a version has none), the Skate 3 Recompiled folder
@@ -60,13 +58,13 @@ What it does:
 - **One game at a time:** it starts nothing while `skate3rust.exe`, `skate3.exe` or `rpcs3.exe` runs. While a game
   runs, `PLAYING.txt` exists in the state folder, so other tools and scripts can wait for it.
 
-`launcher.ps1` and `setup.ps1` are Windows only (Linux and macOS use the next section). They need Windows PowerShell 5.1 (built in) and winget (App Installer, built into Windows 10 1809+ and 11);
-the first-time setup installs the rest.
+Runs on Windows, Linux and macOS. On Windows it needs Windows PowerShell 5.1 (built in) and winget (App Installer, built into
+Windows 10 1809+ and 11); the first-time setup installs the rest.
 
 ## Linux and macOS: get your computer ready
 
-The Skate launcher runs on Linux and macOS too (see **Launcher-only download** below); its installer runs this check for you.
-To build and play from this folder without the launcher, this gets a Linux or macOS computer ready:
+The easiest way is the [launcher-only download](#launcher-only-download-standalone) below: it has the launcher window for Linux and
+macOS too. The steps here are for a copy of the repository and get the computer ready to build and play from a terminal:
 
 1. Open a terminal in this folder (Linux: right-click an empty spot, **Open in Terminal**; macOS: right-click the
    folder in Finder, **New Terminal at Folder**).
@@ -98,7 +96,7 @@ build and without a copy of the repository. It downloads only the versions you u
 3. Choose your versions (optional): by default the launcher lists hails-additions and upstream main. To keep only
    one, put `{"builtin_versions": ["hails-additions"]}` in `config.json`; add your own branches in `versions.json`
    (each with `"url"` and `"branch"`).
-4. Play. **Prebuilt versions** (USER-ASKS 463: a version with `"release"`, a release tag of its repository; the
+4. Play. **Prebuilt versions** (a version with `"release"`, a release tag of its repository; the
    built-in hails-additions has its rolling release): the first play downloads that release's
    `skate3rust-windows-x64.zip` (checksum checked) into `versions\<id>` in the game folder; later starts read its
    `release.json` and download again only when the revision moved, over the old build (the converted game files, logs
@@ -114,25 +112,25 @@ build and without a copy of the repository. It downloads only the versions you u
 The launcher keeps itself current with the newest pushed `hails-additions` on the fork (no `git pull`, no shell):
 at every start (not while a game runs), before **Tools > Update and build the selected version**, and from **Tools >
 Update the launcher**. It fetches that branch into its own small clone (`self.git` in the state folder), copies
-`tools\steam-launcher` (into the launcher's folder) and `tools\second-pc` from it, rebuilds `SkateLauncher.exe`
-when its source changed (the release's prebuilt `SkateLauncher.exe` when its `SkateLauncher.exe.source-sha256`
-names that source, else compiled) and restarts into the new window (the old one waits hidden, so Steam keeps tracking it).
+`tools\steam-launcher` (into the launcher's folder) and `tools\second-pc` from it, downloads the release's launcher program when
+it differs from yours (checked by its SHA-256) and restarts into it (the old one waits hidden, so Steam keeps tracking it).
 Nothing else of the checkout is touched and nothing is committed. A local file that differs (for example one copied
 in by `get-patches.ps1`) is backed up to `self-update-backup\<time>\` first. The main screen shows the launcher's
 commit next to the wordmark, and the fork's newer one when it did not update. Log: `self-update.log`; on a failure
-the current launcher stays. `config.json`: `"self_update": false` turns the automatic runs off, `"launcher_branch"`
+the current launcher stays. `config.json`: `"self_update": false` turns the automatic runs for the launcher's files off (the
+launcher program still updates), `"launcher_branch"`
 picks another branch (default `hails-additions`, from `fork_url`).
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `SkateLauncher.exe` | The window Steam starts: menu, controller and keyboard input, result screens. Build it with `build.bat`. |
-| `SkateLauncher.cs` | The old C# launcher, only compiled when the download fails; it replaces itself with the Skate launcher at its next start. |
-| `launcher.ps1` | Does the work: versions, builds, launching, session checks, tools. The window runs it; it runs from a shell too. |
+| `SkateLauncher.exe` | The launcher, one Rust program (source: `tools\skate-launcher`): the window Steam starts, and the commands that do the work (versions, builds, launching, session checks, tools). Get it with `build.bat`. |
+| `SkateLauncher.cs` | The old C# launcher, deprecated. Compiled only when the download of the new one fails; it replaces itself with the new one at its next start. |
+| `launcher.ps1` | The old launcher's commands. `build.bat` and `launcher.bat` still use it from a shell; the Rust launcher has the same commands built in. |
 | `setup.ps1` | The first-time setup: `setup.ps1` checks, `setup.ps1 -Install` installs what is missing. |
 | `launcher.bat` | `launcher.bat <entry> [label] [-Version <id>]` from a keyboard; no argument opens the window. |
-| `build.bat` | Gets `SkateLauncher.exe` (the release's prebuilt one, or compiled) and starts it; afterwards the launcher updates itself the same way. |
+| `build.bat` | Downloads `SkateLauncher.exe` from the release (checksum checked) and starts it; afterwards the launcher updates itself the same way. |
 | `versions.example.json`, `config.example.json` | Examples for your own versions and settings. |
 
 State and your own settings live in `.local\steam-launcher\` (gitignored): `versions.json`, `config.json`,
@@ -142,7 +140,7 @@ keeps those files next to itself instead.
 
 ## Setup
 
-1. **Build the exe:** double-click `tools\steam-launcher\build.bat`.
+1. **Get the exe:** double-click `tools\steam-launcher\build.bat`.
 2. **Add it to Steam:** Steam > **Games > Add a Non-Steam Game to My Library > Browse** > pick
    `tools\steam-launcher\SkateLauncher.exe`. Rename it in **Properties**; add more copies with launch options for
    one-click modes (table below).
@@ -206,7 +204,8 @@ A shortcut without launch options opens the menu.
 
 | Entry | What it runs |
 |---|---|
-| `rust-play` | the version's `PLAY.bat` |
+| `rust-play` | the version's `PLAY.bat` (`PLAY.sh` on Linux and macOS) |
+| `rust-game` | Skate 2 or skate. (label `skate2` or `skate`), started from the engine itself |
 | `rust-traceall` | play with every session trace the version has (`SKATE_TRACE_ALL`), all in the version's `logs\trace-all-<time>\`; the result counts malformed rows in `audio_state.tsv` and `frames.tsv` |
 | `rust-statelog` | play + `SKATE_AUDIO_STATE_LOG` (`.local\audio-state-logs\state_*.tsv`) |
 | `rust-trace` | play + `SKATE_AUDIO_TRACE=1` (native sound starts in `logs\game-*.log`) |
@@ -225,7 +224,7 @@ A shortcut without launch options opens the menu.
 | `clear-cache <id\|all>`, `clear-build <id\|all>` | delete a version's build cache (its cargo target folder) or its whole build (that plus `bin\`); Tools > Clear builds runs these |
 | `recomp-*`, `rpcs3-*` | the modes from `config.json` |
 
-Commands (`launcher.ps1 <command>`): `entries` (id, name, hint, ask, group, on, why off), `versions`, `status`,
+Commands (`SkateLauncher.exe <command>`, or `launcher.ps1 <command>`): `entries` (id, name, hint, ask, group, on, why off), `versions`, `status`,
 `version-next`, `version-prev`, `version-set <id>`, `notes [id]`, `build <id>`, `pending` (checks a session that was
 closed with Steam's **Exit game** before its check, and sends its logs; the window runs it at every start), `send`,
 `setup-check`, `sizes` (each version's build cache and `bin\` in bytes), `room <id>` (apply the size cap as before a
@@ -233,10 +232,10 @@ build of `<id>`), `list`.
 
 ## Notes
 
-- The window never waits on a `launcher.ps1` call: the menu's lists (entries, versions, notes, status) load behind the
+- The window never waits on one of its commands: the menu's lists (entries, versions, notes, status) load behind the
   start splash ("Loading the menu") and, after a job or a version switch, in the background before the menu is rebuilt
   (Play waits for a switch to finish); the game window checks run 4 times a second, not every frame. Waiting on them in
-  the window froze it at the end of a job and at start, long enough for Windows to offer to end it (USER-ASKS 436).
+  the window froze it at the end of a job and at start, long enough for Windows to offer to end it.
 - One launcher per folder: starting it again (a second Steam shortcut, a double click) brings the open window to the front
   instead of opening a second one. The build log closes when the build ends, and the after-session send skips a file
   another program still writes (it goes with the next send) and keeps the share's error next to the fallback's.

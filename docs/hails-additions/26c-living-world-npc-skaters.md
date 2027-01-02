@@ -79,8 +79,8 @@ key (`NpcSkaterLooks`); NPC events are messages; spawn / despawn go through the 
 
 ## NPC skaters fading out near the player (line end), 2026-10-05
 
-**Problem.** The user reported that NPC skaters still faded out far too soon and too close to the player, suspected the
-distance was measured from the spawn point rather than from the player, and said they should keep skating
+**Problem.** Reported in play: NPC skaters still faded out far too soon and too close to the player. The suspicion was that the
+distance was measured from the spawn point rather than from the player; they should keep skating
 around.
 
 **Cause.** The replay tier faded every skater 1 s before the end of its recorded line when no branch group was
@@ -149,7 +149,7 @@ Not seen in game yet.
 
 ## NPC skaters snapping between animations, 2026-10-05
 
-**Problem.** The user reported that NPC skaters looked better but still snapped between animations, with no
+**Problem.** Reported in play: NPC skaters looked better but still snapped between animations, with no
 interpolation between them.
 
 **Cause.** The replay tier shows one stock clip per replay phase and swapped clips on the frame the phase changed
@@ -297,7 +297,7 @@ character's stance (regular or goofy) mirrors them. Recorded in-line facing chan
 
 ## NPC skaters popping between animations, tricks not playing, 2026-10-05
 
-**Problem.** The user reported (after fixes 12 to 19) that NPC skaters still popped between animations: one ends and
+**Problem.** Reported in play (after fixes 12 to 19): NPC skaters still popped between animations: one ends and
 the next is already partly played, so the limbs jump between poses. Trick animations seemed missing: on a jump
 the trick sound plays, but neither the board nor the limbs do the trick.
 
@@ -411,7 +411,7 @@ landing clips (`B_LAND_*`, 0.15 s) are not played; the per-skater `PROSKATER` se
 
 ## Silent landings (NPC skater sounds filled the voice cap), 2026-10-07
 
-**Problem.** The user reported random quiet landings (two silent ones at the Carvetron, several in all),
+**Problem.** Reported in play: random quiet landings (two silent ones at the Carvetron, several in all),
 and after the next session one more silent landing near its end.
 
 **Root cause.** The landing logic plays every touchdown (a headless replay of the last 95 s of the user's 46-minute
@@ -471,7 +471,7 @@ check it against `sub_824BB330` if the user still hears it.
 ## NPC Skater Physics: hitches, skaters vanishing up close, path projection (2026-10-13)
 
 ### Problem
-The user reported (2026-10-13) that skaters were only visible in the distance and disappeared up close,
+Reported in play (2026-10-13): skaters were only visible in the distance and disappeared up close,
 with large hitches, and wanted it fixed rather than the opt-in switched off.
 Sessions `hails-additions/logs/game-20261013-183803` and `-204749` (NPC Skater Physics opt-in on): 59 / 63 switches
 replay -> physics, 26 / 43 bails; 35 of 39 switches hitched over 150 ms.
@@ -503,7 +503,7 @@ replay -> physics, 26 / 43 bails; 35 of 39 switches hitched over 150 ms.
 
 | build | disk loads | hitches over 100 ms | bails |
 |---|---|---|---|
-| before (user session 204749, radius 40 m) | one per switch | 82 | 43 |
+| before (play session 204749, radius 40 m) | one per switch | 82 | 43 |
 | pool, node start, trick gate | 27 | 14 | 29 |
 | + own context kept | 4 | 3 | 26 |
 | + path projection | 3 | 2 (both at load) | 17 |
@@ -526,7 +526,7 @@ replay -> physics, 26 / 43 bails; 35 of 39 switches hitched over 150 ms.
 ## NPC Skater Physics: bails (2026-10-13 night)
 
 ### Problem
-The user's decision (2026-10-13): fix it, the opt-in stays on (NPC Skater Physics skaters bail and vanish up close). Muted
+Decision (2026-10-13): fix it, the opt-in stays on (NPC Skater Physics skaters bail and vanish up close). Muted
 DownTown baseline (radius 150 m, 150 s, player idle): 17 bails, 79 on/off-path switches.
 
 ### Causes and changes
@@ -613,7 +613,7 @@ DownTown baseline (radius 150 m, 150 s, player idle): 17 bails, 79 on/off-path s
   vs 24. Candidates: the board adjust write it also makes (`BoardAdjustAngle` / `BoardAdjustMag`, `sub_82471008`, not
   ported), whether retail's AI input map keeps or clears an unwritten key between ticks, the slerp fraction
   (`sub_82459F68`). Ported anyway so the next step is a switch, not a rewrite.
-  **On by default since 2026-10-25 (b616, ask 354):** with it off, sim skaters kept their takeoff yaw through every
+  **On by default since 2026-10-25 (b616):** with it off, sim skaters kept their takeoff yaw through every
   air, so recorded 180s and quarter pipe airs landed backwards (92 of 269 `NPC_SKATER_BACKWARDS` in laptop session
   game-20261025-171928 came within 2.5 s of an air), rode the line backwards, went LOST and were bailed by stuck
   stage 5. Retail calls the air steer on every airborne tick with no gate (call at `0x8246ADE4`). The board adjust
@@ -679,7 +679,7 @@ the user rarely saw one ride past (to the user the skaters seemed to crash as so
 **Evidence.**
 - New log `WIPEOUT_REASONS` (`physics/player_state/selection.rs`): placement bails come from PhysicsGround with ground
   request 3 (deck angle error) and 18 (squash). They fire when the 0.4 s teleport wipeout cooldown runs out, so the bad
-  state is there from the first tick. A review of 225 bails in 13 user sessions found the same in older builds at
+  state is there from the first tick. A review of 225 bails in 13 play sessions found the same in older builds at
   0.2 to 0.3 s, matching their cooldown (a local research note).
 - New debug log `NPC_SKATER_STEER` (deck, line and velocity yaw per tick after a placement): on ticks 3 to 5 the deck
   tumbles (up y 0.82 to -0.26), then the skater is left 50 to 60 deg off its line at 3 m/s and takes off crooked

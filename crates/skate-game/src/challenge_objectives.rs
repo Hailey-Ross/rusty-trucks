@@ -20,6 +20,9 @@ pub(crate) struct ObjectiveData {
     pub triggers: Vec<bool>,
     #[serde(default)]
     pub activation: u32,
+    /// The volume (hex id) modes 2 and 3 count inside.
+    #[serde(default)]
+    pub activation_volume: Option<String>,
     /// FractionTotal: above 1 the HUD shows the row as a counter, "count/total" (82C726E8, 82664CC8).
     #[serde(default)]
     pub fraction_total: i16,
@@ -225,10 +228,12 @@ pub(crate) fn default_flow() -> [u32; 2] {
 
 /// eTriggerActivationMode to the group's modes (b864). Modes 1 and 2 / 3 without their activation volume read as
 /// immediate [inferred]; own the spot uses 0 and 5.
-fn activation(mode: u32) -> Activation {
-    match mode {
-        4 => Activation::Wipeout,
-        5 => Activation::Sequence,
+fn activation(mode: u32, volume: Option<&str>) -> Activation {
+    let volume = volume.and_then(|v| u64::from_str_radix(v, 16).ok());
+    match (mode, volume) {
+        (2 | 3, Some(volume)) => Activation::Volume { volume, fail_on_exit: mode == 3 },
+        (4, _) => Activation::Wipeout,
+        (5, _) => Activation::Sequence,
         _ => Activation::Immediate,
     }
 }
@@ -465,7 +470,7 @@ impl DataObjectives {
             for (i, on) in r.triggers.iter().take(MASK_BYTES).enumerate() {
                 mask[i] = *on;
             }
-            Definition { activation: activation(r.activation), mask, failure_first: r.failure_first, completes_group: r.completes_group }
+            Definition { activation: activation(r.activation, r.activation_volume.as_deref()), mask, failure_first: r.failure_first, completes_group: r.completes_group }
         }));
         group.master = rows.iter().position(|r| r.master);
         let unported: Vec<&String> = names.api.iter().filter(|n| !skate_core::challenges::api::ported(n)).collect();
@@ -1027,6 +1032,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_goal_inside_a_volume_names_it() {
+        assert_eq!(activation(2, Some("00000000000000ff")), Activation::Volume { volume: 255, fail_on_exit: false });
+        assert_eq!(activation(3, Some("00000000000000ff")), Activation::Volume { volume: 255, fail_on_exit: true });
+        assert_eq!(activation(2, None), Activation::Immediate);
+        assert_eq!(activation(5, Some("00000000000000ff")), Activation::Sequence);
+    }
+
+    #[test]
     fn set_fraction_value_counts_on_its_own_objective_and_a_reset_clears_only_counter_rows() {
         let set = |v: f64| serde_json::json!([{"return": {"api": "ObjectiveGameInfo.SetFractionValue", "args": [{"lit": v}]}}]);
         let mut counter = tick_row("c_0", 0, set(2.6));
@@ -1077,7 +1090,7 @@ mod tests {
     fn tick_row(key: &str, activation: u32, body: serde_json::Value) -> ObjectiveData {
         let mut triggers = vec![false; 14];
         triggers[12] = true;
-        ObjectiveData { key: key.into(), activation, fraction_total: 0, master: false, triggers, condition: serde_json::json!({"locals": 0, "body": body}),
+        ObjectiveData { key: key.into(), activation, activation_volume: None, fraction_total: 0, master: false, triggers, condition: serde_json::json!({"locals": 0, "body": body}),
             points_valid: None, failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(),
             title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false }
     }
@@ -1292,12 +1305,12 @@ mod tests {
         let mut points_triggers = spot_triggers.clone();
         points_triggers[4] = true;
         vec![
-            ObjectiveData { key: "ots_a_0".into(), activation: 5, fraction_total: 0, master: false, triggers: spot_triggers,
+            ObjectiveData { key: "ots_a_0".into(), activation: 5, activation_volume: None, fraction_total: 0, master: false, triggers: spot_triggers,
                 condition: serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectiveTrigger.EnteredVolume",
                     "args": [{"lit": "1"}, {"lit": "DIST_DownTown|ots_a_spotvolume_01"}]}}]}),
                 points_valid: Some(serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectivePoints.IsSequenceNewlyCompletePoints", "args": []}}]})),
                 failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false },
-            ObjectiveData { key: "global_points_objective".into(), activation: 0, fraction_total: 0, master: false, triggers: points_triggers,
+            ObjectiveData { key: "global_points_objective".into(), activation: 0, activation_volume: None, fraction_total: 0, master: false, triggers: points_triggers,
                 condition: serde_json::json!({"locals": 0, "body": [{"return": {"cmp": "ge", "args": [
                     {"api": "GetGroupAccumulatedPoints", "args": []}, {"api": "GetGroupPointsRequirement", "args": []}]}}]}),
                 points_valid: None, failures: Vec::new(), failures_inline: Vec::new(), failure_first: false, completes_group: false, hints: Vec::new(), title_id: None, title_arg: None, display_in_hud: true, highlight: None, auto_highlight_timing: false },
@@ -1326,7 +1339,7 @@ mod tests {
         triggers[12] = true;
         let never = FailureData { key: "never".into(), condition: Some(serde_json::json!({"locals": 0, "body": [{"return": {"lit": false}}]})),
             presentation: EventList::Count(0) };
-        let row = ObjectiveData { key: "ftl_0".into(), activation: 0, fraction_total: 0, master: false, triggers, points_valid: None,
+        let row = ObjectiveData { key: "ftl_0".into(), activation: 0, activation_volume: None, fraction_total: 0, master: false, triggers, points_valid: None,
             condition: serde_json::json!({"locals": 0, "body": [{"return": {"api": "ObjectiveTrigger.IsInVolume",
                 "args": [{"lit": "1"}, {"lit": "DIST_DownTown|ftl_end"}]}}]}),
             failures: vec![never], failures_inline: vec![InlineFailure { condition: Some(serde_json::json!({"locals": 0, "body": [{"return":

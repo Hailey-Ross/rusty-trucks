@@ -498,6 +498,12 @@ impl Vm {
     /// Member lookup through the prototype chain. Names match case-insensitively when no exact match exists:
     /// retail registers the pause menu object as "CoreMenu" (the only spelling in the image, 0x82300C68) and
     /// core_menu.apt reads it as `coremenu`, so retail's lookup ignores case (SWF 6 rules).
+    /// A clip keeps its place and size when a script writes undefined to them (docs/hails-additions/65-other-skate-games.md).
+    fn leaves_clip(&self, object: usize, key: &str, value: &Value) -> bool {
+        *value == Value::Undefined
+            && ["_x", "_y", "_xscale", "_yscale", "_alpha", "_visible", "_width", "_height", "_rotation"].iter().any(|k| key.eq_ignore_ascii_case(k))
+            && matches!(self.objects.get(object).map(|o| &o.kind), Some(ObjectKind::Native(name)) if name.starts_with("movie:"))
+    }
     pub fn get(&self, object: usize, key: &str) -> Value {
         let mut lower = None;
         for exact in [true, false] {
@@ -916,7 +922,13 @@ impl Vm {
                 }
                 0x96 => {
                     for c in &i.values {
-                        stack.push(c.value()?);
+                        // Type 4 is a register (the first Skate's movies use it where the later ones use 0xB9).
+                        stack.push(if c.kind == 4 {
+                            let register = c.value.as_u64().and_then(|r| regs.get(r as usize));
+                            register.cloned().ok_or("APT register outside bank")?
+                        } else {
+                            c.value()?
+                        });
                     }
                 }
                 0xa2 | 0xa3 => stack.push(constant(operand)?),
@@ -1003,6 +1015,9 @@ impl Vm {
                     let k = pop(&mut stack)?.text();
                     let o = pop(&mut stack)?;
                     if let Value::Object(id) = o {
+                        if self.leaves_clip(id, &k, &v) {
+                            continue;
+                        }
                         self.set(id, &k, v)?;
                         // An array (an object with its own numeric `length`) grows when an index at or past its end is
                         // written (menu_picker's `mItemTextArray[index] = text`, counted with `.length`). Standard AS2
@@ -1038,7 +1053,7 @@ impl Vm {
                     let k = pop(&mut stack)?.text();
                     if (op == 0x3c && scope.local_definitions) || scope.locals.contains_key(&k) {
                         scope.locals.insert(k, v);
-                    } else {
+                    } else if !self.leaves_clip(scope.this, &k, &v) {
                         self.set(scope.this, &k, v)?;
                         host.property_changed(self, scope.this, &k)?;
                     }
@@ -1435,6 +1450,15 @@ mod tests {
         assert_eq!(r, Ok(Value::Number(42.0)));
         let (_, _, r) = run(vec![op(0x75), op(0x18)]);
         assert_eq!(r, Ok(Value::Undefined));
+    }
+    #[test]
+    fn a_clip_keeps_its_place_when_undefined_is_written() {
+        let mut vm = Vm::default();
+        let clip = vm.object(ObjectKind::Native("movie:3".into()));
+        let plain = vm.object(ObjectKind::Plain);
+        assert!(vm.leaves_clip(clip, "_x", &Value::Undefined) && vm.leaves_clip(clip, "_XScale", &Value::Undefined));
+        assert!(!vm.leaves_clip(clip, "_x", &Value::Number(2.0)) && !vm.leaves_clip(clip, "mSpeed", &Value::Undefined));
+        assert!(!vm.leaves_clip(plain, "_x", &Value::Undefined));
     }
     #[test]
     fn implements_drops_the_interface_group() {

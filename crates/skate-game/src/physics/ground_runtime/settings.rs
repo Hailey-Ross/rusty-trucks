@@ -256,6 +256,8 @@ fn manual_settings(d: &Collections) -> Result<ManualSettings, String> {
         noise_vs_speed: curve8(d, "physics_manual", "default", "NoiseVsSpeed")?,
         torque_scale_without_contact: f("TorqueScalarWithNoContact")?,
         torque_bleed_without_contact: f("TorqueBleedOffWithNoContact")?,
+        // Only the first Skate has it (tools/older_games/skate1_rows.py).
+        one_contact_scale: f("OneContactScale").unwrap_or(0.5),
         start_torque_scale: f("StartTorqueScalar")?,
         procedural_noise_scale: f("ProceduralNoiseScalar")?,
         procedural_noise_frequency: f("ProceduralNoiseFreq")?,

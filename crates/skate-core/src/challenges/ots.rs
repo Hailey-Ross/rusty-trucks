@@ -413,7 +413,7 @@ impl Ots {
             {
                 self.locked_out = true;
                 // Retail reads the display times crossed here (research b836 / b838); kept as is.
-                let (component, time, flow) = if points >= self.params.killed_points {
+                let (component, time, flow) = if self.params.killed_points != 0 && points >= self.params.killed_points {
                     (HudComponent::KilledIt, self.params.owned_display_time, Flow::Kill)
                 } else {
                     (HudComponent::OwnedIt, self.params.killed_display_time, Flow::Win)

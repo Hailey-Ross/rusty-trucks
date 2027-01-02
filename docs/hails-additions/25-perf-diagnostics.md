@@ -1,11 +1,12 @@
 # 25. Performance: frame-time diagnostics and faster setup
 
-Two parts:
+Status: merged upstream as #51 (2026-10-06); the later sections are in `hails-additions`. First written on branch
+`feature/perf-diagnostics` (from `main` 4488651), in two parts:
 
 1. **Frame-time diagnostics** (todo `frame-timing`): a frame-time counter that shows stutter, a per-frame log
    behind `SKATE_FRAME_LOG`, a graphics-menu row to turn the counter on, and a read-only `sdk.snapshot.frame`
    for mods. Observation only: the game is identical with all of it on or off.
-2. **Setup speed, phases 4–5** (todo `asset-pipeline-performance`): setup runs below normal priority with
+2. **Setup speed, phases 4 to 5** (todo `asset-pipeline-performance`): setup runs below normal priority with
    overridable worker counts, and a map's conversion overlaps its independent work (texture and blob
    compression on threads, movable props beside the collision archive and the map writer). Every output is
    byte-identical.
@@ -65,8 +66,8 @@ the lows and the hitch count are what describe stutter; a mean cannot.
   wall_unix_s  frame  frame_ms  fixed_steps  fixed_ms  main_ms  hitch  median_ms
   ```
   `wall_unix_s` (UTC) lines rows up with `logs\game-*.stderr.log` and the audio state log; `hitch` is `HITCH` or
-  empty. Reading tool: `tools/dev-bench/frame_log_summary.py`.
-- `graphics_menu.rs`: row 28 "Frame-time counter On/Off" in GRAPHICS (after the audio controls), saved as
+  empty. Reading tool (fork-local): `tools/dev-bench/frame_log_summary.py`.
+- `graphics_menu.rs`: a row in GRAPHICS, at first "Frame-time counter On/Off", today **FPS Counter** with Off, Simple and Verbose, (after the audio controls), saved as
   `frame_stats` in `settings/graphics.json`, **off by default** (old files load as off).
   On `hails-additions` (merge of 2026-10-04) the row id is 27 (`FRAME_STATS_ROW`): ids 16 to 18 are the
   audio volume rows there, 19 the controller row and 20 to 26 the multiplayer debug page. It still shows last in GRAPHICS.
@@ -92,7 +93,7 @@ Diagnostics only; nothing in retail Skate 3 to match. The proof obligation is th
 
 ### `FRAME_HITCH` log line (2026-10-08)
 
-Problem: the user reported considerable frame-time lag while flipping in the air on large jumps, then
+Problem, reported in play: considerable frame-time lag while flipping in the air on large jumps, then
 confirmed it happened on every large jump when flipping (session 2026-10-07 13:09, spillway after the observatory). The
 game log had no frame times (the counter only drew the overlay, `SKATE_FRAME_LOG` was off), so the hitch
 could not be placed or attributed afterwards.
@@ -136,7 +137,7 @@ Measurements so far (headless, 2026-10-08, optimized test build):
   (desktop and laptop, none malformed), 12,237 in-play hitch lines: 3.4 % airborne at every size threshold, no
   cluster at a trick start; in the 36 trace-all frames.tsv files about 2,600 flip landings show the same frame times
   in the last 0.5 s of air as on the approach (8.70 / 8.65 ms mean, p99 16.4 / 16.6 ms). So no session so far shows
-  an air-specific cost; the Hawaiian Dream report (USER-ASKS 265) has no log yet. The survey found `slowest=` often
+  an air-specific cost; the Hawaiian Dream report has no log yet. The survey found `slowest=` often
   wrong: much of a big hitch sat in no stage, and `post_render` also holds the render / present wait.
 - **Change (2026-10-23):** the line adds `map=`, `fixed_other` (fixed-step time outside the three fixed stages, where
   `modding::fixed` runs) and `update_other` (main-thread time outside the stages before `post_render`, so the CPU
@@ -204,7 +205,7 @@ Verification:
   (`modding::observation`); no mod writes HUD geometry, so there is nothing to reset on mod disable.
   Deterministic, no networking.
 
-Open questions (need a user session with `FRAME_HITCH`, or trace-all with `SKATE_PERF_RENDER`):
+Open questions (need a play session with `FRAME_HITCH`, or trace-all with `SKATE_PERF_RENDER`):
 - Whether this churn was the flip hitch: compare `wait` and the render phase split (`PrepareAssets`,
   `PrepareMeshes`) on large flips before and after this branch.
 - If hitches remain with `hud_render` or `hud_advance` as the slowest phase, the cause is not their own
@@ -213,8 +214,8 @@ Open questions (need a user session with `FRAME_HITCH`, or trace-all with `SKATE
 
 ### Follow-up: Simple and Verbose modes
 
-The full readout covers a lot of the screen for everyday play. The GRAPHICS row "Frame-time counter" now cycles
-Off / Simple / Verbose instead of Off / On.
+The full readout covers a lot of the screen for everyday play. The GRAPHICS row (today named **FPS Counter**) now
+cycles Off / Simple / Verbose instead of Off / On.
 - Verbose is the readout above, unchanged.
 - Simple: fps, frame time, 1 % low and worst frame on two short lines in a smaller font (11 px instead of 14 px),
   with a small spike graph of the last 2 s (40 bars, 14 px high).
@@ -227,7 +228,7 @@ Off / Simple / Verbose instead of Off / On.
 
 ---
 
-## Part 2: setup speed, phases 4–5
+## Part 2: setup speed, phases 4 to 5
 
 ### Phase 4: priority, worker counts, overrides
 
@@ -246,8 +247,8 @@ New module `tools/asset_pipeline/setup_budget.py` (its name matches no fingerpri
 ### Phase 5: inside one map
 
 Measured on DownTown with `main` (a local script, not kept, validation stubbed): extract 11.5 s (cold
-disk) / 1.0 s (warm), prepare 122–128 s, collision archive 2.7 s, write_map 26.8–29.2 s, props 8.5–10.6 s,
-hash + cleanup 2.4–3.1 s. (`prepare` is dominated by stream decoding, which PR G #29 cuts; not part of this PR.)
+disk) / 1.0 s (warm), prepare 122 to 128 s, collision archive 2.7 s, write_map 26.8 to 29.2 s, props 8.5 to 10.6 s,
+hash + cleanup 2.4 to 3.1 s. (`prepare` is dominated by stream decoding, which PR G #29 cuts; not part of this PR.)
 
 1. **write_map compresses on threads** (`map_writer.py`):
    - `write_textures(output, root, textures, workers=None)`: the ordered window is now `job_threads()` wide
@@ -255,8 +256,8 @@ hash + cleanup 2.4–3.1 s. (`prepare` is dominated by stream decoding, which PR
    - The vertex, index and empty blobs and the RWCM / WMET extension blobs do not depend on the textures; they are
      compressed on two more threads while the textures are written, and written in the original order.
      `stored()` is now `packed_blob()` + write (same bytes).
-   - DownTown write_map (same intermediate, A/B): 2 texture threads 18.1–18.6 s, 3 → 15.0 s, 6 → 12.8–12.9 s;
-     main 18.6–19.3 s.
+   - DownTown write_map (same intermediate, A/B): 2 texture threads 18.1 to 18.6 s, 3 → 15.0 s, 6 → 12.8 to 12.9 s;
+     main 18.6 to 19.3 s.
 2. **Movable props beside collision + write_map** (`install.convert_map`): the props only read the prepared
    manifest and the DMO (dynamic prop) catalog and write their own folder, so they run on one background thread from the end of
    `prepare`. `props` is now the time left waiting for them (0.0 s on DownTown). Error handling unchanged (a
@@ -265,8 +266,8 @@ hash + cleanup 2.4–3.1 s. (`prepare` is dominated by stream decoding, which PR
 Result (all districts, below). DownTown collision + write_map + props: **37.9 → 24.4 s**.
 
 Rejected, with numbers:
-- **Extract without writing the stored BIG entries**: the 11–15 s "extract" was the cold read of the 843 MB
-  archive. Warm, extracting DownTown takes 0.7–1.4 s (threaded 0.3–0.4 s), so not writing would save ≤ 1 s and
+- **Extract without writing the stored BIG entries**: the 11 to 15 s "extract" was the cold read of the 843 MB
+  archive. Warm, extracting DownTown takes 0.7 to 1.4 s (threaded 0.3 to 0.4 s), so not writing would save ≤ 1 s and
   needs the vendored stream loader to read from the archive (fingerprint of every map group). Not done.
 - **Prefetching model npz files on threads in write_map**: 15.8 → 18.1 s (slower). NpzFile header parsing is
   pure Python and holds the GIL.
@@ -278,7 +279,7 @@ Rejected, with numbers:
 - **Every district, every output.** a local script (not kept) converts each of the 10 districts with
   `main`'s tools (`git archive main tools`) and with this branch, alternating per map, into the same scratch
   stage path (the WMET block embeds the stream path), and hashes every output: `maps/<map>.skate`,
-  `maps/<map>.irradiance`, `native-props/<map>.skate/*`. **ALL IDENTICAL** (10/10 districts, 3–4 files each),
+  `maps/<map>.irradiance`, `native-props/<map>.skate/*`. **ALL IDENTICAL** (10/10 districts, 3 to 4 files each),
   including the map entry (`sha256`). Validation was stubbed in both (not under test).
 
   | District | collision + write_map + props, main → branch | Peak committed memory |
@@ -289,7 +290,7 @@ Rejected, with numbers:
   | SkateSchool | 3.8 → 2.2 s | 832 → 831 MiB |
   | MaloofMoneyCup | 1.9 → 1.1 s | 825 → 845 MiB |
   | DownTownSkatePark | 1.5 → 0.9 s | 809 → 821 MiB |
-  | BlackBoxPark, IndustrialSkatePark, MegaPark, StartPark | 0.4–0.7 → 0.2–0.4 s | ≤ +22 MiB |
+  | BlackBoxPark, IndustrialSkatePark, MegaPark, StartPark | 0.4 to 0.7 → 0.2 to 0.4 s | ≤ +22 MiB |
 
 - **Environment group** (the other user of `map_writer.write`): `backdrop.convert` with both trees → the 3
   backdrops (`DownTown`, `Industrial`, `University`) byte-identical.
@@ -332,7 +333,7 @@ unchanged.
   starts BelowNormal and the previous class returns, `run()` creation flags), plus `test_versions`,
   `test_setup_assets`, `test_setup_refresh`, `test_setup_recovery`, `test_dynamic_props`, `test_irradiance`: all OK.
 - Smoke runs (muted is not available on `main`; `SKATE_REPORT_CHILD=1`, `--verify`, University, a settings copy
-  with the counter on): the overlay renders (screenshot), the log is written (v1 header, 480–2,047 rows), no
+  with the counter on): the overlay renders (screenshot), the log is written (v1 header, 480 to 2,047 rows), no
   panics or errors; `frame_log_summary.py` reads it; every row has `main_ms <= frame_ms`.
 - Full fresh setup into a scratch base (a local script, since replaced by `tools/dev-bench/setup_bench.py`, `default.xex`, 3 map workers), `main` vs
   branch, run back to back: total **445.6 → 434.6 s**; map stage 183.1 → 179.8 s (DownTown is the long pole and its
@@ -365,7 +366,7 @@ unchanged.
   names the stage. Thresholds are env-tunable only; a mod-facing setter (and reset on mod disable) would
   need a writable frame-diagnostics section in the mod API.
 
-## Refresh Game Files: unchanged groups are linked, not copied or re-hashed (2026-10-23, USER-ASKS 285)
+## Refresh Game Files: unchanged groups are linked, not copied or re-hashed (2026-10-23)
 
 - **Problem:** a refresh that rebuilds one group (2026-10-23: hud, for the minimap) took about 8 minutes on the desktop
   HDD. The installation is 18.7 GB in 80,929 files (customization 11.7 GB, audio 4.9 GB, maps 1.4 GB).
@@ -386,7 +387,7 @@ unchanged.
     compares every linked file's size and modification time before publishing; a step that wrote one in place
     fails the refresh, the old installation stays published. `retained._write` (kept DLC side data) now swaps in a
     new file instead of writing in place.
-  - B (user's decision 2026-10-23: do B too, skip the rehash when size and mtime match): group receipts record
+  - B (decided 2026-10-23: do B too, skip the rehash when size and mtime match): group receipts record
     `mtime_ns` (`group_receipts.record`); `valid_group_receipt` trusts a file whose size and time both match and
     hashes the rest, adding the time to older entries. Accepted trade-off: a same-size change that keeps the
     modification time is not noticed. The Rust readers of `outputs` use only `size` (`asset_check.rs`, `setup.rs`).
@@ -414,7 +415,7 @@ unchanged.
   `tools/steam-launcher/launcher.ps1`.
 
 
-## Map switch: the next map's ambience beds are read while it loads (2026-10-23, USER-ASKS 293)
+## Map switch: the next map's ambience beds are read while it loads (2026-10-23)
 
 - **Problem:** desktop session 2026-10-23 16:55 (hails-additions 068db3be): the user felt a stutter at the Challenge
   Map switch University -> DownTown (17:10:54). The log: the commit frame took 498 ms (main 437 ms) while the loading
@@ -438,10 +439,12 @@ unchanged.
   `the_map_being_loaded_is_named_until_it_is_committed`; game_audio / map_transition / frame_timing tests 107 OK.
 - **Left:** none; the other commit-frame loaders, the emitter banks and the render upload followed the same day (next
   three sections).
-- **Frame-time overlay:** moved to the top left (user 2026-10-23: the HUD minimap owns the top right and the
+- **Frame-time overlay:** moved to the top left (2026-10-23: the HUD minimap owns the top right and the
   overlay covered it), `frame_timing::spawn_overlay`.
 
-## Map switch: game data read on the loader thread (2026-10-24, USER-ASKS 299)
+<a id="map-switch-game-data-read-on-the-loader-thread-2026-10-24-user-asks-299"></a>
+
+## Map switch: game data read on the loader thread (2026-10-24)
 
 - **Problem:** the map switch's commit frame in the 2026-10-23 16:55 session (previous section) also ran four game-data
   loaders on the game thread: `retail_character::load` 115 ms, `living_world::early_load_for_map` 89 ms,
@@ -462,7 +465,7 @@ unchanged.
 - **Open:** measure the commit frame in a switch run (`tools/dev-bench/frame-time-run.ps1`, `SKATE_MAP_SWITCH`). The
   emitter banks and the render upload: next two sections.
 
-## Map switch: sound banks read during the load (2026-10-24, USER-ASKS 301)
+## Map switch: sound banks read during the load (2026-10-24)
 
 - **Problem:** the switch run of 2026-10-23 (two sections up) still loaded sound banks in the new map's first frames
   (`bank_load` 50 ms): a map change unloads every map bank and forgets the prefetch (`Native::unload_map_banks`), so the
@@ -488,20 +491,20 @@ unchanged.
   installed map transition tests.
 - **Open:** measure the commit frame in a switch run (`tools/dev-bench/frame-time-run.ps1`, `SKATE_MAP_SWITCH`).
 
-## Map switch: the render upload (2026-10-24, USER-ASKS 301, 303)
+## Map switch: the render upload (2026-10-24)
 
 - **Size:** the installed transition test now prints what the render world uploads after a commit: University
   990 MB of textures (RGBA8 arrays with full mip chains, `retail_render::upload_page`) and 153 MB of vertices;
   BlackBoxPark 56 MB / 1 MB (`LIFECYCLE_CHECK ... image_mb mesh_vertex_mb`). The 2026-10-23 switch's render frame
   (`prepare_assets<GpuImage>` 295 ms, `allocate_and_free_meshes` 197 ms) is that copy. The map images and meshes are
   `RENDER_WORLD` only, so extraction moves them (no clone on the main thread) and nothing is copied twice.
-- **Change (user 2026-10-24: upload in pieces after the switch, USER-ASKS 303):** the map switch's commit
+- **Change (2026-10-24: upload in pieces after the switch):** the map switch's commit
   (`PreparedScene::publish_sliced`) publishes the materials, buffers and entities at once but keeps the new map's
   meshes and textures in `MapAssets`; `map_render::upload_slices` (PreUpdate, after the transition) inserts them in
   staging order, meshes first, up to 64 MB a frame and at least one asset (`SKATE_MAP_UPLOAD_MB`, 0 = all at once as
   before). The transition stays in its publishing phase (world paused, overlay up) until the last slice is in, then
   runs its three publishing frames as before. Entities whose mesh or texture is not in yet do not draw (their
-  material's bind group waits for its images); the user chose this over holding both maps in video memory. The
+  material's bind group waits for its images); chosen over holding both maps in video memory. The
   startup map still publishes in one pass (behind the splash). Same final world: the same assets under the same
   handles, the same entities; only when each asset goes in changes. Released with the map like every staged asset,
   also when a map is retired mid-upload.
@@ -512,7 +515,7 @@ unchanged.
 - **Open:** a switch run to measure the render frames per slice (`tools/dev-bench/frame-time-run.ps1`,
   `SKATE_MAP_SWITCH`); the largest single texture array bounds a slice. Done 2026-11-16, next section.
 
-## Map switch: the loading spinner no longer freezes at the end (2026-11-16, USER-ASKS 691)
+## Map switch: the loading spinner no longer freezes at the end (2026-11-16)
 
 - **Problem:** the loading screen's spinner froze for a moment at the end of a map change.
 - **Measured** (desktop, release, DownTown -> University 8 s after start, `SKATE_MAP_SWITCH`, `SKATE_FRAME_LOG`,
@@ -544,7 +547,7 @@ unchanged.
 - **Open:** the commit frame (retire the old map's entities over the covered frames before the commit, spread the
   new world's first-frame systems); the first physics tick on the new map.
 
-## Optimization pass: the 2026-10-24 evening work (USER-ASKS 327)
+## Optimization pass: the 2026-10-24 evening work
 
 An optimization pass over the loading screen leftovers (doc 31: `sdk.loading` lines and holds, the autosave
 corner wheel, FE fade at 60 ticks a second), seated peds reacting to a skater (doc 26f "Seated peds avoid an
@@ -578,7 +581,11 @@ approaching skater") and the camera slow-motion subject gate (doc 21 "Camera slo
   shorter after in every pair, likely the faster fade (the loading screen is up a shorter time) or noise; not
   claimed as a gain. Every switch committed, no error lines. Verified the medians from the sent frame logs.
 
-## Build stamp for local builds (2026-10-24, USER-ASKS 328)
+<a id="build-stamp-for-local-builds-2026-10-24-user-asks-328"></a>
+
+<a id="build-stamp-for-local-builds"></a>
+
+## Build stamp for local builds (2026-10-24)
 
 - **Problem:** every commit rebuilt the whole game: 2m 27s on the laptop for a docs-only commit, about 2m 10s on the
   desktop. `crates/skate-game/build.rs` watches git's `HEAD`, `index` and `refs` so the build stamp
@@ -596,13 +603,15 @@ approaching skater") and the camera slow-motion subject gate (doc 21 "Camera slo
   0.48 s (cargo `Finished`, 3 s with staging). A source edit built with `dirty=Some(true)` and the old revision; after
   committing it, the next build recompiled and stamped the new revision with `dirty=Some(false)`. The test commits
   were reset.
-- **Worktrees (2026-12-12, USER-ASKS 745):** `refs` is the whole shared refs folder, so a fetch or a commit in ANY
+- **Worktrees (2026-12-12):** `refs` is the whole shared refs folder, so a fetch or a commit in ANY
   worktree of the repo rebuilt the game in every other one (cargo's fingerprint log: `stale: changed ".git/refs"`;
   about 4 minutes for the test binary each time). The script now watches `HEAD`, `index` and only this checkout's
   branch ref file (`packed-refs` when the branch has no loose file). A commit on this branch still moves that file,
   so the stamp still names the new commit.
 
-## Fixed step executor (2026-10-24, USER-ASKS 328)
+<a id="fixed-step-executor"></a>
+
+## Fixed step executor (2026-10-24)
 
 - **Finding:** the frames that run a fixed step are the slow ones (desktop median about 5 ms against 3 ms;
   laptop 7.6 ms against 4.3 ms, of which the step is 3.8 ms). `SKATE_FIXED_TIMING` on the desktop (University, idle):
@@ -617,7 +626,7 @@ approaching skater") and the camera slow-motion subject gate (doc 21 "Camera slo
 - **Same outcome:** the single-threaded executor runs the same systems with the same order constraints and sync
   points; systems with no order between them run in one fixed order, which is one of the orders the multi-threaded
   executor already picks from frame to frame. Systems that use parallel iteration inside still do.
-- **What the pauses are (USER-ASKS 330):** a Chrome trace (`--trace <file> --trace-seconds 30`, 20 steps late in the
+- **What the pauses are:** a Chrome trace (`--trace <file> --trace-seconds 30`, 20 steps late in the
   capture, `tools/dev-bench/tick_gaps.py`): of a 2.79 ms traced step, 0.365 ms has no system running on any thread.
   No single cause: about 5 us at each hand-off between systems, plus about 20 us for each of the near-empty
   `FixedFirst`, `FixedPostUpdate` and `FixedLast` (Bevy's gizmo and message systems: the multi-threaded executor's
@@ -639,7 +648,7 @@ approaching skater") and the camera slow-motion subject gate (doc 21 "Camera slo
   Step -4.7%, p99 -8% (8.96 to 8.24 ms mean); every single run beat every multi run. The schedules added since
   (all fixed schedules) are not measured on the laptop yet.
 
-- **Overlay row and launcher page (2026-10-25, USER-ASKS 336 / 337):** Physics Step Threads is a row of the overlay's
+- **Overlay row and launcher page (2026-10-25):** Physics Step Threads is a row of the overlay's
   Opt-Ins section, saved as `physics_threads_multi` in `settings/graphics.json` and read when the app is built
   (`graphics_menu::physics_threads_multi`; `SKATE_FIXED_EXECUTOR=multi|single` still overrides it for a run). The
   launcher's Tools > Opt-ins and settings page writes the same field instead of its own `fixed-executor.txt`, and
@@ -647,7 +656,7 @@ approaching skater") and the camera slow-motion subject gate (doc 21 "Camera slo
 
 ## Trace-all mode (`SKATE_TRACE_ALL=1`)
 
-Status: done, in #52; used in play sessions since 2026-10-17.
+Status: done, in `hails-additions`; used in play sessions since 2026-10-17.
 
 Problem: one play session should capture every trace the engine has, and the name has to mean what it says. Before, trace-all only meant whatever the launcher remembered to set, and two of those switches were unsafe for a whole session: `SKATE_PERF_REPORT` exits the game after 25 s, and `SKATE_GPU_TIMING` makes device creation fail on an adapter without timestamp queries.
 
@@ -708,7 +717,7 @@ About 6 us per frame, 0.04 % of a 16.7 ms frame and inside the run-to-run spread
 
 Status: done (2026-10-08), committed 8f126813.
 
-Problem: after a trace-all session (University, 2026-10-08 09:58) the user reported very poor fps and lag in the trace-all mode. The perf report showed every window at a 33.6 ms median (p95 about 34.6 ms) with the main schedule at about 9 ms, physics about 3 ms, render CPU about 3 ms and the GPU passes about 9.5 ms in total. The suspect was the per-pass GPU timestamp and pipeline statistics queries that `SKATE_PERF_GPU` adds (Bevy `RenderDiagnosticsPlugin`) on every pass of every frame.
+Problem: after a trace-all session (University, 2026-10-08 09:58) the trace-all mode had very poor fps and lag. The perf report showed every window at a 33.6 ms median (p95 about 34.6 ms) with the main schedule at about 9 ms, physics about 3 ms, render CPU about 3 ms and the GPU passes about 9.5 ms in total. The suspect was the per-pass GPU timestamp and pipeline statistics queries that `SKATE_PERF_GPU` adds (Bevy `RenderDiagnosticsPlugin`) on every pass of every frame.
 
 Root cause of the 33.6 ms: not the queries. The settings file every launcher version shares (`data/installations/<id>/settings/graphics.json`, written 2026-10-07 23:20) has `"fps": 30`, the graphics menu's FPS limit, and `graphics_menu::pace` sleeps every frame up to 1/30 s. The game runs with `PresentMode::AutoNoVsync`, so nothing else locks the frame rate. The session's frame log agrees: frame median 33.56 ms against a main thread median of 8.76 ms, and `AUDIO_TIMING frame=33.6 ms`. The missing ~24 ms per frame is the limiter's sleep. Turning Esc > GRAPHICS > FPS limit back to Off brings the frame rate back.
 
@@ -1200,7 +1209,7 @@ play is no longer a hitch (none of frames 3 to 182 is over the hitch threshold; 
 fix alone, 1718 ms before both). Left in the first second: GPU uploads (`allocate_and_free_meshes` and
 `prepare_assets<GpuImage>`, one run of about 115 ms each; research b231) and `modding::fixed` 52 ms.
 
-Follow-up (2026-10-23, USER-ASKS 295): a 146 ms frame in University (desktop session 18:25) was a skater loaded on the
+Follow-up (2026-10-23): a 146 ms frame in University (desktop session 18:25) was a skater loaded on the
 game thread (`NPC_SKATER_SIM_LOAD ... 139.9 ms`) because the pool was empty: a simulated NPC that faded out at a
 dead end (`npc_skaters.rs`, "reason faded out") was retired without returning its body (`apply_records`, which
 returns it, no longer found it in the index), and a failed respawn (`npc_sim.rs`) dropped its body too. Both now
@@ -1295,7 +1304,7 @@ Change (`crates/skate-game/src/system_timing.rs`, research b214 / b268):
 
 ## Launcher in a window; the launcher and the game come to the front; a steady splash (2026-10-19)
 
-- **Problem (user, 2026-10-19):** the launcher should be windowed instead of full screen and open in the
+- **Problem (2026-10-19):** the launcher should be windowed instead of full screen and open in the
   foreground, and the game it launches should come to the foreground too once the splash is done
   loading. Also, the startup splash resizes itself oddly depending on the resolution settings.
 - **Causes:**
@@ -1324,7 +1333,7 @@ Change (`crates/skate-game/src/system_timing.rs`, research b214 / b268):
   console).
 - **Open:** whether the splash resize the user saw came from DPI or from the game's resolution settings is not
   proven; the next session with the splash says.
-- **Other platforms (2026-10-22, PR #52 review):** the splash links `user32` / `gdi32` / `kernel32` and the refresh
+- **Other platforms (2026-10-22):** the splash links `user32` / `gdi32` / `kernel32` and the refresh
   log's `local_stamp()` (`setup.rs`) links `kernel32`, which broke the link of Linux and macOS builds. `splash` is now
   `#[cfg(windows)]` with a no-op stand-in module of the same calls (`show`, `close`, `stage`, `detail`, `warning`,
   `active`) elsewhere, so a port can put its own screen behind them; `local_stamp()` keeps `GetLocalTime` on Windows
@@ -1375,9 +1384,9 @@ Change (`crates/skate-game/src/system_timing.rs`, research b214 / b268):
 
 ## Start-up splash: out-of-date game files are named at once (2026-10-19)
 
-- **Ask (user, laptop session 2026-10-19 10:08):** the refresh warning should show under the startup splash once
+- **Goal (laptop session 2026-10-19 10:08):** the refresh warning should show under the startup splash once
   detected during the startup. The asset check ran about 24 s after the game window opened (it waits for the
-  loading screen so its thousands of reads do not slow the start on an HDD), so the user only noticed "central
+  loading screen so its thousands of reads do not slow the start on an HDD), so the player only noticed "central
   message HUD missing" / "ped chase alert textures missing" after playing.
 - **Change:** `asset_check::quick_check` (the feature files later builds added: the central message HUD, the chase
   alert textures, the hand props' models and grip points; a few file tests and one 17 KB read) runs in `main.rs` right
@@ -1386,7 +1395,7 @@ Change (`crates/skate-game/src/system_timing.rs`, research b214 / b268):
   game) to turn them on."), kept until the splash closes; the finished lines make room (two kept). Logged as
   `ASSET_CHECK start-up: ...`. The full check after loading is unchanged (it still offers the refresh in game, and
   out-of-date menus still force it).
-- **In game (user, 2026-10-19):** a clear, easy to read red warning box in the fps counter's style that says an
+- **In game (2026-10-19):** a clear, easy to read red warning box in the fps counter's style that says an
   asset refresh is needed, below the fps counter when it is shown and in its place when it is not. The frame-time counter and a red box share a top-left column (top right until 2026-10-23, when the HUD minimap took that corner) (`frame_timing` `spawn_overlay`): the
   box sits below the counter, and a hidden counter takes no room, so the box then sits in its place. Same padding and
   font as the counter (and its Simple-mode size), dark red, white text:
@@ -1398,7 +1407,7 @@ Change (`crates/skate-game/src/system_timing.rs`, research b214 / b268):
   `systems_touch_only_their_own_state` (frame_timing; the box is written by `show` only). Not looked at on screen yet.
 
 ## Frame pacing: hitches counted against the expected frame, a cheaper fixed step (2026-10-19)
-- **Problem:** laptop session 2026-10-19 11:05 (user: hitches were still fairly common in testing, but
+- **Problem:** laptop session 2026-10-19 11:05 (hitches were still fairly common in testing, but
   none large enough to stutter the game): 567 `FRAME_HITCH` lines. The frame log shows frames alternating about
   5 ms and 11 ms at ~124 fps: every other frame also runs the ~6 ms fixed physics step (60 Hz). 9,912 of the 9,918
   frames flagged as hitches were such normal one-step frames (2 x the median of all frames is ~11 ms).
@@ -1407,7 +1416,7 @@ Change (`crates/skate-game/src/system_timing.rs`, research b214 / b268):
   (`frame_timing::stats::expected_ms`). The overlay, `FRAME_HITCH`, the `SKATE_FRAME_LOG` `hitch` column and the mod
   snapshot use it; the log's `median_ms` column / field now holds the expected time. Overlay bars turn red only for a
   bucket with a real hitch. Gameplay is unchanged (the plugin still writes only its own state).
-- **Cheaper step (user's choice "Cheaper physics step" over a pacing limiter):** profile on the main PC (release,
+- **Cheaper step (chosen over a pacing limiter):** profile on the main PC (release,
   DownTown, no input, no mods, Chrome trace, 3,600 steps): 3.84 ms per fixed step; skater collision + solve 1.74 ms
   (player + simulated NPC skaters), `npc_sim::simulate` 1.03, `physics::advance` 0.90, the mods' fixed step 0.50 of
   which the Rapier step 0.37 (with no mod installed), `think_peds` 0.35. Changes so far:
@@ -1449,7 +1458,7 @@ Thresholds are data ([`HitchConfig`], defaults below), overridable without a reb
 
 ### Render side split
 
-(2026-10-24, USER-ASKS 299; todo `render-stall-attribution.md`.) Session 2026-10-23 13:39 had a 701.8 ms hitch with `wait_ms=699.1 slowest=post_render` (bench grind at University) and nothing in the log said what the render thread did. Bevy renders frame N-1 on its own thread while the main thread runs frame N; the main thread's end-of-frame extract waits for it, so a slow render frame shows up as `wait_ms` / `post_render`.
+(2026-10-24; todo `render-stall-attribution.md`.) Session 2026-10-23 13:39 had a 701.8 ms hitch with `wait_ms=699.1 slowest=post_render` (bench grind at University) and nothing in the log said what the render thread did. Bevy renders frame N-1 on its own thread while the main thread runs frame N; the main thread's end-of-frame extract waits for it, so a slow render frame shows up as `wait_ms` / `post_render`.
 
 `frame_timing/render_split.rs` adds `render=[...]` to every `FRAME_HITCH` line, summed over the render frames that finished since the previous main frame (normally one, the frame the main thread waited for):
 

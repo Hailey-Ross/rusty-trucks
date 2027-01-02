@@ -97,17 +97,17 @@ Examples (volume / f9908 / patch):
   - The programs do no distance or position work: the game supplies level, pan and filters.
   - Release (op 4) ends the instance at once. Capacity is 10 instances per bank.
 - **water_fountain:** a two-voice relay of one-shots. Each voice draws from its own 10-sample shuffle bag
-  (no repeat until the bag empties; samples 1.6–2.5 s). When the playing voice has about 4–206 ms left
+  (no repeat until the bag empties; samples 1.6 to 2.5 s). When the playing voice has about 4 to 206 ms left
   (curve over remaining ms × 0.126), the other voice starts. That gives about 24 starts in 30 s, first
-  after 60–90 ms. (Re-run 2026-10-02 with selector 81: **17** starts in 30 s, first at 59 ms;
+  after 60 to 90 ms. (Re-run 2026-10-02 with selector 81: **17** starts in 30 s, first at 59 ms;
   see aems-evaluator-spec.md §6.)
   - Level = w0 × (26000 + a 4 s triangle LFO with depth from a 3.5 s sine of amplitude 5000) / 32767,
-    which is 0.64–0.95.
-  - Pitch = (3600 ± 250, 4 s sine)/4096 = 0.818–0.940.
+    which is 0.64 to 0.95.
+  - Pitch = (3600 ± 250, 4 s sine)/4096 = 0.818 to 0.940.
   - Caveat: the mock reports remaining time at pitch 1.0.
-- **water_lapping:** the same relay. Samples 0.96–2.45 s; level 25000 ± ≤10000 (0.47–1.0); pitch
-  (4100 ± 250)/4096 (0.94–1.06).
-- **trees_rustle:** one voice looping a 38.5 s sample. Level 20000 ± ≤20000 (0.03–1.0, gusts); pitch
+- **water_lapping:** the same relay. Samples 0.96 to 2.45 s; level 25000 ± ≤10000 (0.47 to 1.0); pitch
+  (4100 ± 250)/4096 (0.94 to 1.06).
+- **trees_rustle:** one voice looping a 38.5 s sample. Level 20000 ± ≤20000 (0.03 to 1.0, gusts); pitch
   (3900 ± 250)/4096.
 - **pub_amb:** a single 36 s sample, started once.
 - **`c_emitter_utility`** (posted once at boot) sets `random_pitch_gbl` / `random_vol_gbl`:
@@ -136,9 +136,9 @@ manager, and never in the `.ems` files.
 - 79460EEF… = level steps (default 10)
 
 Example sets (interval / level):
-- e_dwtn_office_buildings 2–5 s / 0.2–1.0; e_dwtn_lot_5 3–8 s
-- e_dwtn_mall 5–15 s / 0.4–0.65; e_dt_main 2–5 s / 0.5–1.0
-- e_old_town 2–7 s / 0.5–1.0, with Siren_euro_1/2/4
+- e_dwtn_office_buildings 2 to 5 s / 0.2 to 1.0; e_dwtn_lot_5 3 to 8 s
+- e_dwtn_mall 5 to 15 s / 0.4 to 0.65; e_dt_main 2 to 5 s / 0.5 to 1.0
+- e_old_town 2 to 7 s / 0.5 to 1.0, with Siren_euro_1/2/4
 
 Where sirens appear:
 - City sirens only in the downtown "dwtn" sets (lot_5, city_center, mall, office_buildings, canal_plaza,
@@ -220,7 +220,7 @@ Per sound (`aud_emitter` record):
 
 ## Recomp trace confirmation (session sirens1, Aletown, 2026-10-02)
 - Hooks WPPOS / WPSET / WPINT / WPFIRE (skate3recomp `src/skate3_audio_trace_hooks.cpp`).
-- e_dwtn_spillway_brewery (4–8 s, level 0.2–1.0) fired 9 sounds in about 75 s: Metal_Bang_1,
+- e_dwtn_spillway_brewery (4 to 8 s, level 0.2 to 1.0) fired 9 sounds in about 75 s: Metal_Bang_1,
   car_horn_city_1, **Siren_distant_2**, Jet_Passby_1, truck_horn_city_2, Delivery_truck_leave_3,
   **Siren_city_8**, bus_by_3, Jet_Passby_1.
 - Our engine at the same spot selects the same set and fires the same kinds of sounds.
@@ -315,7 +315,7 @@ in 30 s (not 24). Details: `aems-evaluator-spec.md`.
 - **Rare sounds not seen in 5 min:**
   - All Mart: Racey_cars_2/4, Tire_Squeals, car_backfire, car_crash;
   - Hotel: car_alarm_city_2, semi_truck_by_1, truck_by_1;
-  - others: 1–4 per set.
+  - others: 1 to 4 per set.
 - **Silent banks:** Siren_city_5 is posted (WPFIRE) but silent. Open: does retail keep its slot "playing"
   until the timeout? Ours frees it at once.
 - Data: recomp session `long_downtown_a`, `long_dt_c` (`long_dt_b` re-run pending).
@@ -336,7 +336,7 @@ in 30 s (not 24). Details: `aems-evaluator-spec.md`.
 - **Update:** Industrial complete (12/12) and University 5/10 (`long_in_c`, `long_un_a`): sets 2,570 + 3,170
   more = **23,622/23,622** over 31 locations and 25 sets. The zone ambience equals ours everywhere
   (indu_spillway, indu_old_factory, indu_shipyard, indu_reclaimed_a, univ_campus, univ_housing). All
-  intervals in range. University sets fire sparsely (5–25 s ranges): 21–41 fires per 5 min.
+  intervals in range. University sets fire sparsely (5 to 25 s ranges): 21 to 41 fires per 5 min.
 - **FINAL (all 36 locations, 2026-10-02):** `long_un_b` adds 3,195/3,195 → **26,817/26,817** samples over 28 sets
   (Downtown 11, Industrial 7, University 10). The zone ambience equals ours at all 36. Intervals in range.
   Rare in 5 min: hawks, rattle_snake (megapark), cicadas (observatory), car_horn_suburb_1 (low_plaza),

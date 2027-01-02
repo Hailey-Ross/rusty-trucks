@@ -1,6 +1,6 @@
 # 60. Setup from a disc installed to an Xbox 360 USB stick
 
-Status: on `world/challenges`, in progress (2026-12-31). Tested with packages built by the tests and with real disc data
+Status: in `hails-additions`, in progress (2026-12-31). Tested with packages built by the tests and with real disc data
 laid out as a package. **A package made by a real console has not been tested**: none was available.
 
 ## Problem

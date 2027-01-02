@@ -4,7 +4,7 @@
 
 Ollie pops were too soft. Retail's player audio chooses the pop's loudness row from the
 skater's jump velocity (audio state +468 = |Air+112| / 2.65, thresholds 0.25 / 0.42). A rolling
-ollie in retail measures 0.50 at about 4 m/s. Ours measured 0.21–0.29, so every rolling pop used
+ollie in retail measures 0.50 at about 4 m/s. Ours measured 0.21 to 0.29, so every rolling pop used
 the quiet row. A standing ollie (0.507) was already right.
 
 ## Root cause
@@ -33,7 +33,7 @@ measurable:
 - TU3 traces in the static recompilation (reference only, not shipped): hooks on the Simulation
   setup and the solver entry logged the iteration count on every solve, recorded in Aletown with
   the board + skater pipeline (28 joints / 53 drives).
-- Jump velocity after the change: a rolling ollie at 0.35–0.55 (retail 0.50 at ~4 m/s), standing
+- Jump velocity after the change: a rolling ollie at 0.35 to 0.55 (retail 0.50 at ~4 m/s), standing
   0.56.
 
 ## Change
@@ -47,14 +47,14 @@ now a constant.
 - `--validate-maps` on every map, 25 vs 50: identical (collision triangles, support drop, grounded
   ticks, floor gap).
 - Water drop traces (`water_drop`, ignored test), positions as expected with both counts:
-  - University shallow channel (340.3, 69.94, −294.3): lowest body part 67.996–68.014 on 67.94,
+  - University shallow channel (340.3, 69.94, −294.3): lowest body part 67.996 to 68.014 on 67.94,
     board 68.03. Settled mean part speed 0.059 → 0.120 m/s; peak 0.46 → 1.56. The user saw
     nothing wrong in play.
-  - DownTown Aletown canal (−182.3, 10.93, 465.9): parts 8.3–9.0 vs 8.93, board 8.91, camera
+  - DownTown Aletown canal (−182.3, 10.93, 465.9): parts 8.3 to 9.0 vs 8.93, board 8.91, camera
     11.934. Settled 0.357 → 0.247 m/s.
   - The differences come only from the iteration count: a build with every other change but 25
     iterations reproduced the old numbers exactly.
-- In play (user, 2026-10-02): pops, landings and grinds much closer to retail; nothing wrong seen
+- In play (2026-10-02): pops, landings and grinds much closer to retail; nothing wrong seen
   in a shallow-water wipeout.
 
 ## Test fix: `customiser_equipment_reaches_ground_force_and_torque`
@@ -81,7 +81,7 @@ The request itself was identical at 25 and 50. The difference is only the spawn-
 a transient of the spawn, not something you see while riding.
 
 **Evidence.** Diagnostic prints (removed again) around `apply_vector_82c07000`, plus a per-tick
-trace of the settle. With 50 iterations the board lands about tick 8–9 (4 wheels by tick 9). It is
+trace of the settle. With 50 iterations the board lands about tick 8 to 9 (4 wheels by tick 9). It is
 in Ground (state 100) at rest by about tick 20, with deck ω_y about 4.6e-5 rad/s from then on.
 
 **Change (test only).** `crates/skate-game/src/tests/physics_startup.rs`: each run ticks 60 times
@@ -135,5 +135,5 @@ must reach the deck torque.
     reach it). They would matter only if they rebuild the world with the byte set.
   - **For the port:** a constant 50 is right for normal gameplay. If one is ever needed, the 25 case
     belongs to whatever sets the byte, not to off-board play, bails, menus or replays.
-- Pops at 5–8 m/s still use the soft row. Our pushes reach 6–8 m/s where retail reaches about
+- Pops at 5 to 8 m/s still use the soft row. Our pushes reach 6 to 8 m/s where retail reaches about
   4 m/s. That is a separate physics issue.

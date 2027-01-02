@@ -351,10 +351,62 @@ fn visit(
             }
         }
     }
-    for child in instance.children.values() {
-        visit(movie, vm, shapes, *child, matrix, multiply, add, out)?;
+    // A mask covers the depths up to its clip depth.
+    let mut mask: Option<(i32, Vec<[[f32; 2]; 3]>)> = None;
+    for (&depth, &child) in &instance.children {
+        if mask.as_ref().is_some_and(|(last, _)| depth > *last) {
+            mask = None;
+        }
+        let covers = movie.instances.get(&child).and_then(|i| i.placement.as_ref()).map_or(-1, |p| p.clip_depth);
+        if movie.masks && covers >= 0 {
+            let mut shape = Vec::new();
+            visit(movie, vm, shapes, child, matrix, [1.; 4], [0.; 4], &mut shape)?;
+            let triangles = shape.iter().flat_map(|d| d.vertices.chunks_exact(3)).map(|t| [t[0].position, t[1].position, t[2].position]);
+            mask = Some((covers, triangles.collect()));
+            continue;
+        }
+        let Some((_, triangles)) = &mask else {
+            visit(movie, vm, shapes, child, matrix, multiply, add, out)?;
+            continue;
+        };
+        let mut masked = Vec::new();
+        visit(movie, vm, shapes, child, matrix, multiply, add, &mut masked)?;
+        out.extend(masked.into_iter().filter_map(|mut draw| {
+            draw.vertices = draw.vertices.chunks_exact(3).flat_map(|t| triangles.iter().flat_map(move |m| cut(t, m))).collect();
+            (!draw.vertices.is_empty()).then_some(draw)
+        }));
     }
     Ok(())
+}
+
+/// The part of triangle `t` inside triangle `mask`, as triangles.
+fn cut(t: &[Vertex], mask: &[[f32; 2]; 3]) -> Vec<Vertex> {
+    let side = |a: [f32; 2], b: [f32; 2], p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    let turn = side(mask[0], mask[1], mask[2]);
+    if turn == 0. {
+        return Vec::new();
+    }
+    let mut kept = t.to_vec();
+    for i in 0..3 {
+        let inside = |v: &Vertex| side(mask[i], mask[(i + 1) % 3], v.position) * turn.signum();
+        let all = std::mem::take(&mut kept);
+        for (n, v) in all.iter().enumerate() {
+            let next = &all[(n + 1) % all.len()];
+            let (here, there) = (inside(v), inside(next));
+            if here >= 0. {
+                kept.push(v.clone());
+            }
+            if (here >= 0.) != (there >= 0.) {
+                let at = here / (here - there);
+                let mix = |a: [f32; 2], b: [f32; 2]| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * at);
+                kept.push(Vertex { position: mix(v.position, next.position), uv: mix(v.uv, next.uv) });
+            }
+        }
+        if kept.len() < 3 {
+            return Vec::new();
+        }
+    }
+    (1..kept.len() - 1).flat_map(|i| [kept[0].clone(), kept[i].clone(), kept[i + 1].clone()]).collect()
 }
 
 /// Inline icon layout in units of the line's capital height, measured from the PS3 skip chyron (RPCS3 frame
@@ -402,6 +454,38 @@ fn last_digits(name: &str) -> Option<usize> {
 pub(crate) const MAP_MARKERS: &str = "map-markers/";
 /// The replay editor timeline placeholder (`CustomTimeline`), expanded by the stage from the replay screen's feed.
 pub(crate) const REPLAY_TIMELINE: &str = "replay-timeline/";
+
+#[cfg(test)]
+mod mask_tests {
+    use super::{Vertex, cut};
+
+    fn triangle(p: [[f32; 2]; 3]) -> Vec<Vertex> {
+        p.map(|position| Vertex { position, uv: [position[0] / 10., position[1] / 10.] }).to_vec()
+    }
+    fn area(v: &[Vertex]) -> f32 {
+        v.chunks_exact(3).map(|t| {
+            let [a, b, c] = [t[0].position, t[1].position, t[2].position];
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.
+        }).sum()
+    }
+
+    #[test]
+    fn a_mask_keeps_what_lies_inside_it() {
+        // A 10 by 10 square under a mask 4 wide, both in two triangles and turned either way.
+        let square = [[[0., 0.], [10., 0.], [10., 10.]], [[0., 0.], [10., 10.], [0., 10.]]];
+        let mask = [[[0., 0.], [4., 0.], [4., 10.]], [[0., 10.], [4., 10.], [0., 0.]]];
+        let kept: Vec<Vertex> = square.iter().flat_map(|t| mask.iter().flat_map(|m| cut(&triangle(*t), m))).collect();
+        assert!((area(&kept) - 40.).abs() < 1e-3, "{}", area(&kept));
+        assert!(kept.iter().all(|v| v.position[0] <= 4.001 && (v.uv[0] - v.position[0] / 10.).abs() < 1e-5));
+    }
+
+    #[test]
+    fn a_mask_without_width_or_elsewhere_keeps_nothing() {
+        let t = triangle([[0., 0.], [10., 0.], [10., 10.]]);
+        assert!(cut(&t, &[[0., 0.], [0., 0.], [0., 10.]]).is_empty());
+        assert!(cut(&t, &[[20., 0.], [30., 0.], [30., 10.]]).is_empty());
+    }
+}
 
 #[cfg(test)]
 mod icon_tests {

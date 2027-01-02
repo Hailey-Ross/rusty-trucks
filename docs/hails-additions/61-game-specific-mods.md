@@ -1,11 +1,11 @@
 # 61. Every mod is for one game
 
-Status: on `world/challenges` (2026-12-31).
+Status: in `hails-additions` (2026-12-31).
 
 ## Problem
 
 A mod names things of the game it was made for: car types, props, challenge ids, sounds, map positions. Skate 2 and the
-first skate. are planned next to Skate 3. Without a rule their mods would load into each other: the script starts, asks
+first skate. run next to Skate 3 ([doc 65](65-other-skate-games.md)). Without a rule their mods would load into each other: the script starts, asks
 for names that are not there, and changes tables it was never meant for.
 
 ## The rule
@@ -27,7 +27,7 @@ for names that are not there, and changes tables it was never meant for.
 | `skate2` | Skate 2 |
 | `skate3` | Skate 3 |
 
-Only Skate 3 runs today. The other two ids are reserved, so a mod for them can already say so and stays off here.
+All three ids are in use. Skate 2 and skate. are at an early stage ([doc 65](65-other-skate-games.md)).
 
 | The mod says | What happens |
 |---|---|
@@ -47,7 +47,8 @@ A mod for two games is two mods. They may share an id: each game has its own lis
   game's mod may use fields or an API this build does not know, and that is no error here.
 - A mod that is not for this game is never read further: no script, no `audio.json`, no models. Every other mod system
   works from the manager's packages, so none of them sees it.
-- `Manager::for_game` runs the mods of another game. Saved choices of games other than Skate 3 go in a folder named after
+- `Manager::for_game` runs the mods of another game; the game passes the id of the files it was started with
+  (`crates/skate-game/src/modding/mod.rs`), Skate 3 when they name none. Saved choices of games other than Skate 3 go in a folder named after
   the game, inside the mod settings folder. Skate 3 keeps its files where they are.
 - `sdk.game` holds the id in Lua.
 - A running mod whose `mod.json` is changed to another game is stopped like a removed one.
@@ -65,5 +66,4 @@ A mod for two games is two mods. They may share an id: each game has its own lis
 
 ## Open
 
-- When Skate 2 or skate. is added, the host passes its id to `Manager::for_game`; today it uses the Skate 3 default.
 - What a mod of those games can reach (`sdk.world` tables, challenge ids) is decided when their data loads.

@@ -76,6 +76,8 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
     let flags = u32(p.mode.y);
     // Skate 2's own world programs: docs/hails-additions/65-other-skate-games.md#skate-2-world-shading
     let s2 = (flags & 16384u) != 0u;
+    // The first Skate: texture x light, without Skate 3's directional term or its alpha rules.
+    let plain = (flags & 131072u) != 0u;
     let terrain = (flags & 32768u) != 0u;
 
     // Gradients are built here, in uniform control flow, and threaded into the
@@ -181,7 +183,11 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
             if (frame::lights.directional_lights[light_id].flags & 5u)==5u {
                 let visibility=fetch_directional_shadow(light_id,i.world_position,wn,view_z);
                 skater=visibility;
-                if !s2 { baked=min(baked,vec3<f32>(visibility)+frame_state.shadow.rgb); }
+                if frame_state.shadow.w>1.5 {
+                    // The first Skate fades the page's brightness toward its shadow color.
+                    let faded=mix(sqrt(min(baked,frame_state.shadow.rgb)),sqrt(baked),visibility);
+                    baked=faded*faded;
+                } else if !s2 { baked=min(baked,vec3<f32>(visibility)+frame_state.shadow.rgb); }
                 break;
             }
         }
@@ -675,9 +681,10 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
         var lml = baked;
         // advertisement_defaultPS 32: max with g_ViewDotLight.z; 33: no kd.
         if fam == 17u { lml = max(lml,vec3<f32>(frame_state.view_dot_light.z)); kd = 1.0; }
+        if plain { kd /= 0.93429; }
         lin = lml*kd*d;
         // transparentenvironment_defaultPS 39, 43: diffuse^2 * lightmap * alpha, no kd.
-        if fam == 13u || fam == 16u { lin = lml*d*a.a; }
+        if fam == 13u || fam == 16u { lin = lml*d*select(a.a,1.0,plain); }
         if (flags & 16u) != 0u {
             let lit = vec3<f32>(-0.14,0.5,0.9);
             let reflected = lit-2.0*wn*dot(wn,lit);
@@ -695,7 +702,7 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
         }
         if fam >= 7u { alpha = a.a; }
         // transparentenvironment_defaultPS 53: oC0.w = alpha * alpha.
-        if fam == 13u || fam == 16u { alpha *= alpha; }
+        if (fam == 13u || fam == 16u) && !plain { alpha *= alpha; }
     }
     // An area's own fog (area_grading.rs) stands in for the material's while its ramp's w is 1.
     var fog_ramp = p.fog_ramp;

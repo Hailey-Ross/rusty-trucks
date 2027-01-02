@@ -54,12 +54,12 @@ Every B lookup reads Ctl 5.1, the ped's 3DObjPos.
     dt, 0, 1], and a step that has ended is freed.
 - **Bank behavior** (harness and `program_trace` sweeps):
   - The program plays a step on w8's rising edge.
-  - **w14 = 1 is silent.** Classes 2..5 each have their own shoe sample set: 2 → 0–4 / 19–24 / 112–116, 3 → 5–9 / 25–30 /
-    43–50 / 118–133, 4 → 10–14 / 31–36 / 66–69, 5 → 15–18 / 37–42 / 70–74. Surface layers are 51–60.
+  - **w14 = 1 is silent.** Classes 2..5 each have their own shoe sample set: 2 → 0 to 4 / 19 to 24 / 112 to 116, 3 → 5 to 9 / 25 to 30 /
+    43 to 50 / 118 to 133, 4 → 10 to 14 / 31 to 36 / 66 to 69, 5 → 15 to 18 / 37 to 42 / 70 to 74. Surface layers are 51 to 60.
   - **4,798 of retail's 4,949 `fstep_livingworld` starts (97 %, session 164620) fall in these groups.** Retail used
-    classes 2, 4 and 5 that session. The other 151 starts (slots 78–100, 117) need word states we have not driven:
+    classes 2, 4 and 5 that session. The other 151 starts (slots 78 to 100, 117) need word states we have not driven:
     w9 / w11 / jump / collision combinations.
-- In the harness, a ped at 4 m walking 1.3 m/s gives a step per plant, AEMS voice gains 0.02–0.17 and sk8_foley 0.22–0.28.
+- In the harness, a ped at 4 m walking 1.3 m/s gives a step per plant, AEMS voice gains 0.02 to 0.17 and sk8_foley 0.22 to 0.28.
   Retail fstep_livingworld GAIN×SEND is 0.000 p50 / 0.024 p90 over all distances.
 
 ## PedestrianSpeech (vtable `0x822FBF40`): `world-speech.md`
@@ -98,12 +98,12 @@ Every B lookup reads Ctl 5.1, the ped's 3DObjPos.
   no packet is held, post `c_tazer` (`sub_824B7950`, class descriptor `0x8302EEF8`, 9 words
   `[32767, 0, 4096, 0, 25000, 0, 0, 0, G+4 byte]`, G = `*(0x83083C38)+0x2F070`, 0 in free skate); when it clears,
   release. Update `sub_824F1560`: w1 raw0, w2 pitch1 (≤ 8192), w6 level3, w7 level2. The program owns a child post
-  (`c_tazer_grn_play`, op 38) and plays the burst while held: samples 8, 7, then shuffles of 0–6.
+  (`c_tazer_grn_play`, op 38) and plays the burst while held: samples 8, 7, then shuffles of 0 to 6.
   - `S+80` = tazing: the post comes 22 ms after the state graph's `TazeEntity` entry (PEDTIMER `TazerCycTime`
     2.0 s, `pedestrian_wanttotaze.xml`), 3 / 3 zaps of 164620; bursts 2 / 3 last 2.1 / 2.0 s (the hold); burst 1
     ended after 1.33 s (cause not traced).
   - **Check** (`tazer_bursts_follow_the_recomp`, the export of a local research tool): ours 19 starts per 2 s hold vs the
-    recomp's 10 / 20 / 19 (49); gaps 192 / 192 / 128 / 96… vs 190 / 190 / 130 / 90–100, the 11th gap 128 vs 129 /
+    recomp's 10 / 20 / 19 (49); gaps 192 / 192 / 128 / 96… vs 190 / 190 / 130 / 90 to 100, the 11th gap 128 vs 129 /
     131; first-start gain recomp / ours 0.85 / 0.93 / 1.00 at the recorded geometry; order 8, 7, shuffles.
 - **SFXObj_PedBodyFall** (object 5.2, vtable `0x822FCB18`, factory `sub_824F0880`): process `sub_824F0AB8`:
   `S+76` (float, = entry `+16`) is the ped animation's **`BodyFallType`** channel (the string sits with

@@ -4,7 +4,7 @@ A small audio mod (off by default: enable it in the mod menu). Everything it pla
 (`synthesize.py` regenerates the WAVs); no game audio is copied.
 
 - `audio.json` (the content overlay, active only while the mod runs): adds a sample bank
-  `EXAMPLE_chime` (three bell tones), a location set `example_chimes` that plays it every 4–8 s
+  `EXAMPLE_chime` (three bell tones), a location set `example_chimes` that plays it every 4 to 8 s
   from a random direction, and a box region on the `format-demo` map (`maps/format-demo.skate`)
   that selects the set. Load the format-demo map to hear it.
 - `main.lua`: subscribes to the game's audio events tagged `pop` and `land`, counts them on the

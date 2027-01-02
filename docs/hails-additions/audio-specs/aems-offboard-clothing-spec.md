@@ -114,7 +114,7 @@ Gate: `[owner+28]` record present and its `+52` active. Then:
   - off-feet || hippy || footplant ended: stop `+444`, `+472` = `+304` (jump bucket), start
     `sk8_foley` off-feet ? 65 : bucket 1 → 69, 2 → 71, else 67 → `+444`; `+476` = off-feet.
   - apex: stop `+444` and `+448`, start `+476` ? 66 : bucket 1 → 70, 2 → 72, else 68 → `+448`.
-  - block [0, 1, 0, dt, local ? 1 : 0, 1]; SFX Master. Retail: 65/66 ×10–15 per session.
+  - block [0, 1, 0, dt, local ? 1 : 0, 1]; SFX Master. Retail: 65/66 ×10 to 15 per session.
 
 ### 2.4 Update `sub_824E9628`
 1. `sub_824EAEA8` (both packets present): per packet (A = `+36`, B = `+220`) w0 32767, w1 raw(0)
@@ -160,7 +160,7 @@ only with state `+224` clear): stop `+484`, Skate_Collisions id `35D3B06292CDA10
 | `+288` / `+284` | max(\|x\|, \|z\|) Skeleton `+240` / `+224` | `foot_physical.output.world_velocity[1]` / `[0]` ✓ |
 | `+296` / `+292` | \|Skeleton `+308`\| / \|`+324`\| = \|y\| of the **angular** velocity (body `+48`) of assembly parts 20 / 16 | ✓ (2026-10-02) \|`skeleton.bodies()[20/16]` angular_velocity.y\| |
 | `+740` step code | `sub_827729B8` (§3.1); Skeleton `+144` / `+160` = physical pose translations of toe parts 15 / 19 (Skeleton 9024 / 9280) | ✓ `StepCode` over `skeleton.record.pose[15/19][3].y` |
-| `+796` | Interaction+0 AudibleFootStepStrength | `animation_input.extra.footstep_strength` (engine comment: held 2.5–4; retail walking is < 2 → w13 = 1; check a real-play log) |
+| `+796` | Interaction+0 AudibleFootStepStrength | `animation_input.extra.footstep_strength` (engine comment: held 2.5 to 4; retail walking is < 2 → w13 = 1; check a real-play log) |
 | `+300` landing bucket | §3.2 | `LandingBucket` helper over `p.reckoning.vector_16[1]`, `p.filtered_state_0 == 7` |
 | `+304` jump bucket | `sub_82772D30`: jump strength vs `468752B0BEE65CDB` = [0.45, 0.75] | `animation_input.extra.jump_strength` (host writes 0 today) |
 | `+768` | rec+156 bit 7 = Air 448 (FootPlant) | Air 448 (FootPlantManager; check `p.air`) |
@@ -205,7 +205,7 @@ Ring of 4 COM vy (Reckoning+20); a = |min(0, r0..r3)| (fsel chain); a > 3.45 →
 - Update `sub_824BF728` (Contacts update chain after `sub_824BF268`): on sounds [trunc(level(10) ×
   0.5) / 32767, pitch(11) / 4096, raw(0) × 360/65535, dt, 0, 1], off sounds × 0.3
   (`25DCB888413D570D` = [0.5, 0.3]); dead → freed.
-- Retail: 1125 ×43–53, 1126 ×47–53, 1124 ×3–5 per session (board pick-up / put-down by hand). The
+- Retail: 1125 ×43 to 53, 1126 ×47 to 53, 1124 ×3 to 5 per session (board pick-up / put-down by hand). The
   interim layer's "1126 = foot on deck" is a different, wrong mapping.
 
 ## 5. Clothing (`sub_824DBB68`: cloth falls, push foley, body slide)
@@ -213,7 +213,7 @@ Ring of 4 COM vy (Reckoning+20); a = |min(0, r0..r3)| (fsel chain); a > 3.45 →
   trunc(`+672` × k × 1000); `+44` = max(a, b). Held: release on `+677` or `!+676`. Not held: post on
   `+676` rising `c_cloth_falls` (Foley_Cloth, `sub_824B72D8`, 10 words): [0, 0, 0, a 0..1000, 25000,
   0, 0, 0, 0, eq `E633C8F009CAEFFC` = 5]. Update `sub_824DCA48`: w1 raw(0), w2 pitch(1) (Clothing out1
-  is a volume output read as pitch → 8192: retail's Foley_Cloth pitch p50 1.81–1.83), w3 `+44`, w0
+  is a volume output read as pitch → 8192: retail's Foley_Cloth pitch p50 1.81 to 1.83), w3 `+44`, w0
   32767, w7 level(2).
 - Push foley `sub_824DBBB8`: stroke = `+337` rising: if no `+48`, start `sk8_foley` 73
   (`6FD273157742AC4B`); held `+48` stops on `+335` or bail; on `+335`: restart `+52` with 74
@@ -230,27 +230,27 @@ Ring of 4 COM vy (Reckoning+20); a = |min(0, r0..r3)| (fsel chain); a > 3.45 →
   w3 speed, w7 level(5), w8 type, w10 trunc(`+328` / 8 (`5D2F244E82CF7255`) × 1000), w9 bail.
 
 ## 6. MixMap outputs read
-OffBoard (`0x40010090`): raw 0, pitch 1, filters 4/5, levels 2, 3, 6, 7, 8, 9, 10, 11, 12 (13–15 the
+OffBoard (`0x40010090`): raw 0, pitch 1, filters 4/5, levels 2, 3, 6, 7, 8, 9, 10, 11, 12 (13 to 15 the
 splash); free skate on foot: 2 = 9202, 3 = 8972, 6 = 1789, 7 = 2593, 8 = 1933, 9 = 3857, 10 = 9202,
 11 = 14602, 12 = 11896 (in0 does not change them). Clothing (`0x40010060`): raw 0, pitch 1 (a volume
 output), 3, 6, levels 2, 4, 5. Contacts (`0x40010010`): level 10, pitch 11, raw 0.
 
 ## 7. Retail comparison (per-voice GAIN p50, `tools/recomp-trace/retail_voices.py --csv`, sessions 163809 / 164620)
 The report.md per-container "audible" medians mix simultaneous starts (e.g. step layer 82 shows
-0.21–0.26 there); the per-voice joins are the reliable measure. Ours = `tests/offboard_levels.rs`.
+0.21 to 0.26 there); the per-voice joins are the reliable measure. Ours = `tests/offboard_levels.rs`.
 
 | sound | samples | retail p50 | ours |
 |---|---|---|---|
 | walking foley 62 | 94..97 | 0.387 | 0.387 |
 | walking foley 63 | 103..107 | 0.244 | 0.244 |
-| step layer 82 | 69..75 | 0.011 0.015 0.024 0.022 0.056 0.076 0.110 | 0.007–0.011, 0.013–0.018, 0.021, 0.020–0.024, 0.020–0.054, 0.073–0.077, 0.103–0.112 |
-| board in hand 1121–1123 | 30..34 / 94..100 | 0.22–0.34 / 0.169–0.190 | 0.19–0.28 / 0.155–0.182 |
+| step layer 82 | 69..75 | 0.011 0.015 0.024 0.022 0.056 0.076 0.110 | 0.007 to 0.011, 0.013 to 0.018, 0.021, 0.020 to 0.024, 0.020 to 0.054, 0.073 to 0.077, 0.103 to 0.112 |
+| board in hand 1121 to 1123 | 30..34 / 94..100 | 0.22 to 0.34 / 0.169 to 0.190 | 0.19 to 0.28 / 0.155 to 0.182 |
 | metal surface 416 (time-matched to its 59 footstep starts) | Skate_Metal | 0.082 | 0.082 |
-| push foley 73 / 74 | 0..7 | 0.176–0.260 | 0.257 |
-| hand on 1125 / off 1126 | 427..432 / 422..426 | 0.133–0.160 / 0.071–0.081 | 0.125–0.153 / 0.062–0.070 (−1 dB) |
-| footstep patch, w13 = 1 sets | 30..34, 45..49, 119..123, 158..162 | 0.070–0.083, 0.070–0.077, 0.026–0.040, 0.054–0.072 | 0.058–0.080, 0.052–0.077, 0.060–0.073 (+5 dB), 0.048–0.056 |
-| Bodyslide | 0..4 | 0.000–0.035 | 0.023–0.027 (guessed slide inputs) |
-| Foley_Cloth | 0..7 | 0.017–0.052 | 0.062–0.075 (guessed +328/+672) |
+| push foley 73 / 74 | 0..7 | 0.176 to 0.260 | 0.257 |
+| hand on 1125 / off 1126 | 427..432 / 422..426 | 0.133 to 0.160 / 0.071 to 0.081 | 0.125 to 0.153 / 0.062 to 0.070 (−1 dB) |
+| footstep patch, w13 = 1 sets | 30..34, 45..49, 119..123, 158..162 | 0.070 to 0.083, 0.070 to 0.077, 0.026 to 0.040, 0.054 to 0.072 | 0.058 to 0.080, 0.052 to 0.077, 0.060 to 0.073 (+5 dB), 0.048 to 0.056 |
+| Bodyslide | 0..4 | 0.000 to 0.035 | 0.023 to 0.027 (guessed slide inputs) |
+| Foley_Cloth | 0..7 | 0.017 to 0.052 | 0.062 to 0.075 (guessed +328/+672) |
 
 Footstep patch sample sets by w13 (probe `footstep_patch_sample_groups`): 1 → 30..59, 119..126,
 141..145, 154..167; 2 → 6..9, 168..171 (retail: these open at gain 0.000); 3 → 10..17, 172..179; ≥ 5

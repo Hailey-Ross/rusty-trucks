@@ -1,11 +1,12 @@
 # Living world: pedestrians design (part of doc 26)
 
-Status: design, 2026-10-04; milestone M0 (data) is done (see `peds-data.md`).
+Status: built and in `hails-additions`; [doc 26](../26-living-world.md) describes what the game does today. This is the design of 2026-10-04,
+kept as written. Its data step: `peds-data.md`.
 Evidence: the local peds research note (this work) and the local living world research note (census, moods, chases,
 speech). Tags in this doc: **(code)** from the retail code, **(data)** from the disc data, **(recomp)** observed in the
-recomp only. The retail code and data are the source of truth (user, 2026-10-04).
+recomp only. The retail code and data are the source of truth (2026-10-04).
 
-NPC skaters and all ped work were built together; the milestones below are its steps. Parts marked **[shared]** are
+The milestones below are the internal steps of one piece of work, NPC skaters and pedestrians together. Parts marked **[shared]** are
 designed once for both peds and NPC skaters (`npc-skaters-design.md` covers the skater side).
 
 Moddability rule (project rule, 2026-10-04): every value below comes from setup data as a default that a mod can
@@ -188,12 +189,12 @@ cadence").
 | M4 | Behavior runtime: ped AI + motion graphs on `skate-core::graph`, behavior / condition registry, MonitorEnvironment, perception, timers, mood → wants | L | M2, M3 | graph host: yes (if NPC skaters use it) |
 | M5 | Skater interaction: capsule proxies in the skater solve, collision kind / direction, stumbles and knock-downs, warn / chase / takedown (skater knocked down) / tazer / flee, bystander reactions, speech events | L | M4 | events and mod API: yes |
 | M6 | Plugins and props: sit, conversation, phone, ATM, vending, fountain, newspaper, trash bin, spectate, look-at; hand props and throws; RunFromHonker input | M | M4 | spectate of skaters: yes |
-| M7 | Multiplayer (retail default: no ambient peds / traffic online; opt-in host-simulated snapshots + events), mod API completion (`sdk.living_world`, `check_mod`), docs (`docs/hails-additions/NN-living-world.md`), PR checklist | M | M5 | yes |
+| M7 | Multiplayer (retail default: no ambient peds / traffic online; opt-in host-simulated snapshots + events), mod API completion (`sdk.living_world`, `check_mod`), docs (`docs/hails-additions/26-living-world.md`), PR checklist | M | M5 | yes |
 | M8 | Zombie mode (cheat toggle: zombie anim set, `ZombieFollow`, zombie chase / takedown, no census cap, NPC skaters off) and standing pros / marquee actors (marquee animation sets, placement) | M | M4, M5 | NPC skaters off in zombie mode |
 Order of value: M0-M2 give visible walking peds with footsteps; M3-M5 make them retail; M6 is polish; M7 finishes the PR.
 
 ## 8. Questions for the user: answered 2026-10-04
-1. ~~Time of day?~~ Fixed (user). No time-based census.
+1. ~~Time of day?~~ Fixed. No time-based census.
 2. ~~Zombie mode?~~ The "zombie" cheat (id 5): peds chase and attack you, yellow screen, free skate only.
    **In scope.** Code: `IsZombieMode` = cheat query `*(0x830CFD94)+212` vfunc 156; it also lifts the census cap and
    turns ambient NPC skaters off (`peds-re.md` Answers).
@@ -202,10 +203,10 @@ Order of value: M0-M2 give visible walking peds with footsteps; M3-M5 make them 
    replication exists. Runtime-unverified (servers gone). Traffic / ped levels players "choose" are the offline Free
    Play options (No / Few / Some / Heavy pedestrians, No / Low / Medium / High traffic → census density 0..1 in 0.1
    steps, mode 3 only).
-4. ~~Hand-prop throws?~~ Angry peds throw what they hold (user). Peds also throw held items into trash cans: plugin
+4. ~~Hand-prop throws?~~ Angry peds throw what they hold. Peds also throw held items into trash cans: plugin
    `usetrashbin` (`HasDisposableHandProp`, not on road / near crosswalk / chasing → `ThrowHandPropAtTrashBin` at a
    `waypoint_usetrashbin`), part of M6.
-5. ~~Pros / marquee actors standing around?~~ **In scope now** (user): added as milestone M8 (§7).
+5. ~~Pros / marquee actors standing around?~~ **In scope now**: added as milestone M8 (§7).
 ## 9. Risks
 - NavPower decoding effort (fallback navmesh keeps M3 unblocked).
 - Ped rig skinning: the rx2 skeleton must match the 50-bone animation hierarchy (check the bind order in M0).

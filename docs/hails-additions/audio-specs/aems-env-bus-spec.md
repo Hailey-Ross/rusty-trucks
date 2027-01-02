@@ -15,10 +15,10 @@ Send A levels to banks, `presets.py` dumps the 24 reverb presets, `strs.py` read
 
 `[[0x830CFDEC]+52]` is the input Sub0 of a **mono "EnvSendSub" bus** built by the bus manager constructor
 `sub_8248EEE8`. It is never zero after audio init, so **every standard voice has Send A** (confirmed in traces:
-108–1920 voice graphs per session carry `… LPF SEND1 GAIN …`). The env bus feeds a fixed 15-graph network: two
+108 to 1920 voice graphs per session carry `… LPF SEND1 GAIN …`). The env bus feeds a fixed 15-graph network: two
 parallel "sides" (A/B, for crossfading presets), each = EQ stage → one **ReverbModel1** (Schroeder: 6 combs + allpass)
 with a pre-delay, panned to the left and right surrounds-ish (270° / 90°), plus two **feedback echo taps**
-(0.04–0.3 s, LFO-wobbled delay and pan): all summed into the 6-ch "SFX Master" bus. Parameters come from 24 vault
+(0.04 to 0.3 s, LFO-wobbled delay and pan): all summed into the 6-ch "SFX Master" bus. Parameters come from 24 vault
 presets (`aud_reverb/reverbNN`, class `204CAC1FD77088B8`), chosen by the world-painter `audio_reverb` region layer
 (default `reverb01`) or a type-5 reverb-zone emitter, crossfaded by moving the env send between side A and B. A
 voice's env send level = VOL × FXWET0 (property 5). For emitters FXWET0 is the MixMap send word (out8 = −2600 mB +
@@ -73,7 +73,7 @@ Their runtime send levels are **UNCERTAIN** (not traced per graph here; the gene
 
 **Trace confirmation** [TR, `dsp_20261002_185826`]: graph 0x40C28020 = EnvSendSub (`SEND1 SEND1`, levels sweeping
 0..1); 0x40C18420 / 0x40C18820 = EnvSub A/B (`GAIN PEAK SEND1 SEND1 SEND1`); 0x40C30020 / 0x40C30820 = RvrbSub
-(`GAIN SEND1 SEND1`, gain 1.0–2.0); 0x40C31020 / 0x40C31820 / 0x40C38020 / 0x40C386E0 … = rvrbfiltsub /
+(`GAIN SEND1 SEND1`, gain 1.0 to 2.0); 0x40C31020 / 0x40C31820 / 0x40C38020 / 0x40C386E0 … = rvrbfiltsub /
 rvrbdelaysub (`HPF LPF GAIN SEND6`); 0x40C40020 / 0x40C40770 = FlangeSub (`PEAK SEND1 GAIN SEND6`). Del0, RM10 and
 Pn21 are not hooked.
 
@@ -161,8 +161,8 @@ filt L/R pans (+ rotated, §6.3) and gains, tap 1/2 delays and the fixed tap pan
   property 2 or 5 (voice-graph spec §3.2).
 - **Retail evidence** (`all_20261002_163809`, `senda_bank.py`): non-zero Send A on player sounds, footsteps,
   collisions, foley, rolling, wheels, grinds and on world banks (fountains_waterlaps_left, helicopter_1, Jet_Passby_1,
-  bus_by_3, truck_horn_city_2). Typical levels: median 0.011–0.027, max ≈ 0.07 (−39 … −23 dBFS re 1.0), i.e. the
-  wet path sits ≈ 10–20 dB under the dry (send/gain ratio median 0.17–0.5).
+  bus_by_3, truck_horn_city_2). Typical levels: median 0.011 to 0.027, max ≈ 0.07 (−39 … −23 dBFS re 1.0), i.e. the
+  wet path sits ≈ 10 to 20 dB under the dry (send/gain ratio median 0.17 to 0.5).
 - **Emitters**: `c_emitter` payload w2 → property 5 (PoC probe, `ems-emitters-re.md`); the game writes w2 = MixMap
   out8 × emitter level (positional: −2600 mB + C1 + B0 dB, B0 = camera distance 4 → 70 m, 1−sin) or out7 (−2100 +
   C1, non-positional). So near an emitter the env send is ≈ −26 dB × shape level, falling to silence by 70 m;
@@ -217,12 +217,12 @@ Collection key = lookup8 hash of `reverbNN`; field +48 holds NN (1..24). Lookup 
 `presets.py`, a local script (data stays local). Key columns (reverb01 = **default**, key
 `A2782D75A971CC8C`):
 
-| preset | T60 s | size m | bright | pre-dly s | g_in | s_rev | s_tap1/2 | taps d1/d2 s (fb) | tap gain | filt L/R LPF–HPF | EQ f/gain/Q |
+| preset | T60 s | size m | bright | pre-dly s | g_in | s_rev | s_tap1/2 | taps d1/d2 s (fb) | tap gain | filt L/R LPF to HPF | EQ f/gain/Q |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| reverb01 | 1.5 | 70 | 0.7 | 0.08 | 0.5 | 0.25 | 1 / 1 | 0.28 (0.25) / 0.30 (0.30) | 0.75 / 0.75 | 4000–500 / 4000–600 | 1161 / 1.0 / 3 |
-| reverb02 | 1.04 | 8.3 | 1 | 0.08 | 0.75 | 1 | 1 / 1 | 0.17 / 0.18 (0.2) | 1 / 1 | 10000–0 | 1161 / 0.1 / 20 |
-| reverb03 | 2 | 23.9 | 0.5 | 0.1 | 0.5 | 1 | 0.5 / 0.5 | 0.23 / 0.22 | 1.5 | 6000–774 / 6000–700 | 2000 / 0.1 / 3 |
-| reverb04 | 1 | 45 | 0.5 | 0.15 | 0.5 | 0.5 | 1 / 1 | 0.15 (0.2) / 0.151 (0.22) | 1.5 | 8000–400 | 1935 / 0.1 / 10 |
+| reverb01 | 1.5 | 70 | 0.7 | 0.08 | 0.5 | 0.25 | 1 / 1 | 0.28 (0.25) / 0.30 (0.30) | 0.75 / 0.75 | 4000 to 500 / 4000 to 600 | 1161 / 1.0 / 3 |
+| reverb02 | 1.04 | 8.3 | 1 | 0.08 | 0.75 | 1 | 1 / 1 | 0.17 / 0.18 (0.2) | 1 / 1 | 10000 to 0 | 1161 / 0.1 / 20 |
+| reverb03 | 2 | 23.9 | 0.5 | 0.1 | 0.5 | 1 | 0.5 / 0.5 | 0.23 / 0.22 | 1.5 | 6000 to 774 / 6000 to 700 | 2000 / 0.1 / 3 |
+| reverb04 | 1 | 45 | 0.5 | 0.15 | 0.5 | 0.5 | 1 / 1 | 0.15 (0.2) / 0.151 (0.22) | 1.5 | 8000 to 400 | 1935 / 0.1 / 10 |
 
 (others in the dump; region coverage: reverb01 Downtown 23 / Industrial 15 / University 128 tiles, reverb03
 Industrial 165, reverb04 Downtown 74, reverb16 Downtown 69, …; parks have their own.)
@@ -267,11 +267,11 @@ length +208).
 Two graphs, order 150, 1 ch: `Sub0 → Del0 (max 0.015 s) → PI20 → Sen0 (→ env bus) → Gai0 → Pn21 (6 out) → Sen0
 (→ SFX Master)`; manager +108/+116 (A) and +112/+120 (B). These are the targets of the voice routing records 4096 /
 8192 (A, `[[manager+116]]`) and 16384 (B, `[[manager+120]]`) (voice-graph spec §3.3). The Del0 delay is LFO-swept
-around 6 ms and the PI20 frequency is swept (LFO recs 11–14) → a **flanger**, not a slap-back. Its first Sen0 sends
+around 6 ms and the PI20 frequency is swept (LFO recs 11 to 14) → a **flanger**, not a slap-back. Its first Sen0 sends
 the flanged signal into the env bus. Preset: `sub_824DDF58` reads two vault records (class lookup on key
 `4CDD7CDC1A955D5C`; type 12288 → A, 16384 → B) through `sub_8248FE68` (LFO templates + levels at manager+124..192),
 posted by `sub_8248FFF8` (Pn21/Sen0/Gai0 of each return). [TR: 0x40C40770 PEAK sweeping 1.03 … 1800 Hz, gain 1.0
-(→ bypassed), Q 3; env send 0.07–1.0.] Field meanings beyond this are **UNCERTAIN**.
+(→ bypassed), Q 3; env send 0.07 to 1.0.] Field meanings beyond this are **UNCERTAIN**.
 
 ---------------------------------------------------------------------------------------------------------
 ## 8. DSP modules new to the port

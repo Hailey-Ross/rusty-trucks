@@ -143,7 +143,7 @@ pub fn calculate<G: ManualAngleMeasurement>(
             settings.derivative_limit,
         );
         let wheel_scale = if input.positive_balance_contact != input.negative_balance_contact {
-            0.5
+            settings.one_contact_scale
         } else {
             1.0
         };

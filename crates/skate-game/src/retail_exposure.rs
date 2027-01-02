@@ -48,6 +48,9 @@ struct Settings {
     roll: f32,
 }
 
+/// The first Skate's bright pass weights, in place of the retail meter's.
+const PLAIN_METER: Vec4 = Vec4::new(0.15, 0.25, 0.1, 1.);
+
 impl Settings {
     /// The uniform's rows. A take's exposure is both ends of the range, so the state holds it exactly and metering goes
     /// on from it afterward.
@@ -118,6 +121,9 @@ struct Authored {
     min: f32,
     max: f32,
     damping: f32,
+    /// The programs write display colors: no tone curve (the first Skate).
+    #[serde(default)]
+    plain: bool,
 }
 
 pub(crate) struct RetailExposurePlugin;
@@ -188,11 +194,6 @@ fn load(
     if !retail.0 {
         return;
     }
-    if std::env::var_os("SKATE_FIXED_EXPOSURE").is_some_and(|v| v == "1") {
-        info!("RETAIL_EXPOSURE: fixed 2.5 comparison mode");
-        settings.fixed = true;
-        return;
-    }
     let profile = config
         .map_path
         .as_ref()
@@ -209,7 +210,18 @@ fn load(
             .ok()
             .and_then(|b| serde_json::from_slice::<Authored>(&b).ok())
     };
-    if let Some(a) = profile.or_else(fallback) {
+    let authored = profile.or_else(fallback);
+    let plain = authored.as_ref().is_some_and(|a| a.plain);
+    settings.timing.w = f32::from(plain);
+    if plain {
+        settings.tuning = Vec4::new(0., 1., 1., 0.);
+    }
+    if std::env::var_os("SKATE_FIXED_EXPOSURE").is_some_and(|v| v == "1") {
+        info!("RETAIL_EXPOSURE: fixed {} comparison mode", settings.tuning.y);
+        settings.fixed = true;
+        return;
+    }
+    if let Some(a) = authored {
         if [a.target_luminance, a.min, a.max, a.damping]
             .iter()
             .all(|x| x.is_finite())
@@ -238,7 +250,7 @@ fn advance(
     settings.area = area.and_then(|a| a.exposure);
     (settings.taken, settings.roll) = (picture.exposure, picture.roll);
     settings.timing.x = time.delta_secs().clamp(0., 0.05);
-    settings.meter = meter.packed();
+    settings.meter = if settings.timing.w > 0.5 && *meter == ExposureMeter::default() { PLAIN_METER } else { meter.packed() };
     if meter.is_changed() {
         info!(
             "RETAIL_EXPOSURE_METER weights=[{:.3}, {:.3}, {:.3}] scale={:.3} retail={}",
@@ -412,6 +424,7 @@ fn bytes<const N: usize>(values: [Vec4; N]) -> Vec<u8> {
 fn upload(settings: Res<Settings>, grade: Res<crate::colour_matrix::ColourGrade>, pipeline: Res<Pipeline>, queue: Res<RenderQueue>) {
     let mut rows = grade.rows;
     rows[7].y = settings.roll;
+    rows[7].z = settings.timing.w;
     queue.write_buffer(&pipeline.grade, 0, &bytes(rows));
     let mut data = [0u8; 48];
     for (chunk, value) in data.chunks_exact_mut(4).zip(

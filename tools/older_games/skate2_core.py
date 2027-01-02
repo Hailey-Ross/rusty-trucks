@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tools.asset_pipeline import asset_exports, install as engine
 
+from . import skate2_shading
 from .big import open_big
 
 SCHEMA_FILES = ('skaterschema', 'skatercollections')
@@ -163,6 +164,7 @@ def character(game_root, out, converted=None, report=print):
     # character_lighting reads Skate 3's manifest from the repo: hand it this one instead.
     with swapped(character_lighting, 'json', SimpleNamespace(loads=lambda _: manifest, dumps=json.dumps)):
         character_lighting.convert(models, private, converted)
+    skate2_shading.update(private / 'character-lighting.json', converted)
     (private / 'game.json').write_text(json.dumps({
         'version': 1, 'character_scene': 'private/skater.glb', 'initial_animation': 'R_IDLE_HCOM_000',
         'action_graph': 'private/stock/data/state/ActionGraph_OnBoard.stategraph',

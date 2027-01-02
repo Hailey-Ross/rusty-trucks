@@ -4,7 +4,7 @@ Part of doc 26, the living world (index: [26-living-world.md](26-living-world.md
 
 ## Peds walking through props, 2026-10-05
 
-**Problem.** The user reported that peds ignore the props in the world and walk right through them. (Same for
+**Problem.** Reported in play: peds ignore the props in the world and walk right through them. (Same for
 NPC skaters; ped side fixed here,
 NPC skater side planned below.)
 
@@ -80,7 +80,7 @@ not changed here).
 
 ### NPC skaters riding through props, 2026-10-05 (fix 19)
 
-**Problem.** The user reported that they also ignore props and go right through them (NPC skaters; peds were fixed
+**Problem.** Reported in play: they also ignore props and go right through them (NPC skaters; peds were fixed
 above.)
 
 **Root cause.** Our NPC skaters are replay puppets. Their kinematic proxies (body capsule + board) joined the
@@ -124,7 +124,7 @@ Full report: a local research note.
 
 ## Peds walking through a held prop, 2026-10-08
 
-**Problem.** The user reported that moving objects does not update the collision for peds (not tested on NPC skaters),
+**Problem.** Reported in play: moving objects does not update the collision for peds (not tested on NPC skaters),
 then (2026-10-08) that it may only happen while the player holds the object, which is still wrong. So peds walk through a prop while the player holds it with Move Object.
 
 **Cause.** The port treated "held" as retail's obstacle-off gate (the state word below), so a held prop was
@@ -364,7 +364,7 @@ female reaction set's `fleeperp` after repeated hits).
 **Open.** Which stock reactions raise `flee` for which ped types in practice (play-test), the run start / stop
 clips. (The blocked-goal rewrite: see the next section.)
 
-### Flee legs go round rails and walls (2026-10-27, ask 393)
+### Flee legs go round rails and walls (2026-10-27)
 
 **Problem.** Fleeing peds ran into rails and walls and ran in place (session game-20261027-101012). The user: fleeing
 peds still run into rails and walls and get stuck on a flee path that cannot be walked.
@@ -383,13 +383,13 @@ uses it instead of the bisection. Mod keys `ped_brain.flee_leg`, `flee_arrival_r
 stand-in).
 
 **Open.** Retail's 0.5 m snap window and the poly class test `82C47D60` in the reach test (shared with the chase
-check, ask 392); a cornered ped (goal within 2 m of the reachable edge) re-plans every update in retail too, and
+check); a cornered ped (goal within 2 m of the reachable edge) re-plans every update in retail too, and
 whether it then stands or jogs in place is not checked.
 
 **Verification.** skate-core `a_flee_goal_stays_behind_a_wall_and_moves_off_an_island`; skate-mods
 `valid_patch` asserts for the new keys. Not play-checked.
 
-### Flee re-leg when the path ends (2026-10-29, ask 430)
+### Flee re-leg when the path ends (2026-10-29)
 Problem: a ped fleeing a pushed bench was blocked by the player 6.5 m short of its leg goal and stood there 45 s in Fleeing (session 2026-10-29, ped #163); ours asked for a new leg only on arrival within 2 m.
 Retail [code, research b697, re-read `82E2CB08` in the recomp]: besides the arrival test (`82E2BC70`), the mover's per-tick update `82E2CB08` asks the goal provider for a new goal when the bot is done (`82E96728`: no path, or the path's end reached) and the mover's vfn 0xA0 returns 0; for Flee that is the flee goal vfn `82E31818`. There is no timer and no blocked-by-a-body rule; the 4-corner steer loop in `82E2C0C8` is the vehicle avoidance modifier, not used here.
 Ours: `PedNav::route_done` (skate-core `peds/wander.rs`) is set when a planned route's path ended or failed; `think_peds` gives a new leg on arrival or `route_done`. Mod key `ped_brain.flee_releg_on_nav_done` (retail true, doc 26a).
@@ -1017,7 +1017,7 @@ warn gestures, StopChannel on collision"). Not seen in game yet.
 **Verification.** skate-data data-gated `carry_clips_carry_per_bone_channel_weights` (the four carry clips: 5 of 50
 bones, the right arm chain; throws / tazer 17); skate-core `the_channel_overrides_only_its_weighted_bones_and_fades`.
 
-### A ped on the phone drops it for a chase (2026-10-27, ask 391)
+### A ped on the phone drops it for a chase (2026-10-27)
 
 **Problem.** A ped on the phone that started an angry chase kept the talk pose for the whole chase (session
 game-20261027-101012, ped #189). The user was chased by a ped on a phone who stayed on the phone while
@@ -1176,7 +1176,7 @@ skate-game `hand_prop_proxy_group_by_mass`, data-gated `a_thrown_can_reaches_the
   in for the object's vector), the body interrupts the sit cycle with `SitAvoidFwd` (`PedAnimPlayer::interrupt`), and
   the brain's locked waypoint follows the seat. Open: whether `82E3DBE0`'s vector is a velocity or a step, the
   `+1416` gate, the Back avoid (`ReturnToSit`) and who calls `82E3DBE0`.
-- Fixed (2026-10-13): a bench moved while its ped was still sitting down stayed sat on forever. User report: moving a
+- Fixed (2026-10-13): a bench moved while its ped was still sitting down stayed sat on forever. Play report: moving a
   bench while its ped is in the middle of the sitting animation leaves the ped sitting. Session
   `hails-local/logs/game-20261013-112342`: second grab at 17:25:21, ped #6 had restarted Sit at tick 2971; the AI left
   the sit (`WaitOutTimer -> TargetWaypointPrecise`) and asked to walk to the new seat for 20 s, but the body stayed at
@@ -1195,7 +1195,7 @@ skate-game `hand_prop_proxy_group_by_mass`, data-gated `a_thrown_can_reaches_the
 ## Zombie mode: zombies chase the skater (2026-10-13)
 
 ### Problem
-The user reported (2026-10-13) that with zombie mode on the peds did not chase the player at all and
+Reported in play (2026-10-13): with zombie mode on the peds did not chase the player at all and
 sat on the benches instead. Session `hails-additions/logs/game-20261013-170436`: zombie mode on at 23:07:34Z; 22 of 31
 peds reached ZombieFollow (they mill around the skater), no `skaterzombiechase` and no chase in the whole log; 9 peds
 stayed in seat / conversation plugins.
@@ -1297,7 +1297,7 @@ verified):
 ## Zombie takedowns on a downed skater, NPC skater sim flip-flop (2026-10-13)
 
 ### Problems
-The user reported (2026-10-13) that zombie mode, on in the first session, half works but is buggy, and the
+Reported in play (2026-10-13): zombie mode, on in the first session, half works but is buggy, and the
 player respawns unable to move. Session `hails-additions/logs/game-20261013-183555`: SKATER_TAKEDOWN, the
 wipeout auto-reset respawns the skater in the crowd, the next takedown lands 1 to 3 s later; ped #6 took the skater
 down twice within 1.3 s while they were still down.
@@ -1367,7 +1367,7 @@ slot +0x20, `82E221B0`) decides the drawn y and is still open (a hook on `82E221
 stays a render-only per-frame cast, a stand-in with probably the same visible result.
 
 ## Peds give up a chase they cannot reach (2026-10-13)
-The user reported (2026-10-13) that the ped does not give up attacking when the player falls into the water,
+Reported in play (2026-10-13): the ped does not give up attacking when the player falls into the water,
 while in the recomp a ped that cannot reach the player gives up.
 Research b108 (verified: `826AD640` bit, `82E31D58` constant and result
 codes): `CannotReachChaseTarget` (`826AD640`) reads brain `+3280` bit 0x08 [code]; its only writer is the intercept goal
@@ -1381,7 +1381,7 @@ result codes]. Log `PED_UNREACHABLE`. Test `an_unreachable_chasee_starts_the_rec
 Related, bench knocked into water: the ped gave up after ~67 s (tick 10251 to 14295, `ExitInteraction`), retail's
 60 s PluginTimeout; retail has no reachability check for plugins (b108) [data].
 
-Update 2026-10-19 (PR #52 next item 2; user 2026-10-15: an angered ped still attacked after the player fell in the
+Update 2026-10-19 (play report 2026-10-15: an angered ped still attacked after the player fell in the
 water and was out of reach). Research b302 (research b302; verified the intercept
 goal vtable `0x8232C8A8` slot 0x18 = `82E31D58` and our lines):
 - Retail [code]: no water rule. The report comes from the mover update `82E2CB08`: every 10 mover updates it snaps the
@@ -1451,11 +1451,11 @@ membership and conversations within 5 m, animation (locomotion, clip, clip time,
 navigation (target, corner, waiting, route, poly, blocked), heading, velocity, flee / chase goals, mood store and the
 whole brain (minus its RNG). It repeats every 5 s while the ped stays; a report equal to the previous one logs a short
 "unchanged" line. Reports queue: at most one full report per tick (`STILL_REPORTS_PER_TICK`), so many stuck peds do
-not all format in the same frame (the user asked to queue the self-reports so many stuck peds do not cause spikes).
+not all format in the same frame (many stuck peds must not cause spikes).
 
-**Verification.** skate-game ped tests pass (22). Needs a user session to explain the crowds.
+**Verification.** skate-game ped tests pass (22). Needs a play session to explain the crowds.
 
-**Walking in place: `PED_NAV_STALL` (2026-10-22, USER-ASKS 141 i, research b511).** Two peds stuck at a raised
+**Walking in place: `PED_NAV_STALL` (2026-10-22, research b511).** Two peds stuck at a raised
 walkway in the laptop session 2026-10-20 10:13 crept about 0.3 m in two minutes, so they kept leaving the 0.1 m still
 radius and logged one `PED_STILL` in total; the log could not show why they did not reach a target 3 m away. Now a ped
 with a nav target that stays within 0.5 m (`STALL_RADIUS`) for 5 s logs `PED_NAV_STALL` with the same full report
@@ -1651,8 +1651,7 @@ playing line), and keeps a stream that started a line closed to new lines until 
 
 ## Ghidra pass 1: knock-downs, mood escalation, chase groups, the taze capture (2026-10-16)
 
-The user asked for Ghidra fixes across the living world to get it closer to retail (local
-plan: living world Ghidra pass). This pass compared the ped contact, aggression, chase and taze code with
+This pass brings the living world closer to retail. It compared the ped contact, aggression, chase and taze code with
 the TU3 pseudocode (Ghidra with the Xenon360 extension) and the generated recomp code. Research: b152 (aggression),
 b153 (taze), b154 (chase), b155 (speech, ported later); re-read every address below before porting it.
 
@@ -1733,8 +1732,8 @@ b153 (taze), b154 (chase), b155 (speech, ported later); re-read every address be
 ### Problem
 Only the players could knock a ped down or make it stumble. Retail's contact callback `sub_82E38FB8` reacts to any
 `IActor` owner (kind 5, skater thresholds 3.0 / 3.0) and to another ped (the toucher casts to `IPedestrian`,
-`sub_826C2C70`). The user confirmed both for retail (2026-10-16): asked whether NPC skaters knock peds over: yes;
-asked whether peds stumble when another ped runs into them: probably yes.
+`sub_826C2C70`). From retail play (2026-10-16): NPC skaters do knock peds over;
+peds probably stumble when another ped runs into them.
 
 ### Retail [code]
 - Ped toucher (`sub_82E38FB8`, the block after the direction): the ped thresholds `081F978F8706D77B` /
@@ -1890,7 +1889,7 @@ Peds carried their hand props but never used them, so the phone ring, the call l
   walking peds now follow path corners quickly instead of arcing slowly.
 
 ## Ped normal maps: the RGB layout (2026-10-16)
-- **Problem (user: ped lighting in the recomp is much smoother; ours shows rough, blocky
+- **Problem (ped lighting in the recomp is much smoother; ours shows rough, blocky
   dark patches, mainly on the shadowed side; research b171, verified):** the
   living-world model exporter read every normal map as retail's two-channel layout (x in alpha, y in green). Ped normal
   maps are DXT1 (rx2 format 82): no alpha, so x came out 1 and z 0 for every texel. The installed `female_adult_1.glb`
@@ -2085,7 +2084,7 @@ From the stuck-ped research for the laptop session 2026-10-17 (b175, b176):
 
 ## On foot: peds give when run into, benches are walked over, a pushed seat throws its ped off (2026-10-17)
 
-- **Report:** laptop session game-20261017-195628 (build 17b3d0d), the user reported: peds are too solid when run
+- **Report:** laptop session game-20261017-195628 (build 17b3d0d), reported in play: peds are too solid when run
   into and should be a little easier to push; running into a bench put the skater through it instead of over it,
   while in retail they walked over the same bench at running speed; in retail a pushed bench bumps seated peds
   physically and knocks them off the seat, rather than making them stand up.
@@ -2308,7 +2307,7 @@ From the stuck-ped research for the laptop session 2026-10-17 (b175, b176):
   (legs in shallow water), or where no water triangle was found is not in the log. Added `PED_PLUGIN_WATER_REST` once
   per stop of a moved seat prop: its water state, the lowest seat, and the nearest water surface within 5 m above or
   below it, next to the rule's own window (`water_above`, `water_max_depth`). The next session decides the fix.
-- **The logs decide (2026-10-25, USER-ASKS 334):** every `PED_PLUGIN_WATER_REST` line of the sessions since
+- **The logs decide (2026-10-25):** every `PED_PLUGIN_WATER_REST` line of the sessions since
   2026-10-19 (12 session logs, laptop and desktop) read:
   - Aletown canal (DownTown map; laptop 2026-10-19 18:04, benches C8 / C9 / CA8888659E2DCE6F): at rest the lowest seats at y 9.62
     to 9.70, the canal surface at 8.934 [log]: legs in the water, seats 0.69 to 0.77 m over it, so `water_above` 0.05
@@ -2337,14 +2336,14 @@ From the stuck-ped research for the laptop session 2026-10-17 (b175, b176):
   waypoint_sit ... (dropped)` (before the grab, among `DMO_STREAM` evictions), its brain went on to a greet, but every
   later `PED_STILL` kept the position and the clip `NPC_SIT_IDLE03_N_0_CYC`, and bumps logged
   `PED_BODY_CONTACT_NO_REACTION ignore_standing=true`. A ped on a second bench jumped off as it should.
-- **Retail:** the user confirmed a seated ped stands up before it leaves the seat. `motiongraph_sit.xml` [data, b84]
+- **Retail:** in retail play a seated ped stands up before it leaves the seat. `motiongraph_sit.xml` [data, b84]
   leaves SittingCyc to Sit2Stand on "HasIntent StandUp" or "not HasIntent Sit".
 - **Cause (ours):** the Sit motion holds the sit cycle until the packet's `StandUp` stage (`plugin_motion.rs`). The
   seat-drop path (`peds.rs`, "(dropped)") released the waypoint but never let the body leave the hold.
 - **Change:** on that drop, a ped still in the sit cycle marks its plugin motion run orphaned, the same path as a
   packet that ends mid-clip, so the hold releases and Sit2Stand plays (`PED_PLUGIN_MOTION ... seat dropped while
   seated, standing up`).
-- **Verification:** committed and pushed with #52 (the full skate-game suite passes on every later push); not play-tested.
+- **Verification:** in `hails-additions` (the full skate-game suite passes on every later push); not play-tested.
 
 ### Follow-up: the plugin graph ends its behaviors (2026-10-19)
 
@@ -2368,7 +2367,7 @@ From the stuck-ped research for the laptop session 2026-10-17 (b175, b176):
 
 ## The chase line on the HUD: "ZAP!", "Tazed!", "BAM!" (2026-10-19)
 
-- **Ask (user, 2026-10-19):** port the taser's player-side feedback. Retail has no tased animation for the player
+- **Ask (2026-10-19):** port the taser's player-side feedback. Retail has no tased animation for the player
   (b248: the takedown wipeout); its one extra is a HUD line.
 - **Retail [code, Ghidra]:** the hit calls the chase manager's slot +64 `826B4FC0` with (1, 1) for a taze and (1, 0)
   for a takedown. It looks up the HUD component `"central"`, rolls `rand() % 101 * 0.01` and posts a language id
@@ -2397,7 +2396,7 @@ From the stuck-ped research for the laptop session 2026-10-17 (b175, b176):
 - **Tests:** `chase_messages_follow_retails_bands` (skate-core), `a_taze_line_shows_its_text_and_plays_the_default_sound`
   (data-gated: load, show, label text, the default sound, 90 frames), tool tests for the HUD install.
 - **Open:** who sends the chase-over line (first argument 0); the line's on-screen look is not play-tested.
-- **Fix 2026-10-19 (laptop session 10:16, user: garbled text appeared after the ped got angry and attacked, and
+- **Fix 2026-10-19 (laptop session 10:16: garbled text appeared after the ped got angry and attacked, and
   it stayed on screen):**
   - Retail [code]: the post `82663F38` resets the shown-message counter (`+0xBC` = 0) and sets the active flag
     (`+0xC0` = 1); the central HUD update `82664550` adds one per update and at 180 (`0xB4`), or when `82663E40`
@@ -2416,7 +2415,7 @@ From the stuck-ped research for the laptop session 2026-10-17 (b175, b176):
 
 ## The alert over a ped that warns or chases you (2026-10-19)
 
-- **Ask (user, 2026-10-19):** the alerts over a ped's head when they are angry (yellow) and when they
+- **Ask (2026-10-19):** the alerts over a ped's head when they are angry (yellow) and when they
   are chasing or tazing (orange-red); the notification is somewhat "sim style".
 - **Retail (research b191, 2026-10-17; re-checked in Ghidra 2026-10-19):** a screen-space HUD sprite, retail's
   "ChaseArrow" manager. The graph op `SendChaseStateMessage` (`826A77A8`) posts {ped, state} for a player target:
@@ -2481,7 +2480,7 @@ Open: the branch that sets brain+3277 bit 0x04 in Colliding Begin (`8269DA00`, `
 reaction; recomp traces proposed in b317 / b318 (not run).
 
 ## A failed takedown keeps its stored reaction, and may trip (2026-10-19)
-- **Problem:** ask 78 follow-up: during a takedown attempt ours dropped every contact (the target's touch decides the
+- **Problem:** during a takedown attempt ours dropped every contact (the target's touch decides the
   takedown, correct; anyone else's contact was played at once or lost), and a failed takedown never tripped.
 - **Retail** ([code] Ghidra + recomp, research b326; design
   research b329): AttemptTakeDownTargetable Begin `826A49D8` clears the
@@ -2577,7 +2576,7 @@ after more than 5 expiries); the reader of `[ped+0x1714]+0xD4` is not found. b37
 LyingDown keeps the stored Begin direction, Crouched and Standing take the new hit's direction.
 Recomp measurement (2026-10-19, research b359 section 9) [trace]: retail's ped probe
 length L is 1.6 m (probe settings +16, every call seen; the retry scale 4.0). A hit and the mover update's calls were
-not captured (the hook crashed the recomp during the teleport's level load); not needed further, since the user confirmed retail peds always stand on the floor.
+not captured (the hook crashed the recomp during the teleport's level load); not needed further, since retail peds always stand on the floor in play.
 
 ## Peds get hit again while down, and stand on the floor everywhere (2026-10-19)
 - **Knock-down state machine (b372, b373)** [code + data]: a knocked-down ped now follows retail's PedestrianColliding
@@ -2592,7 +2591,7 @@ not captured (the hook crashed the recomp during the teleport's level load); not
   Not play-tested. Open: the reader of `[ped+0x1714]+0xD4`.
 - **Ground probe (b359, b358)** [trace]: the drawn ped's ground cast now uses retail's measured probe length 1.6 m
   both ways, then the 4x retry with retail's shape (a cast up to find a ceiling, then down from below it). Before,
-  the upward reach was 0.2 m, so peds on navmesh up to 4.3 m under a road were drawn sunk; user 2026-10-19: peds
+  the upward reach was 0.2 m, so peds on navmesh up to 4.3 m under a road were drawn sunk; 2026-10-19: peds
   never sink into the ground (retail outcome). Not play-tested; `PED_FLOATING` logs any gap.
 
 ### Warn skipped after bump 2 (laptop session 2026-10-20, research b393; log and code verified)
@@ -2744,9 +2743,9 @@ The body (group 11, `sub_82E268C8`) has three capsule parts, measured in the rec
 
 Body A (retail `sub_82E38400`, group 9; b146 radius / half length / mass, b342): one upright capsule from the ped root. Retail pairs group 9 with the static map, cars (8) and DMOs (12..14), never with the skater or another ped (the collision-type table `40122C30`, read in the recomp, b342 section 7). Ours: props meet it through the pusher rule skater volumes use (`PropDynamics::push_from_skater`) with its mass; cars still push the root through `vehicle_contacts` (retail's kind 2 does it through body A).
 
-Pushed props shove peds aside (2026-10-26, USER-ASKS 375 "When I hit a ped with the dumpster I came to a full stop, even though the ped was on the ground"; research b635, b636, b644). Retail [code]: body A is a finite-mass body in the solve, and the contact classifier `sub_82E38400` gives a prop touching body A kind 1 ("collision sliding", ped +5936 bit 0x40 from ped attribute `0xB168050B3E6FC967`: on for every generic ped type) when the contact is a side contact (`|up x n| > 0.45`, `0x8208E95C`) the ped faces into or moves into; the handler `sub_82E38FB8` then moves the ped's root to body A's solved X / Z (height kept, no stumble, no mood event). A prop never knocks a ped down (kind 0 on body B). Body A's pose (`sub_82E35160`): an upright capsule centered on the Spine1 bone's position (root rotation), so it drops with a knocked-down ped's spine; without a pose it sits at root + height / 2 + 0.2. Ours before: body A was rebuilt at the root every step with zero velocity, so it acted as a wall (the dumpster stopped dead). Ours now: the prop step reports each actor's solved body A displacement and velocity (`PropDynamics::take_actor_shoves`, the row reactions are displacements), `GamePhysics::ped_prop_shoves` carries them to `push_ped_proxies`, which moves a sliding ped's root by the shove when `slides()` holds and builds the next body A at the moved root with the solved velocity, centered on Spine1 when the rig has it (`PedProxy::centre_bone`, `unposed_height` 1.7 inferred, `unposed_lift` 0.2, `slide`, `slide_side`). Log line `PED_PROP_SHOVE ped=#<serial> by [dx, dz] at [...]`. Open: the contact normal's sign is inferred from logic (b636: it points into the ped); a ped hit from behind while walking away gets kind 0 and still stops a light prop, as retail's rule says; the per-type sliding attribute is not read (all ours are generic); the hold bits (0x40 / 0x80) and the +0.25 lift are not ported. Tests: `a_sliding_bin_shoves_a_ped_whose_body_a_follows`, `kind_one_needs_a_side_contact_the_ped_faces_or_walks_into`.
+Pushed props shove peds aside (2026-10-26; before, hitting a ped on the ground with a dumpster stopped the player; research b635, b636, b644). Retail [code]: body A is a finite-mass body in the solve, and the contact classifier `sub_82E38400` gives a prop touching body A kind 1 ("collision sliding", ped +5936 bit 0x40 from ped attribute `0xB168050B3E6FC967`: on for every generic ped type) when the contact is a side contact (`|up x n| > 0.45`, `0x8208E95C`) the ped faces into or moves into; the handler `sub_82E38FB8` then moves the ped's root to body A's solved X / Z (height kept, no stumble, no mood event). A prop never knocks a ped down (kind 0 on body B). Body A's pose (`sub_82E35160`): an upright capsule centered on the Spine1 bone's position (root rotation), so it drops with a knocked-down ped's spine; without a pose it sits at root + height / 2 + 0.2. Ours before: body A was rebuilt at the root every step with zero velocity, so it acted as a wall (the dumpster stopped dead). Ours now: the prop step reports each actor's solved body A displacement and velocity (`PropDynamics::take_actor_shoves`, the row reactions are displacements), `GamePhysics::ped_prop_shoves` carries them to `push_ped_proxies`, which moves a sliding ped's root by the shove when `slides()` holds and builds the next body A at the moved root with the solved velocity, centered on Spine1 when the rig has it (`PedProxy::centre_bone`, `unposed_height` 1.7 inferred, `unposed_lift` 0.2, `slide`, `slide_side`). Log line `PED_PROP_SHOVE ped=#<serial> by [dx, dz] at [...]`. Open: the contact normal's sign is inferred from logic (b636: it points into the ped); a ped hit from behind while walking away gets kind 0 and still stops a light prop, as retail's rule says; the per-type sliding attribute is not read (all ours are generic); the hold bits (0x40 / 0x80) and the +0.25 lift are not ported. Tests: `a_sliding_bin_shoves_a_ped_whose_body_a_follows`, `kind_one_needs_a_side_contact_the_ped_faces_or_walks_into`.
 
-A carried prop meets peds too (2026-10-27, USER-ASKS 387: "it went through one of the peds, which shouldn't happen", then "trapped a ped inside the dumpster"). Cause [code + log]: `PropDynamics::step_with_actors` skipped every actor contact for the held prop (the carrier's pushes fight the drag), so peds and NPC skaters met nothing either; session game-20261027-073605 has no shove during any dumpster carry. Change: only the local skater (the carrier) is skipped for the held prop; peds and other actors get the contact pass and its shove. Test `a_carried_bin_shoves_a_ped_instead_of_passing_through`.
+A carried prop meets peds too (2026-10-27; before, a carried dumpster went through peds or trapped one inside). Cause [code + log]: `PropDynamics::step_with_actors` skipped every actor contact for the held prop (the carrier's pushes fight the drag), so peds and NPC skaters met nothing either; session game-20261027-073605 has no shove during any dumpster carry. Change: only the local skater (the carrier) is skipped for the held prop; peds and other actors get the contact pass and its shove. Test `a_carried_bin_shoves_a_ped_instead_of_passing_through`.
 
 ### Ped proxies in the solve
 
@@ -2924,7 +2923,7 @@ Where a fleeing pedestrian runs (doc 26 "Ped behavior runtime"). Retail (TU3, ev
 
 ### Object flee
 
-A ped flees a prop moving at it (ask 374, 2026-10-26). Retail (TU3, evidence only; re-implemented; checked `82E2EDC0`, `82E2F018` and `82E2EF40` in Ghidra and the generated code, research b646/`):
+A ped flees a prop moving at it (2026-10-26). Retail (TU3, evidence only; re-implemented; checked `82E2EDC0`, `82E2F018` and `82E2EF40` in Ghidra and the generated code, research b646/`):
 - the gate (`82E2EDC0`): the flat distance from the ped to the prop's position squared is at most 64.0 (8 m, `0x820ED958`) and the prop's velocity squared at least 0.5625 (0.75 m/s, `0x822F915C`);
 - the lane (`82E2F018`): side = the prop's flat motion direction x up; the prop's four footprint corners (plugin object `0x8269B3D0` vt+0x94) give the lane's two edges along side (each at least 0, the prop's center); the ped's offset along side must lie strictly inside the lane widened by 0.75 m (`0x821814A0`) each way; then the ped must be ahead of the edge corner on its side: (ped - corner) . velocity > 0, flat;
 - the write (`82E2EF40`): all 17 want slots lose "needs addressing" (`& 0x7F`), then the flee slot (`brain+0x214`) gets the prop's handle and flags 0x80 (needs addressing, 0x40 cleared). No mood event, no roll: the ped graph's Flee state (`pedestrian_wanttoflee.xml`) takes it from there.
@@ -3013,7 +3012,7 @@ The graph op `SendChaseStateMessage` (`826A77A8`) posts {ped, state} for a playe
 
 ## Approach with no path
 
-(2026-10-22, research b515 / b516; found while looking into USER-ASKS 141 i)
+(2026-10-22, research b515 / b516)
 
 - **Retail [code, b515 / b516]:** ApproachWantTarget (`8269FDF0`) hands the target to the ped's mover, which ends in
   the NavPower bot path request (`82E957F8`). The path query (`82928BB0`, A* `82932CB8`) builds a path only when it
@@ -3030,8 +3029,8 @@ The graph op `SendChaseStateMessage` (`826A77A8`) posts {ped, state} for a playe
   radius term from the bot settings, and keeping the old path for a target off the mesh, stay open (b516).
 - **Tests:** `an_approach_goal_with_no_path_leaves_the_ped_standing` (skate-core nav tests). Not play-tested.
 
-## Chase reach check snaps like retail (2026-10-28, USER-ASKS 392, research b650, b653)
-- Problem (user, 2026-10-27): the ped does not give up the chase even though he cannot reach the player.
+## Chase reach check snaps like retail (2026-10-28, research b650, b653)
+- Problem (2026-10-27): the ped does not give up the chase even though he cannot reach the player.
 - Retail [code, b650]: there is no stall or path-failure give-up for a chaser. Near the chasee (5 m) the only exit is
   CannotReachChaseTarget, set by the mover's reach check (`82C465A8`) every 10 updates. That check snaps the ped and
   the destination with `82C46348` [code + data, b653]: the 3D-nearest walkable polygon point with no distance cap and
@@ -3047,7 +3046,9 @@ The graph op `SendChaseStateMessage` (`826A77A8`) posts {ped, state} for a playe
   still open (needs a route log in a session). Open: the polygon class test `82C47D60` (poly +0x2C nibbles >= 2),
   the in-polygon projection along the normal on slopes.
 
-## Scatter alarm (2026-10-28, USER-ASKS 381, research b654)
+<a id="scatter-alarm"></a>
+
+## Scatter alarm (2026-10-28, research b654)
 - Retail [code + data, b654; verified the writer and the reset in the recomp]: `sub_826C1348`, once per world
   step, reads the local player's PhysOut_Trick copy of the MotionGraph gesture block. The alarm byte (MG +5989) is
   written by `sub_8258FB30` (stw +3300 / stb +3305 / stb 1 +3304 on MG+0xA7C) from CharacterGesture (`82BAA320`) as
@@ -3062,8 +3063,8 @@ The graph op `SendChaseStateMessage` (`826A77A8`) posts {ped, state} for a playe
   Test `the_alarm_holds_while_raised_runs_180_s_and_is_off_in_zombie_mode`.
 - Inference: the byte clears when the gesture ends (our publication is None then), read from the reset setting id 37;
   the reset's caller is a table entry, not traced. Open: a Lua raise / clear call; one recomp check (SCATTEST hook,
-  a D-pad Down gesture near peds) would confirm the byte. User (2026-10-28), asked whether the D-pad Down gesture near
-  peds makes them run off in retail: "Yes that sounds correct." Multiplayer: the host owns the timer; with several players
+  a D-pad Down gesture near peds) would confirm the byte. From retail play (2026-10-28): the D-pad Down gesture near
+  peds does make them run off. Multiplayer: the host owns the timer; with several players
   retail reads only the local player (online is open). Not play-checked.
 
 ## Vehicle flee opt-in (2026-10-29, W8, research b656)
@@ -3071,7 +3072,7 @@ The graph op `SendChaseStateMessage` (`826A77A8`) posts {ped, state} for a playe
   (IVehicle `0x82C34050`) within 10 m (100.0 squared at 0x820ED57C, 3D) makes the ped flee when the flat dot of
   (car - ped) and the car's velocity is above 3.0 (0x82063B08): read literally, the car moving AWAY along the line.
   Then every want's active bit is cleared and the flee want takes the car (same write as the prop rule).
-- Direction (USER-ASKS 401, 2026-10-29): flee both ways, as an opt-in for testing.
+- Direction (2026-10-29): flee both ways, as an opt-in for testing.
 - Change: skate-core `object_flee::VehicleFleeParams` / `flees_vehicle` (either direction past the dot); opt-in "Ped
   Vehicle Flee" (overlay Opt-Ins, `SKATE_PED_VEHICLE_FLEE=1`, off by default) sets `ped_brain.vehicle_flee.enabled`;
   `think_peds` raises the flee want after the prop rule (log `PED_FLEE_VEHICLE`); cars are want targets (entity type
@@ -3081,7 +3082,7 @@ The graph op `SendChaseStateMessage` (`826A77A8`) posts {ped, state} for a playe
 - Open: retail's gates IVehicle vf+0x60 and the ped's vf+200 (not read); the non-flee branch (a ray test of the car's
   4 corners from 1.5 m up along the ped's heading, 4.0 x lookahead, 0.4 / 0.09 thresholds, "Avoid" event) is decoded
   in b656 but its consumer is not found, so the steer-around is not ported.
-- Play report 2026-11-04 (ask 497): with the opt-in on, peds flee cars from too far, e.g. running on a sidewalk next
+- Play report 2026-11-04: with the opt-in on, peds flee cars from too far, e.g. running on a sidewalk next
   to the road while cars pass. The dot is not normalized (meters times m/s), so a car within 10 m moving at road speed
   passes the 3.0 threshold almost whatever its line; the unread gates above are the likely retail filter. The log
   line now carries `car_at`, `dist`, `speed`, `dot` and `branch=away|toward`, so the next session shows which cases
@@ -3096,7 +3097,7 @@ The graph op `SendChaseStateMessage` (`826A77A8`) posts {ped, state} for a playe
 - Change (2026-11-04): `object_flee::flees_vehicle_gated` checks both gates first; `think_peds` passes
   `road_under(state.roads, ped)` for A and the car's `Car::held` (from `TrafficState`) for B. The entered-on-red half
   of B is not ported (it is not ported anywhere yet). Mod keys `ped_brain.vehicle_flee_require_on_road` and
-  `vehicle_flee_require_flagged` (both true, retail). The "toward" direction stays the opt-in's choice (ask 401). Test
+  `vehicle_flee_require_flagged` (both true, retail). The "toward" direction stays the opt-in's choice. Test
   `only_a_ped_on_the_road_flees_a_held_car`.
 - The steer-around [code, research b822, `.local/research/b822-ped-vehicle-steer-around.md`]: `82E37518` runs the
   modifier for cars within 4.0 m of the ped (the vehicle manager's query, so the 10 m flee test may in practice be
@@ -3158,7 +3159,7 @@ retail ends through group vfn24 without a line); the host emits `PedEvent::Chase
 updated. The line roll is now seeded once per run from the clock (a fixed seed made most takedown lines in the logs
 CAUGHT_2; presentation only). Not seen in game. Open: a data table for the chase message ids and bands (mods).
 
-## Peds watch the skater: Spectate, recognition and the look-at stack (2026-11-12, PR 68 ask 611)
+## Peds watch the skater: Spectate, recognition and the look-at stack (2026-11-12)
 
 **Retail.** Research b88 (graphs and behaviors), b157 (the skater event feed), b1018 (the look-at stack's consumer and IsSkaterSessioning).
 - `Spectate` (`826A0140` / `826A0158` / `826A0500`): the ped stands still; the skater's current sequence score above `shortCheerThreshold` (graphs: 50) starts a short cheer (3..7 s), above `longCheerThreshold` (400) a long one (until the cheer clip ends), after a random 0..0.5 s delay with the `SpectateCheerPositive` gesture; speech 24 / 23 while cheering, 25 at a bail (cutting a cheer), 26 at the End when bored. Every cheer or bail resets the boredom timer (`boredomTime`, ctor 60 s, graphs 15 s); `SpectatorIsBored` = boredom timer out. After a cheer the ped ignores the feed for `waitTimeAfterCheer` (2 s).

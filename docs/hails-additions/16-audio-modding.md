@@ -5,15 +5,15 @@ retail posts / globals / read-only MixMap (R3a), observe-only audio events (R5) 
 modding PR (upstream #36, folded into #32 on 2026-10-04 together with #43), which builds on the rest of #32 (the native audio engine) and doc 15 (the world-object surface).
 Speech is included. Without audio mods the game sounds exactly as before: every phase was checked byte for byte
 against the headless end-to-end renders (below). The deferred items were built as follow-up work, which also landed in #32
-(2026-10-04, sections H–L): mod WAVs through the native mixer (H), tuning writes at run time
+(2026-10-04, sections H to L): mod WAVs through the native mixer (H), tuning writes at run time
 (I), mod emitters and reverb zones as world-audio objects (J), declarative mute / replace / layer rules (K); each
 proven byte-identical without mods, with its open questions in L. The third pass (section M) builds
 the rest of the "Later" list: content changes hot-swapped without a restart (L1), writable MixMap inputs (L2), own
 MixMap instances for world objects (L3), mod Csis projects (L4), a seedable audio random state (L5), `audio.json`
 hot reload while the mod runs (L7), offsets in the owner's axes and moving emitters.
 
-The guide (sections A–G, and H–L for the follow-up) says what a mod can do and how. The design and research it was built from follow (sections
-0–4, unchanged apart from status notes).
+The guide (sections A to G, and H to L for the follow-up) says what a mod can do and how. The design and research it was built from follow (sections
+0 to 4, unchanged apart from status notes).
 
 ---
 
@@ -106,7 +106,7 @@ Identities and what each section does:
 | `tuning.player / world / bus / grain` | section + field path | field merges onto the install's tuning sections (e.g. `world.ped_objects` body-fall ids / tazer time, `world.speech_voice` peak filter / echo delay, `world.speech_tuning`); only fields the install has; arrays take decimal index keys; numbers replace numbers. An overlay whose merged tuning does not read back is left out whole. |
 | `maps.<stem>` | map stem + field | see C. |
 
-Files are checked when the mod starts (and by `check_mod`): WAVs must be PCM16, 1–2 channels, 8–48 kHz, at most 30 s
+Files are checked when the mod starts (and by `check_mod`): WAVs must be PCM16, 1 to 2 channels, 8 to 48 kHz, at most 30 s
 (beds 600 s, wheel / grain streams 60 s); `.abk`, `.splc`, `.mxb` and `.grain` files must parse. Limits: 64 MiB of PCM
 per mod and 256 MiB for all running audio mods, 512 sample replacements, 64 banks, 1024 files and 4096 records per
 mod. License note: overlays reference retail identities (names, keys, slot numbers); mods ship their own audio.
@@ -269,7 +269,7 @@ Verification:
 
 Open questions / later: a bank-level hot swap instead of the restart (done: M1). (Crossfade layouts for mod crossfade banks
 are closed below; tuning writes at run time, mod emitters and reverb zones, mod WAVs through the native mixer and
-the mute / replace / layer rules are built on the follow-up branch: H–L.)
+the mute / replace / layer rules are built on the follow-up branch: H to L.)
 
 ### Closed after review (2026-10-04)
 
@@ -343,7 +343,7 @@ reference (`m2`) after them (`m3`, and `m4` with the final tree); all suites pas
 game's `game_audio::` tests with ignored and every private-data variable, skate-mods apart from the known missing
 Skyline GLB), `check_mod --install` passes the three shipped / dev audio mods with 0 warnings, `cargo build --locked`.
 
-In-game log check (muted, the branch's own staged build, about 60–75 s each, no input):
+In-game log check (muted, the branch's own staged build, about 60 to 75 s each, no input):
 - DownTown with `audio-content-test`: the overlay merged (0 conflicts, 0 warnings, 0 rejected), the native runtime
   started once (after the first mod scan, no restart), map audio `["retail", "mod"]` with crossfade bank `DEV_fade`,
   `AUDIO_AMBIENCE crossfade layouts DEV_fade: Declared, groups [1..7]`, the spawn walk-in crossed zones and played
@@ -353,12 +353,12 @@ In-game log check (muted, the branch's own staged build, about 60–75 s each, n
 - DownTown without it: map audio `["retail"]`, `crossfade layouts Main_Ambience_Crossfade_DT: Program, groups [1..7]`,
   the same transition played `crossfade Main_Ambience_Crossfade_DT group 2 level 1.75`, the retail bed.
 - format-demo with `audio-example`: overlay merged, map audio `["mod"]`, `AUDIO_RANDOM set example_chimes`, a chime
-  every 4–8 s (`AUDIO_RANDOM fire EXAMPLE_chime`); without it: map audio `["none"]`, no sets. (Pops need input: the
+  every 4 to 8 s (`AUDIO_RANDOM fire EXAMPLE_chime`); without it: map audio `["none"]`, no sets. (Pops need input: the
   pop / land tags are covered by the data-gated tests, and `land` showed in the DownTown run.)
 
 ## H. Mod WAVs through the native mixer (the default, capability `audio` = 3)
 
-Status: built on `audio/moddability-2` (2026-10-04, after the first modding cut, then PR #36; all now in #32). **Native is the default** (user decision
+Status: built on `audio/moddability-2` (2026-10-04, after the first modding cut, then PR #36; all now in #32). **Native is the default** (decided
 2026-10-04; it was opt-in until then): every `sdk.audio.play` goes through the game's mixer unless the
 sound says `native = false` (the Bevy voice, exactly as before).
 
@@ -502,7 +502,7 @@ sdk.world_audio.remove('cave')
   send, pan, pitch, low-pass, the patch as selector), redelivered every frame, released when the listener leaves.
   The bank must be in the audio (a retail bank, or one a content overlay adds with `add.banks`); an unknown bank is
   a command error.
-- **Emitter states (user decision 2026-10-04: retail has no modding, so "not like retail" does not apply; separate
+- **Emitter states (decided 2026-10-04: retail has no modding, so "not like retail" does not apply; separate
   slots are the default):** retail has 5 emitter states (`CSTATEMGR_Emitter`, the MixMap's 5 Emitter
   instances). **Default `"extra"`: published emitters take their own instances of the private MixMap (H)**, so the
   map's emitters keep all 5 and every mod emitter in reach plays (up to the 32 instances shared with native mod
@@ -586,7 +586,7 @@ per mod the `audio.json` rules, then the runtime ones, by key). 32 rules per mod
   evaluates a position before its words are read, as for every native mod voice): at most two game frames after
   the request. Each rule has a ring of 4 voices.
 
-**Where the rule's sound plays** (user decision 2026-10-04: positional, and a mod chooses the position where that
+**Where the rule's sound plays** (decided 2026-10-04: positional, and a mod chooses the position where that
 audio plays; until then it played centered). `play.at`:
 
 | `at` | position | fields |
@@ -643,7 +643,7 @@ data-gated `mod_voices::tests::a_positional_rule_sound_plays_at_its_owner` (a re
 validation: the WAV is read and counted), `audio_rule_commands_deserialize_and_validate`. No-mod e2e bench:
 byte-identical to run `m2` (84 outputs).
 
-## L. The follow-up (H–K): implementation, verification, open questions
+## L. The follow-up (H to K): implementation, verification, open questions
 
 Problem: after the first modding cut (then PR #36, now part of #32) a mod could still not route its own sounds through the game's mixer, change tuning
 while it runs, add emitters or reverb zones, or change the game's own sounds. Root cause: mod WAVs had only the Bevy
@@ -672,7 +672,7 @@ Changes (branch `audio/moddability-2`, then PR #43, on top of the PR #36 branch;
   F9 tuning writes, F10 emitter + reverb zone, F11 a mute rule, `audio.json` `rules.pop_click`.
 
 Verification: the headless e2e bench (13 scripted scenarios and 4 whole sessions, the 60 Hz host and 300 fps; 84
-renders and voice logs) is byte-identical to the PR #36 head's run after every step (S1–S4); the tests named in H–K;
+renders and voice logs) is byte-identical to the PR #36 head's run after every step (S1 to S4); the tests named in H to K;
 all suites (skate-audio with ignored, game_audio with ignored and the private-data env, skate-mods, the build).
 The three defaults (2026-10-04): the bench on the branch head before them (run `h0`, after the merge of the PR #36
 branch) and after them (run `p1`) is byte-identical, 84 of 84 (26 scenario renders and voice logs at the 60 Hz host
@@ -684,22 +684,22 @@ private-data env (61 data-gated, all passing; `SKATE3_ASSET_ROOT` for the rig te
 0 warnings, 0 conflicts. Not checked in game yet: the Skyline car's and the dev mod's sounds on the native path
 (levels differ from the Bevy voices), the positional rule sounds by ear.
 
-Decisions (the user, 2026-10-04; the six questions the first cut was built with, each answered):
+Decisions (2026-10-04; the six questions the first cut was built with, each answered):
 1. **Mod emitters get their own emitter instances by default** (J): `"mod_emitter_slots"` defaults to `"extra"`;
-   `"shared"` (retail's 5 with the map's emitters, first reached first served) stays selectable. The user's decision: retail
+   `"shared"` (retail's 5 with the map's emitters, first reached first served) stays selectable. Decision: retail
    has no modding, so "not like retail" does not apply; separate slots are the default.
 2. **Mod WAVs go through the native mixer by default** (H; spec L6): no `native` field = native (a Bevy voice when the
    native audio is missing or its 24 voices are taken), `native = false` = the Bevy voice, `native = true` = native
-   only. The user's decision.
+   only.
 3. **Rule sounds are positional, and the mod chooses where** (K): by default at the owner of the game's sound,
    following it, with the owner's retail reach; `play.at` = `owner` (+ `offset`) / `world` (+ `position`) /
-   `centre`, `play.falloff` for the reach. The user's decision: positional, and a mod
+   `centre`, `play.falloff` for the reach. Decision: positional, and a mod
    chooses the position where that audio plays.
 4. **Tuning patches are kept across map changes** (I), as built (globals are still restored at a map change).
 5. **A muted request is still an event row** (K), as built: a "custom pop" mod mutes `pop` and still sees the pops.
 6. **Empty / rules-only overlays don't restart the sound** (K), as built.
 
-Implementation of 1–3 (2026-10-04, on `audio/moddability-2`):
+Implementation of 1 to 3 (2026-10-04, on `audio/moddability-2`):
 - 1: `game_audio/mod.rs` (`ModEmitterSlots` default `Extra`, `mod_emitter_slots()` with the
   `SKATE_AUDIO_MOD_EMITTER_SLOTS` override either way), `emitters.rs` (reads it), `world_audio.rs` docs.
 - 2: `skate-mods` `audio.rs` (`native: Option<bool>`, `DEFAULT_REACH`, `wants_native`), `api.lua` (passes `native`
@@ -714,7 +714,7 @@ Implementation of 1–3 (2026-10-04, on `audio/moddability-2`):
   F10's emitter on its own instance (the default), F11 adds a landing replaced by a beep at a fixed world spot,
   `audio.json` `pop_click` at the owner and `honk_beep` 1.5 m above each honking car.
 
-## M. The third pass: hot swap, MixMap inputs and instances, Csis projects, seed, hot reload (L1–L5, L7)
+## M. The third pass: hot swap, MixMap inputs and instances, Csis projects, seed, hot reload (L1 to L5, L7)
 
 Status: built on `audio/moddability-2` (2026-10-04, on top of H to K); landed upstream with PR #32 (merged 2026-10-06). With these
 the "Later" list of section 3 is done (L6, native routing by default, was done in H). Capabilities: `audio` = 4
@@ -803,7 +803,7 @@ Global + 16 Traffic + 16 Pedestrian instances, Global inputs copied from the gam
 retail pools never see them. `world_sources::pre_in / post_in` take the MixMap and pool sizes (the game's host passes
 its own: unchanged). NPC skaters stay in retail's Player slot (open, M9 Q1).
 
-**The default for mods (user decision 2026-10-04, M9 Q2: it should match the mod emitters, whose default is
+**The default for mods (decided 2026-10-04, M9 Q2: it should match the mod emitters, whose default is
 separate slots because "not like retail" does not apply to modding; capability `world_audio` = 4):** a
 mod's car or ped takes its own instance unless it asks otherwise, as its emitters do (J):
 
@@ -930,7 +930,7 @@ Verification: `mod_voices::tests::offsets_turn_with_the_owner`, `mod_rules::test
 
 ### M8b. Automated in-game check (the dev mod's `autotest` setting, 2026-10-04)
 
-Problem: checking H–M in game needed a person in DownTown pressing F5–F11 and Digit1–6. Change (dev mod only,
+Problem: checking H to M in game needed a person in DownTown pressing F5 to F11 and Digit1 to 6. Change (dev mod only,
 `mods/audio-content-test`, no engine code): mod settings `autotest` (off by default), `autotest_step` (s per step),
 `autotest_gap` (quiet s before each step), `autotest_quiet_step` (s per silent read-back step, default 3),
 `autotest_muted` (shows "MUTED TEST" on its HUD). With `autotest` on, once
@@ -956,7 +956,7 @@ minimized by default or audible (15 s steps, 3 s gaps), edits / reverts the copy
 game after `AUTOTEST done` and tabulates the lines; a second pass with the mod disabled asserts retail (`Map audio
 DownTown: ["retail"]`, the retail crossfade bank, no overlay, the install's 9 Csis projects, no mod log line).
 
-Easier to follow (2026-10-04, after the user's audible run: the user reported the autotest stuck after teleporting
+Easier to follow (2026-10-04, after a run with sound: the autotest looked stuck after teleporting
 the camera; the mod kept running, but the parked camera showed a still picture for steps 1-3, step 2 (F5) made no sound
 and nothing on screen showed progress; and the beep kept playing after the runner said it stopped it, because the
 camera was still there: the map emitter kept beeping while the camera stayed near it). Changes, still dev
@@ -995,8 +995,8 @@ Fixed the same day (cc190888): `events_frame` takes the ids from the running pla
 
 1. **Own instances for NPC skaters** (L3): their host runs a whole skater's components and its own grain bed per
    Player-slot instance (the runtime has one NPC bed); left in retail's Player slot. Wanted?
-2. **Own-instance default for mod cars / peds**: answered 2026-10-04, the user agreed it should match
-   (the mod emitters, own by default; before that the user ruled that "not like retail" does not apply to modding,
+2. **Own-instance default for mod cars / peds**: answered 2026-10-04, it should match
+   (the mod emitters, own by default; "not like retail" does not apply to modding,
    so separate slots are the default). Own instances are the default for a mod's cars and peds, `slots = 'shared'`
    opts into retail's pools; a full private pool lets the nearest play and the rest wait (M3).
 3. **The restart fallback**: a mod replacing the MixMap file or a grain recording still restarts the sound. The bed
@@ -1012,7 +1012,7 @@ Fixed the same day (cc190888): `events_frame` takes the ids from the running pla
 
 # Design and research (2026-10-03 / 04)
 
-The plan this was built from. Sections 0–3 are the design (2026-10-03); section 4 holds the research for the chosen
+The plan this was built from. Sections 0 to 3 are the design (2026-10-03); section 4 holds the research for the chosen
 scope: prior art, the engine facts each phase needed (file:line on the branch at a4ec831), the open questions and the
 refined plan. Line numbers drift; each reference also names the item.
 
@@ -1106,7 +1106,7 @@ Mod surface today (all features):
   (`world_speech.rs`). Retail edges (pop, land, grind on / off, bail) are detected inside the components, so
   hooks should be keyed on these retail identities, not re-detected from physics.
 - **No retail post / global access:** `Runtime::post / redeliver / release`, `Evaluator::class_id / global_id /
-  set_global / global` exist (`runtime.rs:92–109, 249–257`; `eval/mod.rs:297, 458, 471`) but nothing outside
+  set_global / global` exist (`runtime.rs:92 to 109, 249 to 257`; `eval/mod.rs:297, 458, 471`) but nothing outside
   `game_audio` reaches them.
 - **Mod WAVs bypass the native mixer**, although the mixer can already open direct voices on a bank's samples
   with a route (`Mixer::add_bank`, `open_direct`, `open_routed`, `set_bank_sample` `mixer.rs:326–469`).
@@ -1162,9 +1162,9 @@ Rules:
   emitter file + record index; tuning section + record name + field.
 - **Order between mods:** packages in mod-id order (the manager's `BTreeMap`), **first owner wins**, and a conflict
   is reported in the mod menu diagnostics (the same rule as graph gates, rig parts and input overrides:
-  "owned by another mod"). User decision Q4.
+  "owned by another mod").
 - **Validation before allocation** (`check_mod` too): schema with `deny_unknown_fields`; paths via
-  `valid_audio_path`-style checks; WAVs through `canonical_pcm_wav` (PCM16, 1–2 ch, 8–48 kHz). The duration cap is
+  `valid_audio_path`-style checks; WAVs through `canonical_pcm_wav` (PCM16, 1 to 2 ch, 8 to 48 kHz). The duration cap is
   30 s for samples, and longer only for `ambience` / `speech` takes, under the byte budget. `.abk` through
   `formats::Bank` parse (it already rejects opcodes ≥ 40 and bad block walks); `.splc` / `.mxb` / grains through their
   parsers. Budget per mod: 64 MiB of decoded PCM, 256 MiB in all; bounded counts (e.g. 512 sample replacements,
@@ -1266,7 +1266,7 @@ sdk.world_audio.spawn('cave', 'reverb_zone', {preset='<aud_reverb key or name>',
   (`emitters.rs` `update`). It goes through the reverb, buses and ducking like retail emitters. A `reverb_zone` joins
   `ReverbZones` in reach order (eVolumeType 5).
 - Emitter pool (Q3): **default = share retail's 5 Emitter states** (retail's rule: first reached is served first).
-  The option is extra MixMap Emitter instances only while a mod has emitters; instances 0–4 are unchanged.
+  The option is extra MixMap Emitter instances only while a mod has emitters; instances 0 to 4 are unchanged.
 - **Rust:** components `WorldEmitter { bank, patch, extent, core, volume, falloff }` and `ReverbZoneVolume
   { preset, extent }` on an entity with a `GlobalTransform`. The map's own records are spawned the same way at map
   load (or kept as data; the bridge merges both lists).
@@ -1360,7 +1360,7 @@ emitters, native WAV routing and rules would follow.
 
 ### Later
 
-All done (2026-10-04, branch `audio/moddability-2`): L1–L5 and L7 in section M, L6 in H.
+All done (2026-10-04, branch `audio/moddability-2`): L1 to L5 and L7 in section M, L6 in H.
 
 - **L1** bank-level hot swap instead of the runtime restart. Done: M1.
 - **L2** writable MixMap inputs (mod ducking through retail's controllers rather than a group multiplier). Done: M2.
@@ -1445,7 +1445,7 @@ File:line references are this branch (code base a4ec831).
 ### 4.2 Engine facts per phase
 
 **R1 content overlay**
-- *Shape:* `Library` (`game_audio/library.rs`) holds the install manifest (`Manifest` :298–333: ambience, grains,
+- *Shape:* `Library` (`game_audio/library.rs`) holds the install manifest (`Manifest` :298 to 333: ambience, grains,
   wheels, banks = WAVs by S10A slot, emitters, random_sets, zones, crossfades, regions, `aems` (projects, banks,
   mixmap, splice), grain / player / bus / world tuning). Unknown sections are ignored. Versions 3..=5 are accepted
   (:15).
@@ -1453,7 +1453,7 @@ File:line references are this branch (code base a4ec831).
   - every file is read through `Library::load` (:837), `clip` (:860, Bevy voices, cache keyed by relative path),
     `read` (:1005), `wheels_pcm` (:832), `splice_bank` (:1011), `bank_pcm` (:1020) and `bank_source` (:1027 →
     `BankSource`, one root, decoded on the prefetch worker);
-  - their consumers are `native::start_with` (native.rs:232–333), `ensure_bank` (:338), emitters, reverb zones,
+  - their consumers are `native::start_with` (native.rs:232 to 333), `ensure_bank` (:338), emitters, reverb zones,
     ambience, location sets, the grain bed and the world / NPC hosts.
 - *Merge point:* `Library::load_with(asset_root, overlays)`: the install manifest, then the overlays in mod-id order,
   with the first owner of an identity winning. Each file becomes an absolute path from its root (install or mod).
@@ -1461,13 +1461,13 @@ File:line references are this branch (code base a4ec831).
   - `BankSource` needs per-file paths, since a retail bank with one replaced WAV mixes roots;
   - the clip cache key must include the root;
   - replaced AEMS samples need new S10A headers. Voices take frames, rate, channels and loop start from the `.abk`
-    header (mixer.rs:129–174, 385–391; `Runtime::load_bank` runtime.rs:80–85), so a replacement WAV of another
+    header (mixer.rs:129 to 174, 385 to 391; `Runtime::load_bank` runtime.rs:80 to 85), so a replacement WAV of another
     length or rate would play wrong. Splice banks and the wheel streams already build their headers from the PCM
-    (splice/mod.rs:209–221).
+    (splice/mod.rs:209 to 221).
 - *Validation:*
   - `deny_unknown_fields` schema;
   - mod paths through `read_bounded` (skate-mods archive.rs:150);
-  - WAVs through `canonical_pcm_wav` (skate-mods audio.rs:76–139: PCM16, 1–2 channels, 8–48 kHz, ≤ 30 s, ≤ 8 MiB).
+  - WAVs through `canonical_pcm_wav` (skate-mods audio.rs:76 to 139: PCM16, 1 to 2 channels, 8 to 48 kHz, ≤ 30 s, ≤ 8 MiB).
     Ambience beds need a larger per-kind cap;
   - `.abk` / `.splc` / `.mxb` through the skate-audio parsers;
   - unknown identities are a warning, never an error.
@@ -1511,18 +1511,18 @@ File:line references are this branch (code base a4ec831).
     - field `33526BC9D1C36B4A` = the crossfade bank (only downtown, industrial, university).
   - The `world` rows point at that record through field `99D6E51C9E20A663`. Park variants (full / empty / tutorial)
     share their park's record. DLC rows point at the empty `default`.
-  - A map file `<stem>.skate` comes from `DIST_<stem>` (install.py:263–284). World rows carry `WorldStream =
-    DIST_<stem>`, and setup's spawn stage already joins them that way (map_starts.py:58–75).
+  - A map file `<stem>.skate` comes from `DIST_<stem>` (install.py:263 to 284). World rows carry `WorldStream =
+    DIST_<stem>`, and setup's spawn stage already joins them that way (map_starts.py:58 to 75).
 - Two ways in:
   - (A) a setup export: a `maps` table in the audio manifest (`audio_export.convert`). This takes one audio-group
     refresh. Leave the manifest version at 5: the table is optional, and a version bump would make older engines
     refuse the whole manifest.
   - (B) a run-time lookup in the collections the game already loads (`skate_data::collections::Collections`). No
     refresh.
-  - Either way the current code tables (`ems_file` / `ems_files` emitters.rs:35–74, `crossfade_bank`
+  - Either way the current code tables (`ems_file` / `ems_files` emitters.rs:35 to 74, `crossfade_bank`
     ambience.rs:45) stay as the test oracle for the 10 maps.
 - Custom maps today:
-  - `.skate` files in `<install>/maps` and `maps/private` (map_library.rs:10–29).
+  - `.skate` files in `<install>/maps` and `maps/private` (map_library.rs:10 to 29).
   - Audio keys everything on the file stem, so a custom map gets no emitters, zones, location sets, regions or
     crossfades. Surface audio (rolling, footsteps) works, since materials carry an audio surface id.
   - SKATE v12+ files have tagged extensions (`{tag, schema, payload}`, skate_map.rs:119; `WMET`, `RWCM` in use),
@@ -1531,15 +1531,15 @@ File:line references are this branch (code base a4ec831).
 
 **R3(a) posts, globals, MixMap read**
 - *API:*
-  - `Runtime::post / redeliver / release` (runtime.rs:92–114);
-  - `Evaluator::class_id / function_id / global_id` (eval/mod.rs:249–262);
+  - `Runtime::post / redeliver / release` (runtime.rs:92 to 114);
+  - `Evaluator::class_id / function_id / global_id` (eval/mod.rs:249 to 262);
   - `post` always succeeds, even with no bound bank; `release` is harmless on a dead node;
   - `set_global` notifies subscribers only on a change (:458); `global` (:471).
 - *Threading:*
   - The runtime is `Arc<Mutex<Runtime>>`. The audio thread renders one block per lock and the evaluator ticks
     there. The game thread posts between blocks.
   - The MixMap is game-thread state in `Native`, without a lock. Reads: `level / filter_hz / raw / pitch_4096`
-    (mixmap/mod.rs:426–461).
+    (mixmap/mod.rs:426 to 461).
   - Mod commands apply in `modding::apply`, which is unordered against `native::mixmap_frame`. Posts are therefore
     queued and drained at a fixed point of the host pass.
 - *Shared RNG:* every program draws from one generator (eval/mod.rs:143). A mod post that draws shifts every later
@@ -1579,7 +1579,7 @@ File:line references are this branch (code base a4ec831).
 
 1. **Mod emitters vs retail's 5 emitter slots** (a later phase):
    - share them (retail's first-reached rule);
-   - or add extra MixMap Emitter instances only while a mod has emitters (instances 0–4 unchanged).
+   - or add extra MixMap Emitter instances only while a mod has emitters (instances 0 to 4 unchanged).
 2. **Retail map list:** a setup export (one audio refresh) or the run-time collections lookup (no refresh). Both
    reproduce today's tables.
 3. **Custom-map audio:**

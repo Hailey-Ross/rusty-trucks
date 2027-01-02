@@ -49,13 +49,23 @@ pub(crate) struct Challenge {
     pub boundary: Volume,
     pub scoring: Volume,
     pub spot: Volume,
+    /// More spots that count like `spot` (one Skate 2 challenge has two).
+    #[serde(default)]
+    pub other_spots: Vec<Volume>,
     pub start: Start,
     /// The challenge locator (retail Location): center of the sign-up and discovery spheres (research b842 / b843).
     pub location: Start,
     pub sign_up_radius: f32,
     pub discovery_radius: f32,
     pub owned_points: i32,
+    /// 0: the challenge has one score.
     pub killed_points: i32,
+    /// A score must be above the target, not equal to it (the first Skate).
+    #[serde(default)]
+    pub beat_points: bool,
+    /// Riding into the boundary starts it where the skater is, without a sign-up (the first Skate).
+    #[serde(default)]
+    pub starts_in_boundary: bool,
     /// Retail `eChallengeTypes` (own the spot 9), inherited through the bank row's parents.
     #[serde(default)]
     pub challenge_type: Option<i32>,
@@ -75,6 +85,20 @@ pub(crate) struct Challenge {
     /// `SetManualAndWalkAsConnector` and its volumes (manual_connector.rs); exports before 2026-12-30 lack them (on).
     #[serde(flatten)]
     pub connector: crate::manual_connector::ConnectorRow,
+}
+
+impl Challenge {
+    fn starts_at(&self, point: [f32; 3]) -> bool {
+        self.starts_in_boundary && self.boundary.volume.shape.oriented_box().contains_point(point)
+    }
+
+    fn spots(&self) -> impl Iterator<Item = &Volume> {
+        std::iter::once(&self.spot).chain(&self.other_spots)
+    }
+
+    pub(crate) fn volumes(&self) -> impl Iterator<Item = &Volume> {
+        [&self.boundary, &self.scoring].into_iter().chain(self.spots())
+    }
 }
 
 #[derive(Deserialize)]
@@ -461,6 +485,8 @@ pub(crate) struct Run {
     /// The hand port, or the retail graph with Graph Challenges on (challenge_graph_ots.rs).
     pub ots: crate::challenge_graph_ots::OtsDriver,
     pub objectives: Objectives,
+    /// The first start's teleport has passed.
+    began: bool,
     tick_carry: f32,
     /// Inside the discovery sphere last frame (retail 8255BEB8 diffs it per frame); None before the first look.
     in_discovery: Option<bool>,
@@ -560,6 +586,8 @@ pub(crate) struct Challenges {
     pub records: crate::challenge_records::Records,
     /// Commands from the start, carried out by the next update.
     pending: Vec<Command>,
+    /// The challenge whose boundary holds the skater, for those that start by riding in.
+    inside: Option<String>,
     /// The challenge whose sign-up prompt shows, and the input batch last read for its press.
     signing_up: Vec<String>,
     /// The challenges offered in the open pick popup, by entry.
@@ -613,7 +641,7 @@ impl Challenges {
 }
 
 fn arm_volumes(volumes: &mut crate::trigger_volumes::TriggerVolumes, c: &Challenge) {
-    for v in [&c.boundary, &c.scoring, &c.spot] {
+    for v in c.volumes() {
         if volumes.get(&v.id).is_none() {
             volumes.map.push(crate::trigger_volumes::TriggerVolume::from_record(&v.volume));
         }
@@ -752,13 +780,13 @@ fn start_run(challenges: &mut Challenges, volumes: &mut crate::trigger_volumes::
             challenges.pending.extend(ots.start());
             // Own the spot runs its owned it rows (the killed it set has the same shape; which group retail swaps
             // in for the kill target is not read [inferred]).
-            let volumes = [&c.boundary, &c.scoring, &c.spot].iter()
+            let volumes = c.volumes()
                 .filter_map(|v| Some((v.name.clone(), u64::from_str_radix(&v.id, 16).ok()?))).collect();
             let data = c.objectives.as_ref()
                 .and_then(|o| crate::challenge_objectives::DataObjectives::new(&c.id, &o.owned, volumes, Default::default()));
             let objectives = Objectives { data, ..Default::default() };
             let bails_seen = challenges.bails_closed;
-            challenges.run = Some(Run { ots, challenge: c, objectives, tick_carry: 0., in_discovery: None, reel: Default::default(),
+            challenges.run = Some(Run { ots, challenge: c, objectives, began: false, tick_carry: 0., in_discovery: None, reel: Default::default(),
                 last_state: 0, bails_seen });
         }
         Err(e) => warn!("SKATE_CHALLENGE {e}"),
@@ -875,7 +903,7 @@ fn sign_up(
         && races.as_ref().is_none_or(|r| r.run.is_none()) && contests.as_ref().is_none_or(|c| c.run.is_none());
     let near: Vec<Offer> = if gameplay && idle && popups.signup_title.is_none() && challenges.picking.is_none() {
         let path = map.path.as_deref();
-        let mut offers: Vec<Offer> = challenges.on_map(path).map(Offer::from).collect();
+        let mut offers: Vec<Offer> = challenges.on_map(path).filter(|c| !c.starts_in_boundary).map(Offer::from).collect();
         offers.extend(ftl.as_deref().into_iter().flat_map(|f| f.offers(path)));
         offers.extend(races.as_deref().into_iter().flat_map(|r| r.offers(path)));
         offers.extend(contests.as_deref().into_iter().flat_map(|c| c.offers(path)));
@@ -884,6 +912,14 @@ fn sign_up(
     } else {
         Vec::new()
     };
+    let inside = challenges.on_map(map.path.as_deref()).find(|c| c.starts_at(feet)).map(|c| c.id.clone());
+    if gameplay && idle && inside != challenges.inside {
+        if let Some(id) = inside.as_ref().filter(|id| challenges.available(id)) {
+            info!("SKATE_CHALLENGE sign-up {id} (boundary)");
+            signed.write(ChallengeSignUp { body: crate::trigger_volumes::PLAYER.into(), challenge: id.clone() });
+        }
+        challenges.inside = inside;
+    }
     let ids: Vec<String> = near.iter().map(|c| c.id.clone()).collect();
     if ids != challenges.signing_up {
         info!("SKATE_CHALLENGE sign-up prompt {ids:?}");
@@ -1185,9 +1221,8 @@ fn update(
     let volume_event = |id: &str, enter: bool| {
         u64::from_str_radix(id, 16).ok().map(|volume| if enter { Event::TriggerEnter { volume } } else { Event::TriggerExit { volume } })
     };
-    let ours = [&run.challenge.boundary, &run.challenge.scoring, &run.challenge.spot];
     for (id, verb) in exited.iter().map(|i| (i, "exit")).chain(entered.iter().map(|i| (i, "enter"))) {
-        if let Some(v) = ours.iter().find(|v| v.id == *id) {
+        if let Some(v) = run.challenge.volumes().find(|v| v.id == *id) {
             info!("SKATE_CHALLENGE {} {verb} {}", run.challenge.id, v.name);
         }
     }
@@ -1200,7 +1235,7 @@ fn update(
         }
     }
     for id in &entered {
-        if *id == run.challenge.spot.id {
+        if run.challenge.spots().any(|v| v.id == *id) {
             run.objectives.spot_entered = true;
         }
         if let (Some(data), Ok(v)) = (run.objectives.data.as_mut(), u64::from_str_radix(id, 16)) {
@@ -1253,6 +1288,8 @@ fn update(
         let command = commands[i].clone();
         i += 1;
         match command {
+            // Riding in starts it where the skater is; only a restart goes back to the start.
+            Command::Teleport if run.challenge.starts_in_boundary && !run.began => run.began = true,
             Command::Teleport => {
                 info!("SKATE_CHALLENGE {} teleport to {} {:?} from {feet:?}", run.challenge.id, run.challenge.start.locator,
                     &run.challenge.start.matrix[3][..3]);
@@ -1282,7 +1319,7 @@ fn update(
             }
             Command::Evaluation(on) => run.objectives.evaluating = on,
             Command::ResetObjectives => run.objectives.reset(),
-            Command::SetPointRequirement(points) => run.objectives.requirement = points,
+            Command::SetPointRequirement(points) => run.objectives.requirement = points + i32::from(run.challenge.beat_points),
             Command::Complete(c) => finished = Some(c),
             Command::MarkIntroSeen => intro_seen = true,
             Command::SetHighScore(points) => high_score = Some(points),
@@ -1448,6 +1485,14 @@ mod tests {
     }
 
     #[test]
+    fn a_challenge_can_start_by_riding_into_its_boundary() {
+        let mut c = at("a", 50., 10.);
+        assert!(!c.starts_at([0., 0., 0.]));
+        c.starts_in_boundary = true;
+        assert!(c.starts_at([0., 0., 0.]) && !c.starts_at([50., 0., 0.]));
+    }
+
+    #[test]
     fn nothing_counts_while_scoring_is_off() {
         let mut o = Objectives { requirement: 1000, spot_entered: true, ..default() };
         assert_eq!(o.bank(5000, false), None);
@@ -1460,8 +1505,8 @@ mod tests {
         let m = |x: f32| Start { locator: "l".into(), matrix: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [x, 0., 0., 1.]] };
         Challenge { id: id.into(), family: "own_the_spots".into(), map: "DownTown".into(), title_id: None, title: None,
             description_id: None, description_arg: 0, objectives_enabled: false,
-            boundary: v.clone(), scoring: v.clone(), spot: v, start: m(0.), location: m(x), sign_up_radius: radius,
-            discovery_radius: 100., owned_points: 1000, killed_points: 1500,
+            boundary: v.clone(), scoring: v.clone(), spot: v, other_spots: Vec::new(), start: m(0.), location: m(x), sign_up_radius: radius,
+            discovery_radius: 100., owned_points: 1000, killed_points: 1500, beat_points: false, starts_in_boundary: false,
             challenge_type: Some(9), out_of_bounds_time: None, owned_display_time: None, killed_display_time: None,
             return_to_area_message: None, objectives: None, connector: Default::default() }
     }

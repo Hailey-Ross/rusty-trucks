@@ -168,7 +168,7 @@ volumes, switches and tracked bodies are also cleared when the world changes
 
 `sdk.camera.capture(key, {position={x,y,z}, look_at={x,y,z}, fov=radians,
 width=256, height=256})` creates or updates an offscreen camera. FOV defaults to
-70 degrees (in radians), range 0.2–2.5. Dimensions must be multiples of 16 between
+70 degrees (in radians), range 0.2 to 2.5. Dimensions must be multiples of 16 between
 64 and 512. Limits: 2 captures per mod, 4 overall. Bind a capture using
 `sdk.graphics.mesh_buffer(key, {capture="camera-key"})`, then write mesh geometry
 and UVs with the existing buffer methods. `texture` and `capture` are mutually
@@ -176,7 +176,7 @@ exclusive. Capture surfaces are excluded from capture views to prevent recursive
 render-target sampling. Clearing/resizing a capture updates its bound materials.
 Release it with `sdk.camera.clear_capture(key)`.
 
-`sdk.graphics.mesh(key, {path="model.glb", opacity=0.5})` supports opacity 0–1,
+`sdk.graphics.mesh(key, {path="model.glb", opacity=0.5})` supports opacity 0 to 1,
 including replication. Camera captures and volumes are local, mod-owned resources
 and are cleared when their mod stops or the world changes.
 
@@ -401,7 +401,7 @@ the engine.
 
 Joint entries expose their native names, zero-based IDs, parent/child parts,
 current angle limits, and override owner. `sdk.player.set_joint(joint.index,
-options)` replaces the calling mod's override. Limits are radians, 0.01–pi;
+options)` replaces the calling mod's override. Limits are radians, 0.01 to pi;
 `free_swing=true, free_twist=true` removes angular limits. Also set
 `drive_enabled=false` to suppress the child's animation drives. Linear attachment
 constraints remain intact: the limb becomes loose, not detached. Another mod

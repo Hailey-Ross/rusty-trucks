@@ -1,6 +1,6 @@
 # World shading parity: the retail 4-tap lightmap fetch and the fence render state
 
-Follow-up to [32](32-transparent-fences.md) (upstream #58, merged
+Status: in `hails-additions`. Branch `fix/fence-alpha` (off `main`). Follow-up to [32](32-transparent-fences.md) (upstream #58, merged
 2026-10-09).
 
 **Scope grew during the work.** This started as the remaining retail-parity items for the see-through fences
@@ -182,7 +182,7 @@ materials had cutoff -1, so nothing was alpha-tested; the shader's test compared
   comes from `render-parameters.json` (videoscreen 0.25, already exported; `incandescent.default` 1.0, unchanged).
   Render state (decoded from the recomp code): technique setter `sub_82CF1BE0`, depth 0 / blend 0 / raster 1, the same as
   baseincandescent (`sub_82CAED90`), so family 12's class fits. In retail the big park screens show a live view:
-  checked on the PS3 version in RPCS3 (user, 2026-10-09): the screens show the skater's view without the HUD. The recomp
+  checked on the PS3 version in RPCS3 (2026-10-09): the screens show the skater's view without the HUD. The recomp
   draws the static placeholder texture ("JUMBO TRON TEMP") instead. The live feed: see "Videoscreen live feed".
 - Lit signs: new family 18 (`INCANDESCENT_TRANSPARENT_FAMILY`), converter mapping and on-load upgrade like 17;
   the shader takes the family 12 path (`lin = d`) plus `m_params` and alpha = diffuse alpha. New render class
@@ -251,11 +251,11 @@ Python: `tools/asset_pipeline/test_environment.py` checks each shader's family.
   ([PULL-REQUESTS](PULL-REQUESTS.md)). The new and changed tests pass, and
   `retail_render::shader_tests::world_shader_validates_under_non_uniform_material_slots` validates the edited
   shader.
-- In game (user, 2026-10-09, Industrial Ghetto Spot, build with the 4-tap lightmap, fence render state and
+- In game (2026-10-09, Industrial Ghetto Spot, build with the 4-tap lightmap, fence render state and
   family 17): "after running around for a moment it looks much better on the fence. i can't really tell on the
   baked lighting but im probably just missing it." (The 4-tap average is a sub-texel softening, so a small
   difference is expected.)
-- In game (user, 2026-10-09, DownTown Aletown, build with traffic lights 19 / 20 and the retail light cycle):
+- In game (2026-10-09, DownTown Aletown, build with traffic lights 19 / 20 and the retail light cycle):
   "Yep the lights render now yay."
 - Not done: the cross-map regression check of the converter side (spawns, collision, map validation) needs a
   setup refresh, which was skipped (a refresh from this branch also rebuilds other setup groups of the shared
@@ -321,10 +321,10 @@ Tests: `video_screens.rs` (cadence at 30 / 60 / 144 / 240 fps, frustum and dista
 
 ## Open questions
 
-- Videoscreen feed camera (settled 2026-10-26, USER-ASKS 379): measured from the user's RPCS3 clip of Maloof
+- Videoscreen feed camera (settled 2026-10-26): measured from the user's RPCS3 clip of Maloof
   (clip of 2026-10-26 11:06, 0:15 / 0:17 / 0:45; research b643), the screen shows nearly the
   same framing as the gameplay view (same heading, lens and tilt; at most about 0.8 m pulled back), so the feed
-  keeps copying the gameplay camera (the user's decision: keep as is). The TU3 360 code has no second world camera for it
+  keeps copying the gameplay camera (decision: keep as is). The TU3 360 code has no second world camera for it
   (research b626 / b638). Resolution and update rate are still not measured.
 - Pass and sort order of the fence draws in retail is not traced yet (two recomp trace runs did not capture a
   fence apply; the bind slot is `sub_82CA5C60`, the per-frame renderer update `sub_827FF7D0`);

@@ -82,6 +82,9 @@ fn bound_for(surface: i32, soft: bool, has: impl Fn(&str) -> bool) -> Option<Bou
     }
     let m = rolling::member(surface, soft);
     let stem = if has(m.stem) { m.stem } else { rolling::member(surface, false).stem };
+    if !has(stem) {
+        return None;
+    }
     let tuning = if m.default_tuning { DEFAULT_TUNING } else { m.stem };
     let tuning = if has(tuning) { tuning } else { stem };
     Some(Bound { stem, tuning })
@@ -142,14 +145,17 @@ pub(crate) struct Bed {
 impl Bed {
     pub(crate) fn new(library: &Library) -> Option<Self> {
         let mut tunings = HashMap::new();
-        for &name in MEMBERS {
-            library.grain_whole(name)?;
-            tunings.insert(name, library.grain_tuning(name)?);
-        }
-        for &name in SOFT_MEMBERS {
+        for &name in MEMBERS.iter().chain(SOFT_MEMBERS) {
             if let (Some(_), Some(t)) = (library.grain_whole(name), library.grain_tuning(name)) {
                 tunings.insert(name, t);
             }
+        }
+        // A surface without its recording rolls silently (the first Skate has no smooth metal).
+        for &name in MEMBERS.iter().filter(|n| !tunings.contains_key(*n)) {
+            warn!("Game audio: no rolling recording or tuning for {name}");
+        }
+        if !MEMBERS.iter().any(|n| tunings.contains_key(n)) {
+            return None;
         }
         if let Some(t) = library.grain_default_tuning() {
             tunings.insert(DEFAULT_TUNING, t);
@@ -566,6 +572,10 @@ mod tests {
         assert_eq!(bound_for(2, true, |k| !k.ends_with("_soft")), b("concrete_rough_hard", "concrete_rough_hard"));
         assert_eq!(bound_of(&t, 9, true), b("metal_smooth_hard", "metal_smooth_hard"));
         assert_eq!(bound_of(&t, 8, true), None);
+        // An install without a member's recording: only that surface is silent.
+        let no_metal = |surface| bound_for(surface, false, |k| k != "metal_smooth_hard");
+        assert_eq!(no_metal(surface_of_tag(&t, 84)), None);
+        assert_eq!(no_metal(2), b("concrete_rough_hard", "concrete_rough_hard"));
         // Without the `default` collection, surface 0 plays the member's own tuning.
         assert_eq!(bound_for(0, false, |k| k != DEFAULT_TUNING), b("asphalt_rough_hard", "asphalt_rough_hard"));
         // The install's table wins over the decoded default (a mod's audio tuning can re-route a tag).

@@ -2,7 +2,7 @@
 //! Details: docs/hails-additions/26g-living-world-ped-interactions.md#ped-ai-graph-loading
 
 use crate::graph_runtime::{load_graph, LoadedGraph};
-use skate_core::living_world::peds::brain::PedOp;
+use skate_core::living_world::peds::{brain::PedOp, skate1_ops};
 use skate_data::state_graph::attributes::Attributes;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,21 +22,25 @@ pub(crate) struct PedGraph {
     pub graph: LoadedGraph,
     pub behaviors: Vec<PedOp>,
     pub conditions: Vec<PedOp>,
+    /// The first Skate's graph, read with its own operations.
+    pub first: bool,
 }
 
 impl PedGraph {
     pub fn load(root: &Path, relative: &str) -> Result<Self, String> {
         let graph = load_graph(root, relative)?;
+        let first = graph.binding.operations.iter().any(|o| o.name == skate1_ops::MARKER);
+        let parse = if first { PedOp::parse_first } else { PedOp::parse };
         let op = |operation: usize| {
             let o = &graph.binding.operations[operation];
             let attributes = Attributes::new(&graph.source.elements[o.element].attributes);
             let text = |k: &str| attributes.text(k).map(str::to_string);
             let float = |k: &str| attributes.get(k).map(|a| f32::from_bits(a.float_bits));
-            PedOp::parse(&o.name, &text, &float)
+            parse(&o.name, &text, &float)
         };
         let behaviors = graph.runtime.operations.behaviors.iter().map(|&o| op(o)).collect();
         let conditions = graph.runtime.operations.conditions.iter().map(|&o| op(o)).collect();
-        Ok(Self { graph, behaviors, conditions })
+        Ok(Self { graph, behaviors, conditions, first })
     }
 
     /// Operation names not ported yet, with how often the graph uses each.

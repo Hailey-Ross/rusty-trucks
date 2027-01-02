@@ -14,11 +14,29 @@ const PROGRAM_SHADERS: [&str; 2] = ["pedestrian_high_stamp", "pedestrian_low"];
 #[derive(Clone, Debug, Default, PartialEq, ShaderType)]
 pub(crate) struct PedParams {
     pub light: Vec4,
-    /// Normal map present, `i_params.x` (fade alpha).
+    /// Normal map present, `i_params.x` (fade alpha), ambient from `sh` instead of the literal.
     pub options: Vec4,
     /// Ambient literal (rgb).
     pub literals: Vec4,
     pub rows: [Vec4; 9],
+    /// Skate 2's ambient around the player.
+    pub sh: [Vec4; 9],
+}
+impl PedParams {
+    /// Skate 2's people take the map's ambient where Skate 3's take one color. Skips changes too small to see: every
+    /// write rebuilds a material.
+    pub(crate) fn needs(&self, light: Vec4, sh: Option<&[Vec4; 9]>) -> bool {
+        self.light != light
+            || sh.is_some_and(|sh| self.options.z == 0.0 || self.sh.iter().zip(sh).any(|(a, b)| (*a - *b).abs().max_element() > 0.01))
+    }
+
+    pub(crate) fn set_light(&mut self, light: Vec4, sh: Option<&[Vec4; 9]>) {
+        self.light = light;
+        if let Some(sh) = sh {
+            self.options.z = 1.0;
+            self.sh = *sh;
+        }
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -66,6 +84,7 @@ pub(crate) fn params(rows: &[[f32; 4]], light: Vec4, normal_map: bool) -> PedPar
         options: Vec4::new(f32::from(normal_map), 1.0, 0.0, 0.0),
         literals: Vec3::from_array(super::vehicle_material::AMBIENT).extend(0.0),
         rows: std::array::from_fn(|i| rows.get(i).map_or(Vec4::ZERO, |r| Vec4::from_array(*r))),
+        sh: default(),
     }
 }
 
@@ -102,5 +121,21 @@ mod tests {
         overrides.insert("character.livingworld_pedestrians_stamp".to_string(), vec![[0.0, 2.0, 0.0, 0.0]]);
         assert_eq!(material_rows(Some(&extras), &overrides).unwrap(), vec![[0.0, 2.0, 0.0, 0.0]]);
         assert!(material_rows(Some(&serde_json::json!({"shader": "pedestrian_high_stamp"})), &Default::default()).is_none());
+    }
+
+    #[test]
+    fn only_a_game_with_its_own_ambient_replaces_the_literal() {
+        let light = Vec4::new(0.0, 1.0, 0.0, 1.0);
+        let mut p = params(&[[0.0; 4]; 7], light, false);
+        p.set_light(light, None);
+        assert!(p.options.z == 0.0 && !p.needs(light, None));
+        let mut sh = [Vec4::splat(0.2); 9];
+        assert!(p.needs(light, Some(&sh)));
+        p.set_light(light, Some(&sh));
+        assert!(p.options.z == 1.0 && p.sh == sh && !p.needs(light, Some(&sh)));
+        sh[3].x += 0.005;
+        assert!(!p.needs(light, Some(&sh)), "too small to see");
+        sh[3].x += 0.05;
+        assert!(p.needs(light, Some(&sh)));
     }
 }

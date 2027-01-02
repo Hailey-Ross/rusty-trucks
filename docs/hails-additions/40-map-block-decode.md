@@ -1,7 +1,9 @@
 # 40. Map block decode: exact-size buffers (upstream PR #66)
 
-The change is JohnUzoka's PR [#66](https://github.com/SK8-ENGINE/skate-3-rust-engine/pull/66), taken unchanged with their
-authorship (its first three commits), plus a regression check.
+Status: in `hails-additions`. The change is JohnUzoka's upstream PR
+[#66](https://github.com/SK8-ENGINE/skate-3-rust-engine/pull/66), with their authorship. The first three commits came in
+unchanged (2026-10-21), with a regression check of ours on top; the rest of #66 (up to 7d707e8c) was merged later.
+The sections below describe the first three.
 
 ## Problem
 

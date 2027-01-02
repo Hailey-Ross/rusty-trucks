@@ -570,6 +570,8 @@ pub enum PedOp {
     UnsetIsReactingToMoodEventFlagOnEnd,
     /// Marker behaviors with no effect of their own (`AllowPedestrianJumping`: all no-op slots).
     Marker { name: String },
+    /// An operation of the first Skate's graph.
+    First(super::skate1_ops::Op),
     /// Not ported yet.
     Pending { name: String },
 }
@@ -582,7 +584,7 @@ impl PedOp {
         let timer = || timers::index(&text("timerName").unwrap_or_else(|| "TimedRangeRandom".into()));
         match name {
             "HasSpecificWantThatNeedsToBeAddressed" => PedOp::HasWantToAddress { want: want() },
-            "NeedsToBeginColliding" => PedOp::NeedsToBeginColliding,
+            "NeedsToBeginColliding" | super::skate1_ops::MARKER => PedOp::NeedsToBeginColliding,
             "IsPedestrianColliding" => PedOp::IsColliding,
             "PedestrianColliding" => PedOp::PedestrianColliding,
             "ShouldScatter" => PedOp::ShouldScatter,
@@ -781,6 +783,11 @@ impl PedOp {
             "KnowAboutChasers" | "AllowPedestrianJumping" | "IgnoreTakedownTargetNavRigVolume" => PedOp::Marker { name: name.to_string() },
             _ => PedOp::Pending { name: name.to_string() },
         }
+    }
+
+    /// An operation of the first Skate's graph: its own ones, then the shared ones.
+    pub fn parse_first(name: &str, text: &dyn Fn(&str) -> Option<String>, float: &dyn Fn(&str) -> Option<f32>) -> PedOp {
+        super::skate1_ops::Op::parse(name, text, float).map_or_else(|| PedOp::parse(name, text, float), PedOp::First)
     }
 
     pub fn is_pending(&self) -> bool {
@@ -1118,6 +1125,8 @@ pub struct PedBrain {
     pub nav_modifiers: BTreeMap<u8, bool>,
     /// What each ChangeNavModifierSetting behavior saved at Begin, by behavior id.
     pub nav_saved: BTreeMap<usize, Option<bool>>,
+    /// What the first Skate's graph keeps.
+    pub first: super::skate1_ops::State,
 }
 
 impl PedBrain {
@@ -1418,6 +1427,7 @@ impl BrainHost<'_> {
     fn evaluate(&self, op: &PedOp) -> bool {
         let b = &*self.brain;
         match op {
+            PedOp::First(op) => super::skate1_ops::evaluate(op, b),
             PedOp::IsOnRoad | PedOp::SimpleRandom { .. } => false,
             PedOp::IsPluginCollisionOverride => b.plugin_collision_override,
             PedOp::IsPluginAvoidOverride => b.plugin_avoid_override,
@@ -1554,6 +1564,14 @@ impl Host for BrainHost<'_> {
     }
     fn begin(&mut self, behavior: BehaviorId, _context: [u32; 6], _frame: &Frame) {
         let Some(op) = self.behaviors.get(behavior) else { return };
+        let op = match op {
+            PedOp::First(first) => {
+                super::skate1_ops::begin(first, self.brain, &super::skate1_ops::Ped { position: self.position, heading: self.heading, skater: self.skater.map(|s| s.0), target: self.target_position, dt: _frame.dt });
+                let Some(base) = first.base() else { return };
+                base
+            }
+            op => op,
+        };
         let s = *self.settings;
         let b = &mut *self.brain;
         match op {
@@ -1970,6 +1988,10 @@ impl Host for BrainHost<'_> {
     }
     fn update(&mut self, behavior: BehaviorId, _context: [u32; 6], _frame: &Frame) {
         let Some(op) = self.behaviors.get(behavior) else { return };
+        if let PedOp::First(first) = op {
+            super::skate1_ops::update(first, self.brain, &super::skate1_ops::Ped { position: self.position, heading: self.heading, skater: self.skater.map(|s| s.0), target: self.target_position, dt: _frame.dt });
+            return;
+        }
         let s = *self.settings;
         let b = &mut *self.brain;
         match op {
@@ -2215,6 +2237,14 @@ impl Host for BrainHost<'_> {
     }
     fn end(&mut self, behavior: BehaviorId, _context: [u32; 6], _frame: &Frame) {
         let Some(op) = self.behaviors.get(behavior) else { return };
+        let op = match op {
+            PedOp::First(first) => {
+                super::skate1_ops::end(first, self.brain);
+                let Some(base) = first.base() else { return };
+                base
+            }
+            op => op,
+        };
         let b = &mut *self.brain;
         match op {
             PedOp::PedestrianColliding => {

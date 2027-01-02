@@ -34,6 +34,7 @@ fn settings() -> ManualSettings {
         },
         torque_scale_without_contact: 0.25,
         torque_bleed_without_contact: 0.5,
+        one_contact_scale: 0.5,
         start_torque_scale: 0.0,
         procedural_noise_scale: 0.0,
         procedural_noise_frequency: 1.0,

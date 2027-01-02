@@ -2,6 +2,8 @@
 //! docs/hails-additions/58-custom-boards.md
 use crate::customiser_material::{SkaterMaterial, SkinStamp};
 use crate::retail_character::CharacterMaterial;
+use crate::skate1_character::Skate1CharacterMaterial;
+use crate::skate2_character::Skate2CharacterMaterial;
 use crate::skater_ghost::GhostSaved;
 use bevy::{
     asset::{RenderAssetUsages, UntypedAssetId},
@@ -517,6 +519,8 @@ type Source = (
     (Option<&'static MeshMaterial3d<SkaterMaterial>>, Option<&'static GhostSaved<SkaterMaterial>>),
     (Option<&'static MeshMaterial3d<CharacterMaterial>>, Option<&'static GhostSaved<CharacterMaterial>>),
     (Option<&'static MeshMaterial3d<StandardMaterial>>, Option<&'static GhostSaved<StandardMaterial>>),
+    (Option<&'static MeshMaterial3d<Skate1CharacterMaterial>>, Option<&'static GhostSaved<Skate1CharacterMaterial>>),
+    (Option<&'static MeshMaterial3d<Skate2CharacterMaterial>>, Option<&'static GhostSaved<Skate2CharacterMaterial>>),
 );
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -535,6 +539,7 @@ fn present(
     mut visibility: Query<&mut Visibility>,
     (mut materials, mut images): (ResMut<Assets<SkaterMaterial>>, ResMut<Assets<Image>>),
     (standard, character): (Res<Assets<StandardMaterial>>, Res<Assets<CharacterMaterial>>),
+    (first, second): (Res<Assets<Skate1CharacterMaterial>>, Res<Assets<Skate2CharacterMaterial>>),
     (gltfs, gltf_meshes, binds): (Res<Assets<Gltf>>, Res<Assets<GltfMesh>>, Res<Assets<SkinnedMeshInverseBindposes>>),
 ) {
     let board = &mut *board;
@@ -569,7 +574,7 @@ fn present(
         if states[slot] == Files::Loading {
             continue;
         }
-        let Ok((mesh, skin, parent, skater, retail, plain)) = sources.get(entity) else { continue };
+        let Ok((mesh, skin, parent, skater, retail, plain, one, two)) = sources.get(entity) else { continue };
         let own = |h: Option<UntypedAssetId>, m: Option<SkaterMaterial>| Some((h?, m?));
         let stock = if let (Some(h), saved) = skater {
             let h = GhostSaved::own(saved, &h.0);
@@ -577,6 +582,12 @@ fn present(
         } else if let (Some(h), saved) = retail {
             let h = GhostSaved::own(saved, &h.0);
             own(Some(h.id().untyped()), character.get(h).map(CharacterMaterial::to_skater))
+        } else if let (Some(h), saved) = one {
+            let h = GhostSaved::own(saved, &h.0);
+            own(Some(h.id().untyped()), first.get(h).map(Skate1CharacterMaterial::to_skater))
+        } else if let (Some(h), saved) = two {
+            let h = GhostSaved::own(saved, &h.0);
+            own(Some(h.id().untyped()), second.get(h).map(Skate2CharacterMaterial::to_skater))
         } else if let (Some(h), saved) = plain {
             let h = GhostSaved::own(saved, &h.0);
             own(Some(h.id().untyped()), standard.get(h).map(|m| SkaterMaterial { base: m.clone(), extension: default() }))
@@ -878,6 +889,8 @@ mod tests {
             .init_asset::<StandardMaterial>()
             .init_asset::<SkaterMaterial>()
             .init_asset::<CharacterMaterial>()
+            .init_asset::<Skate1CharacterMaterial>()
+            .init_asset::<Skate2CharacterMaterial>()
             .init_resource::<BoardLook>()
             .add_systems(Update, present);
         let stock = app.world_mut().resource_mut::<Assets<SkaterMaterial>>().add(SkaterMaterial::default());

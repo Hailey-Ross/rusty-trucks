@@ -1,5 +1,7 @@
 //! Character SH/key/rim shader, independent of the world's additive lights.
 use crate::retail_irradiance::Irradiance;
+use crate::skate1_character::{Skate1CharacterMaterial, Skate1Look, Skate1Params, Skate1Textures};
+use crate::skate2_character::{Skate2CharacterMaterial, Skate2Lighting, Skate2Look};
 use bevy::{
     asset::embedded_asset,
     camera::visibility::RenderLayers,
@@ -25,7 +27,7 @@ impl Plugin for CharacterLightingPlugin {
             .add_systems(Update, (bind, shadow_views).chain().in_set(CharacterUpdateSet))
             .add_systems(
                 Update,
-                update.after(crate::multiplayer::RemoteRenderSet).in_set(CharacterUpdateSet),
+                (update, relight_older).chain().after(crate::multiplayer::RemoteRenderSet).in_set(CharacterUpdateSet),
             );
     }
 }
@@ -64,20 +66,29 @@ struct LightingData {
 #[derive(Resource)]
 pub(crate) struct Lighting {
     data: LightingData,
+    skate1: Option<crate::skate1_character::Skate1Lighting>,
+    skate2: Option<Skate2Lighting>,
     probes: Irradiance,
     pub(crate) light: Vec4,
     display_sh: Option<[Vec4; 9]>,
+    blended_shadow: Option<Vec3>,
 }
 
 impl Lighting {
     /// No materials or probes, only the light (tests outside this module).
     #[cfg(test)]
     pub(crate) fn with_light(light: Vec4) -> Self {
-        Self { data: LightingData { materials: HashMap::new(), default_sh: [[0.; 3]; 9], native: HashMap::new() }, probes: default(), light, display_sh: None }
+        Self { skate1: None, skate2: None, data: LightingData { materials: HashMap::new(), default_sh: [[0.; 3]; 9], native: HashMap::new() }, probes: default(), light, display_sh: None, blended_shadow: None }
     }
 
     pub(crate) fn default_sh(&self) -> [Vec4; 9] {
         std::array::from_fn(|i| Vec3::from_array(self.data.default_sh[i]).extend(0.))
+    }
+
+    /// The ambient Skate 2 lights the people on the street with.
+    pub(crate) fn people_ambient(&self) -> Option<[Vec4; 9]> {
+        self.skate2.as_ref()?;
+        Some(self.display_sh.unwrap_or_else(|| self.default_sh()))
     }
 }
 #[derive(Clone, Debug, Default, ShaderType)]
@@ -170,6 +181,8 @@ struct OriginalCharacterMaterial {
 /// A map's character lighting files, read off the game thread at a map switch (`map_read_ahead`).
 pub(crate) struct PreparedLighting {
     data: LightingData,
+    skate1: Option<crate::skate1_character::Skate1Lighting>,
+    skate2: Option<Skate2Lighting>,
     probes: Irradiance,
     light: Vec4,
 }
@@ -177,10 +190,16 @@ pub(crate) struct PreparedLighting {
 /// Reads the map's lighting; `Err(Some)` is a warning to log, `Err(None)` a silent skip.
 pub(crate) fn read(root: &std::path::Path, map_path: &std::path::Path) -> Result<PreparedLighting, Option<String>> {
     let path = root.join("private/character-lighting.json");
-    let mut data = std::fs::read(&path)
-        .map_err(|e| e.to_string())
-        .and_then(|b| serde_json::from_slice::<LightingData>(&b).map_err(|e| e.to_string()))
-        .map_err(Some)?;
+    let bytes = std::fs::read(&path).map_err(|e| Some(e.to_string()))?;
+    let mut data = serde_json::from_slice::<LightingData>(&bytes).map_err(|e| Some(e.to_string()))?;
+    fn or_plain<T>(parsed: Result<Option<T>, String>) -> Option<T> {
+        parsed.unwrap_or_else(|e| {
+            warn!("SKATE_CHARACTER_LIGHTING: {e}");
+            None
+        })
+    }
+    let skate1 = or_plain(crate::skate1_character::Skate1Lighting::parse(&bytes));
+    let skate2 = or_plain(Skate2Lighting::parse(&bytes));
     data.native = std::fs::read(crate::customiser_parts::asset_directory(root).join("native-lighting.json"))
         .ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let name = map_path.file_stem().unwrap_or_default().to_string_lossy();
@@ -199,7 +218,7 @@ pub(crate) fn read(root: &std::path::Path, map_path: &std::path::Path) -> Result
     for i in 0..3 {
         light[i] = sun[i].as_f64().ok_or(None)? as f32;
     }
-    Ok(PreparedLighting { data, probes, light })
+    Ok(PreparedLighting { data, skate1, skate2, probes, light })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -221,7 +240,7 @@ fn load(mut commands: Commands, config: Res<crate::config::Config>, sources: Que
     // entity that is already gone is the expected case, not an error.
     for (entity, original) in &originals {
         let mut entity = commands.entity(entity);
-        entity.try_remove::<(MeshMaterial3d<CharacterMaterial>, OriginalCharacterMaterial)>()
+        entity.try_remove::<(MeshMaterial3d<CharacterMaterial>, MeshMaterial3d<Skate1CharacterMaterial>, MeshMaterial3d<Skate2CharacterMaterial>, OriginalCharacterMaterial)>()
             .try_insert(MeshMaterial3d(original.material.clone()));
         if let Some(layers) = &original.layers { entity.try_insert(layers.clone()); }
         else { entity.try_remove::<RenderLayers>(); }
@@ -234,7 +253,7 @@ fn load(mut commands: Commands, config: Res<crate::config::Config>, sources: Que
         return;
     };
     let ready = prepared.and_then(|mut p| p.take_lighting(map_path));
-    let PreparedLighting { data, probes, light } = match ready.unwrap_or_else(|| read(&config.asset_root, map_path)) {
+    let PreparedLighting { data, skate1, skate2, probes, light } = match ready.unwrap_or_else(|| read(&config.asset_root, map_path)) {
         Ok(lighting) => lighting,
         Err(Some(e)) => {
             warn!("SKATE_CHARACTER_LIGHTING: {e}");
@@ -251,9 +270,12 @@ fn load(mut commands: Commands, config: Res<crate::config::Config>, sources: Que
     spawn_shadow_sources(&mut commands, light.truncate(), bounds.as_deref());
     commands.insert_resource(Lighting {
         data,
+        skate1,
+        skate2,
         probes,
         light,
         display_sh: None,
+        blended_shadow: crate::retail_render::blended_shadow(&config.asset_root),
     });
 }
 /// `bounds`: the sun's cascade far bounds from the disc (`retail_render::cascade_bounds`, doc 25 / CSM note).
@@ -323,6 +345,8 @@ fn bind(
     source: Res<Assets<StandardMaterial>>,
     server: Res<AssetServer>,
     mut materials: ResMut<Assets<CharacterMaterial>>,
+    (mut older, look): (ResMut<Assets<Skate1CharacterMaterial>>, Res<Skate1Look>),
+    (mut second, second_look): (ResMut<Assets<Skate2CharacterMaterial>>, Res<Skate2Look>),
     entities: Query<(Entity, &GltfMaterialName, &MeshMaterial3d<StandardMaterial>, Option<&RenderLayers>, Option<&crate::skater_ghost::GhostSaved<StandardMaterial>>)>,
     parents: Query<&ChildOf>,
     players: Query<(), Or<(With<crate::world::PlayerRoot>, With<crate::multiplayer::appearance::RemoteCharacter>)>>,
@@ -364,6 +388,36 @@ fn bind(
             continue;
         };
         if data.params.len() != 9 {
+            let own = lighting.skate1.as_ref().filter(|_| native_key.is_none())
+                .and_then(|l| Some((l.materials.get(&name.0)?, l.preset(&look).inspect_err(|e| warn_once!("SKATE_CHARACTER_LIGHTING: {e}")).ok()?)));
+            if let (Some((values, preset)), Some(m)) = (own, source.get(handle)) {
+                let sh = lighting.data.default_sh.map(|v| Vec3::from_array(v).extend(0.));
+                let params = Skate1Params::new(values, preset, &look, lighting.light, sh);
+                let material = older.add(Skate1CharacterMaterial::new(params, Skate1Textures::of(m), m));
+                commands.entity(entity).try_remove::<MeshMaterial3d<StandardMaterial>>().try_insert((
+                    OriginalCharacterMaterial { material: handle.clone(), layers: layers.cloned() },
+                    MeshMaterial3d(material),
+                    RenderLayers::from_layers(&[0, 28]),
+                ));
+                continue;
+            }
+            if let (Some(l), Some(m), true) = (&lighting.skate2, source.get(handle), native_key.is_none()) {
+                let sh = lighting.data.default_sh.map(|v| Vec3::from_array(v).extend(0.));
+                let built = l.material(&name.0, &second_look, lighting.light, sh, m).unwrap_or_else(|e| {
+                    warn_once!("SKATE_CHARACTER_LIGHTING: {e}");
+                    None
+                });
+                if let Some(material) = built {
+                    commands.entity(entity).try_remove::<MeshMaterial3d<StandardMaterial>>().try_insert((
+                        OriginalCharacterMaterial { material: handle.clone(), layers: layers.cloned() },
+                        MeshMaterial3d(second.add(material)),
+                        RenderLayers::from_layers(&[0, 28]),
+                    ));
+                    continue;
+                }
+            }
+            // A part without its own values keeps its plain material but still shades the ground.
+            if let Some(layers) = shadow_caster_layers(layers) { commands.entity(entity).try_insert(layers); }
             continue;
         }
         let Some(m) = source.get(handle) else {
@@ -417,6 +471,11 @@ fn bind(
             ));
     }
 }
+/// The layers of a mesh that also casts onto the baked world, or `None` when it already does.
+fn shadow_caster_layers(layers: Option<&RenderLayers>) -> Option<RenderLayers> {
+    let layers = layers.cloned().unwrap_or_default();
+    (!layers.intersects(&RenderLayers::layer(28))).then(|| layers.with(28))
+}
 fn shadow_views(
     mut commands: Commands,
     lighting: Option<Res<Lighting>>,
@@ -430,6 +489,30 @@ fn shadow_views(
         let world_shadow = crate::retail_render::WORLD_SHADOW_LAYER;
         if !layers.intersects(&RenderLayers::layer(28)) || !layers.intersects(&RenderLayers::layer(world_shadow)) {
             commands.entity(entity).insert(layers.with(28).with(world_shadow));
+        }
+    }
+}
+/// The older games' materials under the same light, after `update` moved it.
+fn relight_older(
+    lighting: Option<ResMut<Lighting>>,
+    roots: Query<(Entity, &Transform, Has<crate::world::PlayerRoot>), Or<(With<crate::world::PlayerRoot>, With<crate::multiplayer::appearance::RemoteCharacter>)>>,
+    (meshes, second_meshes): (Query<(Entity, &MeshMaterial3d<Skate1CharacterMaterial>)>, Query<(Entity, &MeshMaterial3d<Skate2CharacterMaterial>)>),
+    parents: Query<&ChildOf>,
+    (mut materials, mut second): (ResMut<Assets<Skate1CharacterMaterial>>, ResMut<Assets<Skate2CharacterMaterial>>),
+) {
+    let Some(mut lighting) = lighting.filter(|l| l.skate1.is_some() || l.skate2.is_some()) else { return };
+    let fallback = lighting.data.default_sh.map(|v| Vec3::from_array(v).extend(0.));
+    for (root, at, local) in &roots {
+        let sh = lighting.display_sh.filter(|_| local).unwrap_or_else(|| lighting.probes.sample(at.translation, fallback));
+        for (entity, handle) in &meshes {
+            if parents.iter_ancestors(entity).any(|e| e == root) {
+                Skate1CharacterMaterial::relight(&mut materials, &handle.0, &sh, lighting.light);
+            }
+        }
+        for (entity, handle) in &second_meshes {
+            if parents.iter_ancestors(entity).any(|e| e == root) {
+                Skate2CharacterMaterial::relight(&mut second, &handle.0, &sh, lighting.light);
+            }
         }
     }
 }
@@ -472,7 +555,11 @@ fn update(
         lighting.display_sh = Some(displayed);
         // Retail world shadow floor (a constant in every world receiver shader),
         // not the local probe's ambient term: see RETAIL_WORLD_SHADOW_FLOOR.
-        shadow.enable_world_shadows(shadow_settings.map_or(crate::retail_render::RETAIL_WORLD_SHADOW_FLOOR, |s| s.floor));
+        // A mod's floor wins over the game's own shadow color.
+        let retail = crate::retail_render::RETAIL_WORLD_SHADOW_FLOOR;
+        let floor = shadow_settings.map_or(retail, |s| s.floor);
+        let own = lighting.blended_shadow.filter(|_| floor == retail);
+        shadow.enable_world_shadows(own.unwrap_or(floor), lighting.blended_shadow.is_some());
     }
     for (remote, root) in &remote_roots {
         let sh = lighting.probes.sample(root.translation, fallback);
@@ -549,6 +636,13 @@ fn lighting_changed(params: &CharacterParams, sh: &[Vec4; 9], light: Vec4) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skater_without_the_nine_rows_still_joins_the_ground_shadow_layer() {
+        let layers = shadow_caster_layers(None).unwrap();
+        assert!(layers.intersects(&RenderLayers::layer(0)) && layers.intersects(&RenderLayers::layer(28)));
+        assert_eq!(shadow_caster_layers(Some(&layers)), None);
+    }
     #[test]
     fn mod_materials_keep_package_textures_even_with_stock_material_names() {
         use bevy::ecs::system::RunSystemOnce;
@@ -556,7 +650,11 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<StandardMaterial>()
-            .init_asset::<CharacterMaterial>();
+            .init_asset::<CharacterMaterial>()
+            .init_asset::<Skate1CharacterMaterial>()
+            .init_resource::<Skate1Look>()
+            .init_asset::<Skate2CharacterMaterial>()
+            .init_resource::<Skate2Look>();
         let world = app.world_mut();
         let diffuse = world.resource_mut::<Assets<Image>>().add(Image::default());
         let normal = world.resource_mut::<Assets<Image>>().add(Image::default());
@@ -565,12 +663,14 @@ mod tests {
             base_color: Color::srgba(1., 0., 0., 0.5), alpha_mode: AlphaMode::Blend, ..default()
         });
         world.insert_resource(Lighting {
+            skate1: None,
+            skate2: None,
             data: LightingData {
                 materials: HashMap::from([
                     ("Retail_Rostral".into(), MaterialData { shader: "character.face".into(), effect: None, params: vec![[9.; 4]; 9], specular: Some("Rostral_specular.png".into()), dirt: None }),
                     ("Retail_Organ".into(), MaterialData { shader: "character.default_cloth".into(), effect: None, params: vec![[2.; 4]; 9], specular: Some("stock_cloth_specular.png".into()), dirt: None }),
                 ]), default_sh: [[0.; 3]; 9], native: HashMap::new(),
-            }, probes: default(), light: Vec4::ONE, display_sh: None,
+            }, probes: default(), light: Vec4::ONE, display_sh: None, blended_shadow: None,
         });
         let root = world.spawn(ModGraphicsLit).id();
         let meshes: Vec<_> = ["CarPaint", "Retail_Rostral"].into_iter().map(|name| {
@@ -649,14 +749,18 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<CharacterMaterial>>();
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<CharacterMaterial>>()
+            .init_resource::<Assets<Skate1CharacterMaterial>>().init_resource::<Skate1Look>()
+            .init_resource::<Assets<Skate2CharacterMaterial>>().init_resource::<Skate2Look>();
         let world = app.world_mut();
         let material = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
         let authored = MaterialData { shader: "character.cloth".into(), effect: None, params: vec![[2., 3., 4., 5.]; 9], specular: None, dirt: None };
         world.insert_resource(Lighting {
+            skate1: None,
+            skate2: None,
             data: LightingData { materials: HashMap::new(), default_sh: [[0.; 3]; 9],
                 native: HashMap::from([("pro".into(), HashMap::from([("Retail_Torso".into(), authored)]))]) },
-            probes: default(), light: Vec4::ONE, display_sh: None,
+            probes: default(), light: Vec4::ONE, display_sh: None, blended_shadow: None,
         });
         let player = world.spawn(crate::world::PlayerRoot).id();
         let pro = world.spawn((crate::custom_models::NativeModelRoot("pro".into()), ChildOf(player))).id();

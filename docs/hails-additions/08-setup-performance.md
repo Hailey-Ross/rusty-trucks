@@ -164,9 +164,11 @@ this machine). The outputs are identical, so nothing the user can see changes.
 There is no equivalence mechanism for the customizer fingerprint, and the
 rebuild is cheap, so none was added.
 
-## Export speed pass (2026-10-24, USER-ASKS 305)
+<a id="export-speed-pass-2026-10-24-user-asks-305"></a>
 
-The user asked for an optimization pass over the asset extraction scripts: faster, without
+## Export speed pass (2026-10-24)
+
+An optimization pass over the asset extraction scripts. The goal: faster, without
 introducing any new issues into the export process.
 
 **Measured first.** A full fresh setup of the disc (no DLC) into a scratch base on K:, with the native RefPack DLL and
@@ -199,8 +201,8 @@ between two runs of the unchanged pipeline (a second baseline): 40 files that ar
 (map `.skate` files, park layouts and props, the customizer set id in paths, a few HUD / menu manifests that hash
 their temporary sources). The other 18,828 are byte-identical, including all audio and every menu movie texture.
 
-**Second pass (2026-10-24, USER-ASKS 308 / 309):**
-- **One core budget** (the user asked for 75% of the cores, leaving headroom for the user): `setup_budget.cores()` = 75% of
+**Second pass (2026-10-24):**
+- **One core budget** (75% of the cores, leaving headroom for other programs): `setup_budget.cores()` = 75% of
   the CPUs the process may run on (`os.process_cpu_count`), `SKATE_SETUP_CORES` overrides. Every pool derives from it:
   map jobs up to 3 (half the budget, memory permitting), the customizer's worker processes a quarter (1..8), the
   threads inside a map job what is left over 3 jobs, audio decodes a quarter (they run beside the maps), archive
@@ -221,7 +223,7 @@ their temporary sources). The other 18,828 are byte-identical, including all aud
   customizer set id, HUD / menu manifests) plus the customizer's `*-complete.json` records, whose `version` is the
   customizer's pipeline fingerprint (it covers `customisation_workers.py`, changed here) and `timings.json`.
 
-**Third pass (2026-10-24, USER-ASKS 312):**
+**Third pass (2026-10-24):**
 - **The customizer starts right after the character stage**, as its own process (`stage_job.py customiser`, the same
   `customiser_setup.prepare`), so its NumPy work never shares a process with the in-process environment and audio
   stages. It needs one more memory slot than beside the maps alone (`overlap_customiser(workers+1)`); without it the
@@ -235,7 +237,7 @@ their temporary sources). The other 18,828 are byte-identical, including all aud
 - **Identity:** the same 18,868 files; the 41 files that differ from the first baseline are exactly the 41 that differ
   between the two baselines.
 
-**Fourth pass (2026-10-24, USER-ASKS 314):**
+**Fourth pass (2026-10-24):**
 - **The post-map exports run beside the map wait** (`install.py` `post_maps`): map names, teleporters, visual
   indicators and park layouts read only the disc, the collections and the packs (whose map BIGs `dlc.load` copied
   whole before the map jobs started; `extract_bigs` keeps a file whose size matches) and write only their own files.
@@ -254,7 +256,7 @@ the post-map exports' NumPy as before this pass. `customisation_workers.customis
 "a quarter" (the budget is in `setup_budget.py`); it is fixed with the next change that touches the customizer, since
 editing any `customis*.py` changes the customizer's fingerprint.
 
-**Customizer worker count (2026-10-24, USER-ASKS 315, not landed):** the library stage is a texture warm-up on worker
+**Customizer worker count (2026-10-24, not landed):** the library stage is a texture warm-up on worker
 processes, then one serial loop converting the 480 models; the roster splits over the workers. With
 `SKATE_SETUP_CUSTOMISER_WORKERS` on the unchanged pipeline (28-CPU desktop, default 5): 5 workers 84.7 / 86.3 s, 8
 workers 77.6 s, 10 workers 79.4 s. A default of 40% of the budget (8 here) then measured 86.9 / 81.1 s against 83.7 /
@@ -262,7 +264,7 @@ workers 77.6 s, 10 workers 79.4 s. A default of 40% of the budget (8 here) then 
 differing files are the run-to-run set). The laptop result is below ("Customizer worker share on two machines"); the library's serial model loop went to
 the workers next (it changes the customizer fingerprint, so every install redoes the customizer once).
 
-**Customizer library over the workers (2026-10-24, USER-ASKS 322):**
+**Customizer library over the workers (2026-10-24):**
 - **Where the time went** (timing probes in a bench copy only): the GLB conversion of the 480 models was about 12 s
   serial, but the bigger serial part after the texture warm-up was the material loop's derived textures (normal maps,
   roughness maps, diffuses with the alpha mask multiplied in): 10.8 s. The texture decode on the workers (2,921
@@ -285,7 +287,7 @@ the workers next (it changes the customizer fingerprint, so every install redoes
   budget, 1..8; memory scale-with-machine); see the worker share below. The docstring "a quarter" in
   `customisation_workers.py` matches `setup_budget.py` (the note above about it was stale).
 
-**Customizer worker share on two machines (2026-10-24, USER-ASKS 316, 324):**
+**Customizer worker share on two machines (2026-10-24):**
 - **Laptop** (Ryzen 9 8945HS, 8 cores / 16 threads, 31 GB, NVMe; budget 12, 3 map workers, customizer default 3;
   pipeline 5b16a77b, before ddf2231a; laptop run setup-bench-20261024-1325): 30f19a4e -> 5b16a77b
   178.4 / 180.5 s -> 136.2 / 136.9 s (-24%). Customizer workers 3: 136.2, 136.9, 134.8, 136.3 s; 6: 117.4, 124.7 s
@@ -299,7 +301,7 @@ the workers next (it changes the customizer fingerprint, so every install redoes
 - **Conclusion:** no fixed share fits both (a quarter is right here, half is right on the laptop). What fits both is
   giving the customizer the cores the maps release once they finish (below).
 
-**Machine-aware budget: CPU load at start, customizer takes the maps' cores (2026-10-24, USER-ASKS 324, 325):**
+**Machine-aware budget: CPU load at start, customizer takes the maps' cores (2026-10-24):**
 - **CPU load** (`setup_budget.measure_load`, called from `install._install`, the path both entry points take):
   setup samples the machine's CPU time for 0.5 s (Windows `GetSystemTimes`, no new package) and fixes the budget for
   the whole setup: 75% of the CPUs minus the ones other programs keep busy, never under a quarter
@@ -379,10 +381,10 @@ Full fresh setup, same machine and source, before → after:
 
 | Stage | Before (466 s total) | After (331 s total) |
 |---|---|---|
-| Stock data, HUD, skater, environment | 0–20 s | 0–19 s |
-| Map stage (10 maps, 3 workers, validated) | 21–204 s (183 s) | 19–138 s (**119 s**) |
-| Character customizer | 216–442 s (226 s, after maps) | 19–311 s (292 s, beside maps) |
-| Publish | 442–466 s | 311–331 s |
+| Stock data, HUD, skater, environment | 0 to 20 s | 0 to 19 s |
+| Map stage (10 maps, 3 workers, validated) | 21 to 204 s (183 s) | 19 to 138 s (**119 s**) |
+| Character customizer | 216 to 442 s (226 s, after maps) | 19 to 311 s (292 s, beside maps) |
+| Publish | 442 to 466 s | 311 to 331 s |
 
 **Total: 466 s → 331 s (−29%), 0 warnings.**
 
@@ -451,11 +453,11 @@ Startup splash (Windows): a small window of its own, up from the first moment of
 
 Steps are reported from any thread with [`stage`] (a step: "Loading physics") and [`detail`] (the item being read: "sound bank grind_concrete"). Not retail: retail boots into its own movies; this only covers our engine's start. `SKATE_NO_SPLASH=1` turns it off (scripted runs that want no extra window).
 
-### Asset refresh on the splash (2026-11-12, PR 68 ask 611)
+### Asset refresh on the splash (2026-11-12)
 
 **Problem.** Refresh Game Files restarts the game with `--refresh-assets`; the splash came up and sat on "Reading the settings and the map (N s)" for the whole refresh while setup's own window showed the progress beside it (design b172, `.local/research/b172-splash-asset-refresh.md`).
 
-**Decisions (user, 2026-10-17).** The splash only (setup's window appears only when setup needs the player or fails); a Cancel button that stops setup and starts on the current game files; after a refresh the game starts as before; no launcher entry for now.
+**Decisions (2026-10-17).** The splash only (setup's window appears only when setup needs the player or fails); a Cancel button that stops setup and starts on the current game files; after a refresh the game starts as before; no launcher entry for now.
 
 **Change.**
 - Setup (`tools/setup.py`): `--progress-file <path>` writes JSON lines (`tools/asset_pipeline/setup_progress.py`, version 1: `start` with the groups, `step`, `item` with done / total, `needs_window`, `error` with the log, `done`; readers ignore unknown kinds), `--no-window` runs a refresh with a reusable source without the tk window; without a reusable source it writes `needs_window` and opens the window as before. The map loop reports its count (`report.progress`) when the reporter has it; plain lambdas get the text as before. The edit sits in `_install_stages`, which the pipeline fingerprints do not hash, so no group rebuilds for it.
@@ -464,7 +466,7 @@ Steps are reported from any thread with [`stage`] (a step: "Loading physics") an
 
 **Verification.** Python `test_setup_progress` (format, plain-lambda fallback, the windowless path's start / done and error with `setup-error.log`); Rust `setup_progress_lines_become_splash_changes`, `the_progress_file_is_read_line_by_line_without_half_lines`; the ignored `splash::tests::refresh_mode_preview` puts the refresh splash up for 8 s (screenshot checked: title, groups line, bar, step line, error text, Cancel button). Not run yet: a real Refresh Game Files (it rewrites the installation; needs the user's go).
 
-**Setup windows in the project's look (ask 611).** The setup window (`tools/setup.py`) uses the tkinter theme `tools/ui_theme.py` (so did the updater `tools/updater.py`, since removed): the splash's palette (near-black background, the gray caps title, bright body text, the maple ply gold for the action button and the progress bar, amber for warnings), Segoe UI, the `clam` ttk base so the colors apply on Windows. Titles read like the splash ("UPDATING GAME FILES", "SET UP SKATE 3 RUST ENGINE", "UPDATES"); the updater's two em dashes in its title and lead went. The updater imports the theme from beside itself first (a script run and PyInstaller's analysis of `tools/updater.py`, whose package has no `--paths` root) and falls back to `tools.ui_theme`. Checked: screenshot of the first-install window; Python tests `test_update*` (22), `test_setup*` (24), `test_versions` (9) pass.
+**Setup windows in the project's look.** The setup window (`tools/setup.py`) and the updater (`tools/updater.py`, removed since: the launcher does the updates, [doc 44a](44a-launcher-spec.md)) use one tkinter theme, `tools/ui_theme.py`: the splash's palette (near-black background, the gray caps title, bright body text, the maple ply gold for the action button and the progress bar, amber for warnings), Segoe UI, the `clam` ttk base so the colors apply on Windows. Titles read like the splash ("UPDATING GAME FILES", "SET UP SKATE 3 RUST ENGINE", "UPDATES"); the updater's two em dashes in its title and lead went. The updater imports the theme from beside itself first (a script run and PyInstaller's analysis of `tools/updater.py`, whose package has no `--paths` root) and falls back to `tools.ui_theme`. Checked: screenshot of the first-install window; Python tests `test_update*` (22), `test_setup*` (24), `test_versions` (9) pass.
 
 **Open.** Partial staging cleanup after a canceled refresh (`remove_stale_installations` on the next run, b172 unverified); a packaged `support/skate3setup.exe` older than this change does not know the two flags (it fails at argument parsing), so a development copy with a stale packaged helper needs it rebuilt.
 
@@ -476,15 +478,15 @@ Detail moved out of the code comments of `crates/skate-game/src/startup_loading.
 
 The start's loading phase behind the splash (`splash.rs`): the game window is created hidden and stays hidden until every hold is released, gameplay waits meanwhile (virtual time paused, as the menu pauses it, so the game starts in the same order as before), then the window is shown and brought forward and the splash closes.
 
-The game is silent while the splash is up (`AudioSettings::master` is 0 until `splash::close`, 2026-10-27, ask 384): the world's beds and random one-shots start ticking behind the splash and were heard for over a minute before the game showed (session game-20261027-073320: splash 95 s, ambience from 18 s).
+The game is silent while the splash is up (`AudioSettings::master` is 0 until `splash::close`, 2026-10-27): the world's beds and random one-shots start ticking behind the splash and were heard for over a minute before the game showed (session game-20261027-073320: splash 95 s, ambience from 18 s).
 
 The slowest hold is the native audio runtime's first start (~40 s on an HDD with a cold file cache; `game_audio::native::begin_launch` builds it on its own thread). Engine systems and mods hold the phase with [`StartupLoading::hold`] / [`StartupLoading::release`] (a label each, shown as the splash's step) and report the item being read with [`detail`].
 
-**Pipelines hold (2026-11-15, ask 676).** The first frame after the splash closed was a ~200 ms stall: the scene's render pipelines were still compiling (hails-additions 0064c981, DownTown: frame 7 206.8 ms, 169 ms waiting on the render thread, 20 pipelines compiling, 10 done that frame). The phase now also holds `pipelines` ("Preparing graphics", only with a render app): a render-world system counts render frames that end with no pipeline waiting (`PipelineCache::waiting_pipelines`), and the hold goes once every other hold is released and 3 render frames in a row since then had none waiting; it gives way after 20 s on its own. Verification (world/challenges, release, DownTown, muted, 30 s, two runs): the hold went 194 ms after the last other hold; worst frame after the game showed 13.5 ms and 30.0 ms (an audio frame), was 206.8 ms. A 216 ms frame ~21 s into the first measurement (all in `pre_update`, no fixed steps, no phase time) did not come back in either run; it needs a trace when it shows again.
+**Pipelines hold (2026-11-15).** The first frame after the splash closed was a ~200 ms stall: the scene's render pipelines were still compiling (hails-additions 0064c981, DownTown: frame 7 206.8 ms, 169 ms waiting on the render thread, 20 pipelines compiling, 10 done that frame). The phase now also holds `pipelines` ("Preparing graphics", only with a render app): a render-world system counts render frames that end with no pipeline waiting (`PipelineCache::waiting_pipelines`), and the hold goes once every other hold is released and 3 render frames in a row since then had none waiting; it gives way after 20 s on its own. Verification (world/challenges, release, DownTown, muted, 30 s, two runs): the hold went 194 ms after the last other hold; worst frame after the game showed 13.5 ms and 30.0 ms (an audio frame), was 206.8 ms. A 216 ms frame ~21 s into the first measurement (all in `pre_update`, no fixed steps, no phase time) did not come back in either run; it needs a trace when it shows again.
 
-### The setup window (2026-10-27, ask 385)
+### The setup window (2026-10-27)
 
-**Problem.** The setup / update window showed a long paragraph (asset version list, reuse notes, where to keep the game data) and its button even when nothing had to be picked; the user asked for a less cluttered, better-looking screen.
+**Problem.** The setup / update window showed a long paragraph (asset version list, reuse notes, where to keep the game data) and its button even when nothing had to be picked.
 
 **Change** (`tools/setup.py`, `tools/asset_pipeline/install.py`; ours, setup is not a retail screen). Title "Updating game files" / "Set up Skate 3 Rust Engine", one lead line (what is converted, or what to pick), one gray note, one status line over a thin progress bar; the file button shows only when a file must be picked, and again after an error; window 700 x 320. The conversion itself is unchanged.
 
@@ -511,7 +513,7 @@ all by design (the customization set's fresh id in its 7 files, and `maps.json` 
 `test_map_writer` and the HUD / menu tests pass. A Refresh Game Files rewrites the maps once (the map writer's
 fingerprint changed).
 
-## Setup speed pass: speech decode and refresh check (2026-11-02, USER-ASKS 464)
+## Setup speed pass: speech decode and refresh check (2026-11-02)
 
 **Problem.** A first setup from the Xbox 360 ISO took 500 s on the desktop (world/replay 02c67017, ISO on the F: hard
 disk, install on K:), and a Refresh Game Files with nothing to do took 18.5 s. Earlier passes had been measured from an
@@ -611,7 +613,9 @@ separately. Pre-existing, seen during this pass: old customization sets are neve
 hard-linked); the maps receipt records only `.skate`, so a damaged `.irradiance` or `.triggers` is not detected; the
 session-marker `hud.json` hashes absolute archive paths (differs between ISO runs).
 
-## Start-up pass (2026-11-03, USER-ASKS 471)
+<a id="start-up-pass-2026-11-03-user-asks-471"></a>
+
+## Start-up pass (2026-11-03)
 
 **Problem.** The game took about 6.5 s from `main` to the game window on a warm start and 33 to 47 s on a cold one (desktop, install on a hard disk, University). The logged `STARTUP_LOADING done in` only counted from the app build, not the 2 s before it.
 
@@ -644,7 +648,11 @@ The native audio runtime's first start (`native::begin_early`, called from `main
 
 **Open.** A cold start on a hard disk needs fewer files: done next, [one file per sound bank](#one-file-per-sound-bank-2026-11-03-user-asks-472). `world::spawn`'s prepare (1.2 to 1.9 s warm) could run on a thread like a map change does, but its asset handles would then interleave with the other Startup systems' assets (a different asset id order), so it stays where it is until that is shown not to change rendering.
 
-## One file per sound bank (2026-11-03, USER-ASKS 472)
+<a id="one-file-per-sound-bank-2026-11-03-user-asks-472"></a>
+
+<a id="one-file-per-sound-bank"></a>
+
+## One file per sound bank (2026-11-03)
 
 **Problem.** A cold start on a hard disk spends about 12 s seeking between the 1,642 small WAV files of the three player banks (5,867 bank WAVs in all, 0.8 GB); see [where the time went](#start-up-pass-2026-11-03-user-asks-471).
 
@@ -662,7 +670,7 @@ The native audio runtime's first start (`native::begin_early`, called from `main
 - Laptop (NVMe SSD, 2026-11-03 08:37 note): Refresh Game Files 514 s, 299 packs, banks folder 786 MB -> 1,573 MB; tests 177 pass + the 9 private-trace-data failures, `install_packs_hold_the_loose_wavs` passes (299 banks, 5,867 samples identical). No gain on an SSD: cold 10.30 vs 10.06 s (one pack run after the refresh left out), warm 9.40 vs 9.47 s, player banks about 960 ms either way. Same map fingerprint with and without packs.
 - That refresh also rebuilt the living world group, because the pack code first sat in `audio_formats.py`, which the living world group fingerprints too (its region parser). The pack code now lives in `audio_export.py`, which only the audio group fingerprints, so a refresh rebuilds the audio group alone.
 
-## Hard drive note and memory headroom (2026-11-11, USER-ASKS 582, 588)
+## Hard drive note and memory headroom (2026-11-11)
 
 **Problem.** A refresh on the desktop install folder (a hard disk) spent its first ten minutes copying the previous install's speech files at about 13 MB/s read and write with about 8 % CPU: on a hard disk, many small files are bound by the drive, not the processor. Users get no hint why setup is slow there. Separately, a refresh on 2026-11-10 ran the machine out of commit (a small page file) while free RAM still looked fine.
 
@@ -673,7 +681,7 @@ The native audio runtime's first start (`native::begin_early`, called from `main
 
 **Verification.** `tools/asset_pipeline/test_drive_kind.py` (Linux partition-to-disk lookup on a fake `/sys`, unknown platforms, Windows system drive). Desktop: F: and G: report hard drives, C:, D:, E:, I:, K: SSDs.
 
-**Open.** Setup speed on hard disks and lower-RAM machines (USER-ASKS 586, 587): the copy of a rebuilt group's old outputs, single-thread stages, fixed caps.
+**Open.** Setup speed on hard disks and lower-RAM machines: the copy of a rebuilt group's old outputs, single-thread stages, fixed caps.
 
 ## Dev build as the game exe (2026-11-11)
 
@@ -683,7 +691,7 @@ The native audio runtime's first start (`native::begin_early`, called from `main
 
 **Verification.** `tools/asset_pipeline/test_dev_game_exe.py`: the deps folder is found only with both libraries, the spawned dev build gets it first on the path while other children keep the inherited environment, the missing-DLL exit gets its own message.
 
-## Audio decode cache (2026-11-11, USER-ASKS 590)
+## Audio decode cache (2026-11-11)
 
 **Problem.** Every audio rebuild decoded every clip again with vgmstream: hundreds of `vgmstream-cli` processes (one per sound bank, bed, speech group and batch of 256), although most clips are byte-identical between runs. On Windows each process start costs time, and the decode itself is the audio stage's main cost.
 
@@ -696,7 +704,7 @@ The native audio runtime's first start (`native::begin_early`, called from `main
 
 **Open.** The music export (`music_export.py`) decodes with its own vgmstream ranges (about 4 to 7 s per set on the desktop bench) and packs FLAC banks with the game executable, which dominates; caching the packed banks would need the executable in the key. Not cached.
 
-## Lower-memory machines (2026-11-11, USER-ASKS 586)
+## Lower-memory machines (2026-11-11)
 
 **Problem.** Setup's memory gates (map workers, the customizer beside the maps, its later share) only worked on Windows: `available_memory()` returned None elsewhere and every gate reads None as "no limit". The customizer's starting worker count (a quarter of the cores, up to 8, about 2 GiB each) had no memory gate at all, so a 16-thread machine with 8 GB could start about 8 GiB of customizer workers.
 

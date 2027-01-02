@@ -1,6 +1,6 @@
 # 53. Hand poses (finger banks)
 
-Status 2026-12-29: the banks are read and blended (`crates/skate-data/src/hand_banks.rs`); the
+Status: in `hails-additions` (2026-12-29): the banks are read and blended (`crates/skate-data/src/hand_banks.rs`); the
 player, the replay-puppet NPC skaters and the pedestrians pose their fingers each frame; physics NPC skaters and
 online skaters do not yet. Research `.local/research/b1178-hand-banks.md` (banks, loader, engine touch points),
 `b1179-hand-pose-selection.md` (run-time selection) and `b1183-ped-hand-poses.md` (pedestrians).

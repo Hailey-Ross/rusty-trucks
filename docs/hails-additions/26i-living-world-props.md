@@ -45,7 +45,7 @@ check by the user: sprint past the Aletown bins (they should stay put), then hol
 
 ## Moving a held prop: every stick direction goes forward, skater inside the prop, grab flicker, 2026-10-05
 
-**Problem.** User sessions 13:20 and 14:46 (fix13 in the build): whatever direction the stick was pushed, the player
+**Problem.** play sessions 13:20 and 14:46 (fix13 in the build): whatever direction the stick was pushed, the player
 went one way; a pushed or pulled object always moved forward, sideways pushes included; and grabbing an object
 warped the player inside it instead of to its edge. The 14:46 log also shows the
 physical state flipping BipedGround <-> OffBoardPushing every tick for 6 ticks at 20:47:32Z.
@@ -968,9 +968,9 @@ ready; a "skitching" mode in GRAB_VIEW. Tests `a_held_grab_shows_the_owner_list_
 - **Open:** the next carry session's lines decide which gap it is. Whether record +240 / +228 are body 0's or the whole
   DMO's for multi-body dumpsters; the skater-side weight (82D46610, 82BDF268) is not decoded.
 
-## Better Object Mover (PC overlay, not retail; user 2026-10-20)
+## Better Object Mover (PC overlay, not retail; 2026-10-20)
 - Ask: an extra option, "Better object mover", that lets the player move all objects when enabled (not
-  retail) or only the current ones (retail option); scope (user): every prop (static world stays).
+  retail) or only the current ones (retail option); scope: every prop (static world stays).
 - Retail moves only props whose template has authored grab splines (DownTown: 691 of 786). The in-game grab starts
   only from the Ground decision qualifying an authored record (Move Object enter), so the other props cannot be moved.
 - Change: PC overlay Extras > Objects "Better Object Mover" (Retail / On, saved). On: props without authored splines
