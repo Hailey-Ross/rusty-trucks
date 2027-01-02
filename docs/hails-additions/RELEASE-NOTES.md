@@ -1,4 +1,11 @@
-> **EARLY ALPHA, rolling build.** The latest build of Rusty Trucks, from its `hails-additions` branch. It started from SK8-ENGINE/skate-3-rust-engine and is now its own project. Expect bugs and please report them (see **Testing and reports**). You need your own Skate 3 Xbox 360 disc image; no game files are included.
+> **EARLY ALPHA, rolling build.** The latest build of Rusty Trucks, from its `hails-additions` branch. Expect bugs and please report them (see **Testing and reports**). You need your own Xbox 360 copy of one of the games; no game files are included.
+
+**Play skate., Skate 2 and Skate 3 on your PC, on one new engine, with your own copies of the games.** Skate 3 is the furthest along. Skate 2 and the first Skate are new and very early. You only need one of them.
+
+| skate. | Skate 2 | Skate 3 |
+|:---:|:---:|:---:|
+| <img src="https://raw.githubusercontent.com/Hailey-Ross/rusty-trucks/hails-additions/docs/images/screenshots/skate-heelflip.jpg" alt="A heelflip in San Vanelona" width="270"> | <img src="https://raw.githubusercontent.com/Hailey-Ross/rusty-trucks/hails-additions/docs/images/screenshots/skate2-gvr.jpg" alt="Rolling past a ramp in New San Vanelona" width="270"> | <img src="https://raw.githubusercontent.com/Hailey-Ross/rusty-trucks/hails-additions/docs/images/screenshots/skate3-downtown.jpg" alt="Skating downtown" width="270"> |
+| Free skating in San Vanelona. Very early. | Free skating in New San Vanelona. Very early. | City, career, challenges, parks, replays and DLC. |
 
 <p align="center"><img src="https://raw.githubusercontent.com/Hailey-Ross/rusty-trucks/hails-additions/docs/images/screenshots/launcher-home.png" alt="The Skate launcher: an old camcorder's screen showing Skate 3, ready to play, with tabs for Xbox 360 and PlayStation 3" width="640"></p>
 
@@ -10,20 +17,20 @@ The Skate launcher: the flip-out screen of an old camcorder. Press START/STOP to
 
 The Skate launcher keeps you on the newest build: every start checks the fork, downloads the new build when there is one and keeps a session log of every game, so reports always have one.
 
-1. **You need** Windows 10 or 11 (64-bit), Linux (64-bit) or macOS (Apple Silicon), a Skate 3 Xbox 360 disc image (`.iso`), a USB stick you installed the disc to on an Xbox 360, or an extracted game folder with `default.xex`, a controller, and about 15 GB free (the build and the converted game files).
+1. **You need** Windows 10 or 11 (64-bit), Linux (64-bit) or macOS (Apple Silicon), a controller, and your own Xbox 360 copy of one of the games. For Skate 3 that can be a disc image (`.iso`), a USB stick you installed the disc to on an Xbox 360, or an extracted game folder with `default.xex`. For Skate 2 and skate. it is an extracted game folder with `default.xex`. Plan about 15 GB of free space for Skate 3 and about 10 GB for each of the others (the build and the converted game files).
 2. **Download** `skate-launcher.zip` below and extract it to a folder of its own (for example `C:\Games\SkateLauncher`, not inside Program Files).
 3. **Install:** on Windows double-click `INSTALL.bat`; on macOS double-click `INSTALL.command`; on Linux open a terminal in the folder and type `sh install.sh`. It downloads the Skate launcher for your computer, installs what is missing (it asks once for permission) and starts the launcher. Run it again any time to repair the launcher.
-4. **Set up:** the first start opens **Set up the launcher**: pick the game folder (where versions and builds go), the space builds may use, your Skate 3 ISO, USB stick or `default.xex`, and, if you have them, Skate 3 Recompiled and RPCS3 for comparing. If Git is missing, **Install what is missing** installs it (Windows asks once).
-5. **Play.** The first play downloads the newest `hails-additions` build and converts the game files from your disc once (Skate 3's setup window shows the progress); later starts download a new build only when there is one.
+4. **Set up:** the first start opens **Set up the launcher**: pick the game folder (where versions and builds go), the space builds may use, your Skate 3 ISO, USB stick or `default.xex` (leave it empty if you don't have Skate 3), and, if you have them, Skate 3 Recompiled and RPCS3 for comparing. For Skate 2 or skate., press A for the menu, open **Your games**, choose **Add a game** and pick the game's `default.xex`. If Git is missing, **Install what is missing** installs it (Windows asks once).
+5. **Play.** Press left or right until you see your game, then START/STOP. The first play downloads the newest `hails-additions` build and converts the game files from your disc once (about 10 minutes for Skate 2 on my PC; for Skate 3 a setup window shows the progress); later starts download a new build only when there is one.
 6. **Optional:** add `SkateLauncher.exe` (Linux and macOS: `skate-launcher`) to Steam as a non-Steam game to start it from the couch with the controller. Everything set up in step 4 can be changed later in **Tools > Set up the launcher**.
 
-**Without the launcher:** download `skate3rust-windows-x64.zip` instead, extract it to a folder of its own and start `PLAY-WITH-LOG.bat` inside it; on the first start, pick your ISO or `default.xex`. Updates: the game does not update itself, so download the new ZIP and extract it over the same folder (your converted game files, settings and saves stay in its `data` folder), or use the Skate launcher. Developers clone the repository.
+**Without the launcher (Skate 3):** download `skate3rust-windows-x64.zip` instead, extract it to a folder of its own and start `PLAY-WITH-LOG.bat` inside it; on the first start, pick your ISO or `default.xex`. Updates: the game does not update itself, so download the new ZIP and extract it over the same folder (your converted game files, settings and saves stay in its `data` folder), or use the Skate launcher. Developers clone the repository.
 
-**With RecompLauncher:** the packages now carry a `recomplauncher.json`, so RecompLauncher (and Quiver) can install the game, convert your disc on its setup screen and start the game with Play. Your saves are not backed up by RecompLauncher yet.
+**With RecompLauncher:** the packages now carry a `recomplauncher.json`, so RecompLauncher (and Quiver) can install Rusty Trucks, convert your Skate 3 disc on its setup screen and start it with Play. Your saves are not backed up by RecompLauncher yet.
 
 ### Linux and macOS (new, early)
 
-The game now builds for Linux (64-bit) and macOS (Apple Silicon) too. Nobody has played these packages yet: please tell us how they go. The Skate launcher above works there too (new, not play-tested yet); without it, these steps use a terminal.
+The game now builds for Linux (64-bit) and macOS (Apple Silicon) too. Nobody has played these packages yet: please tell us how they go. The Skate launcher above works there too (new, not play-tested yet); without it, these steps use a terminal and start Skate 3.
 
 1. **You need** a Skate 3 Xbox 360 disc image (`.iso`) or an extracted game folder with `default.xex`, a controller, about 15 GB free, and Python 3 with numpy and Pillow:
    - Ubuntu, Debian, Mint: `sudo apt install python3-numpy python3-pil`
@@ -39,9 +46,9 @@ The game now builds for Linux (64-bit) and macOS (Apple Silicon) too. Nobody has
 
 **Refreshing game files.** When a build needs newer converted files, the Guide / F1 / Esc menu says **GAME FILES OUT OF DATE**: open **Extras > Refresh Game Files** and the game restarts into setup, converts only what changed and starts again. An install from before the skater select background is now caught too, and the launcher's Refresh game files rebuilds whatever changed since setup.
 
-**Early features** are in the Guide / F1 / Esc menu under **OPT-INS**: Zombie Mode, More Audible World and Visualize Grabs, for example, are off by default; Career and Challenges is on and can be switched off. Please say which were on when you report a problem.
+**Early features in Skate 3** are in the Guide / F1 / Esc menu under **OPT-INS**: Zombie Mode, More Audible World and Visualize Grabs, for example, are off by default; Career and Challenges is on and can be switched off. Please say which were on when you report a problem.
 
-## Controls (the new parts)
+## Controls in Skate 3 (the new parts)
 
 - **Start:** Skate 3's own pause menu (Game Settings, Trick Guide, Challenge Map, Extras).
 - **Guide / F1 / Esc:** the PC menu (maps, graphics, mods, opt-ins).
@@ -54,16 +61,27 @@ The game now builds for Linux (64-bit) and macOS (Apple Silicon) too. Nobody has
 - Every game the launcher starts saves its session log to `logs\game-<date>-<time>.stderr.log` in the version's folder (`versions\hails-additions` in your game folder) and names the file when you quit. Without the launcher, `PLAY-WITH-LOG.bat` does the same. A crash also writes a report to `%LOCALAPPDATA%\Skate3RustEngine\CrashReports`; please send both.
 - **Crash and usage reports** (new): after a crash the launcher shows the report and asks before sending it (**Send**, **Don't send**, **Read the whole report**, **Always send crash logs**), with passwords, tokens and keys taken out. Daily usage counts (including which maps load) are off unless you turn them on. Both switches and **Delete my report key** are in **Tools > Crash and usage reports**.
 - For frame rate problems, turn on **GRAPHICS > FPS Counter** and include a screenshot or video.
-- One problem per session if you can, with roughly when (minutes in) and where (map and spot). A short video helps a lot.
-- Report here: [**New test report**](https://github.com/Hailey-Ross/rusty-trucks/issues/new?title=Test%20report%3A%20&body=%2A%2ABuild%3A%2A%2A%20hails-additions%20rolling%20build%20%28number%20at%20the%20top%20of%20the%20release%29%0A%2A%2AMap%20and%20spot%3A%2A%2A%20%28for%20example%20DownTown%2C%20by%20the%20default%20spawn%2C%20near%20the%20road%20curb%29%0A%2A%2AWhat%20I%20did%3A%2A%2A%0A%2A%2AWhat%20happened%3A%2A%2A%0A%2A%2AWhat%20retail%20Skate%203%20does%20instead%3A%2A%2A%0A%2A%2AAbout%20when%20in%20the%20session%3A%2A%2A%20%28minutes%20in%2C%20or%20the%20time%20on%20your%20clock%29%0A%0AAttach%3A%0A-%20the%20session%20log%20logs%5Cgame-....stderr.log%20%28from%20PLAY-WITH-LOG.bat%29%0A-%20a%20crash%20report%20from%20%25LOCALAPPDATA%25%5CSkate3RustEngine%5CCrashReports%20if%20the%20game%20closed%0A-%20a%20short%20video%20if%20you%20have%20one%0A)
+- Say which game you were playing. One problem per session if you can, with roughly when (minutes in) and where (map and spot). A short video helps a lot.
+- Report here: [**New test report**](https://github.com/Hailey-Ross/rusty-trucks/issues/new?title=Test%20report%3A%20&body=%2A%2ABuild%3A%2A%2A%20hails-additions%20rolling%20build%20%28number%20at%20the%20top%20of%20the%20release%29%0A%2A%2AGame%3A%2A%2A%20%28skate.%2C%20Skate%202%20or%20Skate%203%29%0A%2A%2AMap%20and%20spot%3A%2A%2A%20%28for%20example%20DownTown%2C%20by%20the%20default%20spawn%2C%20near%20the%20road%20curb%29%0A%2A%2AWhat%20I%20did%3A%2A%2A%0A%2A%2AWhat%20happened%3A%2A%2A%0A%2A%2AWhat%20the%20original%20game%20does%20instead%3A%2A%2A%0A%2A%2AAbout%20when%20in%20the%20session%3A%2A%2A%20%28minutes%20in%2C%20or%20the%20time%20on%20your%20clock%29%0A%0AAttach%3A%0A-%20the%20session%20log%20logs%5Cgame-....stderr.log%20%28from%20PLAY-WITH-LOG.bat%29%0A-%20a%20crash%20report%20from%20%25LOCALAPPDATA%25%5CSkate3RustEngine%5CCrashReports%20if%20the%20game%20closed%0A-%20a%20short%20video%20if%20you%20have%20one%0A)
 
-**Please test:** map switches and Challenge Map teleports (the new loading screen), Free Play's Spawn Skater and the minimap, the instant replay and its editor, DLC maps and teleporters (if you own the packs), peds and NPC skaters (anything floating, stuck or riding backwards), carrying props, the retail menus, and (new) the challenge checklist, Hall of Meat points totals, team contests and races (intro scene, results screens), the contest announcer, the Challenge Map's objective lists, the security chase camera, controller rumble, the newer map texture path (Graphics > Performance > Texture Path), moving clothes and hair, the glow, the trick analyzer and manual meter, the cutscene cards and the Object Dropper's quick menu.
+**Please test in skate. and Skate 2:** getting ready from your disc, riding and falling, the colors, sounds, score display and menus, and the people on the streets.
 
-## What's new
+**Please test in Skate 3:** map switches and Challenge Map teleports (the new loading screen), Free Play's Spawn Skater and the minimap, the instant replay and its editor, DLC maps and teleporters (if you own the packs), peds and NPC skaters (anything floating, stuck or riding backwards), carrying props, the retail menus, and (new) the challenge checklist, Hall of Meat points totals, team contests and races (intro scene, results screens), the contest announcer, the Challenge Map's objective lists, the security chase camera, controller rumble, the newer map texture path (Graphics > Performance > Texture Path), moving clothes and hair, the glow, the trick analyzer and manual meter, the cutscene cards and the Object Dropper's quick menu.
 
-Everything below is ported from Skate 3's own code. Items marked "not play-tested yet" in the linked docs may still have problems.
+## What's new: skate. and Skate 2
 
 - **Skate 2 and skate. (new, very early):** the launcher can now start Skate 2 and the first Skate from your own Xbox 360 discs. Each game has its own city, skater, riding, sounds, score display and menus, and its own converted files, so Skate 3 stays as it is. In the launcher, open **Your games**, choose **Add a game** and pick the game's `default.xex`. The first start gets the game ready, which took about 10 minutes for Skate 2 on my PC. There are people on the streets of both cities, and cars on the roads of Skate 2. This is for free skating: challenges are not tested yet, and music and speech are missing. Please tell me which game you were playing when you report something.
+
+## What's new for every game
+
+- **The launcher** knows all three games, finds them on your PC and starts them. The PlayStation 3 versions are only listed for now.
+- **Each game is separate:** its own converted files, settings and saves, and every mod is made for one game.
+- **Mod kit and Discord status:** see below.
+
+## What's new in Skate 3
+
+Everything below is ported from Skate 3's own code unless it says otherwise. Items marked "not play-tested yet" in the linked docs may still have problems.
+
 - **Living world:** NPC skaters on Skate 3's recorded lines, pedestrians with their behaviors (benches, vending machines, phone calls, warnings, chases, tazers; seated peds flinch or jump up when you ride at them; a bench you push into the water stops offering its seats), traffic you can skitch and grind, and props you can push, carry and grab. A moving prop now lands on and bumps the ground and other props with Skate 3's own collision shapes (boxes, capsules and spheres) instead of one box around it, and your body pushes props with each part's own weight (run Refresh Game Files once for the shapes), round cylinder parts included. Pedestrians now bump a moving prop on those same shapes, and cars stop for a prop the way Skate 3 decides it: only on the road and only for props of 5.5 kg and up (mods can change both). Props make Skate 3's sounds (thumps on landings, stairs and other props, rolling and sliding loops, and a pushed prop's own push sound), and a pushed prop shoves pedestrians aside instead of stopping dead; pedestrians in its path run away before it reaches them, as in Skate 3. A prop you carry now shoves pedestrians aside too, a pedestrian on the phone drops it when it starts chasing you, and fleeing pedestrians run round rails and walls instead of into them. A dragged dumpster keeps its drag sound, a chaser that cannot reach you gives up as in Skate 3, and pressing D-pad Down near pedestrians makes them scatter. NPC skaters now show their grabs (the grab Skate 3's AI plays: a nosegrab comes out as a backside japan, a tailgrab as a melon) and ease into each grab's tweak over the grab as Skate 3 does instead of snapping to it, start a grab at Skate 3's speed, let go of it with the grab's release, land a grab still held into the ground grab instead of replaying the ollie, play Skate 3's grab landings, and go back to their air pose after letting go of a grab, switch to their next line a little before the end of the current one (as Skate 3 does, also onto a line another skater rides), fade out for a second before they are put back on their line after a bail, and each grind or slide its own animation instead of one 50-50, standing tall on the rail as in Skate 3 instead of crouched low. Their nose and tail manuals now play Skate 3's manual animations instead of a crouched 50-50 grind. NPC skaters that land fakie keep pushing and ride away instead of slowing to a crawl and giving up. Your skater is solid straight away after a respawn or teleport, with no slow fade-in. NPC skaters turn the board to match how their recording lands, so fewer recorded 5-0s and 50-50s turn into boardslides. One NPC skater's failed update no longer makes all of them jitter. A fleeing pedestrian whose path ends short of where it was running picks a new direction, as in Skate 3. Pedestrians step aside for you and moving props up to 3 seconds ahead with Skate 3's small sidestep (not a wide detour), and one that runs into you slides round you instead of pressing against you, as in Skate 3. The first push of a prop no longer freezes the game for a few seconds while its sounds load. Off the board you can land on a car roof. With many props around, the farthest ones (and those behind the camera) are let go first, as in Skate 3. The camera's security chase shot plays while pedestrians chase you, as in Skate 3. Zombie Mode is an opt-in; NPC skater physics and ped speech are always on (the next Refresh Game Files decodes the speech, about 3.4 GB).
 - **Retail menus:** Skate 3's own pause menu, Game Settings (saved), Video Calibration, Trick Guide with its 3D demo, Extras with cheat codes, Skate Profile and the Challenge Map. `SKATE3_RETAIL_MENUS=0` turns them off.
 - **Free Play:** Spawn Skater (play as another skater, or call up to three who ride with you; scrolling the list no longer flashes the map) and the Free Play options (traffic and pedestrian density, A.I. skaters); the HUD minimap from Skate 3's own movie with the called skaters' icons.
@@ -151,18 +169,26 @@ Also part of the original Skate 3 Rust Engine (they started here): the retail au
 
 ## Known issues
 
+**Every game**
+
+- **Linux and macOS:** not play-tested yet, the Skate launcher on them included; the setup window is Windows-only for now.
+- **macOS updates can lag behind:** GitHub is short on Apple Silicon build machines, so some macOS builds get canceled before they start. The macOS package then stays on an older build (now the RecompLauncher update, without the settings folder change) until a later build gets a machine. Windows and Linux are not affected.
+
+**skate. and Skate 2**
+
+- Both are very early. Challenges are not tested, and music and speech are missing. People stand in the road instead of keeping to the sidewalks, and Skate 2's cars can drive through them. The first Skate has no traffic yet. Both were only started from extracted folders on Windows so far, not from a disc image.
+
+**Skate 3**
+
 - **NPC skaters:** some spin round at a few line switches; landings, spins and grab releases are not finished, and grind balance holds one pose instead of easing.
 - **Pedestrians:** a chaser can sometimes stand still on its way to you.
 - **Cars** pop in and out instead of fading with distance.
 - **Carrying props:** stepping up curbs while dragging is not Skate 3's yet.
-- **Linux and macOS:** not play-tested yet, the Skate launcher on them included; the setup window is Windows-only for now.
-- **macOS updates can lag behind:** GitHub is short on Apple Silicon build machines, so some macOS builds get canceled before they start. The macOS package then stays on an older build (now the RecompLauncher update, without the settings folder change) until a later build gets a machine. Windows and Linux are not affected.
 - **Career:** a lesson's demo scene films from a different spot than Skate 3's.
-- **Skate 2 and skate.:** very early. Challenges are not tested, and music and speech are missing. People stand in the road instead of keeping to the sidewalks, and Skate 2's cars can drive through them. The first Skate has no traffic yet. Both were only started from extracted folders on Windows so far, not from a disc image.
 - **Own the lot:** the progress bar is not in yet, and finishing a whole lot is not play-tested yet.
 - **Controller rumble:** not play-tested yet; carving, pumping and speed wobble (switched off in Skate 3's own data) are not ported.
 - **Not ported yet:** the short videos that open the replay editor and Hall of Meat the first time, the Object Dropper's other popups, multiplayer.
 
 ## Credits
 
-Rusty Trucks started from the Skate 3 Rust Engine (SK8-ENGINE/skate-3-rust-engine) by dumbad and its contributors. Skate 2 and skate. use disc reading and lighting work from the Skate 3 Remaster project (MIT) and unpacking code after libmspack (LGPL 2.1). Linux and macOS support builds on that project's #7 by dylan-gluck and stev0760's linux-support work. Research used the skate3recomp static recompilation (rexglue, Xenia) as reference only; no game code or data is included.
+Rusty Trucks started from the Skate 3 Rust Engine (SK8-ENGINE/skate-3-rust-engine) by dumbad and its contributors, and is now its own project. Skate 2 and skate. use disc reading and lighting work from the Skate 3 Remaster project (MIT) and unpacking code after libmspack (LGPL 2.1). Linux and macOS support builds on that project's #7 by dylan-gluck and stev0760's linux-support work. Research used the skate3recomp static recompilation (rexglue, Xenia) as reference only; no game code or data is included.

@@ -6,7 +6,7 @@ tests. They are documented where they are used (the main README and the scripts'
 
 The folders below are standalone helper tools for development and research. Each has a `README.md`
 with what it does, its inputs, usage, example output and requirements. They read your own copy of the
-game; none of them contain game code or data. Default work folders are under `.local/` (gitignored).
+games, most of them Skate 3; none of them contain game code or data. Default work folders are under `.local/` (gitignored).
 
 | Folder | What it is for |
 |---|---|

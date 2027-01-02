@@ -4,7 +4,22 @@ The current known issues of the `hails-additions` branch, kept in step with the 
 [`hails-additions` release](https://github.com/Hailey-Ross/rusty-trucks/releases/tag/hails-additions) (its notes:
 [RELEASE-NOTES.md](RELEASE-NOTES.md)). Fixed items move out of this list into the change's own document.
 
-## Known issues
+## Every game
+
+- **Linux and macOS:** not play-tested yet, the Skate launcher on them included; the setup window is Windows-only for
+  now.
+- **macOS updates can lag behind:** GitHub is short on Apple Silicon build machines, so some macOS builds get canceled before they start. The macOS package then stays on an older build (now the RecompLauncher update, without the settings folder change) until a later build gets a machine. Windows and Linux are not affected.
+
+## skate. and Skate 2
+
+Both are very early.
+
+- **Challenges** are in but not tested, and **music and speech** are missing.
+- **People** stand in the road instead of keeping to the sidewalks. Skate 2's **cars** can drive through them, and the first
+  Skate has no traffic yet.
+- Both were only started from extracted folders on Windows so far, not from a disc image.
+
+## Skate 3
 
 - **NPC skaters:** some spin round at a few line switches; landings, spins and grab releases are not finished, and
   grind balance holds one pose instead of easing.
@@ -13,20 +28,13 @@ The current known issues of the `hails-additions` branch, kept in step with the 
 - **Carrying props:** stepping up curbs while dragging is not Skate 3's yet.
 - **NPC draw distance** (Guide / F1 / Esc > Opt-Ins) is a quality-of-life option, not retail; higher settings cost
   frame time.
-- **Linux and macOS:** not play-tested yet, the Skate launcher on them included; the setup window is Windows-only for
-  now.
 - **Career:** a lesson's demo scene films from a different spot than Skate 3's.
 - **Own the lot:** the progress bar is not in yet, and finishing a whole lot is not play-tested yet.
 - **Controller rumble:** not play-tested yet; carving, pumping and speed wobble (switched off in Skate 3's own data)
   are not ported.
-- **macOS updates can lag behind:** GitHub is short on Apple Silicon build machines, so some macOS builds get canceled before they start. The macOS package then stays on an older build (now the RecompLauncher update, without the settings folder change) until a later build gets a machine. Windows and Linux are not affected.
 
-- **Skate 2 and skate.:** very early. Challenges are not tested, and music and speech are missing. Both games were only
-  started from extracted folders on Windows so far, not from a disc image. People stand in the road
-  instead of keeping to the sidewalks, and Skate 2's cars can drive through them. The first Skate has no traffic yet.
-
-## Known missing features
+## Skate 3: missing features
 
 - **Not ported yet:** the short videos that open the replay editor and Hall of Meat the first time, the Object
   Dropper's other popups.
-- **Multiplayer for the living world:** built ready for it, no networking yet.
+- **Multiplayer:** new systems are built ready for it, no networking yet.

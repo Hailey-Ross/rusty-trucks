@@ -1,8 +1,12 @@
 # Hails' additions
 
 The documents of [Rusty Trucks](https://github.com/Hailey-Ross/rusty-trucks): what each change is for, where its
-values come from, what changed, how it was verified and what is still open. The project started from
-SK8-ENGINE/skate-3-rust-engine; "upstream" in these documents means that project.
+values come from, what changed, how it was verified and what is still open. Rusty Trucks plays skate., Skate 2 and Skate 3.
+It started from SK8-ENGINE/skate-3-rust-engine, a Skate 3 engine; "upstream" in these documents means that project.
+
+Most of these documents are about Skate 3, because that is where the work began: unless a document says otherwise, "retail" and
+"the game" mean Skate 3 there. [Document 65](65-other-skate-games.md) covers Skate 2 and skate., [61](61-game-specific-mods.md) how mods
+belong to one game, and [63](63-launcher-games.md) how the launcher knows the games.
 
 Each document stands alone. File paths are relative to the repository root.
 

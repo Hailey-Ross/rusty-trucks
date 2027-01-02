@@ -6,6 +6,7 @@ labels: session-report
 ---
 
 Build:
+Game (skate., Skate 2 or Skate 3):
 Files: drag the zip (or its .001, .002 parts) from the folder the launcher opened into this issue.
 
 What happened:

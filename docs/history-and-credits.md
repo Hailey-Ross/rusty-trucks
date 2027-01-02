@@ -2,6 +2,10 @@
 
 [Back to the README](../README.md)
 
+Rusty Trucks plays skate., Skate 2 and Skate 3. It began as a rewrite of Skate 3 alone, and that's where this story starts.
+
+## The Skate 3 Rust Engine
+
 Before this rewrite existed, **dumbad** spent more than two years reverse
 engineering Skate 3 and building the tools needed to understand and work with
 it. That meant countless hours digging through undocumented file formats,
@@ -22,7 +26,9 @@ The code of the original [Skate 3 Rust Engine](https://github.com/SK8-ENGINE/ska
 [contributor list](https://github.com/SK8-ENGINE/skate-3-rust-engine/graphs/contributors). Rusty Trucks keeps their
 commits and copyright notices.
 
-Skate 2 and skate. build on two more projects. The disc reading tools and the way Skate 2 and skate. light their worlds
+## Skate 2 and skate.
+
+The other two games build on two more projects. The disc reading tools and the way Skate 2 and skate. light their worlds
 come from the [Skate 3 Remaster](https://github.com/daytryan/S3R) project's work
 ([MIT](licenses/skate-3-remaster-MIT.txt)), and the code that unpacks the game's program follows
 [libmspack](https://www.cabextract.org.uk/libmspack/) ([LGPL 2.1](licenses/libmspack-LGPL-2.1.txt)).

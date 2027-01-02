@@ -5,6 +5,8 @@ title: ""
 labels: bug
 ---
 
+**Which game?** (skate., Skate 2 or Skate 3)
+
 **What happened?**
 
 **What did you expect?**

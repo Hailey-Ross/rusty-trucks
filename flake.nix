@@ -1,5 +1,5 @@
 {
-  description = "Skate 3 Rust Engine development shell for macOS and Linux";
+  description = "Rusty Trucks development shell for macOS and Linux";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 

@@ -1,6 +1,6 @@
 # General engine API
 
-Manifest API remains `2`. Every `mod.json` names the one game its mod is for, `"game": "skate3"`; without it the mod
+Manifest API remains `2`. Every `mod.json` names the one game its mod is for, `"game": "skate3"`, `"skate2"` or `"skate"`; without it the mod
 is invalid (`docs/hails-additions/61-game-specific-mods.md`). Lua reads it as `sdk.game`. Feature discovery uses compiled `sdk.capabilities`:
 `engine_access=1`, `command_results=1`, `native_bodies=1`,
 `input_override=1`, `controllers=1`, `action_ids=1`, `player_physics=2`, `player_overlap=1`, `landed_details=1`,

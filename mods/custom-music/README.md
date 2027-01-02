@@ -1,6 +1,6 @@
 # Custom Music
 
-Listen to your own music while you skate. Your songs can replace the game's soundtrack or play mixed in with it.
+Listen to your own music while you skate. This mod is for Skate 3. Your songs can replace the game's soundtrack or play mixed in with it.
 When one of your songs starts, its name and artist show at the bottom of the screen, like a music video.
 
 ## Step 1: add your music (about 2 minutes, plus packing time)

@@ -2,9 +2,36 @@
 
 [Back to the README](../README.md)
 
-Right now the whole project is one push: **make the engine match Skate 3 as closely as possible.** Here's the plan:
+The plan is to play the whole skate. series on one engine, with **each game as close to its original as I can get it.** Here's where each one stands and what's next.
 
-- **Use everything on the disc.** I'm listing every file on the Skate 3 disc, checking which ones setup already converts, and closing the gaps. The biggest ones left:
+## skate.
+
+Very early. You can skate around San Vanelona.
+
+- [x] Starts from the launcher and gets ready from your own Xbox 360 disc
+- [x] Its city, skater, riding, sounds, score display and menus
+- [x] People on the streets
+- [ ] People who keep to the sidewalks (next)
+- [ ] Traffic (next)
+- [ ] Music and speech
+- [ ] The career from its beginning, and the challenges: they're in, but not tested
+
+## Skate 2
+
+Very early. You can skate around New San Vanelona.
+
+- [x] Starts from the launcher and gets ready from your own Xbox 360 disc
+- [x] Its city, skater, riding, walking, sounds, score display and menus
+- [x] People and traffic
+- [ ] People who keep to the sidewalks, and cars that don't drive through them (next)
+- [ ] Music and speech
+- [ ] The career and the challenges: they're in, but not tested
+
+## Skate 3
+
+The furthest along. The big parts are in, and this list is about closing the gaps.
+
+- **Use everything on the disc.** I'm listing every file on the disc, checking which ones setup already converts, and closing the gaps. The biggest ones left:
   - [ ] Particle effects: landing dust, sliding dust, rolling pebbles and the deep water splash play now; steam, smoke and the rest of the world effects are next.
   - [x] Contest and challenge courses: setup exports them from your disc and they appear (with collision and rails) when their challenge or contest round starts.
   - [ ] Faces that move: skaters change expression as they ride, and in cutscenes (new, not play-tested yet)
@@ -26,6 +53,14 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [ ] The lesson demo camera starting where Skate 3's does
   - [ ] Challenges run Skate 3's own challenge scripts from your disc instead of rewritten copies. Setup already exports the 41 scripts, their data and their value tables, and two opt-ins that are still in test use them: Graph Teleporters, and Graph Challenges for the challenges themselves.
 - **NPC skaters:** finishing their landings, spins and grab releases.
+- **Further out:** the rest of the Object Dropper (the other popups).
+
+## The PlayStation 3 versions
+
+- [ ] Skate 3 and Skate 2 from your PlayStation 3 discs. They come after the Xbox 360 versions of all three games. The launcher already lists them.
+
+## For every game
+
 - **Lower-end machines** (Steam Deck first, phones and Switch later; [doc 49](hails-additions/49-lower-end-machines.md)): frame-time tests for the game and the launcher on the full PC and on 8 CPUs, and a new way to store textures.
   - [x] Frame-time tests and a first baseline
   - [x] The game sizes its worker threads to the CPUs Windows lets it use
@@ -33,11 +68,7 @@ Right now the whole project is one push: **make the engine match Skate 3 as clos
   - [x] No single huge texture upload in one frame at start-up
   - [ ] Check the newer texture path on unknown graphics cards before trusting it, and on the Steam Deck and Mac
   - [ ] Packed files for speech and menus, and loading character parts only when needed
-- **The other Skate games** ([doc 65](hails-additions/65-other-skate-games.md)): playing skate. and Skate 2 from your own disc, Xbox 360 first, then the PlayStation 3 versions.
-  - [x] The launcher starts both Xbox 360 games and gets them ready from your disc (new and very early)
-  - [ ] Skate 2: its city, riding, walking, sound, menus, people and traffic are in; sidewalks for the people, music and speech are next, and challenges need testing
-  - [ ] skate.: its city, riding, sound, menus and people are in; sidewalks for them, traffic, music and speech are next, and challenges need testing
-  - [ ] Skate 3 and Skate 2 on PlayStation 3
-- **Further out:** the rest of the Object Dropper (the other popups), and multiplayer.
+- **Mods for every game.** Mods already name the game they're for. The example mods and most of the mod tools are made for Skate 3 so far.
+- **Multiplayer,** much later.
 
-Every change and its evidence is written up in [`docs/hails-additions/`](hails-additions/README.md). Anything that doesn't match Skate 3 yet is marked "NOT RETAIL YET" there, so you can see exactly what's left.
+Every change and its evidence is written up in [`docs/hails-additions/`](hails-additions/README.md); [Skate 2 and skate.](hails-additions/65-other-skate-games.md) have their own page. Anything that doesn't match the original game yet is marked "NOT RETAIL YET" there, so you can see exactly what's left.

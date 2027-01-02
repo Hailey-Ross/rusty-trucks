@@ -1,6 +1,6 @@
 # Stream-safe Music
 
-For streaming and recording. Skate 3's soundtrack is licensed music, so streams, VODs and videos that play it can be
+For streaming and recording Skate 3. Its soundtrack is licensed music, so streams, VODs and videos that play it can be
 muted or taken down. This mod plays music that streams and videos may use instead, and shows each song's title and
 artist on screen when it starts.
 

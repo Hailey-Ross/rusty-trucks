@@ -10,6 +10,10 @@ On Windows, install Rust with the MSVC toolchain and LLVM in its default
 location. Run `BUILD.bat` to build, then `PLAY.bat` to play. It opens your saved map; use the in-game menu to switch maps, or drag a `.skate` file onto `PLAY.bat`. An SDL3-compatible gamepad is required for gameplay;
 Escape opens difficulty and graphics settings.
 
+That is Skate 3. To play Skate 2 or the first Skate from your build, use the launcher, or start
+`bin\skate3rust.exe --game skate2 --source <path to its default.xex>` (`--game skate` for the first one). The path is only
+needed the first time. Each game's converted files go to their own folder under `data/`.
+
 ## macOS and Linux with Nix
 
 On Apple Silicon macOS and on x86_64 or aarch64 Linux, `nix develop` (Nix with
@@ -77,7 +81,7 @@ Custom animations and climbing support remain available, but no custom clips
 are shipped. The included format-demo map is original procedural content.
 
 Implementation notes are in [`docs/`](.). Patched Bevy dependencies and
-their licenses are in [`vendor/`](../vendor/). This is an unofficial project,
+their licenses are in [`vendor/`](../vendor/). The program is still called `skate3rust`, whichever game it plays. This is an unofficial project,
 not affiliated with EA.
 
 ## Advanced diagnostics

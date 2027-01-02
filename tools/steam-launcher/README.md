@@ -1,6 +1,10 @@
-# Steam launcher (couch testing)
+# Skate launcher
 
-Start any version of the engine (the fork's `hails-additions`, upstream `main`, your branches, open PRs, work in
+The Skate launcher starts skate., Skate 2 and Skate 3 in Rusty Trucks from your own copies of the games: it finds them on your PC,
+gets them ready and keeps the engine up to date. Players only need the [website's guide](https://hailey-ross.github.io/rusty-trucks/start.html);
+this page is the full description.
+
+It can also start any version of the engine (the fork's `hails-additions`, upstream `main`, your branches, open PRs, work in
 progress), the Skate 3 recomp with a tracing option, or retail Skate 3 in RPCS3, from Steam or Steam Link with a
 controller, and see after each session whether it went fine. Built for testing from the couch: compare two versions
 back to back, try a PR exactly as it was pushed, record a recomp trace session, without touching a keyboard.
@@ -89,8 +93,8 @@ build and without a copy of the repository. It downloads only the versions you u
    (`skate-launcher-windows-x64.exe` as `SkateLauncher.exe`, or `skate-launcher-linux-x64` / `-macos-arm64` as
    `skate-launcher`), checks it against the release's SHA-256, runs the first-time setup (`setup.ps1` / `setup.sh`,
    installing what is missing with one permission prompt) and starts it. Run it again to repair or update the launcher.
-   **Set up the launcher** then asks for the game folder, the space for builds, your Skate 3 disc and, optionally, the
-   recomp and RPCS3. Add `SkateLauncher.exe` (`skate-launcher`) to Steam as a non-Steam game for the couch. The launcher
+   **Set up the launcher** then asks for the game folder, the space for builds and, optionally, your Skate 3 disc, the
+   recomp and RPCS3. Skate 2 and skate. are added under **Your games > Add a game**. Add `SkateLauncher.exe` (`skate-launcher`) to Steam as a non-Steam game for the couch. The launcher
    keeps itself current from the release at every start. The old C# launcher (`SkateLauncher.cs`) is deprecated: it
    replaces itself with this one at its next start.
 3. Choose your versions (optional): by default the launcher lists hails-additions and upstream main. To keep only
@@ -103,7 +107,8 @@ build and without a copy of the repository. It downloads only the versions you u
    and settings stay). `config.json` `"use_releases"` (default on for this download, off in a checkout) switches it.
    **Other versions** are cloned (only that branch) and built; later starts fetch them and rebuild only when they
    moved. A version you never start is never downloaded.
-5. Game files: the first version needs them converted from your Skate 3 disc once; with the disc picked in **Set up
+5. Game files: each game is converted from your own disc once, at its first start. Skate 2 and skate. do it by themselves
+   after you add them. For Skate 3, with the disc picked in **Set up
    the launcher**, Play does it (a prebuilt version's own setup gets it as `SKATE3_SETUP_DISC` and starts without
    asking; a source version runs `tools\setup-dev-assets.ps1 -Disc ...`). Every other source version then shares them.
 

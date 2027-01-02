@@ -4,9 +4,33 @@
 
 This is where you can help the most. Here are some things I'd love a second pair of eyes on. Pick whatever sounds fun, you don't have to do the whole list.
 
-> **Before you start:** run **Refresh Game Files** in the launcher once. Some of the newer things below need it.
+Pick the game you own: [skate.](#skate), [Skate 2](#skate-2) or [Skate 3](#skate-3). Please always say which game it was.
 
-## Start here
+## skate.
+
+New and very early. [How to start it](installing.md#skate-2-and-skate).
+
+- Does it get ready from your disc without an error? How long did it take?
+- Does riding, jumping and falling feel like the first Skate?
+- Do the colors, the sounds, the score display and the menus look and sound like the first Skate?
+- What do the people on the street do? (They still stand in the road; that one is known.)
+- If you try a challenge: does it start, and does it end?
+
+## Skate 2
+
+New and very early. [How to start it](installing.md#skate-2-and-skate).
+
+- Does it get ready from your disc without an error? How long did it take?
+- Does riding, jumping, falling and walking feel like Skate 2?
+- Do the colors, the sounds, the score display, the map and the menus look and sound like Skate 2?
+- How do the people and the cars behave? (People standing in the road and cars driving through them are known.)
+- If you try a challenge: does it start, and does it end?
+
+## Skate 3
+
+> **Before you start:** in Skate 3, run **Refresh Game Files** in the launcher once. Some of the newer things below need it.
+
+### Start here
 
 - Map switches and Challenge Map teleports: does the loading screen show up and hand you back cleanly?
 - Free Play's Spawn Skater and the minimap.
@@ -14,7 +38,7 @@ This is where you can help the most. Here are some things I'd love a second pair
 - DLC maps and teleporters, if you own the packs.
 - Skate 3's menus (press Start).
 
-## Career and challenges
+### Career and challenges
 
 - Start a new career: does the intro and welcome feel like Skate 3's? Then ride up to any challenge and press D-pad Up: own the spot, a race, a contest, follow the leader, a film, a photo shoot or a Hall of Meat, and the Skate 101 tutorials. How close does it feel to the real thing?
 - **New:** the Skate 101 lessons open with Skate 3's demo scene. Does it look like Skate 3's (the blur and the round, dark-cornered fisheye)?
@@ -25,7 +49,7 @@ This is where you can help the most. Here are some things I'd love a second pair
 - **New:** people and cars placed by Hall of Meat challenges. When one of these challenges starts, do its people (a reporter and camera crew, for example) appear and stand on their spots, do its cars drive their paths, and are they all gone after it ends? (Run **Refresh Game Files** once first.)
 - **New:** the Hall of Meat score while you bail. For free skate, turn on Hall Of Meat Mode in Options > Game Settings first. Does it count up like Skate 3's?
 
-## Teams, contests and own the lot
+### Teams, contests and own the lot
 
 - **New:** own the lot. Sign up for a lot on the Challenge Map: does its list of activities look like Skate 3's, and does each activity start with the right goals and clock? (Run **Refresh Game Files** in the launcher once first.)
 - **New:** team contests and races, once your career has teammates. Do your teammates ride with you, and do the team scores and the leaderboard look like Skate 3's?
@@ -33,7 +57,7 @@ This is where you can help the most. Here are some things I'd love a second pair
 - **New:** the contest announcer and race speech. Does the announcer call the rounds, the new leader and the results, and does a racer say something when it passes you?
 - **New:** leave a contest's area while it runs. Does the static grow over the screen and put you back inside, as in Skate 3?
 
-## The world
+### The world
 
 - Pedestrians and NPC skaters: anyone floating, getting stuck or riding backwards?
 - Carrying and pushing props (hold RB next to a bench or bin). Does it feel like Skate 3?
@@ -43,11 +67,7 @@ This is where you can help the most. Here are some things I'd love a second pair
 - **New:** props in shade. Push a bench or bin under a bridge or next to a tall building: does it darken like the ground around it?
 - **New:** moving clothes and hair, and the glow around bright spots. Do shirts, jackets and hair swing naturally, and does the glow look like Skate 3's? (Run **Refresh Game Files** in the launcher once first.)
 
-## Skate 2 and skate.
-
-- **New, very early:** if you own Skate 2 or the first Skate for Xbox 360, [start it from the launcher](installing.md#skate-2-and-skate). Does it get ready without an error? Does riding, jumping and falling feel like that game, do the colors, sounds and menus look and sound right, and do the people on the street (and the cars in Skate 2) behave? Tell me which game it was.
-
-## Menus, music and screens
+### Menus, music and screens
 
 - **New:** the language screen when the game starts. Does it come up by itself on a black screen, before the logo video? Can you move through the languages and pick one, does the text change right away, and does it close by itself if you wait?
 - **New:** Options > Music Player, and the soundtrack in Interactive Mode. Does the music feel like Skate 3's?
@@ -56,7 +76,7 @@ This is where you can help the most. Here are some things I'd love a second pair
 
 ## Found something?
 
-Every game the launcher starts saves a session log (without the launcher, use `PLAY-WITH-LOG.bat`). Tell me which opt-ins were on and roughly when and where it happened, attach the log (and a short video if you can) to a [test report](https://github.com/Hailey-Ross/rusty-trucks/issues/new?title=Test%20report%3A%20), and I'll dig in. One problem per session makes it much easier to track down.
+Every game the launcher starts saves a session log (without the launcher, use `PLAY-WITH-LOG.bat`). Tell me which game it was, which opt-ins were on and roughly when and where it happened, attach the log (and a short video if you can) to a [test report](https://github.com/Hailey-Ross/rusty-trucks/issues/new?title=Test%20report%3A%20), and I'll dig in. One problem per session makes it much easier to track down.
 
 ## Crash and usage reports
 
