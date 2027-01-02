@@ -293,3 +293,23 @@ fn disc_executable_gives_the_same_tables() {
         }
     }
 }
+
+/// `SKATE1_XEX`, `SKATE2_XEX`: the older games' default.xex.
+#[test]
+#[ignore]
+fn every_game_has_its_music_ids() {
+    use skate_data::menu_tables::music_ids;
+    for (var, want) in [("SKATE1_XEX", vec![("dj", 4), ("gb", 1), ("ipod", 68), ("loc", 36), ("quadpart", 29)]), ("SKATE2_XEX", vec![("dj", 0), ("ipod", 52)])] {
+        let Some(path) = std::env::var_os(var) else { continue };
+        let ids = music_ids(&std::fs::read(path).unwrap()).unwrap();
+        println!("{var} {:?}", ids.iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>());
+        for (name, count) in want {
+            let found = ids.get(name).unwrap_or_else(|| panic!("{var} {name}"));
+            assert!(count == 0 || found.len() == count, "{var} {name}: {}", found.len());
+        }
+    }
+    if let Some(path) = local("SKATE3_DISC_XEX", ".local/skate3-disc/default.xex") {
+        let (ids, t) = (music_ids(&std::fs::read(path).unwrap()).unwrap(), disc().unwrap());
+        assert_eq!((&ids["ipod"], &ids["dj"]), (&t.ipod_ids, &t.dj_ids));
+    }
+}

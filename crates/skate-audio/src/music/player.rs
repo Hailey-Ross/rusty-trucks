@@ -47,6 +47,20 @@ pub struct MusicPlayer {
     overlays: Vec<Overlay>,
 }
 
+/// The first two channels; a 5.1 piece (front left, front right, center, low, back left, back right: the first Skate's
+/// world music) has its center and back folded in at -3 dB. The levels are ours.
+fn stereo(channels: Vec<Vec<f32>>) -> [Vec<f32>; 2] {
+    const FOLD: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    if let [left, right, center, _, back_left, back_right] = &channels[..] {
+        let mix = |front: &[f32], back: &[f32]| front.iter().zip(center).zip(back).map(|((f, c), b)| f + FOLD * (c + b)).collect();
+        return [mix(left, back_left), mix(right, back_right)];
+    }
+    let mut channels = channels.into_iter();
+    let left = channels.next().unwrap_or_default();
+    let right = channels.next().unwrap_or_else(|| left.clone());
+    [left, right]
+}
+
 impl MusicPlayer {
     pub fn new() -> Self {
         Self { gain: 1.0, sting_gain: 1.0, ..Self::default() }
@@ -99,9 +113,7 @@ impl MusicPlayer {
             self.resampler = Resampler::default();
             self.rate = pcm.rate;
         }
-        let mut channels = pcm.channels.into_iter();
-        let left = channels.next().unwrap_or_default();
-        let right = channels.next().unwrap_or_else(|| left.clone());
+        let [left, right] = stereo(pcm.channels);
         self.queue.push_back(Queued { start: self.end, id, left, right });
         self.end += frames as u64;
     }
@@ -241,6 +253,15 @@ mod tests {
 
     fn pcm(rate: u32, frames: usize, value: f32) -> Pcm {
         Pcm { rate, channels: vec![vec![value; frames], vec![-value; frames]] }
+    }
+
+    #[test]
+    fn a_surround_piece_keeps_its_center_and_back() {
+        let level = |v: f32| vec![v; 2];
+        let [l, r] = stereo(vec![level(0.1), level(0.2), level(0.4), level(9.0), level(0.0), level(0.2)]);
+        assert!((l[0] - 0.3828).abs() < 1e-3 && (r[1] - 0.6243).abs() < 1e-3, "{l:?} {r:?}");
+        assert_eq!(stereo(vec![level(0.5)]), [level(0.5), level(0.5)]);
+        assert_eq!(stereo(vec![level(0.5), level(0.1)]), [level(0.5), level(0.1)]);
     }
 
     #[test]

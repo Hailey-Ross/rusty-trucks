@@ -14,6 +14,7 @@ use std::path::Path;
 
 pub(crate) mod timing;
 pub(crate) mod dmo_stream;
+pub(crate) mod guard_posts;
 pub(crate) mod marquee_hosts;
 pub(crate) mod npc_avoid;
 pub(crate) mod npc_outfits;
@@ -652,6 +653,11 @@ impl PopulationState {
             })
     }
 
+    /// The loaded roads with the mods' ones, as plain records (`peds::sync_sidewalks`).
+    fn merged_roads(&self) -> skate_core::living_world::traffic::RoadInput {
+        skate_core::living_world::traffic::mod_roads::with_mod_roads(self.roads_stock.as_ref(), &self.road_patch).0
+    }
+
     fn patch_roads(&mut self) {
         use skate_core::living_world::traffic::{mod_roads, RoadNetwork};
         let (input, warnings) = mod_roads::with_mod_roads(self.roads_stock.as_ref(), &self.road_patch);
@@ -1150,12 +1156,13 @@ impl Plugin for LivingWorldPlugin {
             .init_resource::<LivingWorldObservers>()
             .init_resource::<dmo_stream::DmoStreamState>()
             .init_resource::<marquee_hosts::MarqueeHosts>()
+            .init_resource::<guard_posts::GuardPosts>()
             .add_message::<LivingWorldSpawn>()
             .add_message::<LivingWorldDespawn>()
             .init_resource::<EarlyLoad>()
             .add_systems(
                 FixedUpdate,
-                (recheck_early_load, load_for_map, gather_observers, marquee_hosts::step_hosts, step_population, dmo_stream::stream_dmos).chain().after(crate::app::SimulationSet::Physics).distributive_run_if(crate::replay::world_live),
+                (recheck_early_load, load_for_map, gather_observers, marquee_hosts::step_hosts, guard_posts::step_guards, step_population, dmo_stream::stream_dmos).chain().after(crate::app::SimulationSet::Physics).distributive_run_if(crate::replay::world_live),
             )
             .add_message::<crate::extras_host::CheatChanged>()
             .add_systems(Update, (apply_cheats, log_zombie_mode).chain())
@@ -1242,6 +1249,10 @@ pub(crate) struct PedBrainSettings {
     pub object_flee: skate_core::living_world::peds::object_flee::ObjectFleeParams,
     /// A car near the ped moving along the line between them (opt-in Ped Vehicle Flee, W8).
     pub vehicle_flee: skate_core::living_world::peds::object_flee::VehicleFleeParams,
+    /// The first Skate's and Skate 2's people walk around each other.
+    pub walk_around: skate_core::living_world::peds::walk_around::AroundRules,
+    /// The first Skate's security guards.
+    pub guards: guard_posts::GuardRules,
     pub values: skate_core::living_world::peds::brain::BrainSettings,
     /// The world-prop plugins' values (offer scan, refusals, the seats-in-water rule); copied into the plugin props
     /// every think, so a mod's change is in effect at once.
@@ -1265,6 +1276,6 @@ pub(crate) struct PedBrainSettings {
 
 impl Default for PedBrainSettings {
     fn default() -> Self {
-        Self { enabled: true, mood: true, flee: Default::default(), run_from_honker: Default::default(), object_flee: Default::default(), vehicle_flee: Default::default(), values: Default::default(), plugins: Default::default(), scatter_hold: false, speed_bump: Default::default(), strafe: Default::default(), head_tracking: true, head_look: Default::default(), head_look_eye_height: 1.6, head_look_path_limit: 80.0 }
+        Self { enabled: true, mood: true, flee: Default::default(), run_from_honker: Default::default(), object_flee: Default::default(), vehicle_flee: Default::default(), walk_around: Default::default(), guards: Default::default(), values: Default::default(), plugins: Default::default(), scatter_hold: false, speed_bump: Default::default(), strafe: Default::default(), head_tracking: true, head_look: Default::default(), head_look_eye_height: 1.6, head_look_path_limit: 80.0 }
     }
 }

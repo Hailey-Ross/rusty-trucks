@@ -10,10 +10,9 @@ Very early. You can skate around San Vanelona.
 
 - [x] Starts from the launcher and gets ready from your own Xbox 360 disc
 - [x] Its city, skater, riding, sounds, score display and menus
-- [x] People on the streets
-- [ ] People who keep to the sidewalks (next)
-- [ ] Traffic (next)
-- [ ] Music and speech
+- [x] People who keep to the sidewalks, and traffic
+- [x] Music and speech
+- [x] Security guards who warn, chase and catch you
 - [ ] The career from its beginning, and the challenges: they're in, but not tested
 
 ## Skate 2
@@ -22,9 +21,9 @@ Very early. You can skate around New San Vanelona.
 
 - [x] Starts from the launcher and gets ready from your own Xbox 360 disc
 - [x] Its city, skater, riding, walking, sounds, score display and menus
-- [x] People and traffic
-- [ ] People who keep to the sidewalks, and cars that don't drive through them (next)
-- [ ] Music and speech
+- [x] People who keep to the sidewalks, and traffic
+- [x] Music and speech
+- [ ] Cars that don't drive through people
 - [ ] The career and the challenges: they're in, but not tested
 
 ## Skate 3

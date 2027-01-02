@@ -122,6 +122,8 @@ pub struct SegmentInput {
     /// Retail road +64 (the disc segment's `word_56`, copied by `82E14158`; b76): bit 0x02 lane changes allowed,
     /// bit 0x01 pull-over allowed (and an extra kerb lane slot).
     pub manoeuvres: u32,
+    /// Width of the parking strip outside the lanes' right edge, 0 without one (the disc segment's second width).
+    pub curb_width: f32,
     /// Index into the caller's district list (informational).
     pub district: u32,
     /// In order along the segment.

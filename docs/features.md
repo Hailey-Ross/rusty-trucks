@@ -34,7 +34,7 @@ More: [installing](installing.md), [the launcher](hails-additions/63-launcher-ga
   <img src="images/screenshots/skate-heelflip.jpg" alt="A heelflip in San Vanelona, with the first Skate's score display" width="500">
 </p>
 
-**Very early.** Skate around San Vanelona as the first game's skater, with its light, sounds, score display and menus. There are people on the streets, but they still stand in the road. Traffic, music and speech are missing, and the challenges are in but not tested. Some things will look or feel wrong.
+**Very early.** Skate around San Vanelona as the first game's skater, with its light, sounds, score display and menus. People walk the sidewalks and cross at the crosswalks, cars drive on the roads, and security guards patrol the places where you're not supposed to skate: they warn you, then they chase you. The soundtrack plays, and so do the DJs and the garage band around the city. The challenges are in but not tested. Some things will look or feel wrong.
 
 How to start it: [Installing: the details](installing.md#skate-2-and-skate). More: [how it works and what's missing](hails-additions/65-other-skate-games.md)
 
@@ -44,7 +44,7 @@ How to start it: [Installing: the details](installing.md#skate-2-and-skate). Mor
   <img src="images/screenshots/skate2-gvr.jpg" alt="Rolling past a ramp in New San Vanelona" width="500">
 </p>
 
-**Very early.** Skate and walk around New San Vanelona with Skate 2's skater, sounds, score display and menus. There are people on the streets and cars on the roads, but the people still stand in the road and the cars can drive through them. Music and speech are missing, and the challenges are in but not tested. Some things will look or feel wrong.
+**Very early.** Skate and walk around New San Vanelona with Skate 2's skater, sounds, score display and menus. People walk the sidewalks and talk to each other, and cars drive on the roads, though they can still drive through people. The soundtrack plays, and DJ music plays at its places in the city. The challenges are in but not tested. Some things will look or feel wrong.
 
 How to start it: [Installing: the details](installing.md#skate-2-and-skate). More: [how it works and what's missing](hails-additions/65-other-skate-games.md)
 

@@ -37,10 +37,18 @@ const RACE_END_FRAMES: f32 = 250.0;
 const ALMOST_OVER_FADE_SECONDS: f32 = 3.0;
 const CHASE_VAR: &str = "numchasers";
 const CHASE_START: u32 = 0x13_35A0;
+/// The first Skate's (822BB3C8).
+const CHASE_START_FIRST: u32 = 0x37_ED89;
 const CHASE_CAUGHT: u32 = 0x94_5272;
 const CHASE_ESCAPE: u32 = 0xB9_B8F8;
 /// A chase's ending owns the music at least this long (822F95E8).
 const CHASE_END_SECONDS: f32 = 14.0;
+
+/// The event that starts a piece in this game's graph.
+pub(super) fn start_event(graph: &skate_audio::music::pathfinder::format::Graph, play: u32) -> u32 {
+    if play == CHASE_START && !graph.events.iter().any(|e| e.id == play) { CHASE_START_FIRST } else { play }
+}
+
 /// Ten replay frames (82C8CDB8), taken at the console's rate.
 const CHASE_COOLDOWN: f32 = 10.0 / CONSOLE_FPS;
 /// Retail's frame clock for its music counters (the 360's ~30 fps, memory console-cadence).
@@ -48,6 +56,8 @@ const CONSOLE_FPS: f32 = 30.0;
 /// eChannelMapPreset values.
 const PRESET_DJ: i32 = 3;
 const PRESET_LICENSED: i32 = 4;
+/// Ours: the playing piece came from `MusicZonesData::starts`.
+const PRESET_START: i32 = -1;
 /// The skater's speed unit for the gate: m/s x 3.6 (822F8628).
 const KMH: f32 = 3.6;
 
@@ -101,6 +111,21 @@ pub(crate) struct MusicZonesData {
     /// The playlist preset a zone needs to be heard; none = retail's DJ preset.
     #[serde(default)]
     pub zone_preset: Option<i32>,
+    /// The id tables by variable, where the install has no menu tables (the first Skate, Skate 2): value = position + 1.
+    #[serde(default)]
+    pub ids: BTreeMap<String, Vec<u32>>,
+    /// The first Skate: what each playlist preset starts as soon as its zone is reached (822BAA98). With rows, the zones
+    /// of these presets are heard and no others, and the music is as loud as the zone is near.
+    #[serde(default)]
+    pub starts: BTreeMap<i32, ZoneStart>,
+}
+
+/// A piece's start: the graph's set, the variable that takes the piece's value and the event.
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct ZoneStart {
+    pub set: String,
+    pub var: String,
+    pub event: u32,
 }
 
 impl MusicZonesData {
@@ -114,7 +139,9 @@ impl MusicZonesData {
     /// Whether a zone with this playlist can win (824A2330): its preset is the music manager's (+0x648). A playlist
     /// that is not in the data has no preset.
     pub(crate) fn zone_heard(&self, playlist: u64) -> bool {
-        self.playlists.get(&format!("{playlist:016X}")).is_some_and(|l| l.preset == self.zone_preset.unwrap_or(PRESET_DJ))
+        self.playlists.get(&format!("{playlist:016X}")).is_some_and(|l| {
+            if self.starts.is_empty() { l.preset == self.zone_preset.unwrap_or(PRESET_DJ) } else { self.starts.contains_key(&l.preset) }
+        })
     }
 }
 
@@ -260,6 +287,30 @@ impl Environment {
     fn random(&mut self, lo: i32, hi: i32) -> i32 {
         self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         if hi <= lo { lo } else { lo + (self.rng >> 8) as i32 % (hi - lo + 1) }
+    }
+
+    /// How loud a zone's music from [`MusicZonesData::starts`] is now; `None` for any other music.
+    pub(crate) fn place_gain(&self, zone: Option<&super::emitters::MusicZoneWinner>) -> Option<f32> {
+        let (key, _) = self.playing.filter(|p| p.1 == PRESET_START)?;
+        Some(zone.filter(|w| w.playlist == key).map_or(0.0, |w| (1.0 - w.distance).clamp(0.0, 1.0)))
+    }
+
+    /// The tracks a zone of the first Skate plays, its songs in a new order each time (ePlayListMode 2).
+    fn zone_tracks(&mut self, start: &ZoneStart, list: &Playlist, ids: &[u32]) -> Vec<Track> {
+        let songs = list.songs.iter().map(|s| (s.0, s.1)).chain(list.pieces.iter().map(|p| (p.0, p.1)));
+        let mut rows: Vec<(i32, f32)> = songs.filter_map(|(id, gain)| Some((EnumIds::value(ids, id)?, gain))).collect();
+        if list.songs.is_empty() && list.pieces.is_empty() {
+            rows.push((0, 1.0));
+        }
+        if list.mode != 0 {
+            for i in (1..rows.len()).rev() {
+                let j = self.random(0, i as i32) as usize;
+                rows.swap(i, j);
+            }
+        }
+        rows.into_iter()
+            .map(|(value, gain)| Track::Graph { set: start.set.clone(), var: start.var.clone(), value, play: start.event, mix: TrackMix { output: output::SONG_ZONE, gain } })
+            .collect()
     }
 
     /// A random piece of `count` not played yet; once all are, the round starts over (82499B68).
@@ -471,6 +522,16 @@ impl Environment {
             let key = format!("{:016X}", w.playlist);
             if let Some(list) = data.playlists.get(&key) {
                 match list.preset {
+                    preset if data.starts.contains_key(&preset) => {
+                        if self.playing.map(|p| p.0) != Some(w.playlist) {
+                            let start = &data.starts[&preset];
+                            let tracks = self.zone_tracks(start, list, data.ids.get(&start.var).map_or(&[], Vec::as_slice));
+                            if !tracks.is_empty() {
+                                out.push(MusicRequest::Queue { tracks, once: false });
+                                self.playing = Some((w.playlist, PRESET_START));
+                            }
+                        }
+                    }
                     PRESET_LICENSED if self.playing.map(|p| p.0) != Some(w.playlist) => {
                         let tracks: Vec<Track> = list.songs.iter()
                             .filter_map(|s| Some((EnumIds::value(&ids.ipod, s.0)?, s.1)))
@@ -597,6 +658,7 @@ pub(crate) fn environment(
     mut peds: MessageReader<crate::living_world::peds::PedEvent>,
     challenges: Option<Res<crate::challenges::Challenges>>,
     ftl: Option<Res<crate::ftl_host::FollowTheLeader>>,
+    minds: Query<&crate::living_world::peds::PedMind>,
 ) {
     use crate::living_world::peds::{PedEvent, PLAYER_TARGET_BASE};
     let caught = peds.read().filter(|e| matches!(**e, PedEvent::Taze { target, .. } | PedEvent::Takedown { target, success: true, .. }
@@ -608,6 +670,7 @@ pub(crate) fn environment(
     if !interactive {
         if host.active {
             host.active = false;
+            music.place_gain = None;
             host.env = Environment::default();
             host.menu = None;
         }
@@ -617,7 +680,11 @@ pub(crate) fn environment(
         host.active = true;
         host.env.rng = time.elapsed().as_nanos() as u32 | 1;
     }
-    let ids = host.ids.get_or_insert_with(|| enum_ids(&config.asset_root)).clone();
+    let ids = host.ids.get_or_insert_with(|| {
+        let ids = enum_ids(&config.asset_root);
+        let given = |var: &str| library.music_zones().ids.get(var).cloned().unwrap_or_default();
+        EnumIds { ipod: if ids.ipod.is_empty() { given(IPOD_VAR) } else { ids.ipod }, dj: if ids.dj.is_empty() { given(DJ_VAR) } else { ids.dj } }
+    }).clone();
     // The top FE screen's music state (ask 677): Create-a-Skater, the credits, the trick tutorial and the web screen
     // play every soundtrack song at random over the zones; leaving brings the zones' music back where it was.
     let state = fe_state(backdrop.as_ref().and_then(|b| b.top_key()), library.music_zones());
@@ -649,7 +716,8 @@ pub(crate) fn environment(
         }
         music.requests.extend(requests);
     }
-    let chasers = groups.as_ref().and_then(|g| g.0.get(&PLAYER_TARGET_BASE)).map_or(0, |g| g.chasers.len());
+    let chasers = groups.as_ref().and_then(|g| g.0.get(&PLAYER_TARGET_BASE)).map_or(0, |g| g.chasers.len())
+        + minds.iter().filter(|m| m.brain.first.guard.chasing).count();
     let challenge = challenges.is_some_and(|c| c.run.is_some() || c.tutorial.is_some())
         || ftl.is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some() || f.activity.is_some())
         || contests.is_some_and(|c| c.run.is_some()) || races.is_some_and(|r| r.run.is_some());
@@ -667,6 +735,7 @@ pub(crate) fn environment(
         }
     }
     music.requests.extend(requests);
+    music.place_gain = host.env.place_gain(zone.winner.as_ref());
 }
 
 #[cfg(test)]
@@ -751,6 +820,37 @@ mod tests {
         e.frame(&d, &ids, None, 0.0, false, 1.0, 0.0, true, 1.0);
         e.frame(&d, &ids, None, 0.0, false, 1.0, 0.0, true, 1.0);
         assert!(e.cooldown < 2.5);
+    }
+
+    #[test]
+    fn the_first_skates_zones_start_at_once_and_fade_with_the_distance() {
+        let mut d = MusicZonesData::default();
+        d.playlists.insert("00000000000000AA".into(), Playlist { mode: 0, preset: 7, songs: vec![], pieces: vec![(0xD2, 1.0, 0.0, 0)] });
+        d.playlists.insert("00000000000000BB".into(), Playlist { mode: 2, preset: 8, songs: vec![(0x11, 1.0, 0), (0x22, 0.9, 0)], pieces: vec![] });
+        d.playlists.insert("00000000000000CC".into(), Playlist { mode: 0, preset: 5, songs: vec![], pieces: vec![] });
+        d.playlists.insert("00000000000000DD".into(), Playlist { mode: 0, preset: 3, songs: vec![], pieces: vec![] });
+        d.ids.insert("dj".into(), vec![0xD1, 0xD2]);
+        d.ids.insert("ipod".into(), vec![0x11, 0x22]);
+        for (preset, set, var, event) in [(7, "world", "dj", 1), (8, "ipod", "ipod", 2), (5, "world", "gb", 3)] {
+            d.starts.insert(preset, ZoneStart { set: set.into(), var: var.into(), event });
+        }
+        assert!(d.zone_heard(0xAA) && d.zone_heard(0xBB) && d.zone_heard(0xCC) && !d.zone_heard(0xDD));
+        let mut env = Environment::default();
+        let play = |env: &mut Environment, z: Option<&MusicZoneWinner>| env.frame(&d, &EnumIds::default(), z, 0.0, false, 1.0, 0.0, false, 0.1);
+        let values = |r: &[MusicRequest]| match r {
+            [MusicRequest::Queue { tracks, once: false }] => tracks.iter().map(|t| match t { Track::Graph { var, value, .. } => (var.clone(), *value), _ => panic!() }).collect::<Vec<_>>(),
+            _ => panic!("{r:?}"),
+        };
+        assert_eq!(env.place_gain(None), None);
+        assert_eq!(values(&play(&mut env, Some(&zone(0xAA)))), [("dj".to_owned(), 2)]);
+        assert!(play(&mut env, Some(&zone(0xAA))).is_empty(), "it goes on");
+        assert_eq!(env.place_gain(Some(&MusicZoneWinner { distance: 0.25, ..zone(0xAA) })), Some(0.75));
+        assert!(play(&mut env, None).is_empty());
+        assert_eq!(env.place_gain(None), Some(0.0), "silent outside, not stopped");
+        let mut songs = values(&play(&mut env, Some(&zone(0xBB))));
+        songs.sort();
+        assert_eq!(songs, [("ipod".to_owned(), 1), ("ipod".to_owned(), 2)]);
+        assert_eq!(values(&play(&mut env, Some(&zone(0xCC)))), [("gb".to_owned(), 0)]);
     }
 
     #[test]

@@ -16,7 +16,7 @@ from tools.asset_pipeline import install as engine, living_world, living_world_a
 from tools.asset_pipeline.retail_character import ABIN
 from tools.asset_pipeline.setup_state import atomic_json
 
-from . import roads, skate1_core, skate1_graphs, skate1_people_models as models, skate2_painter as painter
+from . import roads, skate1_core, skate1_graphs, skate1_people_models as models, skate1_vehicles, skate2_painter as painter
 from .big import open_big
 from .skate2_core import swapped
 
@@ -37,7 +37,7 @@ district_oldtown01_vehicles district_oldtown01_vehicles_census district_outskirt
 district_outskirts01_peds_census district_outskirts01_vehicles district_outskirts01_vehicles_census
 district_park01_peds_census district_suburbs01_peds district_suburbs01_peds_census district_suburbs01_vehicles
 district_suburbs01_vehicles_census district_urbanres01_peds district_urbanres01_peds_census
-district_urbanres01_vehicles district_urbanres01_vehicles_census driver_fast driver_normal family01 family02
+district_urbanres01_vehicles district_urbanres01_vehicles_census driver_fast driver_normal driver_reckless family01 family02
 family03 family04 family05 gathering_01 granny granny01 ip_joel jock jock01 marquee mike_photographer no_peds
 noheadtracking ped_class_adult ped_class_business ped_class_granny ped_class_jock ped_class_security
 ped_class_teenager pedestrians photographer photographer2 photographer_mike prop_area_lock01 props regular
@@ -48,6 +48,7 @@ trafficlights truck01 truck02 vehicle_class_commercial vehicle_class_family vehi
 vehicle_class_taxi_minivan vehicle_class_taxi_sedan vehicle_class_truck vehicle_minivan vehicle_sedan01
 vehicle_sedan02 vehicle_suv vehicle_taxi vehicle_taxi_minivan vehicles waypoint_lookat waypoint_particle_flashes_e
 waypoint_particle_flashes_n waypoint_particle_flashes_s waypoint_particle_flashes_w waypoint_particle_leaves
+vehicle_honda_fit vehicle_pickup vehicle_pizza_car vehicle_sedan03 vehicle_sports_car01 vehicle_sports_car02
 waypoint_particle_steam waypoint_patrol waypoint_sit waypoint_spectator xgames_spectators young_female young_male
 """.split())
 
@@ -62,6 +63,11 @@ REGIONS = {
     0x15: 'district_financial01_vehicles_census', 0x1B: 'district_outskirts01_vehicles_census',
     0x1D: 'district_oldtown01_vehicles_census', 0x1F: 'district_suburbs01_vehicles_census',
     0x21: 'district_urbanres01_vehicles_census'}
+
+# The places security guards protect and the buffers around them: the painter's layer and its region words.
+GUARD_LAYER, GUARD_INDEX = 'livingworld_security_guard_areas', 6
+GUARD_REGIONS = {0x27: 'NoSkateZone_Area', 0x30: 'NoSkateZone_Buffer', 0x93: 'HighAlert_Area', 0x94: 'HighAlert_Buffer'}
+GUARD_CELL = 2.0  # the painter's finest leaf
 
 # A census record has an entry for people and one for vehicles; the engine reads one.
 PEOPLE_ENTRY, VEHICLE_ENTRY = 'Hash_EE1FB7540BB13060', 'Hash_3107ABED83835EBF'
@@ -200,6 +206,31 @@ def census(layers, records, report):
     return {'cell': cell, 'origin': [x0, z0], 'size': [width, height], 'names': names, 'layers': out}
 
 
+def guard_areas(layers):
+    """<map>.guards.bin, a census grid of the guards' places, or None where none are painted."""
+    if not layers.get(GUARD_INDEX):
+        return None
+    x0, z0, grids = painter.raster(layers, (GUARD_INDEX,), GUARD_CELL)
+    grid, names = grids[GUARD_INDEX], list(GUARD_REGIONS.values())
+    cells = np.zeros(grid.shape, '<u2')
+    for number, word in enumerate(GUARD_REGIONS, 1):
+        cells[grid == word] = number
+    with swapped(living_world, 'CENSUS_LAYERS', (GUARD_LAYER,)):
+        return living_world.write_census_grid({
+            'cell': GUARD_CELL, 'origin': [x0, z0], 'size': [grid.shape[1], grid.shape[0]], 'names': names,
+            'layers': {GUARD_LAYER: cells.tobytes()}})
+
+
+def guard_routes(stream):
+    """<map>.guards.json: the points of every waypoint group the disc calls a guard's (`HP_SG01`), by its first name."""
+    models_ = (data for data in stream if data[:7] == b'\x89RW4xb2')
+    groups = [group for data in models_ for blob in living_world.arena_objects(data, living_world.WAYPOINTDATA)
+              for group in living_world.parse_waypoints(blob, {})]
+    routes = {g['waypoints'][0]['locator']: [w['position'] for w in g['waypoints']]
+              for g in groups if g['waypoints'] and '_SG' in g['waypoints'][0]['locator']}
+    return {'version': 1, 'routes': routes}
+
+
 def arenas(game_root):
     """The data of the city's simulation stream."""
     from .skate2_map import MAP_TOOLS
@@ -263,18 +294,27 @@ def _convert(game_root, assets, work, map_name, report):
     shutil.rmtree(work / 'people', ignore_errors=True)
 
     texts = (game_root / 'data/db/skater.bin').read_bytes()
-    doc = tables(collections(game_root), texts, [name for name, state in built.items() if state['status'] == 'ready'])
+    settings = collections(game_root)
+    doc = tables(settings, texts, [name for name, state in built.items() if state['status'] == 'ready'])
+    from . import skate1_speech
+    skate1_speech.give_voices(doc, settings)
     atomic_json(output / 'tables.json', doc)
 
     stream = arenas(game_root)
     roads.write(stream, private, map_name, report)
-    grid = census(painter.decode(stream), doc['classes']['livingworld_census'], report)
+    layers = painter.decode(stream)
+    guarded = guard_areas(layers)
+    if guarded:
+        (output / f'{map_name}.guards.bin').write_bytes(guarded)
+    atomic_json(output / f'{map_name}.guards.json', guard_routes(stream))
+    grid = census(layers, doc['classes']['livingworld_census'], report)
     file = f'{map_name}.census.bin'
     (output / file).write_bytes(living_world.write_census_grid(grid))
     people = [name for name in grid['names'] if 'vehicles' not in name]
     atomic_json(output / 'census.json', {'version': living_world.VERSION, 'districts': {map_name: {
         'file': file, 'origin': grid['origin'], 'size': grid['size'], 'names': grid['names'], 'npc_records': people,
         'vehicle_records': [name for name in grid['names'] if name not in people]}}})
+    skate1_vehicles.convert(game_root, private, work, doc, settings, [n for n in grid['names'] if n not in people], report)
     problems = living_world.validate(private)
     for problem in problems:
         report(f'People: {problem}')

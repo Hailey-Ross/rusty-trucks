@@ -60,6 +60,9 @@ pub(crate) struct WorldTuningJson {
     ped_footsteps: Option<PedFootstepsJson>,
     /// The speech manager's event tuning per speech bank (`"1"` = the living world) and event id.
     speech_tuning: HashMap<String, HashMap<String, SpeechTuningJson>>,
+    /// The game's own speech values (an older game's); empty = Skate 3's.
+    #[serde(deserialize_with = "value_rows")]
+    speech_values: Vec<skate_audio::world::speech_manager::ValueRow>,
     /// Per ped model (= speech voice id): `aud_characteristics` (spec §7.3 G2).
     ped_models: HashMap<String, PedModelJson>,
     /// Traffic model (living-world entity name: `taxi01`, `sedan02`, …) → `aud_traffic_engine`
@@ -72,6 +75,18 @@ pub(crate) struct WorldTuningJson {
     speech_voice: Option<SpeechVoiceJson>,
     /// The car alarm rule (`livingworld_vehicle_characteristics` default: `min_impact`, `seconds`).
     vehicle_alarm: Option<VehicleAlarmJson>,
+}
+
+fn value_rows<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<skate_audio::world::speech_manager::ValueRow>, D::Error> {
+    #[derive(Deserialize)]
+    struct Row {
+        value: i32,
+        #[serde(default)]
+        kind: u32,
+        requests: Vec<Vec<u16>>,
+    }
+    let rows = Vec::<Row>::deserialize(d)?;
+    Ok(rows.into_iter().map(|r| skate_audio::world::speech_manager::ValueRow { value: r.value, kind: r.kind, requests: r.requests }).collect())
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -270,6 +285,11 @@ impl WorldTuningJson {
         self.traffic_models.get(model).map(String::as_str)
     }
 
+    /// The game's own rows of speech values, or none for Skate 3's.
+    pub(crate) fn speech_values(&self) -> &[skate_audio::world::speech_manager::ValueRow] {
+        &self.speech_values
+    }
+
     /// The living world's speech tuning (bank 1) by event id.
     pub(crate) fn speech_tuning(&self) -> HashMap<u16, skate_audio::world::speech_manager::EventTuning> {
         self.speech_tuning_bank(1)
@@ -311,7 +331,7 @@ impl WorldTuningJson {
 
     /// The ped one-shot objects' tuning (the retail defaults where the export lacks a field).
     pub(crate) fn ped_objects(&self) -> PedObjectTuning {
-        let mut t = PedObjectTuning::default();
+        let mut t = PedObjectTuning { own_values: !self.speech_values.is_empty(), ..Default::default() };
         let Some(p) = &self.ped_objects else { return t };
         if let [a, b, c] = p.body_fall_ids[..] {
             t.body_fall_ids = [a, b, c];
@@ -1013,7 +1033,7 @@ pub(crate) fn pre_in(host: &mut WorldHost, owners: &WorldOwners, native: &mut Na
         let request = o.speech.process(owner, p, dt, owners.photo_flag, &host.object_tuning, &mut super::mod_audio::Observed::new(&mut rt.splice_host(), &mut host.events, super::mod_audio::Source::World, owner).rules(host.rules.as_deref()).slot("ring"));
         if let Some(r) = request {
             host.speech_requests.push(super::world_speech::PedRequest { request: r, voice: p.voice, speaker: p.speaker, level: p.level_select });
-        } else if p.speech_value == 49 && o.speech.ring.is_none() && host.ring_bank == Some(false) && o.ring_fallback != Some(p.speech_value) {
+        } else if !host.object_tuning.own_values && p.speech_value == 49 && o.speech.ring.is_none() && host.ring_bank == Some(false) && o.ring_fallback != Some(p.speech_value) {
             // No ring bank in the install: answer at once (missing-data fallback).
             host.speech_requests.push(super::world_speech::PedRequest {
                 request: skate_audio::world::peds::SpeechRequest { owner, value: host.object_tuning.ring_answer, flag: PedSpeech::flag(p) },

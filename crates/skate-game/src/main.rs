@@ -277,6 +277,8 @@ fn main() -> bevy::app::AppExit {
     if let Some(code) = extract_menu_tables() { std::process::exit(code); }
     // Setup tool mode: `--extract-skate2-tricks <default.xex> <tables.json>`.
     if let Some(code) = extract_skate2_tricks() { std::process::exit(code); }
+    // Setup tool mode: `--extract-music-ids <default.xex> <ids.json>`.
+    if let Some(code) = extract_music_ids() { std::process::exit(code); }
     // Setup tool mode: `--extract-graph-enums <default.xex> <enums.json>`.
     if let Some(code) = extract_graph_enums() { std::process::exit(code); }
     // The display name for every window this process starts (setup, updater, crash report child): still one thread.
@@ -678,6 +680,29 @@ fn extract_menu_tables() -> Option<i32> {
             Some(1)
         }
     }
+}
+
+/// Writes a game's music id tables for setup (tools/older_games/older_music.py).
+fn extract_music_ids() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != "--extract-music-ids" {
+        return None;
+    }
+    let (Some(xex), Some(out), None) = (args.next(), args.next(), args.next()) else {
+        eprintln!("Usage: skate3rust --extract-music-ids <default.xex> <ids.json>");
+        return Some(2);
+    };
+    let result = std::fs::read(&xex).map_err(|e| e.to_string())
+        .and_then(|bytes| skate_data::menu_tables::music_ids(&bytes))
+        .and_then(|ids| serde_json::to_vec(&ids).map_err(|e| e.to_string()))
+        .and_then(|json| std::fs::write(&out, json).map_err(|e| e.to_string()));
+    Some(match result {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("Music id extraction failed: {error}");
+            1
+        }
+    })
 }
 
 /// Writes Skate 2's Trick Guide name tables for setup (tools/older_games/skate2_screens.py).

@@ -32,6 +32,11 @@ class GraphTests(unittest.TestCase):
             b'n\0-.5\0', struct.pack('>fB', -0.5, 0), b'odd\x002x\0', struct.pack('>fB', 0, 0),
             struct.pack('>I', 1), b'hook\0', bytes(8))))
 
+    def test_numbers_in_source_code_style(self):
+        for text, number in (('2.0f', 2), ('10.f', 10), ('.5f', 0.5), ('-15.0f', -15), ('7', 7), ('f', 0), ('90Tail', 0)):
+            [root] = graphs.parse(f'<hook v="{text}"/>')
+            self.assertIn(b'v\0' + text.encode() + b'\0' + struct.pack('>fB', number, 0), graphs.encode(root), text)
+
     def test_includes_and_parameters(self):
         files = {
             'root.xml': '<state name="R"><!-- <x> $NONE$ --><include filename="sub\\a.xml" OP="less" N="7"/><hook/></state>',

@@ -772,6 +772,17 @@ pub(crate) fn apply_living_world(s: &mut LivingWorldSettings, p: &LivingWorldPat
         use skate_core::living_world::peds::skater_contact::{ReactionDirection, ReactionKind};
         b.values.trip_kind = f.trip_kind.as_deref().and_then(ReactionKind::from_name).unwrap_or(b.values.trip_kind);
         b.values.trip_direction = f.trip_direction.as_deref().and_then(ReactionDirection::from_name).unwrap_or(b.values.trip_direction);
+        let w = &mut b.walk_around;
+        w.enabled = f.walk_around.unwrap_or(w.enabled);
+        w.range = f.walk_around_range.unwrap_or(w.range);
+        w.look_ahead = f.walk_around_look_ahead.unwrap_or(w.look_ahead);
+        w.min_speed = f.walk_around_min_speed.unwrap_or(w.min_speed);
+        w.stop = f.walk_around_stop.unwrap_or(w.stop);
+        w.radii = f.walk_around_radius.map_or(w.radii, |r| [r, r * 0.5]);
+        let g = &mut b.guards;
+        g.enabled = f.guards.unwrap_or(g.enabled);
+        g.near = f.guards_near.unwrap_or(g.near);
+        g.far = f.guards_far.unwrap_or(g.far).max(g.near);
         let a = &mut b.values.avoid;
         a.sense_radius = f.skater_avoid_sense.unwrap_or(a.sense_radius);
         a.min_speed = f.skater_avoid_min_speed.unwrap_or(a.min_speed);
@@ -1043,6 +1054,9 @@ pub(crate) fn read(world: &World, domain: &str) -> Value {
                 b.extend([("object_flee".into(), json!(f.enabled)), ("object_flee_radius".into(), json!(f.radius)), ("object_flee_min_speed".into(), json!(f.min_speed)), ("object_flee_lane_margin".into(), json!(f.lane_margin))]);
                 let v = s.ped_brain.vehicle_flee;
                 b.extend([("vehicle_flee".into(), json!(v.enabled)), ("vehicle_flee_radius".into(), json!(v.radius)), ("vehicle_flee_min_dot".into(), json!(v.min_dot)), ("vehicle_flee_away".into(), json!(v.away)), ("vehicle_flee_toward".into(), json!(v.toward)), ("vehicle_flee_require_on_road".into(), json!(v.require_on_road)), ("vehicle_flee_require_flagged".into(), json!(v.require_flagged))]);
+                let (w, g) = (s.ped_brain.walk_around, s.ped_brain.guards);
+                b.extend([("guards".into(), json!(g.enabled)), ("guards_near".into(), json!(g.near)), ("guards_far".into(), json!(g.far))]);
+                b.extend([("walk_around".into(), json!(w.enabled)), ("walk_around_range".into(), json!(w.range)), ("walk_around_look_ahead".into(), json!(w.look_ahead)), ("walk_around_min_speed".into(), json!(w.min_speed)), ("walk_around_stop".into(), json!(w.stop)), ("walk_around_radius".into(), json!(w.radii[0]))]);
                 let l = s.ped_brain.flee;
                 b.extend([("flee_leg".into(), json!(l.leg)), ("flee_arrival_radius".into(), json!(l.arrival_radius)), ("flee_threat_speed_gate".into(), json!(l.threat_speed_gate)), ("flee_side_blend".into(), json!(l.side_blend)), ("flee_releg_on_nav_done".into(), json!(l.releg_on_nav_done))]);
             }

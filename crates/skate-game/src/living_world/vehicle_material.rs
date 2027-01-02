@@ -21,8 +21,25 @@ pub(crate) struct VehicleParams {
     /// Ambient literal (rgb), mask literal (w).
     pub literals: Vec4,
     pub rows: [Vec4; 9],
-    /// x: paint finish, 0 matte .. 1 glossy (retail).
+    /// x: paint finish, 0 matte .. 1 glossy (retail), y: ambient from `sh` instead of the literal.
     pub finish: Vec4,
+    /// Skate 2's ambient around the player.
+    pub sh: [Vec4; 9],
+}
+impl VehicleParams {
+    /// As `PedParams::needs`: Skate 2's cars take the map's ambient where Skate 3's take one color.
+    pub(crate) fn needs(&self, light: Vec4, sh: Option<&[Vec4; 9]>) -> bool {
+        self.light != light
+            || sh.is_some_and(|sh| self.finish.y == 0.0 || self.sh.iter().zip(sh).any(|(a, b)| (*a - *b).abs().max_element() > 0.01))
+    }
+
+    pub(crate) fn set_light(&mut self, light: Vec4, sh: Option<&[Vec4; 9]>) {
+        self.light = light;
+        if let Some(sh) = sh {
+            self.finish.y = 1.0;
+            self.sh = *sh;
+        }
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -87,9 +104,11 @@ pub(crate) fn params(program: Program, rows: &[[f32; 4]], chassis: [f32; 4], sec
         red: scale(secondary),
         blue: scale(chassis),
         options: Vec4::new(f32::from(program == Program::Glass), f32::from(normal_map), 1.0, f32::from(environment)),
-        literals: Vec3::from_array(AMBIENT).extend(skate_core::living_world::peds::colorize::MASK_GREEN_SQ_MAX),
+        // A tenth row is a game's own ambient color (the first Skate).
+        literals: rows.get(9).map_or(Vec3::from_array(AMBIENT), |r| Vec3::new(r[0], r[1], r[2])).extend(skate_core::living_world::peds::colorize::MASK_GREEN_SQ_MAX),
         rows: std::array::from_fn(|i| rows.get(i).map_or(Vec4::ZERO, |r| Vec4::from_array(*r))),
         finish: Vec4::new(gloss, 0.0, 0.0, 0.0),
+        sh: default(),
     }
 }
 

@@ -5,6 +5,7 @@ use super::{LivingWorldDespawn, LivingWorldSettings, LivingWorldSpawn, Populatio
 use crate::world_audio::PedAudio;
 use bevy::prelude::*;
 use skate_core::living_world::peds::anim::{PedClip, PedClips, TestPath};
+use skate_core::living_world::peds::sidewalk::{SidewalkRules, Sidewalks, Step, Walker};
 use skate_core::living_world::peds::wander::{NoSignals, constrain_move, crosswalk_ok, separation_blocker};
 use skate_core::living_world::peds::{CrosswalkRule, Locomotion, NavMesh, NavObstacles, NavRules, Neighbour, ObstacleInput, PedAnimPlayer, PedCatalog, PedEvaluator, PedNav, PedOverrides, PedRig, WalkSignals, WanderParams};
 use skate_core::living_world::{Decision, DespawnReason, Kind, LivingWorldId, SpawnChoice};
@@ -65,6 +66,12 @@ pub(crate) struct PedData {
     pub takedowns: Arc<BTreeMap<String, skate_core::living_world::peds::takedown::TakedownTable>>,
     /// The `zombie` takedown table (zombie cheat, every ped).
     pub takedown_zombie: Option<Arc<skate_core::living_world::peds::takedown::TakedownTable>>,
+    /// The sidewalks of the first Skate's and Skate 2's roads (`sync_sidewalks`); `None` in Skate 3.
+    pub sidewalks: Option<Arc<Sidewalks>>,
+    /// The places security guards protect (`<map>.guards.bin`, the first Skate).
+    pub guard_areas: Option<Arc<skate_core::living_world::CensusGrid>>,
+    /// The map and the road revision `sidewalks` was built for.
+    pub(super) sidewalks_for: Option<((String, u64), u64)>,
     pub(super) loaded_for: Option<(String, u64)>,
     /// Loaded behind the loading screen: the first fixed tick leaves `arms` empty, as a late load did.
     pub(super) skip_arms_once: bool,
@@ -186,6 +193,9 @@ pub(crate) const GROUND_RETRY_FACTOR: f32 = 4.0;
 /// The ped ground probe's length L (`82EA5F48`: the probe settings' +16), 1.6 m on every ped call in the recomp
 /// [trace, 2026-10-19, b359 section 9].
 pub(crate) const GROUND_PROBE_LENGTH: f32 = 1.6;
+
+/// Ours: the highest step up a ped on a sidewalk route takes, m.
+pub(crate) const SIDEWALK_STEP_UP: f32 = 0.6;
 
 /// Dynamic objects as ped navigation obstacles (fix 11): props and mod bodies by stable id.
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
@@ -346,6 +356,8 @@ pub(crate) struct PedBody {
     pub plugin_motion: PluginMotionRun,
     /// The head / spine turn towards the attention stack's point (b1019), added on top of the pose.
     pub head_look: skate_core::living_world::peds::head_look::HeadLook,
+    /// The headings taken lately around other people (the first Skate, Skate 2).
+    pub around: skate_core::living_world::peds::walk_around::WalkAround,
 }
 
 /// Where a ped's taunt clip is.
@@ -660,6 +672,27 @@ pub(crate) fn ground(physics: Option<&crate::physics::GamePhysics>, at: Vec3, up
     }
 }
 
+/// Whether `ped` runs a security guard's graph.
+fn guards(data: &PedData, ped: &Pedestrian) -> bool {
+    data.graph_of(&ped.entity).is_some_and(|g| g.guards)
+}
+
+/// Beyond this a guard's dive is not checked (m).
+const GUARD_DIVE_RANGE: f32 = 4.0;
+
+/// How far a guard looks for the skater at all (the guards' graph asks for 50 m at most), and its eyes above its feet.
+const GUARD_SIGHT: f32 = 60.0;
+const GUARD_EYES: f32 = 1.6;
+/// The area whose guards are on high alert (`82505ea8`).
+const HIGH_ALERT: &str = "HighAlert_";
+
+/// Whether nothing solid stands between a guard's eyes and the skater's middle.
+fn in_sight(physics: Option<&crate::physics::GamePhysics>, guard: [f32; 3], skater: [f32; 3]) -> bool {
+    use skate_core::math::Vector3;
+    let Some(p) = physics else { return true };
+    !matches!(p.world().query_thin_line(Vector3::new(guard[0], guard[1] + GUARD_EYES, guard[2]), Vector3::new(skater[0], skater[1] + 1.0, skater[2])), Ok(Some(_)))
+}
+
 /// The first hit of a line from `at` straight up to `up` above it (a ceiling), `None` when nothing is hit.
 pub(crate) fn ceiling(physics: Option<&crate::physics::GamePhysics>, at: Vec3, up: f32) -> Option<f32> {
     use skate_core::math::Vector3;
@@ -696,6 +729,24 @@ pub(super) fn load_ped_data(
     }
     let (Some(config), Some(map)) = (config, map) else { return };
     load_ped_data_for_map(&config, &map, &mut data, audio, &settings, &nav, None);
+    sync_sidewalks(&mut data, &state);
+}
+
+/// Sidewalk routes for a game whose ped graph needs them, built again when the map or a mod's roads change.
+fn sync_sidewalks(data: &mut PedData, state: &PopulationState) {
+    if data.nav.is_some() || !data.graph.as_ref().is_some_and(|g| g.on_sidewalks()) {
+        return;
+    }
+    let Some(map) = data.loaded_for.clone().filter(|m| state.loaded_for.as_ref() == Some(m)) else { return };
+    let key = (map, state.roads_revision);
+    if data.sidewalks_for.as_ref() == Some(&key) {
+        return;
+    }
+    let second = data.graph.as_ref().is_some_and(|g| g.second);
+    let walks = Sidewalks::with_rules(&state.merged_roads(), if second { SidewalkRules::SECOND } else { SidewalkRules::default() });
+    info!("PED_SIDEWALKS {}: {} points, {} ways", key.0.0, walks.nodes.len(), walks.links.iter().map(Vec::len).sum::<usize>());
+    data.sidewalks = (!walks.nodes.is_empty()).then(|| Arc::new(walks));
+    data.sidewalks_for = Some(key);
 }
 
 /// Behind the loading screen (`super::behind_loading_gate`): the same load, so the first fixed tick finds it done.
@@ -748,6 +799,12 @@ pub(crate) fn prepare(asset_root: &std::path::Path, map_name: &str, rules: &NavR
     let mut loaded = PedData::load_with(asset_root, tables.as_ref().ok());
     let t_data = t0.elapsed();
     loaded.load_nav(asset_root, map_name, rules);
+    if let Ok(bytes) = std::fs::read(asset_root.join(format!("private/living_world/{map_name}.guards.bin"))) {
+        match skate_data::living_world::parse_census_grid(&bytes) {
+            Ok(grid) => loaded.guard_areas = Some(Arc::new(grid)),
+            Err(error) => warn!("PED_GUARDS areas not loaded: {error}"),
+        }
+    }
     let t_nav = t0.elapsed();
     match super::ped_graph::PedGraph::load(asset_root, super::ped_graph::AI_GRAPH) {
         Ok(graph) => {
@@ -759,10 +816,14 @@ pub(crate) fn prepare(asset_root: &std::path::Path, map_name: &str, rules: &NavR
                 pending.len(),
                 pending.keys().cloned().collect::<Vec<_>>().join(", ")
             );
+            let first = graph.first;
             loaded.graph = Some(Arc::new(graph));
-            // The marquee types' graphs (standing pros, photographers).
+            // The marquee types' graphs (standing pros, photographers), and the guards' of the first Skate.
+            let own = |e: &skate_core::living_world::peds::PedEntity| {
+                first && e.ai_graph.as_deref().is_some_and(|g| asset_root.join(super::ped_graph::stategraph_path(g)).is_file())
+            };
             let marquee = |e: &skate_core::living_world::peds::PedEntity| e.model.as_ref().and_then(|m| loaded.catalog.models.get(m)).is_some_and(|m| m.category == Some(1));
-            let paths: std::collections::BTreeSet<String> = loaded.catalog.entities.values().filter(|e| marquee(e)).filter_map(|e| e.ai_graph.as_deref()).map(super::ped_graph::stategraph_path).filter(|p| p != super::ped_graph::AI_GRAPH).collect();
+            let paths: std::collections::BTreeSet<String> = loaded.catalog.entities.values().filter(|e| marquee(e) || own(e)).filter_map(|e| e.ai_graph.as_deref()).map(super::ped_graph::stategraph_path).filter(|p| p != super::ped_graph::AI_GRAPH).collect();
             for path in paths {
                 match super::ped_graph::PedGraph::load(asset_root, &path) {
                     Ok(g) => {
@@ -932,6 +993,10 @@ pub(crate) fn apply_ped_records(
                 continue;
             }
             None => {
+                // The census point may lie on the road or in a building: the nearest sidewalk takes it.
+                if let Some(p) = data.sidewalks.as_deref().filter(|_| placed.is_none()).and_then(|w| w.nearest(at.to_array(), false)) {
+                    at = Vec3::from_array(p.at);
+                }
                 if let Some(y) = ground(physics.as_deref(), at, 3.0, 3.0) {
                     at.y = y;
                 }
@@ -950,7 +1015,7 @@ pub(crate) fn apply_ped_records(
             tint_a: look.tint_a,
             tint_b: look.tint_b,
         };
-        let body = PedBody { player, path: TestPath::new(s.seed), nav, blocked: 0.0, reaction_due: None, position: at, velocity: Vec3::ZERO, heading: s.heading, ticks: 0, feet_down: [false; 2], body_fall: 0.0, taunt: TauntClip::None, plugin_motion: PluginMotionRun::default(), head_look: Default::default() };
+        let body = PedBody { player, path: TestPath::new(s.seed), nav, blocked: 0.0, reaction_due: None, position: at, velocity: Vec3::ZERO, heading: s.heading, ticks: 0, feet_down: [false; 2], body_fall: 0.0, taunt: TauntClip::None, plugin_motion: PluginMotionRun::default(), head_look: Default::default(), around: Default::default() };
         let e = commands
             .spawn((
                 Name::new(format!("Pedestrian {} ({})", s.id.serial, look.recipe)),
@@ -1273,7 +1338,7 @@ pub(crate) fn advance_peds(
                     body.nav.set_route(Some(skate_core::living_world::peds::PedRoute { points: vec![p], looped: false }));
                 }
             }
-            let locked = mind.is_some_and(|m| m.brain.position_locked || m.brain.navigation_disabled) || (ped.category == PLACED_CATEGORY && script_goal.is_none());
+            let locked = mind.is_some_and(|m| m.brain.position_locked || m.brain.navigation_disabled) || (ped.category == PLACED_CATEGORY && script_goal.is_none() && !guards(&data, ped));
             // TargetWaypoint's slide: within the slide distance the think step moves the ped onto the point; the body
             // stands (no wander target while the route is off).
             let sliding = mind.is_some_and(|m| {
@@ -1350,19 +1415,50 @@ pub(crate) fn advance_peds(
                 None => {
                     let path = body.path.intent(dt, body.player.state);
                     body.player.intent = path;
-                    // The first Skate's maps have no navmesh: its graph's speed and goal steer the ped directly.
-                    if let Some(m) = mind.filter(|_| data.graph_of(&ped.entity).is_some_and(|g| g.first)) {
-                        use skate_core::living_world::peds::{anim::{moving_intent, Intent}, skate1_ops};
+                    // The older games' maps have no navmesh: their graph's speed and goal steer the ped directly, and a
+                    // wandering ped follows its sidewalk.
+                    let graph = data.graph_of(&ped.entity).filter(|g| g.on_sidewalks());
+                    let steered = mind.zip(graph).and_then(|(m, g)| {
+                        use skate_core::living_world::peds::{brain::motion, skate1_ops};
                         let speed = m.brain.speed_suggestion;
-                        let goal = skate1_ops::free_goal(&m.brain, body.position.to_array(), observers.observers.first().map(|o| o.position)).filter(|_| speed != Some(0.0));
+                        let honked = m.flee_goal.filter(|_| m.brain.motion_intent == Some(motion::RUN_FROM_HONKER));
+                        let wander = m.walk.filter(|_| m.brain.motion_intent == Some(motion::WANDER) && !m.brain.in_plugin).map(|s| s.target);
+                        let goal = skate1_ops::free_goal(&m.brain, body.position.to_array(), observers.observers.first().map(|o| o.position))
+                            .or(honked)
+                            .or(wander)
+                            .filter(|_| speed != Some(0.0));
+                        // A wandering ped walks around the others; to its waiting place it goes straight.
+                        let around = m.walk.filter(|s| wander.is_some() && goal == wander && s.kind != skate_core::living_world::peds::sidewalk::Kind::Corner);
+                        (g.first || goal.is_some() || speed == Some(0.0)).then_some((speed, goal, m.brain.first.fleeing || honked.is_some(), around))
+                    });
+                    if let Some((mut speed, mut goal, running, around)) = steered {
+                        use skate_core::living_world::peds::walk_around::Way;
+                        let rules = &settings.ped_brain.walk_around;
+                        if let Some(walk) = around.filter(|_| rules.enabled) {
+                            let at = body.position.to_array();
+                            let people: Vec<[f32; 3]> = neighbours
+                                .iter()
+                                .filter(|n| n.order != me && (n.position[1] - at[1]).abs() < 2.0)
+                                .map(|n| n.position)
+                                .filter(|p| (p[0] - at[0]).hypot(p[2] - at[2]) < rules.range)
+                                .collect();
+                            let pace = body.velocity.x.hypot(body.velocity.z);
+                            match body.around.step(rules, at, body.heading, pace, walk.target, &people, walk.curb.as_slice(), dt) {
+                                Way::Walk(d) => goal = Some([at[0] + d[0] * 5.0, at[1], at[2] + d[1] * 5.0]),
+                                Way::Stand => (speed, goal) = (Some(0.0), None),
+                            }
+                        } else {
+                            body.around.reset();
+                        }
+                        use skate_core::living_world::peds::anim::{moving_intent, Intent};
                         let nav = if speed == Some(0.0) { Intent::Idle } else if goal.is_some() { Intent::Walk } else { path };
-                        let (intent, tier) = moving_intent(nav, m.brain.first.fleeing, speed, &set.speed_rows, settings.ped_brain.speed_bump);
+                        let (intent, tier) = moving_intent(nav, running, speed, &set.speed_rows, settings.ped_brain.speed_bump);
                         body.player.intent = intent;
                         body.player.tier = tier;
                         if let Some(p) = goal {
                             use std::f32::consts::{PI, TAU};
                             let error = ((p[0] - body.position.x).atan2(p[2] - body.position.z) - body.heading + PI).rem_euclid(TAU) - PI;
-                            let step = nav_settings.wander.turn_rate * dt;
+                            let step = data.sidewalks.as_deref().map_or(nav_settings.wander.turn_rate, |w| w.rules.turn_rate) * dt;
                             turn = error.clamp(-step, step);
                         }
                     }
@@ -1531,12 +1627,19 @@ pub(crate) fn advance_peds(
         let mut shown = body.position;
         // Retail NavPower mover probe 82EA5F48 (b359, b358): 1.6 m casts, then up / down 4L after a miss: docs/hails-additions/26f-living-world-peds.md#ped-ground-probe-82ea5f48
         let reach = GROUND_PROBE_LENGTH;
-        if let Some(y) = ground(physics.as_deref(), body.position, reach, reach).or_else(|| {
+        // On a sidewalk route the ground is the only source of the ped's height, so it is kept, and the probe starts low
+        // enough to pass under a canopy.
+        let follows_ground = data.sidewalks.is_some() && (ped.category != PLACED_CATEGORY || guards(&data, ped));
+        let up = if follows_ground { SIDEWALK_STEP_UP } else { reach };
+        if let Some(y) = ground(physics.as_deref(), body.position, up, reach).or_else(|| {
             let wide = reach * GROUND_RETRY_FACTOR;
             let top = ceiling(physics.as_deref(), body.position, wide).map_or(wide, |c| (c - body.position.y - 0.01).max(0.0));
             ground(physics.as_deref(), body.position, top, wide)
         }) {
             shown.y = y;
+            if follows_ground {
+                body.position.y = y;
+            }
         }
         transform.translation = shown;
         // PED_FLOATING check every 2 s per ped (staggered): drawn over 0.3 m above the floor or over none; once per 10 s.
@@ -2245,6 +2348,14 @@ pub(crate) struct PedMind {
     pub mood: skate_core::living_world::peds::mood::MoodStore,
     /// The current flee leg's goal (`skate_core::living_world::peds::flee`).
     pub flee_goal: Option<[f32; 3]>,
+    /// The ped's place on its sidewalk route and where that leads now (the first Skate, Skate 2).
+    walker: Walker,
+    walk: Option<Step>,
+    /// A security guard's area, and where it guards.
+    guard_area: Option<String>,
+    guard_post: Option<[f32; 3]>,
+    /// The skater's score at the last step: a guard hears points being made.
+    guard_score: i32,
     /// The current intercept goal (`skate_core::living_world::peds::chase::intercept`).
     pub chase_goal: Option<[f32; 3]>,
     /// The nav route is ApproachWantTarget's one-point route: it goes when the approach ends, as retail's mover drops
@@ -2430,8 +2541,14 @@ pub(crate) fn post_chase_messages(
     mut events: MessageReader<PedEvent>,
     mut messages: MessageWriter<crate::hud_central::CentralMessage>,
     mut random: Local<u32>,
+    data: Option<Res<PedData>>,
 ) {
     use skate_core::living_world::peds::chase::{chase_message, chase_message_roll};
+    // The first Skate has no such texts.
+    if data.is_some_and(|d| d.guard_areas.is_some()) {
+        events.clear();
+        return;
+    }
     for event in events.read() {
         let (target, tazed) = match *event {
             PedEvent::Taze { target, .. } => (target, true),
@@ -2493,7 +2610,7 @@ pub(crate) fn think_peds(
     mut events: ResMut<bevy::ecs::message::Messages<PedEvent>>,
     mut cursor: Local<Option<bevy::ecs::message::MessageCursor<PedEvent>>>,
     mut touchers: Local<BTreeMap<u64, u64>>,
-    (mut traffic_events, cars, mut plugin_props, physics, linked_props, skater, mut scatter, traffic, mut recognizers, closed_volumes): (MessageReader<super::vehicles::TrafficEvent>, Query<(&super::vehicles::TrafficCar, &super::vehicles::CarMotion)>, ResMut<PedPluginProps>, Option<Res<crate::physics::GamePhysics>>, Query<&super::ped_hand_props::ReleasedHandProp>, Option<Res<crate::physics::SkaterRuntime>>, Local<(f32, Option<u64>, bool)>, Option<Res<super::vehicles::TrafficState>>, Local<Vec<u64>>, Option<Res<super::ped_plugins::PedClosedVolumes>>),
+    (mut traffic_events, cars, mut plugin_props, physics, linked_props, skater, mut scatter, traffic, mut recognizers, closed_volumes, mut guard_posts): (MessageReader<super::vehicles::TrafficEvent>, Query<(&super::vehicles::TrafficCar, &super::vehicles::CarMotion)>, ResMut<PedPluginProps>, Option<Res<crate::physics::GamePhysics>>, Query<&super::ped_hand_props::ReleasedHandProp>, Option<Res<crate::physics::SkaterRuntime>>, Local<(f32, Option<u64>, bool)>, Option<Res<super::vehicles::TrafficState>>, Local<Vec<u64>>, Option<Res<super::ped_plugins::PedClosedVolumes>>, Option<ResMut<super::guard_posts::GuardPosts>>),
 ) {
     let _span = super::timing::span(super::timing::THINK_PEDS);
     // The world's recognizer list (b88 §5): peds that left go (End `826A2E40` erases them).
@@ -2603,6 +2720,7 @@ pub(crate) fn think_peds(
         .chain(props_now.iter().map(|o| (PROP_TARGET_BASE | o.id, ("prop".to_string(), o.center))))
         .chain(cars.iter().map(|(c, m)| (c.id.to_u64(), (c.entity.clone(), m.curr.translation.to_array()))))
         .collect();
+    let ped_entities: BTreeMap<u64, Entity> = list.iter().map(|(e, p, ..)| (p.id.to_u64(), *e)).collect();
     // A hit ped that is gone no longer waits for its Colliding state.
     touchers.retain(|id, _| entities.contains_key(id));
     // Velocity of every id this tick (the attack throw's look-ahead).
@@ -2795,6 +2913,8 @@ pub(crate) fn think_peds(
     let world_seed = state.world.seed();
     // Live peds for the presence scan (`sub_82E3CA20`: every spawned, not torn-down ped counts).
     let ped_list: Vec<(u64, [f32; 3])> = list.iter().map(|(_, p, b, _)| (p.id.to_u64(), b.position.to_array())).collect();
+    // The waiting places at the crossings that are in use.
+    let mut waiting: skate_core::living_world::peds::sidewalk::Taken = list.iter().flat_map(|(.., m)| m.walker.holds()).collect();
     // The first Skate's collision broadcasts of the last step, by the ped they reach.
     let mut nearby: BTreeMap<u64, (u64, bool)> = BTreeMap::new();
     for (_, p, b, m) in list.iter_mut().filter(|(.., m)| m.brain.first.broadcast.is_some()) {
@@ -3117,7 +3237,11 @@ pub(crate) fn think_peds(
             let ped_radius = data.nav.as_deref().map_or(super::vehicle_contacts::FALLBACK_PED_RADIUS, |m| m.agent[1]);
             if let Some(p) = mind.brain.takedown_target.filter(|t| *t >= PLAYER_TARGET_BASE).and_then(|t| target(t)) {
                 let d = ((p[0] - at[0]).powi(2) + (p[2] - at[2]).powi(2)).sqrt();
-                if d < ped_radius + SKATER_CONTACT_RADIUS && (p[1] - at[1]).abs() <= 2.0 {
+                // A diving guard of the first Skate reaches far beyond where it stands: its body parts count.
+                let reached = graph.guards && d < GUARD_DIVE_RANGE && ped_globals(&data.rig, &body, &*data, 0.0, &[]).is_some_and(|globals| {
+                    super::ped_body::touches(&settings.ped_body.parts, &data.rig.names, &globals, body.position, body.heading, Vec3::from_array(p), SKATER_CONTACT_RADIUS)
+                });
+                if (reached || d < ped_radius + SKATER_CONTACT_RADIUS) && (p[1] - at[1]).abs() <= 2.0 {
                     mind.brain.takedown_contact = true;
                     mind.brain.takedowns += 1;
                 }
@@ -3155,25 +3279,28 @@ pub(crate) fn think_peds(
             body.position.x = p[0];
             body.position.z = p[2];
         }
-        // What the first Skate's graph reads of the world. It has no mood tables, so its contacts arrive here.
-        if graph.first {
+        // What the older games' graphs read of the world.
+        if graph.on_sidewalks() {
             use skate_core::living_world::peds::skate1_ops;
             let brain = &mut mind.brain;
             if brain.rng.is_none() {
                 brain.rng = Some(skate_core::living_world::Rng::new(skate_core::living_world::rng::derive(world_seed, &[0x4252_4e52, me])));
             }
-            if hits.contains(&me) {
-                brain.begin_colliding = true;
-                brain.colliding = true;
-            }
-            if brain.colliding && !body.player.reacting() {
-                brain.colliding = false;
-            }
-            if let Some(&car) = honked.get(&me) {
-                brain.honker = Some(car);
-            }
-            if let Some(&(hit, knockdown)) = nearby.get(&me) {
-                brain.nearby_collision(hit, knockdown);
+            // The first Skate has no mood tables, so its contacts arrive here.
+            if graph.first {
+                if hits.contains(&me) {
+                    brain.begin_colliding = true;
+                    brain.colliding = true;
+                }
+                if brain.colliding && !body.player.reacting() {
+                    brain.colliding = false;
+                }
+                if let Some(&car) = honked.get(&me) {
+                    brain.honker = Some(car);
+                }
+                if let Some(&(hit, knockdown)) = nearby.get(&me) {
+                    brain.nearby_collision(hit, knockdown);
+                }
             }
             if brain.first.speeds.is_empty() {
                 if let Some(set) = data.anim_sets.get(&ped.anim_set).or_else(|| data.anim_sets.get("default")) {
@@ -3184,12 +3311,57 @@ pub(crate) fn think_peds(
                 let (segment, start) = skate_core::living_world::traffic::spawn::road_under(r, at)?;
                 r.segments[segment].pieces.iter().find(|p| p.start_distance == start)
             });
+            let walks = data.sidewalks.as_deref().filter(|_| ped.category != PLACED_CATEGORY);
+            mind.walk = walks.and_then(|w| mind.walker.step(w, at, brain.rng(), &mut waiting));
+            let clock = traffic.as_ref().and_then(|t| t.clock.as_ref());
             let reach = skate1_ops::retail::LEAD_RADIUS;
+            if std::mem::take(&mut brain.first.guard.caught) {
+                events.write(PedEvent::ChaseCaught { target: PLAYER_TARGET_BASE });
+            }
+            let guard = if graph.guards {
+                use skate_core::living_world::peds::skate1_guard as sg;
+                let painted = |p: [f32; 3]| data.guard_areas.as_deref().and_then(|g| g.record_at(sg::AREA_LAYER, p[0], p[2]));
+                if mind.guard_area.is_none() {
+                    mind.guard_area = painted(at).and_then(sg::area_of).map(str::to_string);
+                }
+                let stand = *mind.guard_post.get_or_insert(at);
+                let post = guard_posts.as_mut().and_then(|g| g.post(ped.id, at)).unwrap_or(stand);
+                let score = observers.scores.first().copied().unwrap_or(0);
+                let scored = score > std::mem::replace(&mut mind.guard_score, score);
+                let skater = observers.observers.first().map(|o| {
+                    let d: f32 = (0..3).map(|i| (o.position[i] - at[i]).powi(2)).sum();
+                    sg::Skater {
+                        id: PLAYER_TARGET_BASE,
+                        position: o.position,
+                        velocity: o.velocity,
+                        zone: mind.guard_area.as_deref().map_or(sg::Zone::Outside, |a| sg::zone(a, painted(o.position))),
+                        clear: d <= GUARD_SIGHT * GUARD_SIGHT && in_sight(physics.as_deref(), at, o.position),
+                        wiped_out: observers.wiping.first().copied().unwrap_or(false),
+                    }
+                });
+                // NOT RETAIL YET: a hard landing is heard too; the unit of its strength is not known.
+                let heard = skater.filter(|k| sg::hears(Vec3::from_array(k.position).distance(body.position), scored, None));
+                sg::Senses {
+                    position: at,
+                    heading: body.heading,
+                    skater,
+                    heard: heard.map(|k| k.position),
+                    heard_in_area: heard.is_some_and(|k| k.zone == sg::Zone::Area),
+                    post: Some(post),
+                    high_alert: mind.guard_area.as_deref() == Some(HIGH_ALERT),
+                    ..brain.first.view.guard
+                }
+            } else {
+                brain.first.view.guard
+            };
             brain.first.view = skate1_ops::View {
                 on_road: road.is_some(),
-                road_exit: road.map(|p| skate1_ops::road_exit([p.left_start, p.left_end], [p.right_start, p.right_end], at)),
+                // A road's left edge is the middle of a two-way street, so the sidewalk goes first.
+                road_exit: road.map(|p| {
+                    walks.and_then(|w| w.nearest(at, true)).map_or_else(|| skate1_ops::road_exit([p.left_start, p.left_end], [p.right_start, p.right_end], at), |p| p.at)
+                }),
                 velocity: body.velocity.to_array(),
-                target: body.nav.corners.get(body.nav.next).map(|c| [c[0], c[1], c[2]]),
+                target: mind.walk.map(|s| s.target).or_else(|| body.nav.corners.get(body.nav.next).map(|c| [c[0], c[1], c[2]])),
                 neighbors: ped_list
                     .iter()
                     .filter(|(id, p)| *id != me && (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f32>() <= reach * reach)
@@ -3198,10 +3370,15 @@ pub(crate) fn think_peds(
                     .collect(),
                 skater_contact: touchers.get(&me).is_some_and(|t| *t >= PLAYER_TARGET_BASE),
                 knocked_down: body.player.knocked_down(),
-                // No source in the game yet: a mod's values stay.
-                on_intersection: brain.first.view.on_intersection,
-                leg: brain.first.view.leg,
+                // Without sidewalks a mod's values stay.
+                on_intersection: if walks.is_some() { mind.walk.is_some_and(|s| s.on_intersection()) } else { brain.first.view.on_intersection },
+                leg: match walks {
+                    Some(w) => mind.walk.map_or(skate1_ops::Leg::None, |s| s.leg(clock, &w.rules)),
+                    None => brain.first.view.leg,
+                },
+                // No source in the game yet: a mod's value stays.
                 phone: brain.first.view.phone,
+                guard,
             };
         }
         while mind.ticks < due {
@@ -3617,7 +3794,10 @@ pub(crate) fn think_peds(
                         let player = target >= PLAYER_TARGET_BASE;
                         if success {
                             // `826A4E50`: speech 65 when the player was taken down, else 19.
-                            mind.brain.speech = Some(if player { 65 } else { 19 });
+                            // The first Skate numbers its lines otherwise, and its guards speak by name.
+                            if !graph.first {
+                                mind.brain.speech = Some(if player { 65 } else { 19 });
+                            }
                             if player {
                                 skater_takedowns.write(SkaterTakedownRequest { player: (target - PLAYER_TARGET_BASE) as usize, chaser: at });
                             }
@@ -3992,10 +4172,11 @@ pub(crate) fn think_peds(
             mind.spoken = mind.brain.speech;
             // A conversation turn's variant and row value go with its line only.
             let topic = mind.brain.speech_topic.take();
+            let to = mind.brain.speech_to.take().and_then(|id| ped_entities.get(&id)).map(|e| crate::world_audio::SpeakingTo::Ped(*e));
             if let Some(value) = mind.brain.speech {
                 let state = controller.frame.current.and_then(|s| graph.graph.binding.states.get(s)).map_or("none", |s| s.name.as_str());
                 info!("PED_SPEECH ped=#{} value={value} topic={topic:?} state={state} tick={tick}", ped.id.serial);
-                speech.write(crate::world_audio::PedSpeechEvent { ped: entity_id, value: crate::world_audio::SpeechValue(value), topic });
+                speech.write(crate::world_audio::PedSpeechEvent { ped: entity_id, value: crate::world_audio::SpeechValue(value), topic, to });
                 events.write(PedEvent::Speech { id: ped.id, value, topic, state: state.to_string() });
             }
         }

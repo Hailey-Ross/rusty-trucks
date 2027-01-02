@@ -17,7 +17,7 @@ The Skate launcher: the flip-out screen of an old camcorder. Press START/STOP to
 
 The Skate launcher keeps you on the newest build: every start checks the fork, downloads the new build when there is one and keeps a session log of every game, so reports always have one.
 
-1. **You need** Windows 10 or 11 (64-bit), Linux (64-bit) or macOS (Apple Silicon), a controller, and your own Xbox 360 copy of one of the games. For Skate 3 that can be a disc image (`.iso`), a USB stick you installed the disc to on an Xbox 360, or an extracted game folder with `default.xex`. For Skate 2 and skate. it is an extracted game folder with `default.xex`. Plan about 15 GB of free space for Skate 3 and about 10 GB for each of the others (the build and the converted game files).
+1. **You need** Windows 10 or 11 (64-bit), Linux (64-bit) or macOS (Apple Silicon), a controller, and your own Xbox 360 copy of one of the games. For Skate 3 that can be a disc image (`.iso`), a USB stick you installed the disc to on an Xbox 360, or an extracted game folder with `default.xex`. For Skate 2 and skate. it is an extracted game folder with `default.xex`. Plan about 15 GB of free space for Skate 3 and about 12 GB for each of the others (the build and the converted game files).
 2. **Download** `skate-launcher.zip` below and extract it to a folder of its own (for example `C:\Games\SkateLauncher`, not inside Program Files).
 3. **Install:** on Windows double-click `INSTALL.bat`; on macOS double-click `INSTALL.command`; on Linux open a terminal in the folder and type `sh install.sh`. It downloads the Skate launcher for your computer, installs what is missing (it asks once for permission) and starts the launcher. Run it again any time to repair the launcher.
 4. **Set up:** the first start opens **Set up the launcher**: pick the game folder (where versions and builds go), the space builds may use, your Skate 3 ISO, USB stick or `default.xex` (leave it empty if you don't have Skate 3), and, if you have them, Skate 3 Recompiled and RPCS3 for comparing. For Skate 2 or skate., press A for the menu, open **Your games**, choose **Add a game** and pick the game's `default.xex`. If Git is missing, **Install what is missing** installs it (Windows asks once).
@@ -70,7 +70,7 @@ The game now builds for Linux (64-bit) and macOS (Apple Silicon) too. Nobody has
 
 ## What's new: skate. and Skate 2
 
-- **Skate 2 and skate. (new, very early):** the launcher can now start Skate 2 and the first Skate from your own Xbox 360 discs. Each game has its own city, skater, riding, sounds, score display and menus, and its own converted files, so Skate 3 stays as it is. In the launcher, open **Your games**, choose **Add a game** and pick the game's `default.xex`. The first start gets the game ready, which took about 10 minutes for Skate 2 on my PC. There are people on the streets of both cities, and cars on the roads of Skate 2. This is for free skating: challenges are not tested yet, and music and speech are missing. Please tell me which game you were playing when you report something.
+- **Skate 2 and skate. (new, very early):** the launcher can now start Skate 2 and the first Skate from your own Xbox 360 discs. Each game has its own city, skater, riding, sounds, score display and menus, and its own converted files, so Skate 3 stays as it is. In the launcher, open **Your games**, choose **Add a game** and pick the game's `default.xex`. The first start gets the game ready, which took about 10 minutes for Skate 2 on my PC. People walk the sidewalks of both cities and cars drive on the roads. Each game plays its own soundtrack, with DJ places around the city and a garage band in the first Skate, and people speak with their own voices. Security guards patrol the first Skate's guarded places: they warn you, chase you and take you down. This is for free skating: challenges are not tested yet. Please tell me which game you were playing when you report something.
 
 ## What's new for every game
 
@@ -176,7 +176,7 @@ Also part of the original Skate 3 Rust Engine (they started here): the retail au
 
 **skate. and Skate 2**
 
-- Both are very early. Challenges are not tested, and music and speech are missing. People stand in the road instead of keeping to the sidewalks, and Skate 2's cars can drive through them. The first Skate has no traffic yet. Both were only started from extracted folders on Windows so far, not from a disc image.
+- Both are very early. Challenges are not tested. Skate 2's cars can drive through people. If you already set up one of these games, choose **Refresh Game Files** once to get the music, voices, guards and traffic. Both were only started from extracted folders on Windows so far, not from a disc image.
 
 **Skate 3**
 

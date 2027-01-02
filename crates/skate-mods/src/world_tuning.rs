@@ -370,6 +370,19 @@ pub struct PedBrainPatch {
     pub flee_arrival_radius: Option<f32>,
     pub flee_threat_speed_gate: Option<f32>,
     pub flee_side_blend: Option<f32>,
+    /// The first Skate's and Skate 2's people walk around each other (on): how far they look (20 m), for how many seconds
+    /// of walking a way must be open (1), the speed from which they do it (1.4 m/s), the clear way they need to walk at
+    /// all (2.7 m) and the size of another person (1 m); 0..=100.
+    pub walk_around: Option<bool>,
+    pub walk_around_range: Option<f32>,
+    pub walk_around_look_ahead: Option<f32>,
+    pub walk_around_min_speed: Option<f32>,
+    pub walk_around_stop: Option<f32>,
+    pub walk_around_radius: Option<f32>,
+    /// The first Skate's security guards: whether they come, and how near to and far from their routes (m).
+    pub guards: Option<bool>,
+    pub guards_near: Option<f32>,
+    pub guards_far: Option<f32>,
     /// A new flee leg when the ped's path ends or fails short of the goal (retail, true).
     pub flee_releg_on_nav_done: Option<bool>,
 }
@@ -1579,7 +1592,7 @@ impl Merge for NpcSimulatedPatch {
 
 impl Merge for PedBrainPatch {
     fn merge(&mut self, b: &Self) {
-        merge_opts!(self, b; enabled, mood, wander_speed, warn_seconds, know_about_seconds, mood_want_memory_seconds, conversation_turn_seconds, conversation_gather_seconds, unreachable_radius, reach_check_seconds, reach_snap_window, scatter_seconds, scatter_arrival_radius, scatter_channel_fade, stop_channel_fade, scatter_hold, run_from_honker_distance, run_from_honker_speed, warn_speech, water_disables_seats, water_max_depth, water_above, attack_throw_speed, attack_throw_lead_seconds, attack_throw_jitter, attack_throw_lift, light_throw_speed, hand_prop_skater_contact, starting_hand_props, zombie_follow_distance, zombie_sprint_distance, zombie_ring_min, zombie_ring_max, zombie_sprint_speed, zombie_walk_speed, zombie_arrive_distance, trip_kind, trip_direction, skater_avoid_sense, skater_avoid_min_speed, skater_avoid_look_ahead, skater_avoid_radius, skater_avoid_jump_radius, skater_avoid_jump_speed, skater_avoid_sector, skater_avoid_period, skater_avoid_standing, object_flee, object_flee_radius, object_flee_min_speed, object_flee_lane_margin, vehicle_flee, vehicle_flee_radius, vehicle_flee_min_dot, vehicle_flee_away, vehicle_flee_toward, vehicle_flee_require_on_road, vehicle_flee_require_flagged, flee_leg, flee_arrival_radius, flee_threat_speed_gate, flee_side_blend, flee_releg_on_nav_done);
+        merge_opts!(self, b; guards, guards_near, guards_far, walk_around, walk_around_range, walk_around_look_ahead, walk_around_min_speed, walk_around_stop, walk_around_radius, enabled, mood, wander_speed, warn_seconds, know_about_seconds, mood_want_memory_seconds, conversation_turn_seconds, conversation_gather_seconds, unreachable_radius, reach_check_seconds, reach_snap_window, scatter_seconds, scatter_arrival_radius, scatter_channel_fade, stop_channel_fade, scatter_hold, run_from_honker_distance, run_from_honker_speed, warn_speech, water_disables_seats, water_max_depth, water_above, attack_throw_speed, attack_throw_lead_seconds, attack_throw_jitter, attack_throw_lift, light_throw_speed, hand_prop_skater_contact, starting_hand_props, zombie_follow_distance, zombie_sprint_distance, zombie_ring_min, zombie_ring_max, zombie_sprint_speed, zombie_walk_speed, zombie_arrive_distance, trip_kind, trip_direction, skater_avoid_sense, skater_avoid_min_speed, skater_avoid_look_ahead, skater_avoid_radius, skater_avoid_jump_radius, skater_avoid_jump_speed, skater_avoid_sector, skater_avoid_period, skater_avoid_standing, object_flee, object_flee_radius, object_flee_min_speed, object_flee_lane_margin, vehicle_flee, vehicle_flee_radius, vehicle_flee_min_dot, vehicle_flee_away, vehicle_flee_toward, vehicle_flee_require_on_road, vehicle_flee_require_flagged, flee_leg, flee_arrival_radius, flee_threat_speed_gate, flee_side_blend, flee_releg_on_nav_done);
     }
 }
 
@@ -1908,6 +1921,8 @@ impl LivingWorldPatch {
                     && [p.scatter_channel_fade, p.stop_channel_fade].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=10.0).contains(&v)))
                     && p.warn_speech.is_none_or(|v| (0..=127).contains(&v))
                     && [p.flee_leg, p.flee_arrival_radius, p.flee_threat_speed_gate, p.flee_side_blend].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v)))
+                    && [p.guards_near, p.guards_far].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=1000.0).contains(&v)))
+                    && [p.walk_around_range, p.walk_around_look_ahead, p.walk_around_min_speed, p.walk_around_stop, p.walk_around_radius].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v)))
                     && [p.water_max_depth, p.water_above].into_iter().all(|v| v.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v)))
                     && p.trip_kind.as_deref().is_none_or(|k| TRIP_KINDS.contains(&k))
                     && p.trip_direction.as_deref().is_none_or(|d| TRIP_DIRECTIONS.contains(&d))
@@ -2277,6 +2292,10 @@ mod tests {
         assert!(!valid_patch("living_world", &json!({"ped_brain": {"vehicle_flee_min_dot": -1.0}})));
         assert!(valid_patch("living_world", &json!({"ped_brain": {"flee_leg": 20.0, "flee_arrival_radius": 1.5, "flee_threat_speed_gate": 2.0, "flee_side_blend": 0.25}})));
         assert!(!valid_patch("living_world", &json!({"ped_brain": {"flee_leg": 101.0}})));
+        assert!(valid_patch("living_world", &json!({"ped_brain": {"walk_around": false, "walk_around_range": 10.0, "walk_around_radius": 0.8}})));
+        assert!(!valid_patch("living_world", &json!({"ped_brain": {"walk_around_stop": -1.0}})));
+        assert!(valid_patch("living_world", &json!({"ped_brain": {"guards": false, "guards_near": 50.0}})));
+        assert!(!valid_patch("living_world", &json!({"ped_brain": {"guards_far": -1.0}})));
         assert!(!valid_patch("living_world", &json!({"ped_brain": {"flee_side_blend": -0.5}})));
         assert!(!valid_patch("living_world", &json!({"ped_brain": {"water_max_depth": 200.0}})));
         assert!(!valid_patch("living_world", &json!({"npc_avoid": {"radius_vehicle": -1.0}})));

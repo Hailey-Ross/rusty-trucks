@@ -82,6 +82,13 @@ pub(crate) struct Sequencer {
     pub once: bool,
     /// Queue indices the player turned off in the Music Player (skipped while at least one stays on).
     pub off: Vec<usize>,
+    /// The playing song's first segment.
+    opening: Option<u32>,
+}
+
+/// The first Skate's soundtrack has no replay section: its songs play on.
+fn replay_section(graph: &Graph) -> bool {
+    graph.events.iter().any(|e| e.id == SOUNDTRACK_REPLAY)
 }
 
 impl Track {
@@ -97,7 +104,7 @@ impl Track {
 
 impl Sequencer {
     pub(crate) fn new(tracks: Vec<Track>, shuffle: bool, seed: u32) -> Self {
-        let mut s = Self { order: (0..tracks.len()).collect(), tracks, shuffle, at: 0, playing: None, rng: seed.max(1), current: None, replay: false, once: false, off: Vec::new() };
+        let mut s = Self { order: (0..tracks.len()).collect(), tracks, shuffle, at: 0, playing: None, rng: seed.max(1), current: None, replay: false, once: false, off: Vec::new(), opening: None };
         s.reorder();
         s
     }
@@ -125,7 +132,7 @@ impl Sequencer {
             Track::Retail { set, track: k } => {
                 let Some(g) = graphs.get(set) else { return false };
                 let mut stream = Stream::new(g, self.random());
-                let play = if self.replay && set == SOUNDTRACK_SET { SOUNDTRACK_REPLAY } else { SOUNDTRACK_PLAY };
+                let play = if self.replay && set == SOUNDTRACK_SET && replay_section(g) { SOUNDTRACK_REPLAY } else { SOUNDTRACK_PLAY };
                 if !stream.set_var(g, SOUNDTRACK_VAR, *k as i32) || !stream.post(g, play) {
                     return false;
                 }
@@ -135,13 +142,15 @@ impl Sequencer {
             Track::Graph { set, var, value, play, .. } => {
                 let Some(g) = graphs.get(set) else { return false };
                 let mut stream = Stream::new(g, self.random());
-                if !stream.set_var(g, var, *value) || !stream.post(g, *play) {
+                // A variable that only switches something off (-1) may be missing: the older games have no race overlay.
+                if (!stream.set_var(g, var, *value) && *value >= 0) || !stream.post(g, super::music_zones::start_event(g, *play)) {
                     return false;
                 }
                 Playing::Retail { set: set.clone(), stream: Box::new(stream) }
             }
         };
         self.playing = Some(playing);
+        self.opening = None;
         self.current = Some(track);
         true
     }
@@ -153,7 +162,10 @@ impl Sequencer {
             match self.playing.as_mut() {
                 Some(Playing::Retail { set, stream }) => {
                     if let Some(g) = graphs.get(set.as_str()) {
-                        if let Some(seg) = stream.next_segment(g) {
+                        // One song of the first Skate leads back to its own start instead of stopping.
+                        let song = matches!(self.current, Some(Track::Retail { .. })) && !self.replay;
+                        if let Some(seg) = stream.next_segment(g).filter(|seg| !song || self.opening != Some(*seg)) {
+                            self.opening.get_or_insert(seg);
                             return Some((Source::Set(set.clone()), seg));
                         }
                     }
@@ -222,7 +234,10 @@ impl Sequencer {
         self.replay = on;
         if let Some(Playing::Retail { set, stream }) = self.playing.as_mut() {
             if set == SOUNDTRACK_SET {
-                if let Some(g) = graphs.get(set.as_str()) { stream.post(g, if on { SOUNDTRACK_REPLAY } else { SOUNDTRACK_PLAY }); }
+                if let Some(g) = graphs.get(set.as_str()).filter(|g| replay_section(g)) {
+                    stream.post(g, if on { SOUNDTRACK_REPLAY } else { SOUNDTRACK_PLAY });
+                    self.opening = None;
+                }
             }
         }
     }
@@ -369,6 +384,8 @@ pub(crate) struct Music {
     /// soundtrack at all (Ambient does not). docs/hails-additions/11-audio.md#music-player-screen
     pub(crate) soundtrack_playlist: Option<Vec<u32>>,
     pub(crate) soundtrack_off: bool,
+    /// How near the place is whose music plays (the first Skate's zones).
+    pub(crate) place_gain: Option<f32>,
     /// Overlay stings to start this frame.
     overlays: Vec<(PathBuf, TrackMix, bool)>,
     /// The FE screen playlist playing now (`MenuPlaylist`), the queue it replaced, and each playlist's queue between
@@ -737,7 +754,7 @@ pub(super) fn frame(mut music: ResMut<Music>, native: Option<Res<Native>>, libra
         music.load(&library);
     }
     let restart = music.apply();
-    let fade = music.fade_gain(restart, time.delta_secs()) * music.menu_fade.gain();
+    let fade = music.fade_gain(restart, time.delta_secs()) * music.menu_fade.gain() * music.place_gain.unwrap_or(1.0);
     let ready = music.decoding.as_ref().and_then(|(_, _, cell)| cell.lock().ok().and_then(|mut c| c.take()));
     let Ok(mut rt) = super::timing::lock(&native.shared, &super::timing::GAME_LOCK) else { return };
     if restart {
@@ -935,6 +952,20 @@ mod tests {
         let mut s = Sequencer::new(vec![Track::Retail { set: SOUNDTRACK_SET.into(), track: 1 }], false, 1);
         s.set_replay(&graphs, true);
         assert_eq!(s.next(&graphs), set(6), "started during a replay");
+    }
+
+    #[test]
+    fn a_song_that_leads_back_to_its_start_ends_there_and_plays_on_in_a_replay() {
+        let mut graphs = soundtrack();
+        // The first song's last segment goes back to its first.
+        Arc::get_mut(graphs.get_mut(SOUNDTRACK_SET).expect("set")).expect("one owner").nodes[2].branches[0].target = Some(1);
+        let tracks = [1, 2].map(|track| Track::Retail { set: SOUNDTRACK_SET.into(), track }).to_vec();
+        let mut s = Sequencer::new(tracks, false, 1);
+        let mut heard: Vec<u32> = (0..2).filter_map(|_| s.next(&graphs)).map(|(_, seg)| seg).collect();
+        s.set_replay(&graphs, true);
+        s.set_replay(&graphs, false);
+        heard.extend((0..3).filter_map(|_| s.next(&graphs)).map(|(_, seg)| seg));
+        assert_eq!(heard, [0, 1, 2, 3, 0]);
     }
 
     #[test]

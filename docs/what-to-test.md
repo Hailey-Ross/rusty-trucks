@@ -13,7 +13,9 @@ New and very early. [How to start it](installing.md#skate-2-and-skate).
 - Does it get ready from your disc without an error? How long did it take?
 - Does riding, jumping and falling feel like the first Skate?
 - Do the colors, the sounds, the score display and the menus look and sound like the first Skate?
-- What do the people on the street do? (They still stand in the road; that one is known.)
+- What do the people on the street do? Do they keep to the sidewalks?
+- Skate where a security guard walks. Do they warn you, and do they chase you?
+- Is the music at the DJ places too loud, too quiet, or just right?
 - If you try a challenge: does it start, and does it end?
 
 ## Skate 2

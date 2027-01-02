@@ -618,7 +618,7 @@ end
 function sdk.world_audio.update(key, opts)
     submit{kind="world_audio_update",key=key,options=opts or {}}
 end
--- event: 'horn' {kind=1..5, seconds=s}, 'alarm' (retail's 8 s), 'speech' {value=name or number},
+-- event: 'horn' {kind=1..5, seconds=s}, 'alarm' (retail's 8 s), 'speech' {value=name or number, to=voice id of the person the line is for},
 -- 'impact' {speed=m/s, source='player'|'character'|'vehicle'|'object'}: something touched this car; a parked
 -- car (option parked=true, or not updated for 0.5 s) sets its alarm off as retail does (contact > 0.1, 8 s,
 -- every further contact restarts it)

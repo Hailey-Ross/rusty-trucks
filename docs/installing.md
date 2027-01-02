@@ -9,7 +9,7 @@ The [guide on the website](https://hailey-ross.github.io/rusty-trucks/start.html
 - **One of the games, your own copy for Xbox 360:** skate., Skate 2 or Skate 3. You don't need all of them. [How to copy your disc to your PC](https://hailey-ross.github.io/rusty-trucks/disc.html).
 - **A computer** with Windows 10 or 11 (64-bit), Linux (64-bit) or macOS (Apple Silicon). Linux and macOS are new and nobody has played them yet, so I'd love to hear how they go.
 - **A controller:** Xbox, PlayStation, Switch or generic.
-- **Free space:** about 15 GB for Skate 3, and about 10 GB for each of the other two.
+- **Free space:** about 15 GB for Skate 3, and about 12 GB for each of the other two.
 
 ## With the Skate launcher
 

@@ -41,7 +41,7 @@ You only need one of them. The PlayStation 3 versions of Skate 2 and Skate 3 com
 3. Start `INSTALL.bat` on Windows, `INSTALL.command` on macOS, or `sh install.sh` on Linux.
 4. Show the launcher your game and press **START/STOP**. The first start gets the game ready from your disc.
 
-You need Windows 10 or 11, Linux or an Apple Silicon Mac, and a controller. Plan about 15 GB of free space for Skate 3, and about 10 GB for each of the others. Every step with pictures is [on the website](https://hailey-ross.github.io/rusty-trucks/start.html); Steam, RecompLauncher and playing without the launcher are in [Installing: the details](docs/installing.md).
+You need Windows 10 or 11, Linux or an Apple Silicon Mac, and a controller. Plan about 15 GB of free space for Skate 3, and about 12 GB for each of the others. Every step with pictures is [on the website](https://hailey-ross.github.io/rusty-trucks/start.html); Steam, RecompLauncher and playing without the launcher are in [Installing: the details](docs/installing.md).
 
 ## What you get
 

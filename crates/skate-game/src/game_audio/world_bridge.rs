@@ -249,7 +249,13 @@ pub(super) fn publish(
         }
     }
     for e in speech.read() {
+        let to = match e.to {
+            Some(crate::world_audio::SpeakingTo::Ped(other)) => peds.get(other).ok().and_then(|p| p.2.voice),
+            Some(crate::world_audio::SpeakingTo::Voice(voice)) => Some(voice),
+            None => None,
+        };
         if let Ok((_, _, mut ped, _, _)) = peds.get_mut(e.ped) {
+            ped.speaking_to = to;
             if ped.speech_value == e.value.0 && e.value.0 != 0 {
                 ped.speech_value = 0;
                 bridge.speech_next.push((e.ped, e.value.0));
@@ -372,8 +378,9 @@ pub(super) fn publish(
         let far = model.map_or(PED_FAR_THRESHOLD, |m| if m.far > 0.0 { m.far } else { PED_FAR_THRESHOLD });
         let (measure, limit) = ped.speech_distance.unwrap_or((distance, far));
         let shoe = ped.shoe_class.unwrap_or(model.map_or(2, |m| if m.shoe_class == 0 { 2 } else { m.shoe_class }));
+        let partner = ped.speaking_to.and_then(|voice| tuning.and_then(|t| t.ped_model(voice))).map_or(0, |m| skate_audio::world::speech_manager::kind::partner(m.kind));
         let speaker = match (ped.voice, model) {
-            (Some(voice), Some(m)) => Speaker { index: voice, kind: m.kind, variant: m.variant, partner: 0, word5: 0, word6: m.gender },
+            (Some(voice), Some(m)) => Speaker { index: voice, kind: m.kind, variant: m.variant, partner, word5: 0, word6: m.gender },
             (Some(voice), None) => Speaker { index: voice, ..Default::default() },
             _ => Speaker::default(),
         };
@@ -646,8 +653,9 @@ mod tests {
         }
         // Events.
         app.world_mut().write_message(VehicleAlarm { vehicle: car });
-        app.world_mut().write_message(PedSpeechEvent { ped: peds[0], value: SpeechValue::WARN, topic: None });
+        app.world_mut().write_message(PedSpeechEvent { ped: peds[0], value: SpeechValue::WARN, topic: None, to: Some(crate::world_audio::SpeakingTo::Ped(peds[1])) });
         app.update();
+        assert_eq!(app.world().get::<PedAudio>(peds[0]).unwrap().speaking_to, Some(59));
         assert_eq!(app.world().resource::<WorldOwners>().vehicles[&car.to_bits()].horn, 6);
         assert_eq!(app.world().get::<PedAudio>(peds[0]).unwrap().speech_value, 53);
         app.world_mut().write_message(VehicleHorn { vehicle: car, kind: 3, seconds: 0.0 });

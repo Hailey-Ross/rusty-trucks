@@ -195,7 +195,7 @@ fn living_world_ped_motion_follows_from_the_record_and_tick_at_any_frame_rate() 
             feet_down: [false; 2],
             body_fall: 0.0,
             taunt: Default::default(),
-            plugin_motion: Default::default(), head_look: Default::default(),
+            plugin_motion: Default::default(), head_look: Default::default(), around: Default::default(),
         };
         for _ in 0..ticks {
             body.player.intent = body.path.intent(tick_seconds(60.0), body.player.state);
@@ -266,7 +266,7 @@ fn living_world_ped_mod_overrides_and_render_helpers() {
         feet_down: [false; 2],
         body_fall: 0.0,
         taunt: Default::default(),
-        plugin_motion: Default::default(), head_look: Default::default(),
+        plugin_motion: Default::default(), head_look: Default::default(), around: Default::default(),
     };
     let g = ped_globals(&d.rig, &body, &d, 0.0, &f).unwrap();
     assert!((g[1].w_axis.y - 0.92).abs() < 1e-5);
@@ -345,7 +345,7 @@ fn living_world_ped_data_loads_from_the_export() {
     }
     let look = d.catalog.choose("aletown", 1, &PedOverrides::default()).unwrap();
     let set = &d.anim_sets[&look.anim_set];
-    let body = PedBody { player: PedAnimPlayer::new(set, 1).unwrap(), path: skate_core::living_world::peds::anim::TestPath::new(1), nav: Default::default(), blocked: 0.0, reaction_due: None, position: Vec3::ZERO, velocity: Vec3::ZERO, heading: 0.0, ticks: 0, feet_down: [false; 2], body_fall: 0.0, taunt: Default::default(), plugin_motion: Default::default(), head_look: Default::default() };
+    let body = PedBody { player: PedAnimPlayer::new(set, 1).unwrap(), path: skate_core::living_world::peds::anim::TestPath::new(1), nav: Default::default(), blocked: 0.0, reaction_due: None, position: Vec3::ZERO, velocity: Vec3::ZERO, heading: 0.0, ticks: 0, feet_down: [false; 2], body_fall: 0.0, taunt: Default::default(), plugin_motion: Default::default(), head_look: Default::default(), around: Default::default() };
     let g = ped_globals(&d.rig, &body, &d, 0.0, &[]).unwrap();
     assert!((0.8..1.1).contains(&g[1].w_axis.y), "hips height {}", g[1].w_axis.y);
     // The hand prop bone hangs off the right hand, a few centimeters away (rig reference local).
@@ -386,7 +386,7 @@ fn living_world_ped_pose_dump_for_a_render_check() {
         "bones": reference.iter().map(|m| m.to_cols_array().to_vec()).collect::<Vec<_>>()})];
     for (set_name, model) in &looks {
         let set = &d.anim_sets[set_name];
-        let mut body = PedBody { player: PedAnimPlayer::new(set, 1).unwrap(), path: skate_core::living_world::peds::anim::TestPath::new(1), nav: Default::default(), blocked: 0.0, reaction_due: None, position: Vec3::ZERO, velocity: Vec3::ZERO, heading: 0.0, ticks: 0, feet_down: [false; 2], body_fall: 0.0, taunt: Default::default(), plugin_motion: Default::default(), head_look: Default::default() };
+        let mut body = PedBody { player: PedAnimPlayer::new(set, 1).unwrap(), path: skate_core::living_world::peds::anim::TestPath::new(1), nav: Default::default(), blocked: 0.0, reaction_due: None, position: Vec3::ZERO, velocity: Vec3::ZERO, heading: 0.0, ticks: 0, feet_down: [false; 2], body_fall: 0.0, taunt: Default::default(), plugin_motion: Default::default(), head_look: Default::default(), around: Default::default() };
         // Scripted intents: idle 0.5 s, walk to 4 s, stop, turn right, then turn left.
         let mut captures: Vec<(u32, String)> = Vec::new();
         let mut turned = 0;
@@ -683,7 +683,7 @@ fn standing_body(at: Vec3) -> PedBody {
         feet_down: [false; 2],
         body_fall: 0.0,
         taunt: Default::default(),
-        plugin_motion: Default::default(), head_look: Default::default(),
+        plugin_motion: Default::default(), head_look: Default::default(), around: Default::default(),
     }
 }
 
@@ -1209,7 +1209,7 @@ fn living_world_head_look_turns_the_head_about_world_up() {
     let d = PedData::load(&root);
     let look = d.catalog.choose("aletown", 1, &PedOverrides::default()).unwrap();
     let set = &d.anim_sets[&look.anim_set];
-    let mut body = PedBody { player: PedAnimPlayer::new(set, 1).unwrap(), path: skate_core::living_world::peds::anim::TestPath::new(1), nav: Default::default(), blocked: 0.0, reaction_due: None, position: Vec3::ZERO, velocity: Vec3::ZERO, heading: 0.0, ticks: 0, feet_down: [false; 2], body_fall: 0.0, taunt: Default::default(), plugin_motion: Default::default(), head_look: Default::default() };
+    let mut body = PedBody { player: PedAnimPlayer::new(set, 1).unwrap(), path: skate_core::living_world::peds::anim::TestPath::new(1), nav: Default::default(), blocked: 0.0, reaction_due: None, position: Vec3::ZERO, velocity: Vec3::ZERO, heading: 0.0, ticks: 0, feet_down: [false; 2], body_fall: 0.0, taunt: Default::default(), plugin_motion: Default::default(), head_look: Default::default(), around: Default::default() };
     let head = d.rig.names.iter().position(|n| n.eq_ignore_ascii_case("Head")).expect("Head bone");
     for bone in skate_core::living_world::peds::head_look::BONES {
         eprintln!("{bone}: {:?}", d.rig.names.iter().position(|n| n.eq_ignore_ascii_case(bone)));

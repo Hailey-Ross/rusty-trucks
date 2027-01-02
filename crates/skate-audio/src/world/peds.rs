@@ -171,6 +171,9 @@ pub struct PedObjectTuning {
     /// How long a tazer hold lasts when the engine does not say (the state graph's `TazerCycTime`,
     /// `pedestrian_wanttotaze.xml` `TazeEntity`: 2.0 s; the recomp's bursts last 2.0 / 2.1 s).
     pub tazer_seconds: f32,
+    /// The game has its own speech values ([`super::speech_manager::ValueRow`]): Skate 3's meanings of 4 to 8, 29 and
+    /// 49 do not hold.
+    pub own_values: bool,
 }
 
 impl Default for PedObjectTuning {
@@ -184,6 +187,7 @@ impl Default for PedObjectTuning {
             ring_answer: 64,
             photo_repeat: 1.0,
             tazer_seconds: 2.0,
+            own_values: false,
         }
     }
 }
@@ -373,7 +377,7 @@ impl PedSpeech {
     pub fn process(&mut self, owner: u64, s: &PedState, dt: f32, photo: bool, t: &PedObjectTuning, host: &mut dyn SpliceHost) -> Option<SpeechRequest> {
         let value = s.speech_value;
         let mut repeat = false;
-        if photo && value == 29 {
+        if photo && value == 29 && !t.own_values {
             if self.photo_timer >= t.photo_repeat {
                 repeat = true;
                 self.photo_timer = 0.0;
@@ -386,6 +390,9 @@ impl PedSpeech {
         }
         let previous = self.last;
         self.last = value;
+        if t.own_values {
+            return Some(SpeechRequest { owner, value, flag: Self::flag(s) });
+        }
         if value == 49 {
             if let Some(old) = self.ring.take() {
                 host.release(old);
@@ -677,6 +684,11 @@ mod tests {
         assert_eq!(sp.process(1, &s, 0.033, false, &t, &mut h).map(|r| r.value), Some(51));
         // A fresh speaker starts from 68 (the constructor): value 0 is a change.
         assert_eq!(PedSpeech::default().process(1, &PedState::default(), 0.033, false, &t, &mut h).map(|r| r.value), Some(0));
+        let own = PedObjectTuning { own_values: true, ..t };
+        for value in [7, 8, 29, 49] {
+            let s = PedState { speech_value: value, ..Default::default() };
+            assert_eq!(PedSpeech::default().process(1, &s, 0.033, false, &own, &mut h).map(|r| r.value), Some(value));
+        }
     }
 
     #[test]

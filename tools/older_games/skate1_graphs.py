@@ -10,7 +10,7 @@ ROOT = 'data/state/'
 GRAPHS = ('ActionGraph_OnBoard', 'MotionGraph_OnBoard', 'MotionGraph_OffBoard')
 TOKEN = re.compile(r'<(/?)([A-Za-z_]\w*)((?:[^<>"]|"[^"]*")*?)(/?)>')
 ATTRIBUTE = re.compile(r'\s*([^\s="<>]+)\s*=\s*"([^"]*)"')
-NUMBER = re.compile(r'-?\d*\.?\d+')
+NUMBER = re.compile(r'(-?(?:\d+\.?\d*|\.\d+))f?')  # the game also writes 2.0f and 10.f
 
 
 def _attributes(text, where):
@@ -81,7 +81,8 @@ def encode(element):
     tag, attributes, children = element
     parts = [tag.encode() + b'\0', struct.pack('>I', len(attributes))]
     for name, text in attributes:
-        number = float(text) if NUMBER.fullmatch(text) else 0.0
+        match = NUMBER.fullmatch(text)
+        number = float(match[1]) if match else 0.0
         parts.append(name.encode() + b'\0' + text.encode() + b'\0' + struct.pack('>fB', number, text == 'true'))
     return b''.join(parts) + struct.pack('>I', len(children)) + b''.join(map(encode, children))
 

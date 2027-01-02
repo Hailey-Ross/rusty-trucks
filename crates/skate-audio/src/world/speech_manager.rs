@@ -60,6 +60,25 @@ pub mod kind {
     pub const BUSINESS_MAN: u32 = 0x1000;
     pub const BUSINESS_WOMAN: u32 = 0x2000;
     pub const BUM: u32 = 0x4000;
+
+    /// The bit the `806_cls_interact` / `807_cls_react` records carry for the person spoken to (word 4). Its own
+    /// numbering, read from the clip names of Skate 2 and Skate 3 (`_c4_joc`, `_c13_bum`, ...), the same in both.
+    pub fn partner(kind: u32) -> u32 {
+        match kind {
+            JOCK => 0x1,
+            TEEN_MALE | SKATER_MALE => 0x2,
+            TEEN_FEMALE | SKATER_FEMALE => 0x4,
+            BUM => 0x8,
+            GRANNY => 0x10,
+            ADULT_FEMALE => 0x20,
+            SECURITY_GUARD => 0x40,
+            TOURIST_MALE | TOURIST_FEMALE => 0x80,
+            BUSINESS_WOMAN => 0x100,
+            ADULT_MALE => 0x200,
+            BUSINESS_MAN => 0x400,
+            _ => 0,
+        }
+    }
 }
 
 /// The near / far flag (request word 3): `SFXObj_PedestrianSpeech` sends 1 when the ped's `+148`
@@ -114,6 +133,28 @@ pub fn event_for_value(value: i32, speaker_kind: u32, rng: &mut dyn Draw) -> Opt
         67 => 8299,                                    // 331_TzerDone
         _ => return None,
     })
+}
+
+/// A game's own events for a speech value (`world_tuning.speech_values`). `kind` 0 = any speaker. Each entry of
+/// `requests` is one request for one of its events.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ValueRow {
+    pub value: i32,
+    pub kind: u32,
+    pub requests: Vec<Vec<u16>>,
+}
+
+/// [`event_for_value`] by a game's own rows: the first row of the value for any speaker or this kind.
+pub fn events_of_rows(rows: &[ValueRow], value: i32, speaker_kind: u32, rng: &mut dyn Draw) -> Vec<u16> {
+    let Some(row) = rows.iter().find(|r| r.value == value && (r.kind == 0 || r.kind == speaker_kind)) else { return Vec::new() };
+    row.requests
+        .iter()
+        .filter_map(|events| match events[..] {
+            [] => None,
+            [one] => Some(one),
+            _ => Some(events[rng.draw() as usize % events.len()]),
+        })
+        .collect()
 }
 
 /// The main-cast (bank 0) speech: pros (and the special cast) speak through the same manager logic
@@ -566,6 +607,21 @@ mod tests {
     }
 
     #[test]
+    fn a_games_own_rows_decide_what_a_value_says() {
+        let rows = [
+            ValueRow { value: 4, kind: 0, requests: vec![vec![8206, 8207], vec![8208]] },
+            ValueRow { value: 8, kind: kind::SECURITY_GUARD, requests: vec![] },
+            ValueRow { value: 8, kind: 0, requests: vec![vec![8210]] },
+        ];
+        let mut draws = seq(vec![1, 2]);
+        assert_eq!(events_of_rows(&rows, 4, kind::JOCK, &mut draws), [8207, 8208], "two requests, one draw");
+        assert_eq!(events_of_rows(&rows, 4, kind::JOCK, &mut draws), [8206, 8208]);
+        assert!(events_of_rows(&rows, 8, kind::SECURITY_GUARD, &mut draws).is_empty());
+        assert_eq!(events_of_rows(&rows, 8, kind::JOCK, &mut draws), [8210]);
+        assert!(events_of_rows(&rows, 10, kind::JOCK, &mut draws).is_empty(), "a value without a row is silent");
+    }
+
+    #[test]
     fn main_cast_values_request_their_events_in_order() {
         let mut odd = seq(vec![1]);
         let mut even = seq(vec![2]);
@@ -612,11 +668,11 @@ mod tests {
 
     #[test]
     fn events_read_their_own_request_words() {
-        let s = Speaker { index: 3, kind: kind::JOCK, variant: 2, partner: kind::BUM, word5: 0x40, word6: 0 };
+        let s = Speaker { index: 3, kind: kind::JOCK, variant: 2, partner: kind::partner(kind::BUM), word5: 0x40, word6: 0 };
         let b = request_block(&s, FAR, true);
         assert_eq!(request_words(8210, &b), vec![kind::JOCK, 2, 1]);
         assert_eq!(request_words(8214, &b), vec![kind::JOCK, 2, 2], "1901 reads the zombie word");
-        assert_eq!(request_words(8212, &b), vec![kind::JOCK, 2, kind::BUM]);
+        assert_eq!(request_words(8212, &b), vec![kind::JOCK, 2, 0x8]);
         assert_eq!(request_words(8194, &b), vec![kind::JOCK, 2, 1, 2]);
         assert_eq!(request_words(8270, &b), vec![kind::JOCK, 2, 0x40]);
         assert_eq!(request_words(8209, &b), vec![kind::JOCK, 2]);

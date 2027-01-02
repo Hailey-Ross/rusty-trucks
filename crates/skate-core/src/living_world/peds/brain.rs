@@ -790,6 +790,11 @@ impl PedOp {
         super::skate1_ops::Op::parse(name, text, float).map_or_else(|| PedOp::parse(name, text, float), PedOp::First)
     }
 
+    /// An operation of Skate 2's graph: the ones it shares with the first Skate's, then Skate 3's.
+    pub fn parse_second(name: &str, text: &dyn Fn(&str) -> Option<String>, float: &dyn Fn(&str) -> Option<f32>) -> PedOp {
+        super::skate1_ops::Op::parse_second(name, text, float).map_or_else(|| PedOp::parse(name, text, float), PedOp::First)
+    }
+
     pub fn is_pending(&self) -> bool {
         matches!(self, PedOp::Pending { .. })
     }
@@ -1088,6 +1093,8 @@ pub struct PedBrain {
     /// The variant and row value a conversation turn stores with the speech (`ped+2472` /
     /// `+2476`, `82E3DAD8`); no known audio meaning yet, carried with the speech event.
     pub speech_topic: Option<(u8, i32)>,
+    /// Who a greeting is for: the `806` / `807` lines are chosen by that ped's type too.
+    pub speech_to: Option<u64>,
     /// The entity whose contacts the ped ignores (`ped+5680`: set by a successful takedown and by
     /// IgnoreCollisionsWithWantTarget, kept until the next one; read by the contact classifier `sub_82E38400`). No
     /// knock-down reaction and no collision mood about it, so a takedown's own bumps do not restart the chase.
@@ -2181,6 +2188,7 @@ impl Host for BrainHost<'_> {
             }
             PedOp::ChannelGreetWantTarget { want, deactivate, return_greet } => {
                 b.speech = Some(if *return_greet { s.return_greet_speech } else { s.greet_speech });
+                b.speech_to = b.wants.get(want).map(|w| w.target).or(b.speech_to);
                 if *deactivate && b.timer(timers::WARN) <= 0.0 {
                     b.unset_want(want);
                 }

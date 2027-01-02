@@ -386,6 +386,12 @@ pub mod names {
         // The first Skate's graph (`super::skate1_ops::CLIPS`).
         "Alert", "Ambient", "WarnForward", "WarnLeft", "WarnRight", "ConverseCellRightInto", "ConverseCellRightCyc",
         "ConverseCellRightOut",
+        // Its security guards (`super::skate1_guard::CLIPS`).
+        "SGAlertFromIdle", "SGAlertFromWalk", "WarnStandFwd", "WarnStandLeft", "WarnStandRight", "SGRadioChannel",
+        "Disappoint", "TakedownFwd", "TakedownFwdSuccess", "TakedownFwdFail", "TakedownLeft", "TakedownLeftSuccess",
+        "TakedownLeftFail", "TakedownRight", "TakedownRightSuccess", "TakedownRightFail", "TakedownCheckLeft",
+        "TakedownCheckLeftSuccess", "TakedownCheckLeftFail", "TakedownCheckRight", "TakedownCheckRightSuccess",
+        "TakedownCheckRightFail", "TakedownDiveFwd", "TakedownDiveFwdSuccess", "TakedownDiveFwdFail",
     ];
 }
 

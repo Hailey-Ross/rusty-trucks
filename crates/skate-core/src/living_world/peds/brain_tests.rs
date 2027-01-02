@@ -549,6 +549,7 @@ fn a_greet_posts_greeted_once_and_speaks_until_the_timer_runs_out() {
     h.begin(1, [0; 6], &f);
     h.update(1, [0; 6], &f);
     assert_eq!((h.brain.speech, h.brain.chase_requests.len()), (Some(63), 3), "a return greet gestures but posts no greeted");
+    assert_eq!(h.brain.speech_to, Some(12), "the line knows who it is for");
     assert_eq!(h.brain.chase_requests[2], ChaseRequest::GestureClip { clip: GREET_CHANNEL });
     h.brain.tick_timers(3.5);
     h.update(0, [0; 6], &f);

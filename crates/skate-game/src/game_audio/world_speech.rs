@@ -961,8 +961,16 @@ pub(crate) fn run(speech: &mut WorldSpeech, peds: &[(u64, u32)], native: &mut Na
             }
             continue;
         }
-        let res = speech.manager.request(&mut data.library, &data.table, r.request.value, r.request.flag, &r.speaker, &inputs, &mut speech.rng);
-        new.push((r.request.owner, Who::Ped(r.level), res, r.request.value, Chan::Living));
+        let rows = library.world_tuning().speech_values();
+        if rows.is_empty() {
+            let res = speech.manager.request(&mut data.library, &data.table, r.request.value, r.request.flag, &r.speaker, &inputs, &mut speech.rng);
+            new.push((r.request.owner, Who::Ped(r.level), res, r.request.value, Chan::Living));
+            continue;
+        }
+        for event in skate_audio::world::speech_manager::events_of_rows(rows, r.request.value, r.speaker.kind, &mut speech.rng) {
+            let res = speech.manager.request_event(&mut data.library, &data.table, event, r.request.flag, &r.speaker, &inputs, &mut speech.rng);
+            new.push((r.request.owner, Who::Ped(r.level), res, r.request.value, Chan::Living));
+        }
     }
     let camera_pos = camera.map(|c| c.0);
     // Skater messages and reactions: (skater, living-world event, main-cast event, the other skater,

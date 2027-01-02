@@ -16,8 +16,9 @@ struct VehicleParams {
     literals: vec4<f32>,
     // m_params (c14..c19 = rows 0..5) of the material's vault row.
     rows: array<vec4<f32>, 9>,
-    // x: paint finish, 0 matte .. 1 glossy (retail).
+    // x: paint finish, 0 matte .. 1 glossy (retail), y: ambient from sh.
     finish: vec4<f32>,
+    sh: array<vec4<f32>, 9>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: VehicleParams;
@@ -27,6 +28,14 @@ struct VehicleParams {
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var normal_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var environment: texture_cube<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(6) var environment_sampler: sampler;
+
+// Skate 2's vehicle_defaultPS and vehicle_glass_defaultPS: the map's ambient with a floor, as on its people.
+fn map_ambient(n: vec3<f32>) -> vec3<f32> {
+    let around = p.sh[0].rgb + n.x * p.sh[1].rgb + n.y * p.sh[2].rgb + n.z * p.sh[3].rgb
+        + n.x * n.z * p.sh[4].rgb + n.z * n.y * p.sh[5].rgb + n.y * n.x * p.sh[6].rgb
+        + (3.0 * n.z * n.z - 1.0) * p.sh[7].rgb + (n.x * n.x - n.y * n.y) * p.sh[8].rgb;
+    return max(around, vec3<f32>(0.036, 0.04, 0.042));
+}
 
 @fragment
 fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
@@ -58,7 +67,9 @@ fn fragment(i: VertexOutput) -> @location(0) vec4<f32> {
     // Shadow term: the shadow lookups, zero facing away from the light.
     shadow *= select(0.0, 1.0, ndl >= 0.0);
     let key = max(ndl, 0.0) * p.rows[1].rgb * shadow;
-    let ambient = p.literals.rgb * p.rows[5].w;
+    var base = p.literals.rgb;
+    if p.finish.y > 0.0 { base = map_ambient(vn); }
+    let ambient = base * p.rows[5].w;
     // Phong highlight of the key light, power m_params[2].w.
     let kr = p.light.xyz - 2.0 * ndl * vn;
     let spec = pow(saturate(dot(vd, -kr)), p.rows[2].w) * shadow;

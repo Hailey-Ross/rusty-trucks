@@ -26,6 +26,7 @@ SKATE2_FILES = ('default.xex', 'data/db/db.big', 'data/big/miscload.big', 'data/
                 'data/big/colourcubes.big', 'data/big/globallocators.big', 'data/content/createacharacter.big', 'data/content/missions.big', 'data/fe/screens.big',
                 'data/fe/locations.big', *AUDIO_FILES)
 SUPPORTED = ('skate2', 'skate')
+SPEECH = ('livingworldspeech.big', 'maincastspeech.big')
 
 
 def fingerprint(game):
@@ -47,6 +48,12 @@ def installed(base):
     return (folder, marker) if (folder / 'assets/private/game.json').is_file() else None
 
 
+def large_sound(path):
+    """Whether a disc file belongs to the music or the speech. A disc without them only stays quieter."""
+    path = path.replace('\\', '/').lower()
+    return path.startswith('data/audio/music/') or path.startswith('data/audio/') and path.rsplit('/', 1)[-1] in SPEECH
+
+
 def disc_folder(source, work, report, game):
     """The folder of an extracted disc; an .iso has the needed files copied out below `work` first."""
     if source.suffix.lower() != '.iso':
@@ -57,7 +64,7 @@ def disc_folder(source, work, report, game):
     if game == 'skate2':
         files = (*SKATE2_FILES, 'data/content/livingworld.big', *(path for path, _, _ in disc.files() if path.lower().endswith('/worldbam.big')))
     report('Reading the disc')
-    disc.extract(files, work / 'disc')
+    disc.extract((*files, *(path for path, _, _ in disc.files() if large_sound(path))), work / 'disc')
     return work / 'disc'
 
 
@@ -75,7 +82,7 @@ def waves(game_exe, game_root, assets, report):
 
 def convert_skate2(game_root, stage, work, report, game_exe=None):
     from tools.asset_pipeline import render_parameters
-    from . import (skate2_audio, skate2_challenges, skate2_core, skate2_films, skate2_grading, skate2_map, skate2_people, skate2_places,
+    from . import (older_music, skate2_audio, skate2_challenges, skate2_core, skate2_films, skate2_grading, skate2_map, skate2_people, skate2_places,
                    skate2_rows, skate2_screens, skate2_sky)
     missing = [name for name in SKATE2_FILES if not (game_root / name).is_file()]
     if missing or not any(game_root.rglob('worldbam.big')):
@@ -98,6 +105,7 @@ def convert_skate2(game_root, stage, work, report, game_exe=None):
     waves(game_exe, game_root, stage / 'assets', report)
     skate2_people.convert(game_root, stage / 'assets', work, skate2_map.MAP, report)
     skate2_audio.convert(game_root, stage / 'assets', work / 'audio', report, tools=work.parent.parent / 'tools')
+    older_music.convert(game_exe, game_root, stage / 'assets', work / 'audio', report, tools=work.parent.parent / 'tools')
     report('Building New San Vanelona')
     skate2_map.convert(game_root, work / 'map', stage / f'maps/{skate2_map.MAP}.skate', report)
     catalog = [{'name': skate2_map.MAP, 'path': f'maps/{skate2_map.MAP}.skate', 'display': 'New San Vanelona'}]

@@ -16,7 +16,7 @@ FILES = tuple(dict.fromkeys((
 
 
 def convert(game_root, stage, work, report, game_exe=None):
-    from . import (skate1_audio, skate1_challenges, skate1_character, skate1_core, skate1_grading, skate1_map, skate1_materials,
+    from . import (older_music, skate1_audio, skate1_challenges, skate1_character, skate1_core, skate1_films, skate1_grading, skate1_map, skate1_materials,
                    skate1_people, skate1_rows, skate1_screens, skate1_sky)
     from .setup import waves
     missing = [name for name in FILES if not (game_root / name).is_file()]
@@ -25,6 +25,7 @@ def convert(game_root, stage, work, report, game_exe=None):
     assets = stage / 'assets'
     report('Reading the game settings and animations')
     converted = skate1_rows.fill(skate1_core.core(game_root, stage, report))
+    skate1_films.add_trick_groups(converted)
     atomic_json(assets / 'private/stock/skater-collections.json', converted)
     report('Preparing the skater model and textures')
     skate1_character.character(game_root, stage, converted, report)
@@ -34,8 +35,10 @@ def convert(game_root, stage, work, report, game_exe=None):
     skate1_materials.render_parameters(game_root / 'data/db/skater.vlt', assets)
     waves(game_exe, game_root, assets, report)
     skate1_audio.convert(game_root, assets, work / 'audio', report, tools=work.parent.parent / 'tools')
+    older_music.convert(game_exe, game_root, assets, work / 'audio', report, tools=work.parent.parent / 'tools')
     skate1_screens.convert(game_root, assets, report)
     skate1_challenges.convert(game_root, assets, work / 'challenges', skate1_map.MAP, report)
+    skate1_films.convert(game_root, assets, skate1_map.MAP, report)
     skate1_people.convert(game_root, assets, work, skate1_map.MAP, report)
     report('Building San Vanelona')
     path = f'maps/{skate1_map.MAP}.skate'

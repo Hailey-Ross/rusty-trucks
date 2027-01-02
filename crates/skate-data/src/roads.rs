@@ -395,6 +395,7 @@ impl RoadGraph {
                 speed_limit: s.speed_limit,
                 lanes: s.lanes as u8,
                 manoeuvres: s.word_56,
+                curb_width: if s.word_56 & 1 != 0 { s.width_b } else { 0.0 },
                 district: s.district,
                 pieces: self
                     .segment_pieces(s)

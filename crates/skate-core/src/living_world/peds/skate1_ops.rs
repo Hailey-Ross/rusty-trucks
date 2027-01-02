@@ -3,11 +3,19 @@
 //! reads the outputs from [`State`] and the ped brain.
 
 use super::super::Vec3;
+use super::skate1_guard as guard;
 use super::brain::{motion, ChaseRequest, LookTarget, PedBrain, PedOp, LOOK_AT_DEPTH};
 use std::collections::BTreeMap;
 
 /// Only the first Skate's graph has this operation: a graph with it is read with [`Op::parse`] first.
 pub const MARKER: &str = "IsPedRequiredToBeginColliding";
+/// Skate 2's graph has this operation and Skate 3's does not: it is read with [`Op::parse_second`] first.
+pub const SECOND_MARKER: &str = "IsPatrolling";
+/// The operations Skate 2's graph shares by name with the first Skate's. Not checked: that its program does the same.
+pub const SECOND_OPS: &[&str] = &[
+    "IsOnRoad", "IsOnIntersection", "IsEnteringCrossWalk", "WalkSignSaysGo", "IsPatrolling", "IsTargetingWaypoint", "Patrol", "UseCrossWalk",
+    "WanderOnRoad",
+];
 
 /// Timer ids of the first Skate (`82550110`).
 pub mod timer {
@@ -26,6 +34,10 @@ pub mod retail {
     pub const SIDE_SPEED: f32 = 1.8;
     pub const PATROL_SPEED: f32 = 8.0;
     pub const CROSS_SPEED: f32 = 1.8;
+    /// Skate 2's (`825b9030`).
+    pub const SECOND_CROSS_SPEED: f32 = 2.0;
+    /// Skate 2's way off the road (`825b7cb0`).
+    pub const SECOND_SIDE_SPEED: f32 = 4.0;
     pub const CROSS_LATE_SPEED: f32 = 4.0;
     pub const FLEE_INITIAL: f32 = 4.0;
     pub const FLEE_FAST: f32 = 7.0;
@@ -40,9 +52,8 @@ pub mod retail {
     pub const NEARBY_PEDS: usize = 10;
 }
 
-/// ChannelWarn's front cone: within this distance and angle (`824cd328`). Not checked: whether 45 is the half angle.
-pub const WARN_FRONT_DISTANCE: f32 = 10.0;
-pub const WARN_FRONT_DEGREES: f32 = 45.0;
+/// ChannelWarn's front cone (`8252c650`). The angle is in radians, see [`guard::Cone`]: a half angle of 58.3 degrees.
+pub const WARN_FRONT: guard::Cone = guard::Cone { distance: 10.0, angle: 45.0, height: 0.0 };
 /// Ours: how long a requested clip may take to show up on the channel.
 pub const CHANNEL_START_SECONDS: f32 = 0.25;
 /// Ours: how far past the road's edge WanderOnRoad aims.
@@ -114,10 +125,11 @@ pub enum Op {
     ChannelWarn,
     CollisionNearbyReaction,
     Patrol,
-    UseCrossWalk,
+    /// The speed while the walk light allows it.
+    UseCrossWalk { walk: f32 },
     WaitForCrossWalk,
     WanderFollow,
-    WanderOnRoad,
+    WanderOnRoad { speed: f32 },
     WanderWait,
     IsOnRoad,
     IsOnIntersection,
@@ -135,11 +147,16 @@ pub enum Op {
     ShouldFlee { collisions: f32 },
     ShouldWarn,
     WarnCount { compare: Compare, value: f32 },
+    /// Skate 2: the ped has a sidewalk route.
+    HasRoadWanderTarget,
+    /// Skate 2: looks for a sidewalk. The game does that before every step, so nothing is left to do here.
+    CheckForRoadTarget,
+    /// An operation of the security guards' graph.
+    Guard(guard::GuardOp),
 }
 
 impl Op {
-    /// `None`: not one of these; [`PedOp::parse`] reads it. CanHearSkater stays pending: what its sense answers to
-    /// (`82556c00`) is not known.
+    /// `None`: not one of these; [`PedOp::parse`] reads it.
     pub fn parse(name: &str, text: &dyn Fn(&str) -> Option<String>, float: &dyn Fn(&str) -> Option<f32>) -> Option<Op> {
         Some(match name {
             "Wander" => Op::Wander {
@@ -168,10 +185,10 @@ impl Op {
             "ChannelWarn" => Op::ChannelWarn,
             "CollisionNearbyReaction" => Op::CollisionNearbyReaction,
             "Patrol" => Op::Patrol,
-            "UseCrossWalk" => Op::UseCrossWalk,
+            "UseCrossWalk" => Op::UseCrossWalk { walk: retail::CROSS_SPEED },
             "WaitForCrossWalk" => Op::WaitForCrossWalk,
             "WanderFollow" => Op::WanderFollow,
-            "WanderOnRoad" => Op::WanderOnRoad,
+            "WanderOnRoad" => Op::WanderOnRoad { speed: retail::SIDE_SPEED },
             "WanderWait" => Op::WanderWait,
             "IsOnRoad" => Op::IsOnRoad,
             "IsOnIntersection" => Op::IsOnIntersection,
@@ -196,8 +213,20 @@ impl Op {
                 },
                 value: float("value").unwrap_or(0.0),
             },
-            _ => return None,
+            _ => return guard::GuardOp::parse(name, float).map(Op::Guard),
         })
+    }
+
+    /// Skate 2's graph: `None` for everything it reads as Skate 3 does.
+    pub fn parse_second(name: &str, text: &dyn Fn(&str) -> Option<String>, float: &dyn Fn(&str) -> Option<f32>) -> Option<Op> {
+        match name {
+            "HasRoadWanderTarget" => Some(Op::HasRoadWanderTarget),
+            "CheckForRoadTarget" => Some(Op::CheckForRoadTarget),
+            "UseCrossWalk" => Some(Op::UseCrossWalk { walk: retail::SECOND_CROSS_SPEED }),
+            "WanderOnRoad" => Some(Op::WanderOnRoad { speed: retail::SECOND_SIDE_SPEED }),
+            n if SECOND_OPS.contains(&n) => Op::parse(n, text, float),
+            _ => None,
+        }
     }
 
     /// The operation whose begin and end also run: what the ped body already follows.
@@ -214,7 +243,7 @@ impl Op {
 /// The crosswalk leg of a ped's route (`8251f540`, `8251f448`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Crossing {
-    /// Still on the side it starts from.
+    /// The far curb is not reached yet, so the ped counts as entering (`8251f540`).
     pub near_side: bool,
     /// The walk light; `None` without a signal.
     pub walk: Option<bool>,
@@ -257,6 +286,8 @@ pub struct View {
     pub knocked_down: bool,
     /// The ped may use a phone (`ped+0x1300`).
     pub phone: bool,
+    /// What a security guard sees and hears.
+    pub guard: guard::Senses,
 }
 
 /// What PedestrianColliding tells the peds around it (`82528c90`).
@@ -289,6 +320,8 @@ pub struct State {
     /// A look target of ours is on the stack.
     pub looking: bool,
     pub channel_wait: f32,
+    /// What a security guard keeps.
+    pub guard: guard::Guard,
     /// For the game to deliver, then clear.
     pub broadcast: Option<Broadcast>,
 }
@@ -303,25 +336,30 @@ pub struct Ped<'a> {
     pub dt: f32,
 }
 
-fn play(b: &mut PedBrain, clip: &'static str) {
+pub(super) fn play(b: &mut PedBrain, clip: &'static str) {
     b.chase_requests.push(ChaseRequest::GestureClip { clip });
     b.first.channel_wait = CHANNEL_START_SECONDS;
 }
 
-fn look(b: &mut PedBrain, target: LookTarget) {
+pub(super) fn look(b: &mut PedBrain, target: LookTarget) {
     if b.look_at.len() < LOOK_AT_DEPTH {
         b.look_at.push(target);
         b.first.looking = true;
     }
 }
 
-fn look_away(b: &mut PedBrain) {
+pub(super) fn look_away(b: &mut PedBrain) {
     if std::mem::take(&mut b.first.looking) {
         b.look_at.pop();
     }
 }
 
-fn flat(a: Vec3, b: Vec3) -> f32 {
+/// Waits for the clip asked for to show up on the channel.
+pub(super) fn wait_clip(b: &mut PedBrain, dt: f32) {
+    b.first.channel_wait = if b.gesture_busy { 0.0 } else { b.first.channel_wait - dt };
+}
+
+pub(super) fn flat(a: Vec3, b: Vec3) -> f32 {
     (a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)
 }
 
@@ -339,15 +377,14 @@ pub fn pick_lead(position: Vec3, velocity: Vec3, target: Option<Vec3>, neighbors
         .map(|n| n.id)
 }
 
-/// ChannelWarn's clip (`8252c650`): ahead, else the skater's side. A growing heading turns left.
+/// ChannelWarn's clip (`8252c650`): ahead or behind, else the skater's side. A growing heading turns left.
 pub fn warn_clip(position: Vec3, heading: f32, skater: Option<Vec3>) -> &'static str {
     let Some(s) = skater else { return WARN_FORWARD };
-    let to = (s[0] - position[0]).atan2(s[2] - position[2]);
-    let turn = (to - heading + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-    let near = flat(s, position) <= WARN_FRONT_DISTANCE * WARN_FRONT_DISTANCE;
-    if near && turn.abs() <= WARN_FRONT_DEGREES.to_radians() {
+    let f = [heading.sin(), 0.0, heading.cos()];
+    let to = [s[0] - position[0], s[2] - position[2]];
+    if to[0] * f[0] + to[1] * f[2] <= 0.0 || guard::in_cone(s, position, f, &WARN_FRONT) {
         WARN_FORWARD
-    } else if turn > 0.0 {
+    } else if to[0] * f[2] - to[1] * f[0] > 0.0 {
         WARN_LEFT
     } else {
         WARN_RIGHT
@@ -429,6 +466,7 @@ pub fn evaluate(op: &Op, b: &PedBrain) -> bool {
         Op::IsPedestrianChannelComplete => !b.gesture_busy && s.channel_wait <= 0.0,
         Op::ShouldFlee { collisions } => s.collision_count as f32 >= *collisions,
         Op::ShouldWarn => s.should_warn,
+        Op::HasRoadWanderTarget => s.view.leg != Leg::None,
         Op::WarnCount { compare, value } => {
             let n = s.warn_count as f32;
             match compare {
@@ -437,6 +475,7 @@ pub fn evaluate(op: &Op, b: &PedBrain) -> bool {
                 Compare::Greater => n > *value,
             }
         }
+        Op::Guard(op) => guard::evaluate(op, b),
         _ => false,
     }
 }
@@ -479,7 +518,8 @@ pub fn begin(op: &Op, b: &mut PedBrain, ped: &Ped) {
             play(b, warn_clip(ped.position, ped.heading, ped.skater));
         }
         Op::CollisionNearbyReaction => b.first.reacting = true,
-        Op::UseCrossWalk | Op::WanderFollow => b.motion_intent = Some(motion::WANDER),
+        Op::UseCrossWalk { .. } | Op::WanderFollow => b.motion_intent = Some(motion::WANDER),
+        Op::Guard(op) => guard::begin(op, b, ped),
         _ => {}
     }
 }
@@ -515,9 +555,7 @@ pub fn update(op: &Op, b: &mut PedBrain, ped: &Ped) {
             b.first.initial_left -= ped.dt;
             b.speed_suggestion = Some(b.first.speeds.get(tag).copied().unwrap_or(default));
         }
-        Op::ChannelWarn => {
-            b.first.channel_wait = if b.gesture_busy { 0.0 } else { b.first.channel_wait - ped.dt };
-        }
+        Op::ChannelWarn => wait_clip(b, ped.dt),
         Op::CollisionNearbyReaction => {
             if b.first.collider_knockdown {
                 b.speech = speech_value("PedestrianWitnessCollision");
@@ -527,9 +565,10 @@ pub fn update(op: &Op, b: &mut PedBrain, ped: &Ped) {
             b.speed_suggestion = Some(retail::PATROL_SPEED);
             b.approach = b.waypoint.map(|w| (w, retail::PATROL_SPEED));
         }
-        Op::UseCrossWalk => {
-            let walk = matches!(b.first.view.leg, Leg::Crosswalk(Crossing { walk: Some(true), .. }));
-            b.speed_suggestion = Some(if walk { retail::CROSS_SPEED } else { retail::CROSS_LATE_SPEED });
+        Op::UseCrossWalk { walk: speed } => {
+            // Not checked: the speed where no light stands. Ours walks.
+            let walk = matches!(b.first.view.leg, Leg::Crosswalk(c) if c.walk.unwrap_or(true));
+            b.speed_suggestion = Some(if walk { *speed } else { retail::CROSS_LATE_SPEED });
         }
         Op::WaitForCrossWalk => {
             if let Leg::Crosswalk(c) = b.first.view.leg {
@@ -542,11 +581,12 @@ pub fn update(op: &Op, b: &mut PedBrain, ped: &Ped) {
                 b.speed_suggestion = Some(speed);
             }
         }
-        Op::WanderOnRoad => {
-            b.speed_suggestion = Some(retail::SIDE_SPEED);
-            b.approach = b.first.view.road_exit.map(|p| (p, retail::SIDE_SPEED));
+        Op::WanderOnRoad { speed } => {
+            b.speed_suggestion = Some(*speed);
+            b.approach = b.first.view.road_exit.map(|p| (p, *speed));
         }
         Op::WanderWait => b.speed_suggestion = Some(0.0),
+        Op::Guard(op) => guard::update(op, b, ped),
         _ => {}
     }
 }
@@ -576,6 +616,7 @@ pub fn end(op: &Op, b: &mut PedBrain) {
             b.first.reacting = false;
         }
         Op::WaitForCrossWalk => b.face = None,
+        Op::Guard(op) => guard::end(op, b),
         _ => {}
     }
 }
@@ -672,9 +713,10 @@ mod tests {
     #[test]
     fn a_warning_plays_toward_the_skater_and_counts() {
         assert_eq!(warn_clip([0.0; 3], 0.0, Some([0.0, 0.0, 3.0])), WARN_FORWARD);
-        assert_eq!(warn_clip([0.0; 3], 0.0, Some([3.0, 0.0, 0.0])), WARN_LEFT);
-        assert_eq!(warn_clip([0.0; 3], 0.0, Some([-3.0, 0.0, 0.0])), WARN_RIGHT);
+        assert_eq!(warn_clip([0.0; 3], 0.0, Some([3.0, 0.0, 0.5])), WARN_LEFT);
+        assert_eq!(warn_clip([0.0; 3], 0.0, Some([-3.0, 0.0, 0.5])), WARN_RIGHT);
         assert_eq!(warn_clip([0.0; 3], 0.0, Some([1.0, 0.0, 12.0])), WARN_LEFT);
+        assert_eq!(warn_clip([0.0; 3], 0.0, Some([1.0, 0.0, -3.0])), WARN_FORWARD);
         let (warn, fresh, done) = (op("ChannelWarn", &[]), op("WarnCount", &[("op", "lt"), ("value", "1")]), op("IsPedestrianChannelComplete", &[]));
         let mut b = PedBrain::default();
         assert!(evaluate(&fresh, &b));
@@ -756,6 +798,38 @@ mod tests {
         assert_eq!(read(leg(true, Some(true))), [true, false, true]);
         assert_eq!(read(leg(true, None)), [true, false, true]);
         assert_eq!(read(leg(false, Some(false))), [false, true, true]);
+    }
+
+    #[test]
+    fn skate_2_shares_only_the_named_operations() {
+        let parse = |name: &str| PedOp::parse_second(name, &|_| None, &|_| None);
+        for name in SECOND_OPS {
+            assert!(matches!(parse(name), PedOp::First(_)), "{name}");
+        }
+        assert!(matches!(parse(SECOND_MARKER), PedOp::First(Op::IsPatrolling)));
+        // These mean what they mean in Skate 3.
+        for name in ["Wander", "NoRoadWander", "SuggestVelocity", "SendSpeechEvent", "PedestrianColliding"] {
+            assert_eq!(parse(name), PedOp::parse(name, &|_| None, &|_| None));
+        }
+        let PedOp::First(has) = parse("HasRoadWanderTarget") else { panic!() };
+        let mut b = PedBrain::default();
+        assert!(!evaluate(&has, &b));
+        b.first.view.leg = Leg::Path;
+        assert!(evaluate(&has, &b));
+    }
+
+    #[test]
+    fn a_ped_hurries_once_the_walk_light_is_out() {
+        let cross = op("UseCrossWalk", &[]);
+        let speed = |walk| {
+            let mut b = PedBrain::default();
+            b.first.view.leg = Leg::Crosswalk(Crossing { near_side: true, walk, toward: [0.0; 3] });
+            update(&cross, &mut b, &ped(None));
+            b.speed_suggestion
+        };
+        assert_eq!([speed(Some(true)), speed(None), speed(Some(false))], [Some(retail::CROSS_SPEED), Some(retail::CROSS_SPEED), Some(retail::CROSS_LATE_SPEED)]);
+        let second = PedOp::parse_second("UseCrossWalk", &|_| None, &|_| None);
+        assert_eq!(second, PedOp::First(Op::UseCrossWalk { walk: retail::SECOND_CROSS_SPEED }));
     }
 
     #[test]

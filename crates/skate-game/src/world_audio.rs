@@ -145,6 +145,8 @@ pub struct PedAudio {
     /// `S+136`: the speech value the ped's state graph last sent. Engine systems normally send
     /// [`PedSpeechEvent`] instead; the footstep packets read it too (jump 4/5, collision 6/7).
     pub speech_value: i32,
+    /// The voice id of the person the line is for (`S+92` holds their type): greetings are chosen by it.
+    pub speaking_to: Option<u32>,
     /// `S+80`: the ped is tazing (retail: while its state graph's `TazeEntity` state runs):
     /// SFXObj_Tazer holds the `c_tazer` packet (the zap burst). [`PedTazerEvent`] holds it for a
     /// time instead.
@@ -167,6 +169,7 @@ impl Default for PedAudio {
             footsteps_on: None,
             speech_distance: None,
             speech_value: 0,
+            speaking_to: None,
             tazing: false,
             body_fall: 0.0,
         }
@@ -409,6 +412,13 @@ impl SpeechValue {
     }
 }
 
+/// Who a ped's line is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeakingTo {
+    Ped(Entity),
+    Voice(u32),
+}
+
 /// A ped's state graph sent a speech value: the ped's `PedAudio::speech_value` takes it, so
 /// PedestrianSpeech sees the change and requests the line.
 #[derive(Message, Clone, Copy, Debug)]
@@ -418,6 +428,7 @@ pub struct PedSpeechEvent {
     /// A conversation turn's variant and row value (`ped+2472` / `+2476`); no known audio
     /// meaning yet (b43), carried for a later port.
     pub topic: Option<(u8, i32)>,
+    pub to: Option<SpeakingTo>,
 }
 
 /// Hold horn kind `kind` (1..=5) for `seconds` (the AI's choice; not retail data), then back to

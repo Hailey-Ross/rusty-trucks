@@ -111,7 +111,7 @@ fn segment(road: &ModRoad, points: &[Vec3], id: SegmentId, from: (u64, u8), to: 
     let ends = lane_at(points[n - 2], points[n - 1], points[n - 1]);
     let seg = SegmentInput {
         id, from_node: from.0, from_end: from.1, to_node: to.0, to_end: to.1, length: distance,
-        speed_limit: road.speed_limit, lanes: road.lanes, manoeuvres: 0x02, district: 0, pieces,
+        speed_limit: road.speed_limit, lanes: road.lanes, manoeuvres: 0x02, curb_width: 0.0, district: 0, pieces,
     };
     (seg, starts, ends)
 }

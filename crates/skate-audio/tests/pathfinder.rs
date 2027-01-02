@@ -80,3 +80,56 @@ fn only_two_waits_occur_and_no_sync_ramp_pause_or_stop() {
         assert_eq!(found, waits, "{name}");
     }
 }
+
+/// `SKATE1_MPF_DIR` / `SKATE2_MPF_DIR`: the same folder of the older games' discs.
+#[test]
+#[ignore = "requires the older discs' music graphs"]
+fn the_older_games_soundtracks_play_on_the_same_graphs() {
+    for (var, songs, segments) in [("SKATE1_MPF_DIR", 68, 1376), ("SKATE2_MPF_DIR", 52, 1040)] {
+        let dir = std::path::PathBuf::from(std::env::var_os(var).unwrap_or_else(|| panic!("set {var}")));
+        for name in ["game.mpf", "world.mpf"] {
+            let g = Graph::parse(&std::fs::read(dir.join(name)).unwrap()).unwrap_or_else(|e| panic!("{var} {name}: {e}"));
+            if name == "world.mpf" && var == "SKATE1_MPF_DIR" {
+                // The garage band and the four DJ mixes play in San Vanelona's zones; no zone names a location song.
+                for (piece, event, values, used) in [("gb", 0xE33E59, 0..=1, true), ("dj", 0xBAEADB, 1..=4, true), ("loc", 0x598071, 1..=36, false), ("quadpart", 0x724088, 1..=29, false)] {
+                    let mut silent = Vec::new();
+                    for value in values {
+                        let mut s = Stream::new(&g, 1);
+                        assert!(s.set_var(&g, piece, value) && s.post(&g, event), "{piece} {value}");
+                        if s.next_segment(&g).is_none() {
+                            silent.push(value);
+                        }
+                    }
+                    eprintln!("SKATE1 {piece}: silent {silent:?}");
+                    assert!(!used || silent.is_empty(), "{piece} {silent:?}");
+                }
+            }
+            if name == "game.mpf" {
+                // The chase, its two endings, the race and its two: the first Skate starts a chase with another event.
+                let chase = if var == "SKATE1_MPF_DIR" { 0x37ED89 } else { 0x1335A0 };
+                for event in [chase, 0x945272, 0xB9B8F8, 0x3BE42D, 0xC17631, 0x88B48E] {
+                    let mut s = Stream::new(&g, 7);
+                    s.set_var(&g, "numchasers", 1);
+                    assert!(s.post(&g, event), "{var} {event:X}");
+                    if event == chase || event == 0x3BE42D {
+                        assert!(s.next_segment(&g).is_some(), "{var} {event:X} plays");
+                    }
+                }
+                assert_eq!(g.events.iter().any(|e| e.id == 0x1335A0), var == "SKATE2_MPF_DIR");
+            }
+        }
+        let g = Graph::parse(&std::fs::read(dir.join("ipod.mpf")).unwrap()).unwrap_or_else(|e| panic!("{var} ipod: {e}"));
+        assert_eq!((g.entries(1).len(), g.durations.len()), (songs, segments), "{var}");
+        let mut heard = std::collections::BTreeSet::new();
+        for song in 1..=songs as i32 {
+            let mut s = Stream::new(&g, 1);
+            assert!(s.set_var(&g, "ipod", song) && s.post(&g, 0x16D750), "{var} song {song}");
+            let walk: Vec<u32> = std::iter::from_fn(|| s.next_segment(&g)).take(200).collect();
+            // Twenty pieces in order; the first Skate's song 8 then starts over (the game's sequencer ends it there).
+            let first = (song as u32 - 1) * 20;
+            assert!(walk[..20].iter().copied().eq(first..first + 20), "{var} song {song}: {walk:?}");
+            assert_eq!(walk.len() > 20, (var, song) == ("SKATE1_MPF_DIR", 8), "{var} song {song}");
+            assert!(heard.insert(walk[0]), "{var} song {song} starts like another");
+        }
+    }
+}

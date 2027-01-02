@@ -297,7 +297,7 @@ def skate2_sources(game_root, collections):
                 (audio_export, 'player_tuning', player_tuning(audio_export.player_tuning)),
                 (audio_export, 'grain_tuning', grain_tuning(audio_export.grain_tuning)),
                 (audio_export, 'music_playlists', playlists(audio_export.music_playlists)),
-                # Not converted yet: the challenge stings and the speech.
+                # Not converted yet: the challenge stings. The speech follows in convert().
                 (audio_export, 'stingers', lambda *_: {}),
                 (world_audio, 'speech_archive', lambda root, name: Path(root) / 'not-converted' / name),
                 (world_audio, 'WORLD_BANKS', world), (world_audio, 'prop_banks', prop_banks)):
@@ -320,6 +320,8 @@ def convert(game_root, assets, work, report=print, tools=None):
         settings = json.loads((private / 'stock/skater-collections.json').read_text(encoding='utf-8'))['collections']
         with skate2_sources(game_root, settings) as lacking:
             manifest = audio_export.convert(game_root, private, work / 'audio', decoder, report, log)
+        from . import skate2_speech
+        skate2_speech.add(game_root, private / 'audio', work / 'audio/speech', decoder, settings, manifest, report, log)
         manifest['mod_maps'] = {MAP: {'ems': [Path(name).stem for name in EMITTERS]}}
         (private / 'audio/audio_manifest.json').write_text(json.dumps(manifest, indent=1), encoding='utf-8')
     except CONTENT_ERRORS as error:

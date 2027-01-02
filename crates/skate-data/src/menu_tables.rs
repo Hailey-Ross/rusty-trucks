@@ -1184,6 +1184,54 @@ fn trick_categories_by_key(img: &Image) -> Option<Vec<String>> {
     Some(img.image.image[at * 8..].chunks_exact(8).take(16).map(|k| k.iter().map(|b| format!("{b:02x}")).collect()).collect())
 }
 
+/// The music enum id tables of any of the three games' programs, by the PathFinder variable they feed: an id's value is
+/// its position + 1. Skate 2 and Skate 3 have `ipod` and `dj`; the first Skate also `loc`, `gb` and `quadpart`.
+pub fn music_ids(xex: &[u8]) -> Result<std::collections::BTreeMap<String, Vec<u32>>, String> {
+    let image = XexImage::parse(xex)?;
+    Ok(music_ids_of(&image))
+}
+
+pub fn music_ids_of(image: &XexImage) -> std::collections::BTreeMap<String, Vec<u32>> {
+    const NAMES: [(&str, &str); 6] = [("IPOD_INVALID", "ipod"), ("DJ_INTERACTIVE_INVALID", "dj"), ("ENV6CHAN_INVALID", "dj"),
+        ("ENV3CHAN_INVALID", "loc"), ("GARAGE_BAND_INVALID", "gb"), ("QUAD_INVALID", "quadpart")];
+    let img = Image { image };
+    let text = |at: u32| img.string_at(at).is_some_and(|s| !s.is_empty());
+    let tables: Vec<(&str, u32, usize)> = NAMES
+        .iter()
+        .filter_map(|(first, var)| {
+            img.pointers_to_string(first).into_iter().find_map(|start| {
+                let count = (1..256u32).take_while(|i| text(start + 4 * i)).count();
+                (count > 0).then_some((*var, start, count))
+            })
+        })
+        .collect();
+    let (Some(lo), Some(hi)) = (tables.iter().map(|t| t.1).min(), tables.iter().map(|t| t.1).max()) else { return Default::default() };
+    // The ids stand near the names, each table after a 0 (the INVALID entry): runs of words that are neither small nor
+    // pointers to text, told apart by their length.
+    let mut runs: Vec<Vec<u32>> = Vec::new();
+    let (mut at, mut run) = (lo, None::<Vec<u32>>);
+    while at < hi + 0x800 {
+        let Some(word) = img.word(at) else { break };
+        if word == 0 {
+            runs.extend(run.replace(Vec::new()));
+        } else if word < 0x1_0000 || text(at) {
+            runs.extend(run.take());
+        } else if let Some(r) = run.as_mut() {
+            r.push(word);
+        }
+        at += 4;
+    }
+    runs.extend(run);
+    tables
+        .into_iter()
+        .filter_map(|(var, start, count)| {
+            let beside = enum_ids(&img, start, count);
+            let ids = if beside.len() == count && beside.iter().all(|id| *id >= 0x1_0000) { Some(beside) } else { runs.iter().find(|r| r.len() == count).cloned() };
+            Some((var.to_owned(), ids?))
+        })
+        .collect()
+}
+
 /// The Trick Guide's tables from a Skate 2 program.
 pub fn skate2_trick_guide(xex: &[u8]) -> Result<TrickGuideTables, String> {
     let image = XexImage::parse(xex)?;

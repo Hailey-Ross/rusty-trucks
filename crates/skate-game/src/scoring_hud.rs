@@ -86,6 +86,8 @@ struct Hud {
     /// The central message HUD (`hud2/hudcentral`), drawn above the trick display; `None` in an install from before
     /// it was converted (Refresh Game Files adds it).
     central: Option<Central>,
+    /// What the movies' image slots show.
+    slot_images: SlotImages,
     /// The minimap frame (`hud2/hudminimap`); `None` in an install from before it was converted.
     minimap: Option<MiniMap>,
     /// The challenge HUD components and banners that are installed (hud_challenge.rs).
@@ -172,37 +174,59 @@ struct Central {
     sounds: Vec<String>,
     slots: Vec<Slot>,
     failed: bool,
-    /// The menu set's logo textures by asset name (rgba path, size): what the team banner's image slots draw.
-    logos: BTreeMap<String, (PathBuf, [u32; 2])>,
-    /// Logos decoded so far.
-    logo_images: BTreeMap<String, Handle<Image>>,
 }
 
-/// The menu movie set's `fe/cas/logos` images by their asset name (the manifest's image list).
-fn logo_index(menu_root: &std::path::Path) -> BTreeMap<String, (PathBuf, [u32; 2])> {
-    let manifest: serde_json::Value = std::fs::read(menu_root.join("manifest.json")).ok()
-        .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    manifest["images"].as_object().into_iter().flatten().filter_map(|(key, image)| {
-        let name = crate::retail_menu_movies::image_key(key).strip_prefix("fe/cas/logos/")?.to_owned();
-        let path = image["rgba"].as_str().filter(|p| !p.contains(".."))?;
-        let size = [image["width"].as_u64()? as u32, image["height"].as_u64()? as u32];
-        Some((name, (menu_root.join(path), size)))
-    }).collect()
+/// The menu movie set's images, decoded when a movie's image slot first shows them.
+#[derive(Default)]
+struct SlotImages {
+    /// Image key -> rgba path, size.
+    files: BTreeMap<String, (PathBuf, [u32; 2])>,
+    loaded: BTreeMap<String, Handle<Image>>,
 }
 
-/// The image a central HUD `slot/<n>` draw shows: the slot's `asset/<name>` logo, decoded once.
-fn central_slot_image(central: &mut Central, images: &mut Assets<Image>, key: &str) -> Option<Handle<Image>> {
-    let name = central.runtime.bindings.image_slots.texture(key)?.strip_prefix(crate::image_renderer_host::ASSET_TEXTURE_PREFIX)?.to_ascii_lowercase();
-    if let Some(handle) = central.logo_images.get(&name) {
-        return Some(handle.clone());
+impl SlotImages {
+    fn open(menu_root: &std::path::Path) -> Self {
+        let manifest: serde_json::Value = std::fs::read(menu_root.join("manifest.json")).ok()
+            .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let files = manifest["images"].as_object().into_iter().flatten().filter_map(|(key, image)| {
+            let path = image["rgba"].as_str().filter(|p| !p.contains(".."))?;
+            let size = [image["width"].as_u64()? as u32, image["height"].as_u64()? as u32];
+            Some((crate::retail_menu_movies::image_key(key), (menu_root.join(path), size)))
+        }).collect();
+        Self { files, loaded: BTreeMap::new() }
     }
-    let (path, size) = central.logos.get(&name)?;
-    let bytes = std::fs::read(path).ok().filter(|b| b.len() == size[0] as usize * size[1] as usize * 4)?;
-    let image = Image::new(Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, TextureDimension::D2, bytes,
-        TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
-    let handle = images.add(image);
-    central.logo_images.insert(name, handle.clone());
-    Some(handle)
+
+    /// A slot's texture: `asset/<name>` is a team logo, `image/<key>` a front end image.
+    fn get(&mut self, images: &mut Assets<Image>, texture: &str) -> Option<Handle<Image>> {
+        use crate::{image_renderer_host::ASSET_TEXTURE_PREFIX, retail_menu_movies::NAMED_IMAGE_PREFIX};
+        let key = match texture.strip_prefix(ASSET_TEXTURE_PREFIX) {
+            Some(name) => format!("fe/cas/logos/{}", name.to_ascii_lowercase()),
+            None => texture.strip_prefix(NAMED_IMAGE_PREFIX)?.to_owned(),
+        };
+        if let Some(handle) = self.loaded.get(&key) {
+            return Some(handle.clone());
+        }
+        let (path, size) = self.files.get(&key)?;
+        let bytes = std::fs::read(path).ok().filter(|b| b.len() == size[0] as usize * size[1] as usize * 4)?;
+        let image = Image::new(Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, TextureDimension::D2, bytes,
+            TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
+        let handle = images.add(image);
+        self.loaded.insert(key, handle.clone());
+        Some(handle)
+    }
+
+    /// Point a movie's `slot/<n>` draws at the textures its slots hold; an empty slot draws nothing.
+    fn resolve(&mut self, images: &mut Assets<Image>, textures: &mut BTreeMap<String, Handle<Image>>, slots: &crate::image_renderer_host::ImageSlots, draws: &mut [apt_scene::Draw]) {
+        for draw in draws.iter_mut().filter(|d| d.texture.starts_with(crate::image_renderer_host::SLOT_TEXTURE_PREFIX)) {
+            let Some(texture) = slots.texture(&draw.texture) else { continue };
+            if let Some(handle) = self.get(images, texture) {
+                draw.texture = texture.to_owned();
+                if textures.get(texture) != Some(&handle) {
+                    textures.insert(texture.to_owned(), handle);
+                }
+            }
+        }
+    }
 }
 /// Above the trick display's draws (`index * 0.01` from 0), below the retail menus (`MENU_Z` 50).
 const CENTRAL_Z: f32 = 30.0;
@@ -328,8 +352,7 @@ fn setup(
                         files.insert(fg.texture.clone(), fg.size);
                     }
                 }
-                Some(Central { runtime, libraries, source, shapes, sounds, slots: Vec::new(), failed: false,
-                    logos: logo_index(&root.join("../menu-movies")), logo_images: BTreeMap::new() })
+                Some(Central { runtime, libraries, source, shapes, sounds, slots: Vec::new(), failed: false })
             }
         };
         let minimap = match std::fs::read(root.join("runtime/hudminimap.json")) {
@@ -451,6 +474,7 @@ fn setup(
             generation: 0,
             failed: false,
             central,
+            slot_images: SlotImages::open(&root.join("../menu-movies")),
             minimap,
             challenge,
             trick_parts: [true; 3],
@@ -906,7 +930,7 @@ fn render_hud(
             }
         }
     };
-    let central_draws = match hud.central.as_mut() {
+    let mut central_draws = match hud.central.as_mut() {
         Some(central) if !central.failed && !hidden => {
             match apt_scene::draw(&central.runtime.bindings.movie, &central.runtime.vm, &central.shapes) {
                 Ok(draws) => draws,
@@ -969,7 +993,7 @@ fn render_hud(
         }
         _ => Vec::new(),
     };
-    let challenge_draws: Vec<Vec<apt_scene::Draw>> = hud
+    let mut challenge_draws: Vec<Vec<apt_scene::Draw>> = hud
         .challenge
         .iter_mut()
         .map(|m| {
@@ -1020,18 +1044,7 @@ fn render_hud(
         &mut materials,
     );
     if let Some(central) = hud.central.as_mut() {
-        let slot_draws = central_draws.iter().filter(|d| d.texture.starts_with(crate::image_renderer_host::SLOT_TEXTURE_PREFIX));
-        for key in slot_draws.map(|d| d.texture.clone()).collect::<Vec<_>>() {
-            match central_slot_image(central, &mut images, &key) {
-                Some(handle) if hud.textures.get(&key) != Some(&handle) => {
-                    hud.textures.insert(key, handle);
-                }
-                Some(_) => {}
-                None => {
-                    hud.textures.remove(&key);
-                }
-            }
-        }
+        hud.slot_images.resolve(&mut images, &mut hud.textures, &central.runtime.bindings.image_slots, &mut central_draws);
         let textures = &hud.textures;
         render_draws(&mut commands, &mut meshes, &mut materials, &mut central.slots, &central_draws, |t| textures.get(t).cloned(), CENTRAL_Z, true);
     }
@@ -1039,7 +1052,8 @@ fn render_hud(
         let textures = &hud.textures;
         render_draws(&mut commands, &mut meshes, &mut materials, &mut m.slots, &minimap_draws, |t| textures.get(t).cloned(), MINIMAP_Z, true);
     }
-    for (i, (m, draws)) in hud.challenge.iter_mut().zip(&challenge_draws).enumerate() {
+    for (i, (m, draws)) in hud.challenge.iter_mut().zip(&mut challenge_draws).enumerate() {
+        hud.slot_images.resolve(&mut images, &mut hud.textures, &m.runtime.bindings.image_slots, draws);
         if (m.drew == 0) != draws.is_empty() {
             let missing = draws.iter().filter(|d| !hud.textures.contains_key(&d.texture)).count();
             info!("HUD_CHALLENGE {:?} draws {} -> {} (textures missing {missing})", m.runtime.component, m.drew, draws.len());

@@ -192,6 +192,23 @@ class Census(unittest.TestCase):
         self.assertEqual(len(said), 1)
 
 
+class Guards(unittest.TestCase):
+    def test_the_guarded_places_become_a_grid(self):
+        layers = {6: [((0, 0, 8, 4), [(0, 0, 4, 4, 0x27), (4, 0, 6, 4, 0x30), (6, 0, 8, 2, 0x94), (6, 2, 8, 4, 0x28)])]}
+        grid = living_world.read_census_grid(people.guard_areas(layers))
+        at = lambda x, z: living_world.census_at(grid, people.GUARD_LAYER, x, z)
+        self.assertEqual([at(1, 1), at(5, 3), at(7, 1), at(7, 3)], ['NoSkateZone_Area', 'NoSkateZone_Buffer', 'HighAlert_Buffer', None])
+        self.assertIsNone(people.guard_areas({2: []}))
+
+
+    def test_only_guard_waypoints_are_routes(self):
+        group = lambda name, *points: {'waypoints': [{'locator': name, 'position': list(p)} for p in points]}
+        groups = [group('HP_SG01', (1, 2, 3), (4, 5, 6)), group('Leaves01', (0, 0, 0)), {'waypoints': []}]
+        with mock.patch.object(living_world, 'arena_objects', return_value=[b'']), \
+                mock.patch.object(living_world, 'parse_waypoints', return_value=groups):
+            self.assertEqual(people.guard_routes([b'\x89RW4xb2', b'text'])['routes'], {'HP_SG01': [[1, 2, 3], [4, 5, 6]]})
+
+
 class Convert(unittest.TestCase):
     def test_a_disc_without_the_people_does_not_stop_setup(self):
         said = []

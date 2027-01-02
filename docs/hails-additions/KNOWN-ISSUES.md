@@ -14,9 +14,8 @@ The current known issues of the `hails-additions` branch, kept in step with the 
 
 Both are very early.
 
-- **Challenges** are in but not tested, and **music and speech** are missing.
-- **People** stand in the road instead of keeping to the sidewalks. Skate 2's **cars** can drive through them, and the first
-  Skate has no traffic yet.
+- **Challenges** are in but not tested.
+- Skate 2's **cars** can drive through people.
 - Both were only started from extracted folders on Windows so far, not from a disc image.
 
 ## Skate 3

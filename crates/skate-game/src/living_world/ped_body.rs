@@ -203,6 +203,19 @@ pub(crate) fn bone_world(position: Vec3, heading: f32, global: &Mat4) -> Vec3 {
     position + Quat::from_rotation_y(heading) * global.w_axis.truncate()
 }
 
+/// Whether a posed part comes within `radius` of a skater standing at `skater` (its middle; 0.9 m up and down).
+pub(crate) fn touches(parts: &[PedBodyPart], names: &[String], globals: &[Mat4], position: Vec3, heading: f32, skater: Vec3, radius: f32) -> bool {
+    let bone = |name: &str| names.iter().position(|n| n.eq_ignore_ascii_case(name)).and_then(|i| globals.get(i)).map(|g| bone_world(position, heading, g));
+    parts.iter().any(|part| {
+        let Some((a, b)) = bone(&part.from).zip(bone(&part.to)) else { return false };
+        (0..=4).any(|i| {
+            let p = a.lerp(b, i as f32 / 4.0);
+            let nearest = Vec3::new(skater.x, p.y.clamp(skater.y - 0.9, skater.y + 0.9), skater.z);
+            p.distance(nearest) < part.radius + radius
+        })
+    })
+}
+
 /// 827609F8: half a metre down the body from the hips, then the middle between head and hips. Ours: the body's line is
 /// head to hips (retail's is the hips' own up axis).
 fn passing_shape(head: Vec3, hips: Vec3) -> skate_core::challenges::context_set::PassingShape {
@@ -303,6 +316,16 @@ pub(crate) fn push_ped_proxies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stretched_out_arm_reaches_the_skater() {
+        let part = PedBodyPart { from: "a".into(), to: "b".into(), centre: 0.5, radius: 0.1, half_length: 0.5, mass: 1.0, friction: 0.0 };
+        let (names, globals) = (["a".to_string(), "B".to_string()], [Mat4::from_translation(Vec3::Y * 0.5), Mat4::from_translation(Vec3::new(0.0, 0.5, 1.5))]);
+        let hit = |skater: Vec3, heading: f32| touches(std::slice::from_ref(&part), &names, &globals, Vec3::ZERO, heading, skater, 0.35);
+        assert!(hit(Vec3::new(0.0, 1.0, 1.9), 0.0) && !hit(Vec3::new(0.0, 1.0, 2.0), 0.0));
+        assert!(!hit(Vec3::new(0.0, 1.0, 1.9), std::f32::consts::PI), "behind it");
+        assert!(!hit(Vec3::new(0.0, 3.0, 1.0), 0.0), "over it");
+    }
 
     #[test]
     fn body_a_is_an_upright_root_capsule_in_group_9_with_its_own_id() {

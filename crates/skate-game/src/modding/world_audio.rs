@@ -242,7 +242,7 @@ pub(super) fn event(world: &mut World, owner: &str, key: &str, event: &str, opts
                 _ => None,
             }
             .ok_or_else(|| format!("unknown speech value {:?}", opts.value))?;
-            world.write_message(PedSpeechEvent { ped: entity, value, topic: None });
+            world.write_message(PedSpeechEvent { ped: entity, value, topic: None, to: opts.to.map(crate::world_audio::SpeakingTo::Voice) });
         }
         _ => return Err(format!("event {event} does not apply to a {kind:?} object")),
     }
@@ -517,6 +517,7 @@ fn sync(
                 footsteps_on: s.footsteps,
                 speech_distance: None,
                 speech_value: ped.speech_value,
+                speaking_to: ped.speaking_to,
                 tazing: !parked && s.tazing.unwrap_or(false),
                 body_fall: ped.body_fall,
             };

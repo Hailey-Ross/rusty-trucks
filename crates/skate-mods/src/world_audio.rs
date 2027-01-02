@@ -204,6 +204,8 @@ pub struct WorldAudioEventOptions {
     /// `reaction`: the other skater's model (0 = the player; a pro 1..=29 picks the pro-on-pro lines).
     #[serde(default)]
     pub by: Option<u32>,
+    /// `speech`: the voice id of the person the line is for (greetings are chosen by it).
+    pub to: Option<u32>,
     /// `impact`: the contact's speed (m/s, the length retail's car alarm rule tests; 0..=200).
     #[serde(default)]
     pub speed: Option<f32>,

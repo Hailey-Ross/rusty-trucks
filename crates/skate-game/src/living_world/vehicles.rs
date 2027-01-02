@@ -1344,11 +1344,12 @@ pub(crate) fn update_car_light(lighting: Option<Res<crate::retail_character::Lig
     if !lighting.is_changed() {
         return;
     }
+    let sh = lighting.people_ambient();
     for handle in cache.materials.values() {
-        if materials.get(handle).is_some_and(|m| m.params.light != lighting.light)
+        if materials.get(handle).is_some_and(|m| m.params.needs(lighting.light, sh.as_ref()))
             && let Some(m) = materials.get_mut(handle)
         {
-            m.params.light = lighting.light;
+            m.params.set_light(lighting.light, sh.as_ref());
         }
     }
 }

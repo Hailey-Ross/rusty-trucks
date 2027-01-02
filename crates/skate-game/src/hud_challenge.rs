@@ -377,6 +377,11 @@ impl ChallengeHudState {
         self.shown.contains(&component)
     }
 
+    /// The racers on the shown leaderboard (Skate 2's DPO moves up above 4).
+    fn leaderboard_players(&self) -> usize {
+        if self.is_shown(Component::Leaderboard) { self.leaderboard.rows.len() } else { 0 }
+    }
+
     /// The part of the state a component reads, to tell whether it needs its refresh state.
     fn reads(&self, component: Component) -> String {
         match component {
@@ -417,6 +422,15 @@ pub(crate) fn array(vm: &mut Vm, values: impl IntoIterator<Item = Value>) -> Res
     Ok(Value::Object(object))
 }
 
+/// A static number of a movie's script class (`_global.<class>.<name>`).
+fn class_number(vm: &Vm, class: &str, name: &str) -> Option<f64> {
+    let Value::Object(class) = vm.get(vm.global, class) else { return None };
+    match vm.get(class, name) {
+        Value::Number(n) => Some(n),
+        _ => None,
+    }
+}
+
 pub struct Bindings {
     pub movie: Movie,
     state: ChallengeHudState,
@@ -429,6 +443,8 @@ pub struct Bindings {
     /// Game Settings > Units is imperial (the `distance` text type shows feet), set by the HUD system each frame.
     pub imperial: bool,
     random: u32,
+    /// The image slots Skate 2's DPO loads its icon into.
+    pub image_slots: crate::image_renderer_host::ImageSlots,
     /// Object.registerClass bindings: linkage name -> class function.
     classes: BTreeMap<String, usize>,
 }
@@ -527,6 +543,8 @@ impl Host for Bindings {
             ("HUDComponents", "DPO_IsUsingTwoDPOs") => Ok(Value::Bool(s.two_dpos)),
             // hudcountdown's ShowCountdown: "#3" / "#2" / "#1" pick the number frame, anything else GO (8265D910 "#%d").
             ("HUDComponents", "Countdown_GetCountdownTime") => Ok(Value::Text(format!("#{}", s.countdown))),
+            // Skate 2 only; false would silence the count.
+            ("HUDComponents", "Countdown_ChallengeHasAudio") => Ok(Value::Bool(true)),
             // The stadium voice set (FE_SOUND_CHALLENGE_STAD_*) is for contests in a stadium; races use COUNT_*.
             ("HUDComponents", "Countdown_IsInStadium") => Ok(Value::Bool(false)),
             // leaderboardhud SetupScreen: [players, top team players, layout, -, is teams, online mission, show players].
@@ -549,7 +567,10 @@ impl Host for Bindings {
             // RefreshAll: per row (playerStructItems 8) rank, score, score text, highlight, turn, team, row slot (the
             // `player_<n>` clip: the row's place in rank order, tied ranks by row id, one clip each), sort id.
             // The score text by layout (8265DFD8): a float score is a distance (`%.1f` into ID_COMMON_DISTANCE, 8265DF38).
+            // Skate 2's movie reads 5 items per row (its `structItems`) and picks the row's clip by rank - 1, so there
+            // the rank is the row's own place.
             ("HUDComponents", "Leaderboard_GetLeaderboardDataBlock") => {
+                let row_items = class_number(vm, "leaderboardhud", "structItems").map(|n| n as usize);
                 let text = &self.movie.text_assets;
                 let float = |x: f64, d: usize| crate::fe_language::NumberFormat::current().float(x, d);
                 let teams = s.leaderboard.teams.as_ref();
@@ -567,9 +588,12 @@ impl Host for Bindings {
                     } else {
                         r.score_text.clone()
                     };
-                    [Value::Number(r.rank as f64), Value::Number(r.score as f64), Value::Text(score_text),
+                    let rank = if row_items.is_some() { slot as f64 + 1.0 } else { r.rank as f64 };
+                    let mut row = vec![Value::Number(rank), Value::Number(r.score as f64), Value::Text(score_text),
                         Value::Bool(r.highlight), Value::Number(0.0), Value::Number(team.map_or(0, |t| t + 1) as f64), Value::Number(slot as f64),
-                        Value::Number(r.id as f64)]
+                        Value::Number(r.id as f64)];
+                    row.truncate(row_items.unwrap_or(row.len()));
+                    row
                 }).collect();
                 // The two team rows (teamStructItems 3): score text (float with layout Floatscore), rank, highlight.
                 if let Some(t) = teams {
@@ -580,6 +604,14 @@ impl Host for Bindings {
                 }
                 array(vm, items)
             }
+            // Skate 2 asks for the setup block's items one by one.
+            ("HUDComponents", "Leaderboard_GetNumPlayers") => Ok(Value::Number(s.leaderboard_players() as f64)),
+            ("HUDComponents", "Leaderboard_GetLayoutType") => Ok(Value::Number(s.leaderboard.layout as f64)),
+            ("HUDComponents", "Leaderboard_GetLeaderboardVariantName") => Ok(Value::Text(s.leaderboard.variant.clone())),
+            ("Mission", "GetIsOnlineMission") => Ok(Value::Bool(false)),
+            // Skate 2's "no icon" name: the running challenge's icon is not in the HUD state.
+            ("Game", "GetActiveChallengeIconName") => Ok(Value::Text("nochallenge".into())),
+            ("Game", m) if m.starts_with("ImageRenderer_") => Ok(self.image_slots.call("Game", m, &args).unwrap_or(Value::Undefined)),
             ("HUDComponents", "GetTutorialHalText") => Ok(Value::Text(self.movie.text_assets.localize(&s.callout.text))),
             // [count, gesture, button, connector, ...] (82661238).
             ("HUDComponents", "GetTutorialGesturesButtons") => {
@@ -630,8 +662,12 @@ impl Host for Bindings {
             ("HUDComponents", "Objective_GetActivityType") => Ok(Value::Text(String::new())),
             ("HUDComponents", "Objective_GetActivityNameVisibility") => Ok(Value::Bool(s.activity_title.is_some())),
             ("HUDComponents", "Objective_GetActivityTypeVisibility") => Ok(Value::Bool(false)),
+            // Skate 2 only: the usual panel place, no variant line ("#" is the movie's own test for none).
+            ("HUDComponents", "Objective_IsModifiedPosition") => Ok(Value::Bool(false)),
+            ("HUDComponents", "Objective_GetCurrAndReqOPOVisibility") => Ok(Value::Bool(false)),
+            ("HUDComponents", "Objective_GetVariantName") => Ok(Value::Text("#".into())),
             ("FELanguage", "GetLanguage") => Ok(Value::Text(crate::language::name().into())),
-            ("FELanguage", "GetLocalizedFormatStringCustom") => {
+            ("FELanguage", "GetLocalizedFormatString" | "GetLocalizedFormatStringCustom") => {
                 let id = args.first().map(|v| v.text()).unwrap_or_default();
                 Ok(Value::Text(self.movie.text_assets.localize(&id)))
             }
@@ -674,6 +710,8 @@ pub struct Runtime {
     callout_sent: u32,
     /// The timer's refresh cadence.
     timer_ticks: TimerTicks,
+    /// The movie is Skate 2's, where its script differs from Skate 3's.
+    skate2: bool,
 }
 
 /// `_global` values one HUD movie writes and another reads. Retail runs every HUD movie on one `_global`; ours each run
@@ -720,6 +758,11 @@ impl Runtime {
             vm.set(vm.global, format!("FE_SOUND_{}", name.to_ascii_uppercase()), Value::Text(name.clone()))?;
         }
         vm.set(vm.global, "Screen_EdgeOffset", Value::Number(0.0))?;
+        // Only Skate 2's DPO calls it (its icon).
+        if component == Component::Dpo {
+            let object = vm.object(ObjectKind::Native("Game".into()));
+            vm.set(vm.global, "Game", Value::Object(object))?;
+        }
         // Linked library classes register through Object.registerClass (gesture_item: "Gesture Item").
         if !libraries.is_empty() {
             let object = vm.object(ObjectKind::Native("Object".into()));
@@ -735,6 +778,7 @@ impl Runtime {
             shake: false,
             imperial: false,
             random: 0x9e3779b9,
+            image_slots: Default::default(),
             classes: BTreeMap::new(),
         };
         for code in &libraries.init {
@@ -763,13 +807,37 @@ impl Runtime {
         vm.begin_update();
         bindings.movie.initialize(&mut vm)?;
         let mut runtime = Self { vm, bindings, component, controller: usize::MAX, shown: false, read: String::new(), low: false, callout_sent: 0,
-            timer_ticks: TimerTicks::default() };
+            timer_ticks: TimerTicks::default(), skate2: false };
         runtime.drain()?;
         runtime.controller = match (runtime.bindings.controller, runtime.vm.get(runtime.bindings.movie.root, "screen")) {
             (Some(c), _) | (None, Value::Object(c)) => c,
             _ => return Err(format!("{component:?} HUD controller was not constructed")),
         };
+        runtime.skate2 = runtime.is_skate2();
         Ok(runtime)
+    }
+
+    /// Told by a static or method only Skate 2's class has.
+    fn is_skate2(&self) -> bool {
+        let method = |name: &str| matches!(self.vm.get(self.controller, name), Value::Object(_));
+        match self.component {
+            Component::Dpo => class_number(&self.vm, "dpo", "kLAST_HIGH").is_some(),
+            Component::Leaderboard => class_number(&self.vm, "leaderboardhud", "structItems").is_some(),
+            Component::Objective => class_number(&self.vm, "hudobjective2", "ModifiedOffset").is_some(),
+            Component::OwnedIt | Component::KilledIt => method("UpdateInput"),
+            Component::Tutorial => method("ShowAnimatedOllie"),
+            _ => false,
+        }
+    }
+
+    /// The states that show and hide the movie. Skate 2's banners have an intro and outro per screen corner; which
+    /// corner its game picks is not read, so both use the top left.
+    fn show_hide_states(&self) -> (f64, f64) {
+        match self.component {
+            Component::OwnedIt if self.skate2 => (6.0, 7.0),
+            Component::KilledIt if self.skate2 => (1.0, 5.0),
+            _ => (1.0, 2.0),
+        }
     }
 
     fn drain(&mut self) -> Result<(), String> {
@@ -811,8 +879,20 @@ impl Runtime {
             self.bindings.state = held;
             return Ok(());
         }
-        let read = state.reads(self.component);
+        let mut read = state.reads(self.component);
+        if self.skate2 && self.component == Component::Dpo {
+            read += &format!("|{}", state.leaderboard_players());
+        }
         let changed = read != self.read;
+        // Skate 2's refresh leaves a completed row's box alone: states 4 to 7 check off rows 0 to 3.
+        let completed: Vec<usize> = if self.skate2 && self.component == Component::Objective && shown {
+            let before = if self.shown { &self.bindings.state.objectives[..] } else { &[] };
+            state.objectives.iter().take(4).enumerate()
+                .filter(|(i, r)| r.state == 1 && before.get(*i).is_none_or(|b| b.state != 1 || b.title != r.title))
+                .map(|(i, _)| i).collect()
+        } else {
+            Vec::new()
+        };
         self.bindings.state = state.clone();
         self.read = read;
         // hudcountdown has its own states: 2 = ShowCountdown (one per new second, the number and its sound), 1 =
@@ -872,7 +952,15 @@ impl Runtime {
                     c::STATE_SHOW | c::STATE_GESTURES | c::STATE_TEXT | c::STATE_TEXT_FIRST => self.shown = true,
                     _ => {}
                 }
-                self.set_state(s as f64)?;
+                // Skate 2's 12 and up show the animated trick demos; its text and hide are 11 and -20.
+                let sent = match s {
+                    c::STATE_TEXT_FIRST if self.skate2 => vec![c::STATE_SHOW, c::STATE_TEXT],
+                    c::STATE_HIDE_TEXT if self.skate2 => vec![-1, c::STATE_HIDE],
+                    s => vec![s],
+                };
+                for s in sent {
+                    self.set_state(s as f64)?;
+                }
             }
             return Ok(());
         }
@@ -886,18 +974,19 @@ impl Runtime {
             }
             return Ok(());
         }
+        let (show, hide) = self.show_hide_states();
         if shown && !self.shown {
             self.shown = true;
             if self.component == Component::Objective {
                 self.set_state(100.0)?;
             }
-            self.set_state(1.0)?;
+            self.set_state(show)?;
             if let Some(refresh) = self.component.refresh_state() {
                 self.set_state(refresh)?;
             }
         } else if !shown && self.shown {
             self.shown = false;
-            self.set_state(2.0)?;
+            self.set_state(hide)?;
         } else if shown && changed {
             if let Some(refresh) = self.component.refresh_state() {
                 self.set_state(refresh)?;
@@ -915,6 +1004,9 @@ impl Runtime {
                 }
                 self.low = low;
             }
+        }
+        for row in completed {
+            self.set_state(4.0 + row as f64)?;
         }
         Ok(())
     }
@@ -1441,5 +1533,126 @@ mod tests {
         // Retail 825D6B68: the Futura Shadow pass in black, then futuraheavy in the text color over it.
         assert!(draws.iter().any(|d| d.texture.contains("futurashadow") && d.multiply[..3].iter().all(|c| *c < 0.01)), "black shadow pass");
         assert!(draws.iter().any(|d| d.texture.contains("futuraheavy") && d.multiply[0] > 0.9), "futuraheavy in the text colour");
+    }
+
+    /// Skate 2's `component` movie with its imports linked, as the game loads it.
+    fn skate2_movie(component: Component) -> Runtime {
+        let root = std::path::PathBuf::from(std::env::var_os("SKATE2_ASSET_ROOT").expect("Skate 2 asset root"));
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("private/hud/runtime").join(component.file())).unwrap()).unwrap();
+        let libraries = crate::hud_imports::HudLibraries::load(&root.join("private/menu-movies"), &[&json]);
+        assert!(libraries.failures.is_empty(), "{:?}", libraries.failures);
+        Runtime::load_linked(component, &json, &[], &libraries).unwrap_or_else(|e| panic!("{component:?}: {e}"))
+    }
+
+    fn run(hud: &mut Runtime, state: &ChallengeHudState, updates: usize) {
+        hud.sync(state).unwrap();
+        for _ in 0..updates {
+            hud.update().unwrap();
+        }
+    }
+
+    /// The value at `path` under the movie's root clip.
+    fn at(hud: &Runtime, path: &[&str]) -> Value {
+        path.iter().fold(Value::Object(hud.bindings.movie.root), |at, key| match at {
+            Value::Object(o) => hud.vm.get(o, key),
+            _ => Value::Undefined,
+        })
+    }
+
+    fn racers(count: u32) -> LeaderboardHud {
+        LeaderboardHud { layout: LEADERBOARD_RANK_NAME_TIME, title: "#Race".into(), variant: LEADERBOARD_NO_VARIANT.into(),
+            rows: (0..count).map(|id| LeaderboardRow { id, rank: 1, score: 1.0 + id as f32, score_text: format!("0{}.00", id + 1),
+                name: format!("#Racer {id}"), highlight: id == 0 }).collect(), teams: None }
+    }
+
+    #[test]
+    #[ignore = "requires a converted Skate 2 via SKATE2_ASSET_ROOT"]
+    fn skate_2s_leaderboard_shows_two_racers() {
+        let mut hud = skate2_movie(Component::Leaderboard);
+        assert!(hud.skate2);
+        let mut state = ChallengeHudState { leaderboard: racers(2), ..Default::default() };
+        state.show(Component::Leaderboard, true);
+        run(&mut hud, &state, 30);
+        let field = |hud: &Runtime, row: &str, name: &str| at(hud, &["mcLeaderboardHUD", row, "mLeaderboardData", name, "text"]).text();
+        // Tied at the start: each still has its own row.
+        for (row, name, time) in [("playerName0", "Racer 0", "01.00"), ("playerName1", "Racer 1", "02.00")] {
+            assert!(field(&hud, row, "name_txt").contains(name), "{row}: {}", field(&hud, row, "name_txt"));
+            assert!(field(&hud, row, "score_txt").contains(time), "{row}: {}", field(&hud, row, "score_txt"));
+            assert_eq!(at(&hud, &["mcLeaderboardHUD", row, "_visible"]), Value::Bool(true), "{row}");
+        }
+        assert_eq!(at(&hud, &["mcLeaderboardHUD", "playerName2", "_visible"]), Value::Bool(false));
+        (state.leaderboard.rows[0].rank, state.leaderboard.rows[1].rank) = (2, 1);
+        run(&mut hud, &state, 10);
+        assert!(field(&hud, "playerName0", "name_txt").contains("Racer 1"), "the leader is on top");
+        assert!(field(&hud, "playerName1", "name_txt").contains("Racer 0"));
+        state.show(Component::Leaderboard, false);
+        run(&mut hud, &state, 10);
+        assert_eq!(at(&hud, &["_visible"]), Value::Bool(false));
+    }
+
+    #[test]
+    #[ignore = "requires a converted Skate 2 via SKATE2_ASSET_ROOT"]
+    fn skate_2s_dpo_shows_the_score_and_moves_up_for_a_long_leaderboard() {
+        let mut hud = skate2_movie(Component::Dpo);
+        assert!(hud.skate2);
+        let mut state = ChallengeHudState { leaderboard: racers(2), ..Default::default() };
+        state.dpo[0] = DpoSlot { numerator: "1".into(), denominator: "#2".into(), title: "#Position".into(), ..Default::default() };
+        state.show(Component::Leaderboard, true);
+        state.show(Component::Dpo, true);
+        run(&mut hud, &state, 30);
+        let holder = ["mDPO", "mPosHolder"];
+        let text = |hud: &Runtime, path: &[&str]| at(hud, &[&holder[..], path].concat()).text();
+        assert!(text(&hud, &["mParams", "numerator", "labeltext", "text"]).contains('1'));
+        assert!(text(&hud, &["mParams", "denominator", "labeltext", "text"]).contains('2'));
+        assert!(text(&hud, &["mTitle", "title_txt", "text"]).contains("Position"));
+        let high = |hud: &Runtime| hud.vm.get(hud.controller, "mLastPosition").number() == 0.0;
+        assert!(!high(&hud), "two racers leave it low");
+        state.leaderboard = racers(5);
+        run(&mut hud, &state, 10);
+        assert!(high(&hud), "five racers move it up");
+        state.dpo[0].icon = skate_core::challenges::dpo::icon::KILLED_IT;
+        run(&mut hud, &state, 10);
+        assert!(hud.bindings.image_slots.slots.iter().filter_map(|s| s.image.as_deref()).any(|i| i.ends_with("hud-killed")));
+    }
+
+    #[test]
+    #[ignore = "requires a converted Skate 2 via SKATE2_ASSET_ROOT"]
+    fn skate_2s_other_challenge_movies_run_through_a_run() {
+        for component in Component::ALL {
+            let mut hud = skate2_movie(component);
+            let mut state = ChallengeHudState { timer_text: "0:10".into(), leaderboard: racers(2), countdown: 3, ..Default::default() };
+            let row = |state: i32| ObjectiveRow { state, kind: CHECK_ROW, title: "ID_CHALLENGE_OBJECTIVE_BEAT_OWNSPOT".into(), ..Default::default() };
+            state.objectives = vec![row(3), row(3)];
+            state.abd.refresh(["ID_TRICK_KICKFLIP".to_string()]);
+            state.abd.entries[0].1 = 2;
+            state.show(component, true);
+            state.throwdown.one_up(1, true);
+            state.callout = CalloutHud { text: "#Tip".into(), states: vec![-10, 12], sent: 2, ..Default::default() };
+            run(&mut hud, &state, 30);
+            assert!(hud.shown(), "{component:?}");
+            if component == Component::Tutorial {
+                assert_ne!(at(&hud, &["container_mc", "mcGestureButtonGroup", "mAnimOllie", "_visible"]), Value::Bool(true));
+            }
+            state.objectives[0] = row(1);
+            state.countdown = 0;
+            state.callout.states.push(13);
+            state.callout.sent = 3;
+            run(&mut hud, &state, 30);
+            match component {
+                Component::Tutorial => assert_eq!(at(&hud, &["_visible"]), Value::Bool(false)),
+                // Two of four rows: the first is mcResult2. Its box plays the check (frames 0 to 69).
+                Component::Objective => {
+                    let Value::Object(clip) = at(&hud, &["mcResult2"]) else { panic!("no row clip") };
+                    assert!(hud.bindings.movie.instances[&clip].frame < 70, "{}", hud.bindings.movie.instances[&clip].frame);
+                }
+                _ => {}
+            }
+            state.show(component, false);
+            run(&mut hud, &state, 30);
+            if component == Component::OwnedIt {
+                assert_eq!(at(&hud, &["_visible"]), Value::Bool(false), "the banner's outro ends hidden");
+            }
+        }
     }
 }

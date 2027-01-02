@@ -2,7 +2,7 @@
 
 In progress (2027-01-01). The goal is every Skate game from the player's own disc, each playing like its own original: first
 Skate 2 and skate. for Xbox 360, then the PlayStation 3 versions. Both Xbox 360 games start from the launcher and can be
-skated around in; challenges, people and traffic are new and only partly tested, and music and speech are missing.
+skated around in; challenges, people, traffic, music and speech are new and only partly tested.
 
 ## How it fits
 
@@ -19,7 +19,7 @@ skated around in; challenges, people and traffic are new and only partly tested,
 | Surfaces | Skate 2's own world shading, below. |
 | Sky, color by area | The disc's dome, colors and sun; each neighborhood's own look, below. |
 | Riding and walking values | The disc's own, [below](#settings-skate-2-does-not-have). The game starts and rides on Skate 2's files alone: pushing, turning, stepping off and jumping are checked, and so are an ollie, a kickflip and a heelflip. Grinds are not. |
-| Sound | Skate 2's own recordings and settings, [below](#sound). Speech, menu stings and music are not converted. |
+| Sound | Skate 2's own recordings and settings, [below](#sound). [Music](#music) and [speech](#speech) too; menu stings are not converted. |
 | Score display, session marker | Skate 2's own movies. |
 | Pause menu | Skate 2's own, with its own Challenge Map, Game Settings and Trick Guide, [below](#pause-menu). The map lists places only, no challenges. |
 | City pieces | The GvR course and the outside of the Training Facility are mission packages on the disc (missions.big); setup draws them into the city (`skate2_map.PIECES`). The disc's other packages for spots that change with the story are their locks, gates and building sites; the city here is the unlocked one. |
@@ -279,8 +279,8 @@ It sets up from its own disc alone (`skate1_setup.py`, a few minutes).
 - **Skater** (`skate1_character.py`): the disc's default skater, clothes and board.
 - **Sound** (`skate1_audio.py`): the disc's own recordings, mixer and settings. The 439 placed sounds have 56-byte records
   without the later games' flags word, and number their kinds from 0 where the later games count from 1. A bank or rolling
-  recording the disc does not have silences only its own sound: wind at speed, the board slide layer. Speech and music are not
-  converted.
+  recording the disc does not have silences only its own sound: wind at speed, the board slide layer. [Music](#music)
+  and [speech](#speech) have their own sections.
   - Menus and score display (`skate1_sounds.py`): `fe.big` has three banks. A message of the menus names a number, and the
     number a bank and sample (1 to 999 `FE`, 1000 to 1999 `PAUSE_MENU`, 2000 to 2999 `HUD`; settings collection `fe_sfx`). They
     become the bank `sk8_menu` with the disc's own names and levels, so a mod can play or replace `PlayAcceptSound`. Without
@@ -348,8 +348,63 @@ simulation stream of their world. `roads.py` merges them into `living_world/road
 segments and 125 junctions (86 with lights) for San Vanelona, 231 and 88 (65 with lights) for New San Vanelona. Two objects of
 the first Skate hold a junction without a road and leftover memory for the offsets; those are cleared first.
 
-NOT RETAIL YET: San Vanelona has no traffic (its cars use an older recipe version), and people do not follow the sidewalks: the
-games make those routes from the road edges and junction corners while they run.
+San Vanelona's cars come from its own version 4 car recipes (`tools/older_games/skate1_vehicles.py`): models, colors, drivers
+and the painted traffic areas. Their shade color is the game's own, kept as a tenth row of the car material. They drive in play. One large truck is left out, because its far model has no material.
+
+Skate 2's car and car glass shaders take the map's ambient light with a floor, as its people do, where Skate 3's use one fixed
+blue (`vehicle_material.wgsl`, `map_ambient`). NOT RETAIL YET: the light is the one around the player, not around each car.
+
+### Walking on the sidewalks
+
+Neither game has a navmesh. The first Skate makes a walking route from road edges and junction corners while it runs, and
+`skate-core`'s `living_world/peds/sidewalk.rs` does the same for both games. Skate 3 keeps its navmesh and its own code path.
+
+`Sidewalks` holds a line 1 m outside the right edge of every road (past the 4 m parking strip where the road has one, the
+segment's second width in `roads.bin`), a crossing wherever a road both arrives at and leaves the same
+side of a junction, and a corner to the nearest curb of another road. `Walker` is one person's place on it: to the end of the
+road, then any way but the one they came by, each as likely. Someone pushed 12 m off takes the nearest sidewalk again. Census
+people start on the nearest sidewalk within 40 m. `peds.rs` fills the graph's `View` from it: the leg, the target, the junction
+flag and the walk light.
+
+At a crossing with lights a person waits for green; the warning after it already means stop. Someone on the way over when it
+changes hurries on.
+
+From the first Skate's program: the 1 m (0x8251F788), the equal choice at a junction (0x8251E778), the random first direction
+(0x8251E138), "entering the crosswalk" until the far curb is reached (0x8251F540) and green only (0x8251F448).
+
+Checked on both discs' roads: no sampled point of a walking line lies on a road and no corner cuts through a crosswalk. New San
+Vanelona is one connected network, San Vanelona four (478, 192, 8 and 4 points).
+
+The light of a crossing is the one of the next road end, which stops the crossed road's cars; the first Skate's program picks the
+same.
+
+Skate 2's graph shares nine road, crosswalk and patrol operations by name with the first Skate's. Its program differs in three
+of them: nobody starts to cross with 3 s or less left on the walk light (0x82C084F8), and the crossing speed is 2.0 m/s instead
+of 1.8, 4.0 in both games once the light is out (0x825B9030). They also leave the road at 4.0 m/s (0x825B7CB0) instead of 1.8. `HasRoadWanderTarget` answers whether the person has a route;
+Skate 2's program looks for a new one every 15 s (0x82317368), ours right away.
+
+Each person waits at a place of their own and crosses to one they keep on the far curb: 0.5 m from both roads, 1.4 m apart
+(0x8251F788). With either curb full they take another way. The first Skate has 4 rows of 4 and drops those off its navigation
+geometry; ours has 2 rows (`spot_rows`), since nothing says where the sidewalk ends.
+
+#### Walking around each other
+
+A walking person looks along seven headings from their own: 0, 11, 55 and 125 degrees to either side, up to 20 m
+(`walk_around.rs`; first Skate 0x8255EFF0, 0x8255E898). Other people are circles of 1 m, or 0.5 m when the first is not met.
+A heading is open when it is clear for the way walked in one second.
+
+1. The wanted way is open: they take it. With the goal more than 160 degrees behind, half the clear way is enough.
+2. Otherwise the heading nearest to it, then the first open one within 60 degrees, then any open one.
+3. No heading clear for more than 2.7 m: they stand (0x82559BC0). At 1.4 m/s or slower they walk straight on.
+4. The heading taken is the mean of the last 20 updates (0x82559A28).
+
+The original also looks for the edges of its navigation geometry. Our maps have none for these games, so along a road the curb
+is the edge. Skate 2 uses the first Skate's rules; its own were not read. Mods: `living_world` tuning, `ped_brain.walk_around`
+and `walk_around_range`, `_look_ahead`, `_min_speed`, `_stop`, `_radius`.
+
+NOT RETAIL YET: walking around things in the way, the speed at a crossing without lights, and Skate 2's
+people running away (they have no route for it). The turning speed, the distances at which a point counts as reached and the
+12, 25 and 40 m limits are ours (`SidewalkRules`).
 
 ### Skate 2's people and traffic
 
@@ -360,12 +415,71 @@ program) gives their names. Areas it does not list stay empty.
 
 A census entry names a family of cars (`vehicle_sedan`) where Skate 3 names each car, so each family is opened into its cars
 (`sedan01/vehicle_sedan02`) and every entry keeps its share. NOT CHECKED: that the game picks a family's cars evenly.
-NOT RETAIL YET: 28 operations of the people's behavior graph are unknown to the engine, and nobody carries anything visible.
+NOT RETAIL YET: some operations of the people's behavior graph are unknown to the engine (the ones about roads and crosswalks
+work, see [walking on the sidewalks](#walking-on-the-sidewalks)), and nobody carries anything visible.
 
 Skate 2's `livingworld_stamp_defaultPS` lights people with the map's ambient (nine coefficients, floor 0.036 / 0.04 / 0.042)
 times `m_params[5].w`, as its skater's shader does. Skate 3's multiplies one blue color instead, which with Skate 2's 1.0 in
 place of 0.275 made skin gray. `Lighting::people_ambient` hands the ambient to `ped_material.wgsl` for Skate 2 only.
 NOT RETAIL YET: it is the ambient around the player, not at each person.
+
+### Music
+
+`older_music.py` packs the two games' three music sets (`ipod` the soundtrack, `world`, `game`) as it does Skate 3's. The same
+player runs them. Sixteen pieces of the first Skate's soundtrack, which no song uses,
+cannot be decoded and are written as silence. Its world music has six channels, heard here as two.
+
+| | the first Skate | Skate 2 |
+|---|---|---|
+| Soundtrack | 68 songs | 52 songs |
+| Replay section of a song | none | as in Skate 3 |
+| A chase starts with event | 0x37ED89 | 0x1335A0, as in Skate 3 |
+
+A zone's playlist names its songs by id, and a table in the game's program turns an id into a number. `skate3rust
+--extract-music-ids` reads the tables of all three games (`menu_tables::music_ids`). Setup writes them to `music_zones.ids`.
+
+**Zones of the first Skate** (program 0x822BAA98): a zone's music starts as soon as you reach it. Its playlist's type says what
+starts, in the manifest's `music_zones.starts`:
+
+| Type | Variable | Event | What it is | Zones in San Vanelona |
+|---|---|---|---|---|
+| 3 | `quadpart` | 0x724088 | a song for the big open places | none of their own |
+| 5 | `gb` | 0xE33E59 | the garage band | 1 |
+| 6 | `loc` | 0x598071 | a song at one place; silent in a test of the graph alone | none |
+| 7 | `dj` | 0xBAEADB | one of four DJ mixes | 47 |
+| 8 | `ipod` | 0x16D750 | songs of the soundtrack | 12 |
+
+It is as loud as you are near and goes on unheard outside (0x822B5DC8), so it has moved on when you return. A new profile starts
+in this mode (0x8231D360), like ours.
+
+**Zones of Skate 2** follow Skate 3's rule: of New San Vanelona's 80 zones the 54 with DJ pieces (type 3) start a piece while you
+ride; the 26 with soundtrack songs (type 4) stay quiet in free skate. Not checked: that Skate 2's own program keeps them quiet.
+
+NOT RETAIL YET: the exact curve from distance to loudness (ours is linear between the zone's core and its edge); two further
+playlists of type 3 that the program picks inside certain areas without a zone (0x822B6858); a DJ mix heard before continues at
+a random part; the 3-channel and 6-channel pieces come from places in the world in the original.
+
+### Speech
+
+`older_speech.py`, `skate1_speech.py` and `skate2_speech.py` write `audio/speech/` and the manifest's speech settings in Skate 3's
+form, so `skate-audio`'s speech manager runs all three games. Switching Ped Speech off leaves the takes out, as in Skate 3.
+
+- **Skate 2** numbers its events and speakers as Skate 3 does. Its settings have other names and are kept per group of
+  speakers, where the engine has one per event: the group with the most speakers decides. French voices are used in French.
+- **The first Skate** has its own event numbers, speaker types, clip names and speech values. Setup translates the first three.
+  Its table from speech value to events (program 0x822C3CB8 and 0x822FC228) goes into the manifest as
+  `world_tuning.speech_values`: rows of `value`, `kind` (a speaker type, 0 for anyone) and `requests`, each one request for one
+  of its events at even odds. A knocked down person asks twice, a grunt and then a line. With rows present the engine does not
+  apply Skate 3's own meanings of values 4 to 8, 29 and 49. A mod changes them by row number in the audio tuning domain `world`.
+- A greeting (`806_cls_interact`, `807_cls_react`) is chosen by who it is for as well: its records carry a bit per type of
+  person, the same in Skate 2 and Skate 3, read from the clip names (`kind::partner`). A mod names the other person's voice
+  with `to` in `sdk.world_audio.event(key, 'speech', {value=, to=})`.
+- Each person of the first Skate gets a voice of their type in turn. The original takes the first free one when the person
+  appears.
+
+NOT RETAIL YET: the filmer's, announcer's and film scenes' lines; the footstep settings that depend on a collision or a jump
+in the first Skate; the start delay, priority and interrupt flags of its events (only the probability was followed through the
+program, 0x822C4100).
 
 ### The first Skate's picture
 
@@ -390,8 +504,37 @@ Skate 3's light.
 (`pedestriansDB.abin`, codec word 1, laid out like the skater's bank), the behavior graphs, and the census painted on the city:
 which people live where and how many at once. Records keep the disc's names, so a mod can change one.
 
-NOT RETAIL YET: not seen in the game; 29 of the pedestrian graph's 44 operations and most of the guards' are unknown to the
-engine; traffic has its tables but no cars. `Mike_Photographer` has no hair texture and is left out.
+Its cars are described [above](#walking-on-the-sidewalks). `Mike_Photographer` has no hair texture and is left out.
+
+### The first Skate's security guards
+
+Guards run the disc's own `Security` state graph (`skate1_guard.rs`, one operation per name in the graph, each with its address in
+the program). A guard stands at its post, looks for you, warns you, and chases you when you stay.
+
+- **The place it guards** is painted on the city: layer `livingworld_security_guard_areas`, written to
+  `private/living_world/<map>.guards.bin` (a census grid with 2 m cells). `NoSkateZone_Area` and `HighAlert_Area` are the places,
+  `..._Buffer` the strip around them. A guard takes the name painted where it stands (program 0x82505ea8). In a `HighAlert_` place
+  it chases without a warning.
+- **Its route**: the disc has nine lists of guard points (`HP_SG01`, ...), all in guarded places; setup writes them to
+  `<map>.guards.json` and one guard walks each (`guard_posts.rs`). Mods: `living_world` tuning, `ped_brain.guards`, `guards_near`
+  (90 m), `guards_far` (130 m).
+- **Sight**: 25 m within a half angle of 17.7 degrees. The graph says 60, which the program reads as radians without the sign
+  (0x824CD328); 120 is 35.5 degrees and 180 is 53.2. A wall between the guard's eyes and you hides you.
+- **Hearing**: points you make, up to 75 m away (0x824D4830); the graph's own limit of 40 m decides whether it reacts.
+- **Chase**: 1.8 m/s faster than you. It gives up when it has not seen you for 8 s or you left the place and its buffer. After
+  20 s it is tired once you are within 5 m (0x8253CCE0), and rests 7 s.
+- **Takedown**: seven moves (program table 0x830A8530), picked at random among those that reach you; a missed dive may make it fall.
+  A dive hits when any part of the guard's posed body touches you (`ped_body::touches`), as the original's contact does.
+- **Music**: the chase music (event 0x37ED89) starts with the first guard after you; being caught plays 0x945272, getting away
+  0xB9B8F8 (program 0x822BB3C8).
+
+NOT RETAIL YET: how the program brings guards into the city was not found (no crowd record lists them), so one guard per route, the
+distances, and walking the points in their order, round or back and forth, are ours; in the original a hard landing is heard too. What sets a
+forced end of a chase is not known. The clips of the last resort takedown are ours, as is the 0.5 m at which a guard has reached a
+point. The chase music follows the number of guards after you, not the graph's own request (`SuggestMusicState`).
+
+Seen in the game at two places: a guard walks its route, warns twice, chases, takes the skater down, taunts and goes back; in the
+high alert place it chases at once. Not seen: getting away from one.
 
 ### Settings the first Skate does not have
 
