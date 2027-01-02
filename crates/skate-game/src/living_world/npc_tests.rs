@@ -50,7 +50,7 @@ fn data() -> LoadedData {
             (id(i as u32), ReplayLine { id: id(i as u32), flags: 4, skill: 0, nodes, jumps: vec![], groups: vec![] })
         })
         .collect();
-    let characters = (0..6).map(|i| SkaterCharacter { key: format!("pro_{i}"), pro_index: Some(i), capabilities: [true; 3], community: false, save_slot: None }).collect();
+    let characters = (0..6).map(|i| SkaterCharacter { key: format!("pro_{i}"), pro_index: Some(i), capabilities: [true; 3], community: false, save_slot: None, unlock: None }).collect();
     let voices = (0..6).map(|i| (format!("pro_{i}"), 10 + i)).collect();
     LoadedData {
         config,
@@ -1748,4 +1748,16 @@ fn living_world_npc_grab_landings_and_air_after_out_show_on_the_shipped_lines() 
     eprintln!("GRAB_E2E frames {frames} landing frames {landings} air-after-out frames {air_after_out}");
     assert!(landings > 0, "a grab landing shows on the shipped lines (9 touchdowns in the survey)");
     assert!(air_after_out > 0, "the air pose follows a grab's Out");
+}
+
+/// The first Skate's riders wear their own models (`SKATE1_ASSET_ROOT`).
+#[test]
+fn an_older_games_riders_load_their_own_models() {
+    let Some(assets) = std::env::var_os("SKATE1_ASSET_ROOT").map(std::path::PathBuf::from) else { return };
+    let looks = NpcSkaterLooks(Default::default(), RiderModels::load(&assets));
+    let path = |who: &str| look_path(&looks, &Default::default(), who);
+    assert_eq!(path("shingo_follow"), "private/riders/ip_shingo.glb");
+    assert!(assets.join(path("mark_gonzales")).is_file());
+    assert_eq!(path("city_fabio"), "private/riders/ip_fabio.glb", "those who ride freely");
+    assert_eq!(path("nobody"), "private/skater.glb");
 }

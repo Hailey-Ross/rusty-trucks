@@ -245,6 +245,7 @@ fn doing(world: &World) -> &'static str {
         for (on, text) in [
             (f.hom.is_some(), "Hall of Meat"),
             (f.one_up.is_some(), "Playing 1-Up"),
+            (f.skate_game.is_some(), "Playing S.K.A.T.E."),
             (f.activity.is_some(), "Owning the lot"),
             (f.run.is_some(), "Following the leader"),
         ] {

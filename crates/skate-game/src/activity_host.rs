@@ -235,7 +235,7 @@ fn start(ftl: &mut FollowTheLeader, id: String, config: &crate::config::Config, 
     volumes: &mut crate::trigger_volumes::TriggerVolumes, challenges: Option<&crate::challenges::Challenges>,
     graph_assets: Option<&std::path::Path>) {
     let busy = challenges.is_some_and(|c| c.run.is_some() || c.tutorial.is_some()) || ftl.run.is_some() || ftl.hom.is_some()
-        || ftl.one_up.is_some();
+        || ftl.one_up.is_some() || ftl.skate_game.is_some();
     if busy {
         info!("SKATE_ACTIVITY {id} not started: a challenge is running");
         return;

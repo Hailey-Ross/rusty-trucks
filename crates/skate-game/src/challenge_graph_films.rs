@@ -541,6 +541,7 @@ impl GraphFilm {
             }
             Event::Wipeout => self.post("wipeout", &[player], &mut errors),
             Event::LineTimerStarted => self.post("linetimerstarted", &[player], &mut errors),
+            Event::LeftArea => {}
             Event::LineTimerExpired => self.post("linetimerexpired", &[player, ("OnWipeOut", Value::Bool(false))], &mut errors),
             Event::UseMarker => self.post("usemarker", &[player], &mut errors),
             Event::LeftScoringBoundary { killed } => {
@@ -589,8 +590,12 @@ impl FilmDriver {
         self.port.result()
     }
 
-    pub(crate) fn ftl_ticks(&self) -> Option<i32> {
-        self.port.ftl_ticks()
+    pub(crate) fn clock_ticks(&self) -> Option<i32> {
+        self.port.clock_ticks()
+    }
+
+    pub(crate) fn return_seconds(&self) -> Option<i32> {
+        self.port.return_seconds()
     }
 
     /// The failing objective's own text, what GetObjectiveFailureHALText answers before objectivefailed.

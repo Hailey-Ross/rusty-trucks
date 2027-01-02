@@ -78,6 +78,17 @@ pub(crate) struct Heat {
     /// Absent: the countdown runs.
     #[serde(default)]
     pub include_321: Option<bool>,
+    /// The first Skate's gate clock (doc 65 "Death races").
+    #[serde(default)]
+    pub gate_clock: Option<GateClockRow>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct GateClockRow {
+    pub seconds: Vec<f32>,
+    pub max_missed: u32,
+    #[serde(default)]
+    pub looping: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -170,6 +181,24 @@ pub(crate) struct CompetitorRow {
     pub character: String,
     #[serde(default)]
     pub kind: u32,
+    /// Kind 1: who the pick is from.
+    #[serde(default)]
+    pub pool: Vec<String>,
+}
+
+/// Names a rider for every pick from a group, nobody twice.
+pub(crate) fn pick_from_groups(rows: &mut [CompetitorRow], seed: u64) {
+    let mut rng = skate_core::living_world::rng::Rng::new(seed);
+    let mut taken: Vec<String> = rows.iter().filter(|c| c.kind == 0).map(|c| c.character.clone()).collect();
+    for c in rows.iter_mut().filter(|c| c.kind == 1) {
+        let free: Vec<&String> = c.pool.iter().filter(|n| !taken.contains(n)).collect();
+        if free.is_empty() {
+            continue;
+        }
+        let name = free[rng.next_u32() as usize % free.len()].clone();
+        taken.push(name.clone());
+        (c.character, c.kind) = (name, 0);
+    }
 }
 
 #[derive(Deserialize)]
@@ -220,6 +249,8 @@ pub(crate) fn params(race: &Race) -> Result<Params, String> {
     p.competitors = race.competitors.iter().filter(|c| c.kind == 0).count() as u32 + 1;
     p.teams = race.teams;
     p.include_321 = heat.include_321.unwrap_or(true);
+    p.gates = heat.gate_clock.as_ref().map(|g| skate_core::challenges::race_run::GateClock {
+        seconds: g.seconds.clone(), max_missed: g.max_missed, looping: g.looping });
     if let Some(d) = race.team_intro_delay {
         p.team_intro_delay = d;
     }
@@ -351,6 +382,8 @@ fn tracker_for(heat: &Heat, tuning: RaceTuning) -> RaceTracker {
 fn start(races: &mut Races, volumes: &mut crate::trigger_volumes::TriggerVolumes, best: f32, race: Race, assets: &std::path::Path, seed: u64, teammates: &[String],
     team_names: Option<[String; 2]>, graph: (Option<&std::path::Path>, Option<&crate::challenges::Challenges>))
     -> Vec<Command> {
+    let mut race = race;
+    pick_from_groups(&mut race.competitors, seed);
     let names = rider_rows(&race, teammates);
     let mut p = match params(&race) {
         Ok(p) => p,
@@ -1382,6 +1415,22 @@ mod tests {
 
     fn frame(entered: &[u64], state_id: u32) -> FeedInput<'_> {
         FeedInput { entered, ticks: 1, state_id, ..Default::default() }
+    }
+
+    #[test]
+    fn a_pick_from_a_group_names_somebody_who_is_not_in_the_race_yet() {
+        let row = serde_json::json!({"id": "race_g", "map": "city", "heats": [], "competitors": [{"character": "a", "kind": 0},
+            {"character": "pros", "kind": 1, "pool": ["a", "b", "c"]}, {"character": "pros", "kind": 1, "pool": ["a", "b", "c"]}]});
+        let mut firsts = std::collections::BTreeSet::new();
+        for seed in 0..20 {
+            let mut race: Race = serde_json::from_value(row.clone()).unwrap();
+            pick_from_groups(&mut race.competitors, seed);
+            let mut names = rider_rows(&race, &[]);
+            firsts.insert(names[1].clone());
+            names.sort();
+            assert_eq!(names, ["a", "b", "c"]);
+        }
+        assert_eq!(firsts.len(), 2, "either one");
     }
 
     #[test]

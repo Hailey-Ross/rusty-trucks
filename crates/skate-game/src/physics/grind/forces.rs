@@ -14,6 +14,7 @@ pub(crate) fn friction(
     velocity: V,
     normal: V,
     strengths: [f32; 3],
+    material_13: f32,
 ) {
     let force = grind_forces::friction(
         velocity,
@@ -21,7 +22,7 @@ pub(crate) fn friction(
         manager.geometry.upmost_normal_1408,
         manager.surface.friction_vs_time_1496,
         manager.geometry.flags_1476 & 0x4000_0000 != 0,
-        grind_forces::material_multiplier(manager.surface.material_1472),
+        grind_forces::material_multiplier(manager.surface.material_1472, material_13),
         manager.geometry.kind_1464,
         strengths,
     );

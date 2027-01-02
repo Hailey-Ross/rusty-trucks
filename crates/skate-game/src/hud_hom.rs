@@ -302,7 +302,7 @@ fn sync_mode(
     let bailing = challenges.as_ref().is_some_and(|c| c.hom_feed.is_open());
     hud.mode = menus.as_deref().is_some_and(crate::retail_menus::hall_of_meat_mode);
     hud.challenge = challenges.is_some_and(|c| c.run.is_some() || c.tutorial.is_some())
-        || ftl.is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some() || f.activity.is_some())
+        || ftl.is_some_and(|f| f.busy())
         || races.is_some_and(|r| r.run.is_some())
         || contests.is_some_and(|c| c.run.is_some());
     let context = hud.conditioner();

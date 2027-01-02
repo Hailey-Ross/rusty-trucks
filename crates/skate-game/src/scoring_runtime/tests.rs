@@ -185,6 +185,13 @@ fn skate3_spin_flip_stance_and_frontlip_publication() {
     assert!(cab.contains("HALFCAB"));
     assert!(!stance[1]);
     assert!(!cab.ends_with("180"));
+    let first = |turns, flips, switch, fakie| display::compose_first(&r.data, Some(kickflip), turns, flips, switch, fakie);
+    let label = first(0, 0, false, false).0;
+    assert_eq!(first(1, 0, false, true), (format!("{label} FS HALF-CAB"), [false, false, true, false]));
+    assert_eq!(first(-2, 0, false, true).0, format!("{label} BS CAB 360"));
+    assert_eq!(first(-1, -1, false, false).0, format!("{label} 180 BACKFLIP"));
+    let air = |turns, switch| display::compose_first(&r.data, None, turns, 0, switch, false).0;
+    assert_eq!((air(-1, false), air(-1, true)), ("ID_TRICK_AIR_FS_SPIN 180".into(), "ID_TRICK_AIR_BS_SPIN 180".into()));
     for tick in 0..120 {
         let mut f = frame(tick, FilteredCategory::Grind, None);
         f.grind_id = 28;

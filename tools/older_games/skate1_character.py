@@ -110,18 +110,18 @@ def mesh(rx2, data, sections, base, bone_count):
               'used_bone_count': count, 'used_bone_indices': palette}
     result.update(rx2._decode_vertices(data, buffer(u32(0x2C), vertices['byte_size']), total, layout))
     faces = struct.unpack_from(f'>{indices["index_count"]}H', data, buffer(u32(0x28), indices['index_count'] * 2))
-    if max(faces) >= total or max(map(max, result['skin_indices'])) >= count:
+    if max(faces) >= total or max(max(result['skin_indices'][i]) for i in set(faces)) >= count:
         raise ValueError(f'Mesh at 0x{base:X}: an index is out of range')
     result.update(vertex_count=total, indices=list(faces))
     return result
 
 
-def parse_model(rx2, path):
+def parse_model(rx2, path, single=True):
     parsed = rx2.parse_rx2(str(path))
     data = Path(path).read_bytes()
     parsed['meshes'] = [mesh(rx2, data, parsed['sections'], s['file_offset'], len(parsed['bones']))
                         for s in parsed['sections'] if s['type_code'] == MESH_DESCRIPTOR]
-    if len(parsed['meshes']) != 1:
+    if single and len(parsed['meshes']) != 1:
         raise ValueError(f'{path}: {len(parsed["meshes"])} meshes instead of one')
     return parsed
 
@@ -212,16 +212,26 @@ def lighting(shaders):
             'default_sh': DEFAULT_SH}
 
 
+def animation_bank(game_root, work):
+    from tools.asset_pipeline.retail_character import ABIN, AnimSource
+
+    class Bank(AnimSource):
+        def _load_ref_pose(self):
+            return reference_pose(ABIN, self.data, self.hier)
+
+    animations = open_big(Path(game_root) / 'data/big/anim.big')
+    bank = work / 'animations.abin'
+    bank.write_bytes(animations.read(next(e for e in animations.entries
+                                          if Path(e.path).name.lower() == 'animationdb.abin')))
+    return Bank(bank)
+
+
 def character(game_root, out, converted=None, report=print):
     """`converted`: the game's settings, read from the files core() wrote when they are not given."""
     import xml.etree.ElementTree as ElementTree
     from tools import extract_default_skater as skater
     from tools.asset_pipeline import character_glb
-    from tools.asset_pipeline.retail_character import ABIN, RX2, AnimSource
-
-    class Bank(AnimSource):
-        def _load_ref_pose(self):
-            return reference_pose(ABIN, self.data, self.hier)
+    from tools.asset_pipeline.retail_character import RX2
 
     game_root, out = Path(game_root), Path(out)
     private, work = out / 'assets/private', out / 'work-character'
@@ -256,11 +266,7 @@ def character(game_root, out, converted=None, report=print):
                 'morph_assembly': {'expected_targets': {c['slot']: [] for c in components}, 'face_targets': []}}
     skater.build_composite_images(manifest, decoded, private / 'default_skater/textures/materials')
     report('Building the skater model and rig')
-    animations = open_big(game_root / 'data/big/anim.big')
-    bank = work / 'animations.abin'
-    bank.write_bytes(animations.read(next(e for e in animations.entries
-                                          if Path(e.path).name.lower() == 'animationdb.abin')))
-    character_glb.convert(models, private, manifest, source=Bank(bank), parsed_models=parsed,
+    character_glb.convert(models, private, manifest, source=animation_bank(game_root, work), parsed_models=parsed,
                           decoded_morphs={path: [] for path in parsed})
     strings = (game_root / 'data/db/skater.bin').read_bytes()
     lit = skate1_shading.add(lighting(shaders), converted, strings)

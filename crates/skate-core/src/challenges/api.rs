@@ -130,6 +130,8 @@ pub struct SkaterFacts {
     pub push_off_score: f32,
     /// Gesture.IsGesturing (hom_indu_03): the skater record's gesture index (+0xBC) is not 37, "none" (doc 42).
     pub gesturing: bool,
+    /// A security guard runs after the skater (the first Skate).
+    pub chased: bool,
 }
 
 impl Default for SkaterFacts {
@@ -142,7 +144,7 @@ impl Default for SkaterFacts {
             spin_half_turns: 0, fakie: false, switch: false, regular: true, online_game: false, bumpers: [false; 2], sticks: [0.0; 2], right_stick_x: 0.0, speed: 0.0,
             manual_distance: 0.0, sequence_score: 0, finished_sequence_score: 0, photographer_placed: false,
             photographer_distance: super::photographer::NOT_PLACED, push_off: false, push_off_score: 0.0,
-            gesturing: false,
+            gesturing: false, chased: false,
         }
     }
 }
@@ -187,7 +189,10 @@ pub const PORTED: &[&str] = &["IsGesturing", "GetBoneState", "DidPushOffThisFram
     "GetNumTricksDoneInTrickGroup", "IsGrinding", "IsOnBoard", "IsOnGround", "AirCompleted", "IsInAir",
     "GetRawRightStickYValue", "IsLeftTriggerHeld", "IsRightTriggerHeld", "TailManualTime", "NoseManualTime",
     "ManualTime", "IsManualing", "IsNoseManualing", "IsTailManualing", "GetNumPushes", "DidAchievement", "GetNumAchievements", "DidAchievementOfGroup", "GetNumAchievementsOfGroup", "GetPumpingAcceleration", "IsLastPumpUserControlled", "IsGrindingGUID",
-    "GetLastGrindLength", "GetTotalGrindLength", "GetMaxGrindLengthInSequence", "GetTotalGrindLengthInSequence", "DidSpecificGrind"];
+    "GetLastGrindLength", "GetTotalGrindLength", "GetMaxGrindLengthInSequence", "GetTotalGrindLengthInSequence", "DidSpecificGrind",
+    "GetLastGrind", "GetTotalGrind", "GetLastSpin", "GetTotalSpin", "GetLastAirTime", "GetTotalAirTime", "GetLastJumpDistance", "GetLastSlide", "GetTotalSlide",
+    "GetLastAirHeight", "GetLastAirSeconds", "GetLastGrabSeconds", "GetLastSpinDegrees", "GetLastTweak", "GetNumGrindsOver",
+    "DidTricksInARow", "GetLineTimerScore", "EnteredVolumeInLine", "GetNumVolumesEnteredInLine", "IsChased"];
 
 fn name_arg(args: &[Value]) -> Result<&str, Error> {
     match args.first() {
@@ -444,7 +449,47 @@ impl Api for ObjectiveApi<'_> {
             "GetTotalGrindLength" => num_f(self.objective.records.total_grind_length),
             "GetMaxGrindLengthInSequence" => num_f(self.objective.records.max_grind_in_sequence),
             "GetTotalGrindLengthInSequence" => num_f(self.objective.records.total_grind_in_sequence),
+            // The first Skate's film goals (ObjectiveFilm.*, written by tools/older_games/skate1_films.py).
+            "GetLastGrind" => num(self.objective.records.film.grind.last),
+            "GetTotalGrind" => num(self.objective.records.film.grind.total),
+            "GetLastSpin" => num(self.objective.records.film.spin.last),
+            "GetTotalSpin" => num(self.objective.records.film.spin.total),
+            "GetLastAirTime" => num(self.objective.records.film.air_time.last),
+            "GetTotalAirTime" => num(self.objective.records.film.air_time.total),
+            "GetLastSlide" => num(self.objective.records.film.slide.last),
+            "GetTotalSlide" => num(self.objective.records.film.slide.total),
+            "GetLastJumpDistance" => num_f(self.objective.records.film.jump),
+            // The first Skate's lessons (tools/older_games/skate1_lessons.py).
+            "GetLastAirHeight" => num_f(self.objective.records.film.height),
+            "GetLastAirSeconds" => num_f(self.objective.records.film.seconds),
+            "GetLastGrabSeconds" => num_f(self.objective.records.film.grab),
+            "GetLastSpinDegrees" => num(self.objective.records.film.degrees as i32),
+            "GetLastTweak" => num_f(self.objective.records.film.tweak),
+            "GetNumGrindsOver" => {
+                let Some(Value::Num(length)) = args.first() else { return Err(Error::Type("GetNumGrindsOver needs a length")) };
+                num(self.objective.records.film.grinds.iter().filter(|g| f64::from(**g) > f64::from(*length)).count() as i32)
+            }
+            "DidTricksInARow" => {
+                let mut wanted = Vec::new();
+                for i in 0..args.len() {
+                    wanted.push((self.key)(name_arg(&args[i..])?));
+                }
+                let is = |want: &u64, done: &u64| want == done || self.trick_groups.get(want).is_some_and(|m| m.contains(done));
+                let line: Vec<u64> = self.objective.records.tricks_in_sequence.iter().copied().collect();
+                Value::Bool(!wanted.is_empty() && line.windows(wanted.len()).any(|w| wanted.iter().zip(w).all(|(a, b)| is(a, b))))
+            }
             "GetFinishedSequenceScore" => num(self.skater.finished_sequence_score),
+            "IsChased" => Value::Bool(self.skater.chased),
+            "GetLineTimerScore" => num(self.objective.records.line_points),
+            // (world id, "DISTRICT|name"), once or several times.
+            "EnteredVolumeInLine" | "GetNumVolumesEnteredInLine" => {
+                let mut count = 0;
+                for pair in args.chunks(2) {
+                    let Some(Value::Str(volume)) = pair.get(1) else { return Err(Error::Type("a volume name after each id")) };
+                    count += i32::from((self.volume)(volume).is_some_and(|id| self.objective.records.entered_in_line.contains(&id)));
+                }
+                if short == "EnteredVolumeInLine" { Value::Bool(count > 0) } else { num(count) }
+            }
             // 82C653D0: obj+0xF88 = OptBoolean(1, false); the next evaluation adds the score once (82C753E4).
             "AwardSequencePointsImmediately" => {
                 if matches!(args.first(), Some(Value::Bool(true))) {

@@ -38,6 +38,7 @@ pub(super) fn inspect(world: &World, system: &str) -> Value {
         "park_pieces" => crate::object_dropper::park_edit::list(world),
         "saved_parks" => crate::object_dropper::park_save::list(world),
         "traffic_cars" => crate::living_world::vehicles::list(world),
+        "npc_skaters" => crate::living_world::npc_skaters::list(world),
         "board" => crate::board_look::inspect(world),
         // A tuning domain (or a path inside it) as the game uses it now (`sdk.audio.tuning`).
         s if s.starts_with("audio_tuning:") => crate::game_audio::tuning_read(world, &s["audio_tuning:".len()..]),

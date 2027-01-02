@@ -147,8 +147,11 @@ impl RoundPaths {
         if self.all_paths || self.names.is_empty() {
             return None;
         }
-        let filters: Vec<[u8; 16]> = self.names.iter().map(|n| filter_id(n)).collect();
-        let mut out: Vec<[u8; 16]> = lines.into_iter().filter(|l| filters.iter().any(|f| matches(l, f))).copied().collect();
+        // `id:<32 hex digits>` is one line by its own id (the older games' names follow other rules).
+        let (exact, named): (Vec<_>, Vec<_>) = self.names.iter().partition(|n| n.starts_with("id:"));
+        let exact: Vec<[u8; 16]> = exact.iter().filter_map(|n| u128::from_str_radix(&n[3..], 16).ok()).map(u128::to_be_bytes).collect();
+        let filters: Vec<[u8; 16]> = named.iter().map(|n| filter_id(n)).collect();
+        let mut out: Vec<[u8; 16]> = lines.into_iter().filter(|l| exact.contains(l) || filters.iter().any(|f| matches(l, f))).copied().collect();
         out.sort_unstable();
         out.dedup();
         Some(out)
@@ -158,6 +161,13 @@ impl RoundPaths {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_can_be_named_by_its_id() {
+        let lines = [0x0201_0105_0161_0000_0000_0000_0000_0000u128.to_be_bytes(), 0x0201_0105_0161_0000_0000_0000_0000_0001u128.to_be_bytes()];
+        let r = RoundPaths { names: vec!["id:02010105016100000000000000000001".into()], all_paths: false, param: 0 };
+        assert_eq!(r.valid_lines(&lines), Some(vec![lines[1]]));
+    }
 
     fn line(kind: u8, loc: &[u8; 4], instance: u8, subset: &str, index: u16) -> [u8; 16] {
         let mut id = [0u8; 16];

@@ -52,6 +52,8 @@ pub enum Message {
     Tick { gated: bool },
     Wipeout,
     SequenceBegin,
+    /// The first Skate's line timer starts or ends (ours): several landed lines under one timer count together.
+    LineTimer { on: bool },
     /// A landed, announced trick (message 0x92CC9BBD; b865), keyed by hash64 of its scoring_trick name.
     TrickDone { key: u64 },
     /// A score step's banked points (cMsgPointsAwarded 0x071DE273, 82C71ED8): scored through PointsValid with
@@ -76,7 +78,7 @@ impl Message {
             Message::Tick { gated: false } => 12,
             Message::Tick { gated: true } => 13,
             Message::TriggerExit { .. } | Message::Wipeout | Message::SequenceBegin | Message::TrickDone { .. }
-            | Message::PointsAwarded { .. } => return None,
+            | Message::PointsAwarded { .. } | Message::LineTimer { .. } => return None,
         })
     }
 }
@@ -171,8 +173,56 @@ pub struct Records {
     pub total_grind_in_sequence: f32,
     /// The rails ground while active, each id once (obj+0xB10; DidSpecificGrind 82C65A68).
     pub grinded: VecDeque<u64>,
+    /// Under the running line timer: the landed lines' score, and the volumes entered since the first of them began.
+    pub line_points: i32,
+    pub entered_in_line: VecDeque<u64>,
+    /// The running line's tricks in order, for the first Skate's three in a row.
+    pub tricks_in_sequence: VecDeque<u64>,
+    /// The first Skate's film measures.
+    pub film: FilmRecords,
     /// ObjectiveContextual records (obj+0x350, b1100): unique, at most [`CONTEXTUAL_CAPACITY`], kept until a full reset.
     pub contextual: Vec<Contextual>,
+}
+
+/// What the first Skate's film goals measure: each grind, spin and air time as a whole number, the last one and the sum
+/// (docs/hails-additions/65-other-skate-games.md "Films").
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FilmRecords {
+    /// Meters.
+    pub grind: Whole,
+    /// Degrees.
+    pub spin: Whole,
+    /// Seconds.
+    pub air_time: Whole,
+    /// Meters of powerslide.
+    pub slide: Whole,
+    /// The last landed air's length, height left out (m).
+    pub jump: f32,
+    /// The last landed air for the lessons: height (m), seconds, seconds with a grab, degrees of spin.
+    pub height: f32,
+    pub seconds: f32,
+    pub grab: f32,
+    pub degrees: u32,
+    /// How far the right stick went in the last landed air while a trigger was held (0 to 1).
+    pub tweak: f32,
+    /// Every clean grind's length (m), the newest `GRINDS`.
+    pub grinds: [f32; GRINDS],
+    pub grinds_done: usize,
+}
+
+const GRINDS: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Whole {
+    pub last: i32,
+    pub total: i32,
+}
+
+impl Whole {
+    fn add(&mut self, value: f32) {
+        self.last = value.round() as i32;
+        self.total += self.last.max(0);
+    }
 }
 
 /// One ObjectiveContextual record {achievement, group, object id, entity type} (writer 82C74CA8, b1100).
@@ -293,6 +343,7 @@ pub struct Group {
     /// WipeoutOver adds the bail's score (group `+0x218`: the challenge's playlist field 0x02B828CCDB4785E4 == 0x1F).
     pub wipeout_points: bool,
     pub listing: Listing,
+    line_timer: bool,
     inside: Vec<u64>,
     all_reported: bool,
 }
@@ -341,7 +392,7 @@ impl Group {
     pub fn new(definitions: impl IntoIterator<Item = Definition>) -> Self {
         let objectives = definitions.into_iter()
             .map(|definition| Objective { definition, state: State::Inactive, records: Records::default(), points: 0, linger: 0 }).collect();
-        Self { objectives, requirement: 0, hints: true, unique: UniqueTricks::default(), flow: [0, 1], master: None, wipeout_points: false, listing: Listing::default(), inside: Vec::new(), all_reported: false }
+        Self { objectives, requirement: 0, hints: true, unique: UniqueTricks::default(), flow: [0, 1], master: None, wipeout_points: false, listing: Listing::default(), line_timer: false, inside: Vec::new(), all_reported: false }
     }
 
     /// GetGroupAccumulatedPoints (82C65188).
@@ -476,8 +527,35 @@ impl Group {
                 }
             }
             r.last_grind_length = length;
+            r.film.grind.add(length);
+            r.film.grinds[r.film.grinds_done % GRINDS] = length;
+            r.film.grinds_done += 1;
             r.total_grind_in_sequence += length;
             r.max_grind_in_sequence = r.max_grind_in_sequence.max(length);
+        }
+    }
+
+    pub fn record_tweak(&mut self, stick: f32) {
+        for o in self.objectives.iter_mut().filter(|o| o.state == State::Active) {
+            o.records.film.tweak = stick;
+        }
+    }
+
+    pub fn record_powerslide(&mut self, length: f32) {
+        for o in self.objectives.iter_mut().filter(|o| o.state == State::Active) {
+            o.records.film.slide.add(length);
+        }
+    }
+
+    /// A landed air into every active objective's film measures.
+    pub fn record_landed_air(&mut self, air: &super::contest_run::CompletedAir) {
+        for o in self.objectives.iter_mut().filter(|o| o.state == State::Active) {
+            let film = &mut o.records.film;
+            film.spin.add((air.spin_half_turns.unsigned_abs() * 180) as f32);
+            film.air_time.add(air.ticks as f32 / 60.0);
+            film.jump = air.horizontal_distance;
+            (film.height, film.seconds, film.grab) = (air.height, air.time(), air.grab_time);
+            film.degrees = air.spin_half_turns.unsigned_abs() * 180;
         }
     }
 
@@ -526,6 +604,7 @@ impl Group {
                 for o in self.objectives.iter_mut().filter(|o| o.state == State::Active) {
                     push(&mut o.records.entered, volume);
                     push(&mut o.records.entered_in_sequence, volume);
+                    push(&mut o.records.entered_in_line, volume);
                 }
                 let armed: Vec<usize> = (0..self.objectives.len())
                     .filter(|&i| self.objectives[i].state == State::Armed
@@ -566,22 +645,39 @@ impl Group {
                 self.unique.line.push(key);
                 for o in self.objectives.iter_mut().filter(|o| o.state == State::Active) {
                     push(&mut o.records.tricks, key);
+                    push(&mut o.records.tricks_in_sequence, key);
                 }
             }
             Message::SequenceBegin => {
                 for o in &mut self.objectives {
                     o.records.entered_in_sequence.clear();
+                    if o.records.line_points == 0 {
+                        o.records.entered_in_line.clear();
+                    }
+                    o.records.tricks_in_sequence.clear();
                     o.records.sequence_points = 0;
                     o.records.max_grind_in_sequence = 0.0;
                     o.records.total_grind_in_sequence = 0.0;
                 }
                 self.activate_mode(Activation::Sequence, &mut out);
             }
+            Message::LineTimer { on } => {
+                self.line_timer = on;
+                if !on {
+                    for o in &mut self.objectives {
+                        o.records.line_points = 0;
+                        o.records.entered_in_line.clear();
+                    }
+                }
+            }
             Message::Wipeout => self.activate_mode(Activation::Wipeout, &mut out),
             // 82C6DB50: a clean line's score is copied to every active objective before its evaluation.
             Message::SequenceComplete { score, clean: true } => {
                 for o in self.objectives.iter_mut().filter(|o| o.state == State::Active) {
                     o.records.sequence_points = score;
+                    if self.line_timer {
+                        o.records.line_points = o.records.line_points.saturating_add(score);
+                    }
                     o.records.total_grind_length += o.records.total_grind_in_sequence;
                 }
                 self.unique.pick();
@@ -1068,6 +1164,25 @@ mod tests {
         assert_eq!(g.handle(Message::AirCompleted, &mut cond), [Event::Completed(0), Event::Completed(1), Event::AllComplete]);
     }
 
+    #[test]
+    fn a_lesson_reads_the_last_air_and_counts_every_grind() {
+        let mut g = Group::new([def(Activation::Immediate, &[])]);
+        g.activate_all(&mut Vec::new());
+        for length in [0.05, 0.4, 2.0] {
+            g.record_grind(length, None);
+        }
+        let air = |height, turns| crate::challenges::contest_run::CompletedAir {
+            ticks: 60, height, grab_time: 0.2, spin_half_turns: turns, ..Default::default()
+        };
+        g.record_landed_air(&air(2.0, 0));
+        g.record_landed_air(&air(0.7, -1));
+        g.record_tweak(0.9);
+        let film = g.objectives[0].records.film;
+        assert_eq!((film.height, film.grab, film.degrees, film.tweak), (0.7, 0.2, 180, 0.9), "the newest air");
+        assert!((film.seconds - 1.0).abs() < 1e-5);
+        assert_eq!(film.grinds.iter().filter(|g| **g > 0.1).count(), 2);
+    }
+
     /// b894 §1: a grind sets last, adds to the line's sum and max; a clean line moves its sum into the total, a dirty
     /// one drops it; the next line's begin clears the line's values.
     #[test]
@@ -1134,5 +1249,34 @@ mod tests {
             self.0.set(ctx.unique_tricks);
             false
         }
+    }
+
+    #[test]
+    fn film_measures_add_whole_numbers() {
+        let mut w = Whole::default();
+        for value in [1.5, 0.4, 2.6] {
+            w.add(value);
+        }
+        assert_eq!(w, Whole { last: 3, total: 5 });
+    }
+
+    #[test]
+    fn landed_lines_under_one_line_timer_add_up_until_it_ends() {
+        let mut g = Group::new([def(Activation::Immediate, &[])]);
+        g.activate_all(&mut Vec::new());
+        let line = |g: &mut Group, volume: u64, score: i32, clean: bool| {
+            for m in [Message::TriggerEnter { volume }, Message::SequenceComplete { score, clean }, Message::SequenceBegin] {
+                g.handle(m, &mut |_, _| false);
+            }
+            let r = &g.objectives[0].records;
+            (r.line_points, r.entered_in_line.len())
+        };
+        assert_eq!(line(&mut g, 1, 100, true), (0, 0), "no timer, nothing is kept");
+        g.handle(Message::LineTimer { on: true }, &mut |_, _| false);
+        assert_eq!(line(&mut g, 2, 200, true), (200, 1));
+        assert_eq!(line(&mut g, 3, 50, false), (200, 2), "a line that does not count adds no points");
+        assert_eq!(line(&mut g, 4, 300, true), (500, 3));
+        g.handle(Message::LineTimer { on: false }, &mut |_, _| false);
+        assert_eq!((g.objectives[0].records.line_points, g.objectives[0].records.entered_in_line.len()), (0, 0));
     }
 }

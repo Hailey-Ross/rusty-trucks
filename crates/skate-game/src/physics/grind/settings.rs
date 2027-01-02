@@ -7,6 +7,8 @@ pub(super) struct Settings {
     pub standard_angular_drag: f32,
     pub pin_vs_slope: PointGraph<4>,
     pub look_ahead: f32,
+    /// The friction multiplier of surface material 13.
+    pub material_13: f32,
     pub exit_assist: PointGraph<4>,
     pub post: post::Settings,
     pub reckoning: reckoning::Settings,
@@ -38,6 +40,8 @@ impl Settings {
                 y: words[4..].try_into().unwrap(),
             },
             look_ahead: data.float("physics_grinds", "default", "GrindLookAheadScalar")?,
+            // Only the older games set it (tools/older_games).
+            material_13: data.float("physics_grinds", "default", "Material13Friction").unwrap_or(skate_core::physics::grind_forces::MATERIAL_13),
             exit_assist: PointGraph {
                 x: exit[4..8].try_into().unwrap(),
                 y: exit[8..].try_into().unwrap(),

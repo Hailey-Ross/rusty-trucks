@@ -217,7 +217,7 @@ impl CareerState {
     }
 }
 
-fn write_in_background(path: PathBuf, text: String) {
+pub(crate) fn write_in_background(path: PathBuf, text: String) {
     let writing = crate::save_tag::Writing::begin();
     std::thread::spawn(move || {
         let _writing = writing;
@@ -960,6 +960,7 @@ fn started_challenge_is_not_new(state: Option<ResMut<CareerState>>, challenges: 
         running.extend(f.run.as_ref().map(|r| (r.data.id.clone(), None)));
         running.extend(f.hom.as_ref().map(|r| (r.data.id.clone(), None)));
         running.extend(f.one_up.as_ref().map(|r| (r.data.id.clone(), None)));
+        running.extend(f.skate_game.as_ref().map(|r| (r.data.id.clone(), None)));
         running.extend(f.activity.as_ref().map(|r| {
             let lot = f.lots.iter().find(|l| l.children.iter().any(|c| c.id == r.data.id)).map(|l| l.id.clone());
             (r.data.id.clone(), lot)

@@ -57,6 +57,9 @@ pub(crate) struct ContestRound {
     /// RoundBoundary (inBoundary) and SpotVolumes (hitSpotVol), with their shapes.
     #[serde(default)]
     pub boundary_volume: Option<crate::challenges::Volume>,
+    /// Areas that count as inside too (the first Skate's rounds may have several).
+    #[serde(default)]
+    pub more_boundaries: Vec<crate::challenges::Volume>,
     #[serde(default)]
     pub spot_volume_shapes: Vec<crate::challenges::Volume>,
     /// PathEndVolume: where a run ends (run_round triggerentercollision @197-378).
@@ -740,6 +743,8 @@ fn arm(mut contests: ResMut<Contests>, config: Res<crate::config::Config>, map: 
         Some(p) => p.riders(&contest.id, joined),
         None => joined,
     };
+    let mut contest = contest;
+    crate::race_host::pick_from_groups(&mut contest.competitors, u64::from(seed));
     let rows = rider_rows(&contest, &teammates, skater.as_deref().is_some_and(|s| s.animation.regular_stance()));
     let port = ContestRun::new(params(&contest, seed, rows.len()));
     let looks = crate::race_ai_host::looks(&config.asset_root);
@@ -1022,7 +1027,7 @@ fn update(
         }
     }
     if let (true, Some(round)) = (running, round) {
-        let boundary = round.boundary_volume.as_ref().map(|v| v.volume.shape.oriented_box());
+        let boundary: Vec<_> = round.boundary_volume.iter().chain(&round.more_boundaries).map(|v| v.volume.shape.oriented_box()).collect();
         let spots: Vec<_> = round.spot_volume_shapes.iter().map(|v| v.volume.shape.oriented_box()).collect();
         // run_round.wipeout / wipeoutover: the player's bail and its end (the career host's closed bail count).
         let bailing = skater.physical_state_id() == 300;
@@ -1051,8 +1056,8 @@ fn update(
         for (c, at) in points.iter().enumerate() {
             let Some(at) = *at else { continue };
             let (was_in, was_mask) = state.inside[c];
-            if let Some(b) = &boundary {
-                let now_in = b.contains_point(at);
+            if !boundary.is_empty() {
+                let now_in = boundary.iter().any(|b| b.contains_point(at));
                 if now_in != was_in {
                     state.gates[c].boundary(now_in);
                     commands.extend(state.run.handle(Event::Boundary { competitor: c, inside: now_in }));
@@ -1060,8 +1065,10 @@ fn update(
                         info!("SKATE_CONTEST player {} the round boundary", if now_in { "entered" } else { "left" });
                         // triggerexitcollision @31-34: HUD2.ShowCentralMessage(CentralMessageHALIDReturnToChallengeArea).
                         if !now_in {
-                            central.write(crate::hud_central::CentralMessage::new(state.contest.return_to_area.clone()
-                                .unwrap_or_else(|| crate::challenges::RETURN_TO_AREA.to_string())));
+                            let text = state.contest.return_to_area.clone().unwrap_or_else(|| crate::challenges::RETURN_TO_AREA.to_string());
+                            // The first Skate's text names the seconds left.
+                            let args = round.speech.out_of_bounds_warning_time.map(|t| (t + 3).to_string());
+                            central.write(crate::hud_central::CentralMessage { args, ..crate::hud_central::CentralMessage::new(text) });
                         }
                         // triggerexitcollision @35-44 starts OOBTimerID (AudioOutOfBoundsWarningTime) when the round
                         // has the line; triggerentercollision @44-54 removes it.
@@ -1835,7 +1842,7 @@ fn frame_lines(player: &[crate::scoring_runtime::BankedSequence], npc: &[crate::
     rider: impl Fn(skate_core::living_world::LivingWorldId) -> Option<usize>) -> Vec<Line> {
     let mut lines: Vec<Line> = player.iter().filter(|s| !s.wiped_out).map(|s| (0, s.score as f32, s.tricks, s.flipped)).collect();
     for e in npc {
-        if let crate::living_world::npc_skaters::NpcSkaterEvent::SequenceComplete { id, score, wiped_out: false, tricks, flipped } = e
+        if let crate::living_world::npc_skaters::NpcSkaterEvent::SequenceComplete { id, score, wiped_out: false, tricks, flipped, .. } = e
             && let Some(c) = rider(*id)
         {
             lines.push((c, *score as f32, *tricks, *flipped));
@@ -2034,9 +2041,9 @@ mod tests {
         use skate_core::living_world::{Kind, LivingWorldId};
         let rider = LivingWorldId { kind: Kind::Skater, serial: 7 };
         let stranger = LivingWorldId { kind: Kind::Skater, serial: 9 };
-        let done = |id, score, wiped_out| crate::living_world::npc_skaters::NpcSkaterEvent::SequenceComplete { id, score, wiped_out, tricks: [0; 14], flipped: false };
-        let player = [crate::scoring_runtime::BankedSequence { score: 500, wiped_out: false, tricks: [0; 14], flipped: false },
-            crate::scoring_runtime::BankedSequence { score: 900, wiped_out: true, tricks: [0; 14], flipped: false }];
+        let done = |id, score, wiped_out| crate::living_world::npc_skaters::NpcSkaterEvent::SequenceComplete { id, score, wiped_out, tricks: [0; 14], flipped: false, first: None };
+        let player = [crate::scoring_runtime::BankedSequence { score: 500, wiped_out: false, tricks: [0; 14], flipped: false, first: None },
+            crate::scoring_runtime::BankedSequence { score: 900, wiped_out: true, tricks: [0; 14], flipped: false, first: None }];
         let npc = [done(rider, 1200, false), done(rider, 3000, true), done(stranger, 800, false)];
         let lines = frame_lines(&player, &npc, |id| (id == rider).then_some(2));
         let scored: Vec<(usize, f32)> = lines.iter().map(|l| (l.0, l.1)).collect();
@@ -2104,8 +2111,8 @@ mod tests {
     #[test]
     fn rows_become_params_with_solo_runs_and_timed_runs() {
         let row = |run_type, solo_runs| ContestRound { presentation: Default::default(), run_type, variant: 0, round_time: 90, ai_adjustment: 0.75, cumulative: true, cumulative_min: 0,
-            solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, demo_sponsors: false, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
-        let c = Contest { id: "street_univ_01".into(), map: None, sign_up_events: Default::default(), sign_up_seen: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0 }; 3],
+            solo_runs, solo_ai_min: 3500, solo_ai_max: 2000, demo_target: None, demo_sponsors: false, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, more_boundaries: Vec::new(), spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
+        let c = Contest { id: "street_univ_01".into(), map: None, sign_up_events: Default::default(), sign_up_seen: None, demo: false, competitors: vec![crate::race_host::CompetitorRow { character: "a".into(), kind: 0, pool: Vec::new() }; 3],
             music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![row(1, 1), row(3, 1), row(4, 1)], outro_nis: None, intro_nis: None, intro: Default::default(),
             teams: Default::default(), announcer: Some(36), announcer_line: None, lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };
         let p = params(&c, 7, c.competitors.len());
@@ -2121,7 +2128,7 @@ mod tests {
         assert_eq!(rider_rows(&t, &mates[..1], true), ["teammate_01", "ambient_skater_02", "a", "a", "a"], "8256D4F0: a slot without a joined teammate");
         assert_eq!(rider_rows(&t, &[], true)[..2], ["ambient_skater_01", "ambient_skater_02"]);
         // Goofy vs Regular (8256D970): the stance setting picks the list; regular the first, goofy the second.
-        let rider = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0 };
+        let rider = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0, pool: Vec::new() };
         let mut g = t.clone();
         g.teams.gvr = true;
         g.teams.competitors_regular = vec![rider("r1"), rider("r2"), rider("r3")];
@@ -2153,8 +2160,8 @@ mod tests {
     #[test]
     fn a_demo_with_sponsor_riders_rides_its_pros() {
         let round = |sponsors| ContestRound { presentation: Default::default(), run_type: 0, variant: 0, round_time: 90, ai_adjustment: 1.0, cumulative: true, cumulative_min: 0,
-            solo_runs: 1, solo_ai_min: 0, solo_ai_max: 0, demo_target: Some(5000), demo_sponsors: sponsors, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
-        let pro = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0 };
+            solo_runs: 1, solo_ai_min: 0, solo_ai_max: 0, demo_target: Some(5000), demo_sponsors: sponsors, start: None, start_matrix: None, start_slots: Vec::new(), result_columns: Vec::new(), speech: Default::default(), hulls: Vec::new(), ai_paths: Default::default(), boundary_volume: None, more_boundaries: Vec::new(), spot_volume_shapes: Vec::new(), path_end_volume: None, restart_volumes: Vec::new(), restart_on_wipeout: false };
+        let pro = |n: &str| crate::race_host::CompetitorRow { character: n.into(), kind: 0, pool: Vec::new() };
         let mut c = Contest { id: "demo_indu_01".into(), map: None, sign_up_events: Default::default(), sign_up_seen: None, demo: true, competitors: vec![pro("puig_contests"), pro("carroll_contests")],
             music_playlist: None, title: None, title_id: None, sign_up: Default::default(), rounds: vec![round(true)], outro_nis: None, intro_nis: None, intro: Default::default(),
             teams: Default::default(), announcer: Some(35), announcer_line: None, lead_messages: Default::default(), return_to_area: None, team_indication: None, team_intro_delay: None };

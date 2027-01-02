@@ -1817,7 +1817,7 @@ pub(crate) fn request(world: &mut World, open: bool) {
 fn challenge_running(world: &World) -> bool {
     world.get_resource::<crate::challenges::Challenges>().is_some_and(|c| c.run.is_some() || c.tutorial.is_some())
         || world.get_resource::<crate::ftl_host::FollowTheLeader>()
-            .is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some() || f.activity.is_some())
+            .is_some_and(|f| f.busy())
         || world.get_resource::<crate::race_host::Races>().is_some_and(|r| r.run.is_some())
         || world.get_resource::<crate::contest_host::Contests>().is_some_and(|c| c.run.is_some())
 }

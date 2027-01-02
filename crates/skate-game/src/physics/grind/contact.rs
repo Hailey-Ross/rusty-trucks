@@ -137,6 +137,7 @@ pub(super) fn advance(
                 velocity,
                 normal,
                 strengths,
+                skater.grind.settings.material_13,
             ),
             Align(strength, forward, up) => forces::lateral_pin(
                 &mut physics.board,

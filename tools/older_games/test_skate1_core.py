@@ -191,6 +191,7 @@ class RowTests(unittest.TestCase):
             self.assertAlmostEqual(height, 0.7, 5)
         self.assertEqual(number(found.resolve('physics_wipeout', 'default')[0][key_hash('TeleportMaxTimeAlone')]), 1.0)
         self.assertEqual(number(found.resolve('physics_manual', 'default')[0][key_hash('OneContactScale')]), 1.0)
+        self.assertAlmostEqual(number(found.resolve('physics_grinds', 'default')[0][key_hash('Material13Friction')]), 1.3, 5)
 
 
 if __name__ == '__main__':

@@ -32,7 +32,9 @@ ICONS = ('data/maps/minimap',)
 SCREEN = 'data/fe/source/screens/'
 LEFT_OUT = re.compile(r'data/fe/source/(images/(?!trick_gestures|challenge_icons)|screens/magazines/|.*ps3)', re.I)
 # Skate 3's file name of each HUD movie the engine can play.
-HUD = ((f'{SCREEN}hudComponents/trickdisplay', 'trickdisplay.json'),)
+HUD = ((f'{SCREEN}hudComponents/trickdisplay', 'trickdisplay.json'), (f'{SCREEN}hudComponents/timerhud', 'timerhud.json'),
+       (f'{SCREEN}hudComponents/objectivehud', 'objectivehud.json'), (f'{SCREEN}hud/hudobjective', 'hudobjective.json'),
+       (f'{SCREEN}hudComponents/centralhud', 'hudcentral.json'))
 # Screens the pause menu starts from; the exporter adds every other movie on the disc after them.
 ROOTS = ('source/screens/main', 'source/screens/core', 'source/helper/screenmanager',
          'source/helper/screentransitionmanager', 'source/screens/options/pause_options',
@@ -601,7 +603,8 @@ def convert(game_root, assets, report=print):
     """Writes assets/private/{hud,session-marker,menu-movies}; needs skate1_core's skater-collections.json there.
     Returns {file below assets: sha256}. A part that cannot be read leaves private/<part>-availability.json."""
     hud, menus, _, _ = skate2.exporters()
-    from install_prepared_hud import install
+    import install_prepared_hud
+    install = install_prepared_hud.install
     game_root, assets = Path(game_root).resolve(), Path(assets).resolve()
     private, files = assets / 'private', {}
     (private / 'menu-tables.json').write_text(json.dumps(skate2.settings_tables(SETTING_PAGES), indent=1), encoding='utf-8')
@@ -609,7 +612,8 @@ def convert(game_root, assets, report=print):
 
     def scoring(work):
         hud.prepare(game_root, work / 'hud', collections)
-        return install(assets, work / 'hud', None, replace=True)
+        with swapped(install_prepared_hud, 'OPTIONAL_MOVIES', tuple(file for _, file in HUD[1:])):
+            return install(assets, work / 'hud', None, replace=True)
 
     def session_marker(work):
         marker(game_root, work / 'marker', collections, texts)

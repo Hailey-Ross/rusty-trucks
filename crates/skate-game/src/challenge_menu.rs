@@ -54,7 +54,7 @@ pub(crate) fn running(world: &World) -> Option<Rows> {
         if f.run.is_some() || f.hom.is_some() || f.activity.is_some() {
             return Some(Rows { restart: true, objectives: true });
         }
-        if f.one_up.is_some() {
+        if f.one_up.is_some() || f.skate_game.is_some() {
             return Some(Rows { restart: true, objectives: false });
         }
     }

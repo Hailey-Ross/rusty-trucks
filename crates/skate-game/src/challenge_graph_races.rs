@@ -568,6 +568,8 @@ const LIVE: &[&str] = &["countdown", "run_heat", "killed_it", "cleanup_heat", "o
 pub(crate) fn port_only(r: &crate::race_host::Race) -> Option<&'static str> {
     if r.race_type != 0 {
         Some("race type other than a normal race (FollowMe / TrickForTime paths are not translated)")
+    } else if r.heats.iter().any(|h| h.gate_clock.is_some()) {
+        Some("a gate clock (the first Skate's rule)")
     } else if r.heats.len() != 1 {
         Some("more than one heat (the port runs the first heat only)")
     } else {

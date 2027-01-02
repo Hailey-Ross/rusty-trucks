@@ -183,7 +183,7 @@ impl Manager {
         }
         self.last_scan = Instant::now();
         if force {self.archives.invalidate();}
-        self.diagnostics.clear();
+        let told = std::mem::take(&mut self.diagnostics);
         self.other_games.clear();
         self.without_game.clear();
         let mut found = BTreeMap::<String, (PathBuf, Manifest, (u64, Vec<String>))>::new();
@@ -262,6 +262,9 @@ impl Manager {
             found.remove(&id);
             self.diagnostics
                 .push(format!("Duplicate mod ID {id}: all copies rejected"));
+        }
+        for new in self.diagnostics.iter().filter(|d| !told.contains(d)) {
+            eprintln!("Mod left out: {new}");
         }
         let removed: Vec<_> = self
             .packages

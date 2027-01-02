@@ -102,6 +102,17 @@ pub(crate) struct NpcSkater {
     pub stance: skate_core::living_world::stance::NaturalStance,
 }
 
+/// The skaters around by id, for mods (`sdk.world.npc_skaters`).
+pub(crate) fn list(world: &World) -> serde_json::Value {
+    let Some(mut query) = world.try_query::<(&NpcSkater, &Transform)>() else { return serde_json::json!([]) };
+    let mut skaters: Vec<_> = query.iter(world).collect();
+    skaters.sort_by_key(|(s, _)| s.id);
+    skaters.into_iter().map(|(s, at)| serde_json::json!({
+        "id": s.id.to_u64(), "character": s.character, "position": at.translation.to_array(),
+        "forward": (at.rotation * Vec3::Z).to_array(),
+    })).collect()
+}
+
 #[derive(Component, Clone, Debug)]
 pub(crate) struct NpcReplay {
     pub cursor: LineCursor,
@@ -149,9 +160,16 @@ pub(crate) struct NpcRaceClock {
     pub scale: f32,
     /// The racer's start slot (position, heading): it is placed there as a full skater and held while pinned (b972 §4).
     pub start: Option<([f32; 3], f32)>,
+    /// It does the tricks recorded on its line, never one of its own.
+    pub recorded: bool,
 }
 
 impl NpcRaceClock {
+    /// The trick choice of a rider: the world's, unless it keeps to its line.
+    pub(crate) fn trick_mode(clock: Option<&Self>, world: skate_core::living_world::npc_tricks::TrickMode) -> skate_core::living_world::npc_tricks::TrickMode {
+        if clock.is_some_and(|c| c.recorded) { skate_core::living_world::npc_tricks::TrickMode::Recorded } else { world }
+    }
+
     pub(crate) fn speed_scale(&self) -> f32 {
         if self.scale > 0.0 { self.scale } else { 1.0 }
     }
@@ -173,12 +191,36 @@ pub(crate) struct SaveSlotLooks(pub BTreeMap<u32, serde_json::Value>);
 
 /// Mod / engine look overrides: character key -> GLB asset path. Empty = retail looks.
 #[derive(Resource, Default, Clone)]
-pub(crate) struct NpcSkaterLooks(pub BTreeMap<String, String>);
+pub(crate) struct NpcSkaterLooks(pub BTreeMap<String, String>, pub RiderModels);
 
-/// The model an NPC skater of `character` loads: a mod's look, else the online roster's, else the stock skater
+/// An older game's own riders: character key -> GLB asset path (`tools/older_games/skate1_pros.py`).
+#[derive(Default, Clone)]
+pub(crate) struct RiderModels(BTreeMap<String, String>);
+
+impl RiderModels {
+    pub(crate) fn load(asset_root: &std::path::Path) -> Self {
+        let read = |file: &str| serde_json::from_slice::<serde_json::Value>(&std::fs::read(asset_root.join(file)).ok()?).ok();
+        let Some(index) = read("private/riders/index.json") else { return Self::default() };
+        let Some(riders) = read("private/living_world/skater_profiles.json") else { return Self::default() };
+        // The challenges' riders, then those who ride freely (`city_...`).
+        Self([("ai_characters", "model"), ("characters", "recipe")].into_iter()
+            .flat_map(|(table, field)| riders[table].as_object().into_iter().flatten().map(move |(key, r)| (key, &r[field])))
+            .filter_map(|(key, model)| Some((key.clone(), index["models"][model.as_str()?]["file"].as_str()?.to_owned())))
+            .collect())
+    }
+}
+
+fn load_rider_models(config: Res<crate::config::Config>, mut looks: ResMut<NpcSkaterLooks>) {
+    looks.1 = RiderModels::load(&config.asset_root);
+    if !looks.1.0.is_empty() {
+        info!("LIVING_WORLD {} riders with their own model", looks.1.0.len());
+    }
+}
+
+/// The model an NPC skater of `character` loads: a mod's look, else the online roster's, else its game's own, else the stock skater
 /// (`present_looks` and the living world preload).
 pub(crate) fn look_path(looks: &NpcSkaterLooks, models: &crate::custom_models::CustomModels, character: &str) -> String {
-    looks.0.get(character).cloned().or_else(|| models.online_native_path(character)).unwrap_or_else(|| "private/skater.glb".to_owned())
+    looks.0.get(character).cloned().or_else(|| models.online_native_path(character)).or_else(|| looks.1.0.get(character).cloned()).unwrap_or_else(|| "private/skater.glb".to_owned())
 }
 
 /// What happened to an NPC skater (engine systems, mods, speech).
@@ -202,7 +244,7 @@ pub(crate) enum NpcSkaterEvent {
     Avoid { id: LivingWorldId, mode: skate_core::living_world::avoid::AvoidMode, target: Option<(skate_core::living_world::avoid::ObstacleKind, u64)> },
     /// A simulated NPC skater banked a sequence (retail cMsgSequenceComplete from that skater's own score state:
     /// 82DF18B0 -> 82DF0878 run for every skater, b1009 §0): its score and whether it ended in a bail.
-    SequenceComplete { id: LivingWorldId, score: i32, wiped_out: bool, tricks: [u16; crate::scoring_runtime::SEQUENCE_CATEGORIES], flipped: bool },
+    SequenceComplete { id: LivingWorldId, score: i32, wiped_out: bool, tricks: [u16; crate::scoring_runtime::SEQUENCE_CATEGORIES], flipped: bool, first: Option<crate::scoring_runtime::FirstTrick> },
     /// A simulated NPC skater started a sequence (retail cMsgSequenceBegin from its own score state).
     SequenceBegin { id: LivingWorldId },
     /// A simulated NPC skater's air ended landed (its own completed-air record; contest air rounds).
@@ -1245,7 +1287,7 @@ pub(crate) fn advance(
             }
             let s = replay.cursor.sample(&*lines, 0.0);
             let (position, forward, speed) = s.as_ref().map_or(([0.0; 3], [0.0, 0.0, 1.0], 0.0), |s| (s.position, s.velocity, length(s.velocity)));
-            let tricks = TrickContext { mode: settings.npc_tricks.mode, params: settings.npc_tricks.params, profile: trick_profile.as_deref(), seed: npc.seed, slot_tricks: state.npc.tricks.slot_tricks_of(state.npc.tricks.profile_name(&npc.character, npc.profile.as_deref())) };
+            let tricks = TrickContext { mode: NpcRaceClock::trick_mode(race, settings.npc_tricks.mode), params: settings.npc_tricks.params, profile: trick_profile.as_deref(), seed: npc.seed, slot_tricks: state.npc.tricks.slot_tricks_of(state.npc.tricks.profile_name(&npc.character, npc.profile.as_deref())) };
             // A simulated skater branches from its body, through retail's gate (set by the sim each tick, b674).
             let body = replay.body_gate.filter(|_| replay.follow_target.is_some());
             let ctx = BranchContext { position, forward, speed, players, others, in_use, preferred_skill: -1, online: observers.online, chain, tricks, body, valid_lines };
@@ -2281,6 +2323,7 @@ pub(crate) fn install(app: &mut App) {
         .init_resource::<super::npc_sim::NpcSimPool>()
         .init_resource::<NpcValidLines>()
         .init_resource::<NpcSkaterLooks>()
+        .add_systems(Startup, load_rider_models)
         .init_resource::<SaveSlotLooks>()
         .init_resource::<super::npc_avoid::AvoidTrack>()
         .add_message::<NpcSkaterEvent>()

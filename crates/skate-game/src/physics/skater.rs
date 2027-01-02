@@ -455,7 +455,8 @@ impl SkaterRuntime {
             ped_hits: Vec::new(),
             ped_after: Vec::new(),
             respawn,
-            scoring: crate::scoring_runtime::Runtime::load(&data)?,
+            scoring: crate::scoring_runtime::Runtime::load(&data)?
+                .with_first_names(crate::asset_check::older_game(asset_root) == Some("skate")),
             climbing: super::climbing::Runtime::load(asset_root, &animation.evaluator.frames.bone_names)?,
             render_pose: initial_hierarchy,
             pose_generation: 0,

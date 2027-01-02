@@ -14,7 +14,9 @@ The current known issues of the `hails-additions` branch, kept in step with the 
 
 Both are very early.
 
-- **Challenges** are in but not tested.
+- **Challenges:** Skate 2's are not tested. Of the first Skate's missions only one or two of each kind have been started, and none won yet,
+  nothing is locked yet, and the X Games contests and sponsorships are missing. In S.K.A.T.E. the trick's name stands under
+  the message instead of on its own panel, and you copy a trick from your own stance.
 - Skate 2's **cars** can drive through people.
 - Both were only started from extracted folders on Windows so far, not from a disc image.
 

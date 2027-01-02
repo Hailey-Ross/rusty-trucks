@@ -108,6 +108,14 @@ pub(crate) struct FtlData {
     /// The film timer also runs in single player (Skate 2).
     #[serde(default)]
     pub film_timer: bool,
+    /// The first Skate's films: a loss ends the run; its first film also has to last the whole clock.
+    #[serde(default)]
+    pub ends_on_loss: bool,
+    #[serde(default)]
+    pub full_time: bool,
+    /// The painted area (a `<map>.guards.bin` name) the player has to stay in.
+    #[serde(default)]
+    pub stay_in_area: Option<String>,
     #[serde(default)]
     pub film_low_limit: Option<i32>,
     #[serde(default)]
@@ -307,12 +315,17 @@ const PHOTOGRAPHER_INDICATOR: &str = "anywhere_photo";
 
 pub(crate) fn kind(d: &FtlData) -> Kind {
     match d.family.as_deref() {
-        Some("films") => Kind::Film,
+        // The first Skate's pro challenges: goals and a boundary like a film, without its clock (doc 65).
+        Some("films" | "pro_challenges") => Kind::Film,
         Some("anywhere_films") => Kind::AnywhereFilm,
         Some("photos") => Kind::Photo,
         Some("anywhere_photos") => Kind::AnywherePhoto,
         _ => Kind::Follow,
     }
+}
+
+fn in_area(areas: &skate_core::living_world::CensusGrid, area: &str, x: f32, z: f32) -> bool {
+    areas.record_at(skate_core::living_world::peds::skate1_guard::AREA_LAYER, x, z) == Some(area)
 }
 
 /// The row's values over the family defaults (b1006 §3, b999 §3).
@@ -328,6 +341,8 @@ pub(crate) fn params(d: &FtlData) -> Params {
         prefilm_time: d.prefilm_time.unwrap_or(base.prefilm_time),
         total_film_time: d.total_film_time.unwrap_or(base.total_film_time),
         simul_play: d.film_timer,
+        ends_on_loss: d.ends_on_loss,
+        full_time: d.full_time,
         film_low_limit: d.film_low_limit.map_or(base.film_low_limit, |v| v as f32),
         out_of_bounds_time: d.out_of_bounds_time.unwrap_or(base.out_of_bounds_time),
         owned_display_time: d.owned_display_time.unwrap_or(base.owned_display_time),
@@ -389,6 +404,8 @@ pub(crate) struct FtlState {
     leader_path: Vec<[u8; 16]>,
     last_state: u32,
     failure_text: Option<String>,
+    /// The seconds the return warning shows now (the first Skate counts them down in its text).
+    return_shown: Option<i32>,
     dialog_open: bool,
     dialog_seconds: f32,
     /// Leaders already counted inside the end volume.
@@ -448,6 +465,8 @@ pub(crate) struct FollowTheLeader {
     /// 1-Up rows and the run (one_up_host.rs).
     pub one_up_rows: Vec<crate::one_up_host::OneUpData>,
     pub one_up: Option<crate::one_up_host::OneUpState>,
+    pub skate_game_rows: Vec<crate::skate_game_host::SkateGameData>,
+    pub skate_game: Option<crate::skate_game_host::SkateGameState>,
     /// Own the lot activity rows, the lots and the run (activity_host.rs).
     pub activity_rows: Vec<FtlData>,
     pub lots: Vec<crate::activity_host::LotRow>,
@@ -474,6 +493,11 @@ impl FollowTheLeader {
         self.hom.as_ref().map(|s| (&s.data, s.goals())).or_else(|| self.activity.as_ref().map(|s| (&s.data, s.goals())))
     }
 
+    /// One of these challenges runs.
+    pub(crate) fn busy(&self) -> bool {
+        self.run.is_some() || self.hom.is_some() || self.one_up.is_some() || self.activity.is_some() || self.skate_game.is_some()
+    }
+
     /// The pause menu's Restart or Quit; false when none of these challenges runs.
     pub(crate) fn menu_request(&mut self, request: crate::challenge_menu::Request) -> bool {
         let restart = request == crate::challenge_menu::Request::Restart;
@@ -486,6 +510,8 @@ impl FollowTheLeader {
             s.menu_request(restart);
         } else if let Some(s) = self.activity.as_mut() {
             s.menu_request(restart);
+        } else if let Some(s) = self.skate_game.as_mut() {
+            s.menu_request(restart);
         } else {
             return false;
         }
@@ -497,11 +523,13 @@ impl FollowTheLeader {
         self.rows.iter().chain(&self.hom_rows).filter_map(move |r| r.sign_up.offer(&r.id, r.family.as_deref().unwrap_or("follow_the_leaders"), r.map.as_deref(),
             r.title_id.as_ref(), r.title.as_ref(), map))
             .chain(self.one_up_rows.iter().filter_map(move |r| r.sign_up.offer(&r.id, "1ups", r.map.as_deref(), r.title_id.as_ref(), r.title.as_ref(), map)))
+            .chain(self.skate_game_rows.iter().filter_map(move |r| r.sign_up.offer(&r.id, "skate_games", r.map.as_deref(), r.title_id.as_ref(), r.title.as_ref(), map)))
     }
 
     /// The player is held from the start until the countdown releases it (PinPlayer / UnpinAI(player)).
     pub(crate) fn player_pinned(&self) -> bool {
-        self.hom.as_ref().is_some_and(|h| h.pinned) || self.activity.as_ref().is_some_and(|a| a.pinned) || self.one_up.as_ref().is_some_and(|o| o.player_pinned()) || self.run.as_ref().is_some_and(|r| matches!(r.run.state(), State::PinPlayer | State::MakeObjectives | State::PrefilmDisplay
+        self.hom.as_ref().is_some_and(|h| h.pinned) || self.activity.as_ref().is_some_and(|a| a.pinned) || self.one_up.as_ref().is_some_and(|o| o.player_pinned())
+            || self.skate_game.as_ref().is_some_and(|g| g.player_pinned()) || self.run.as_ref().is_some_and(|r| matches!(r.run.state(), State::PinPlayer | State::MakeObjectives | State::PrefilmDisplay
             | State::NisOverview | State::Setup | State::WaitForAssetLoad | State::SpawnPlayer | State::CheckAi | State::Wait | State::Countdown))
     }
 }
@@ -512,7 +540,7 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
     mut volumes: ResMut<crate::trigger_volumes::TriggerVolumes>, mut population: Option<ResMut<crate::living_world::PopulationState>>,
     mut signed: MessageReader<crate::challenges::ChallengeSignUp>, challenges: Option<Res<crate::challenges::Challenges>>,
     mut skater: ResMut<crate::physics::SkaterRuntime>, living: Option<Res<crate::living_world::LivingWorldSettings>>,
-    mut travel: Option<ResMut<crate::challenge_map::ChallengeMapTravel>>) {
+    mut travel: Option<ResMut<crate::challenge_map::ChallengeMapTravel>>, mut film_menu: Option<ResMut<crate::skate1_films::FilmMenu>>) {
     let mut wanted = Vec::new();
     if ftl.generation != Some(map.generation) {
         ftl.generation = Some(map.generation);
@@ -540,7 +568,7 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
             }
         }
     }
-    let busy = challenges.as_deref().is_some_and(|c| c.run.is_some() || c.tutorial.is_some()) || ftl.one_up.is_some() || ftl.activity.is_some();
+    let busy = challenges.as_deref().is_some_and(|c| c.run.is_some() || c.tutorial.is_some()) || ftl.one_up.is_some() || ftl.activity.is_some() || ftl.skate_game.is_some();
     for s in signed.read().filter(|s| s.body == crate::trigger_volumes::PLAYER) {
         if !ftl.rows.iter().any(|r| r.id == s.challenge) {
             continue;
@@ -555,6 +583,7 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
         info!("SKATE_FTL sign-up {}", s.challenge);
         wanted.push(s.challenge.clone());
     }
+    wanted.extend(film_menu.as_deref_mut().and_then(|m| m.wanted.take()));
     if let Some(id) = wanted.first() {
         let here = skater.animated_skeleton.roots.animation_to_world;
         let id = id.clone();
@@ -567,6 +596,10 @@ fn arm(mut ftl: ResMut<FollowTheLeader>, config: Res<crate::config::Config>, map
         start(&mut ftl, &id, &config, &map, &mut volumes, here, challenges.as_deref(), graph_assets, stored);
     }
 }
+
+/// The films' and photos' run.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct FilmRunSet;
 
 #[allow(clippy::too_many_arguments)]
 fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config, map: &crate::map_transition::CurrentMap,
@@ -618,7 +651,7 @@ fn start(ftl: &mut FollowTheLeader, wanted: &str, config: &crate::config::Config
     let commands = run.start();
     info!("SKATE_FTL {wanted}: {} objective groups (killed it: {})", groups.len(), groups.iter().any(|g| g.killed));
     let mut state = FtlState { data, run, groups, shows_killed: p.shows_killed(), evaluating: false, leader, awaiting_teleport: false, band: Some(FollowerBand::default()),
-        carry: 0.0, eval_carry: 0.0, leader_last: None, leader_speed: 0.0, leader_path: Vec::new(), last_state: 0, failure_text: None, dialog_open: false, dialog_seconds: 0.0, leaders_in_end: Vec::new(), follow_indicators: Vec::new(), meter: None, queued: Vec::new(), course_wait: Some(0.0), feed: Default::default(), area_checked: false, reel: Default::default(), intro_group: None, photo: None };
+        carry: 0.0, eval_carry: 0.0, leader_last: None, leader_speed: 0.0, leader_path: Vec::new(), last_state: 0, failure_text: None, return_shown: None, dialog_open: false, dialog_seconds: 0.0, leaders_in_end: Vec::new(), follow_indicators: Vec::new(), meter: None, queued: Vec::new(), course_wait: Some(0.0), feed: Default::default(), area_checked: false, reel: Default::default(), intro_group: None, photo: None };
     // The first commands run on the next update with the frame's resources.
     state.pending(commands);
     ftl.run = Some(state);
@@ -915,7 +948,8 @@ fn update(
     (mut photographer, mut challenge_indicators, mut world_speech, mut looks): (ResMut<AnywherePhotographer>, ResMut<crate::visual_indicators::ChallengeIndicators>,
         Option<ResMut<crate::game_audio::WorldSpeech>>, Option<ResMut<crate::screen_looks::ScreenLooks>>),
     (challenges, pad, physics, config, mut pause, tuning): (Option<Res<crate::challenges::Challenges>>, Option<Res<crate::input::ControllerInput>>, Option<Res<crate::physics::GamePhysics>>, Option<Res<crate::config::Config>>, Option<ResMut<crate::pause_man::ThePauseMan>>, Option<Res<ChallengeTuning>>),
-    (mut population, index, npc_transforms, mut clocks, mut commands_ecs, replays, mut brains): (
+    (ped_data, mut population, index, npc_transforms, mut clocks, mut commands_ecs, replays, mut brains, minds): (
+        Option<Res<crate::living_world::peds::PedData>>,
         Option<ResMut<crate::living_world::PopulationState>>,
         Option<Res<crate::living_world::npc_skaters::NpcSkaterIndex>>,
         Query<&Transform, With<crate::living_world::npc_skaters::NpcSkater>>,
@@ -923,6 +957,7 @@ fn update(
         Commands,
         Query<&crate::living_world::npc_skaters::NpcReplay>,
         Query<&mut crate::living_world::npc_sim::NpcSim, With<crate::autopilot::Possessed>>,
+        Query<&crate::living_world::peds::PedMind>,
     ),
 ) {
     let entered: Vec<u64> = entered.read().filter(|e| e.body == crate::trigger_volumes::PLAYER)
@@ -1117,6 +1152,13 @@ fn update(
     if state_id == 300 && state.last_state != 300 {
         commands.extend(state.run.handle(Event::Wipeout));
     }
+    // Without the painted areas (living world off) the rule is not checked.
+    if let (Some(area), Some(areas)) = (state.data.stay_in_area.as_deref(), ped_data.as_ref().and_then(|d| d.guard_areas.as_deref())) {
+        let at = skater.animated_skeleton.roots.animation_to_world[3];
+        if state.run.state() == State::ChallengeRunning && !in_area(areas, area, at[0], at[2]) {
+            commands.extend(state.run.handle(Event::LeftArea));
+        }
+    }
     state.last_state = state_id;
     // The groups get what the tutorial's get (the shared feed): skater facts, the frame's volumes, air, pushes,
     // tricks, markers and banked sequences, and one evaluation per 60 Hz challenge tick, so a row's own counters (the
@@ -1143,6 +1185,7 @@ fn update(
             if air.flag_443 != 0 { air.collision_time_180 - air.time_in_state_176 } else { skate_core::challenges::api::NO_GRIND_TIME }
         },
         board_adjust: skater.animation_input.fields.board_adjust,
+        chased: minds.iter().any(|m| m.brain.first.guard.chasing),
         wipeout_over: crate::challenge_objectives::wipeout_over(&skater),
         physics_teleport: crate::challenge_objectives::physics_teleport(&skater),
         bail_reset: crate::challenge_objectives::bail_reset(&skater),
@@ -1158,6 +1201,12 @@ fn update(
     };
     let killed_of: Vec<bool> = state.groups.iter().map(|g| g.killed).collect();
     let mut groups: Vec<&mut DataObjectives> = state.groups.iter_mut().map(|g| &mut g.objectives).collect();
+    for &length in shared.map_or(&[][..], |c| &c.slides_this_frame) {
+        groups.iter_mut().for_each(|g| g.record_powerslide(length));
+    }
+    for air in shared.map_or(&[][..], |c| &c.airs_this_frame) {
+        groups.iter_mut().for_each(|g| g.record_landed_air(air));
+    }
     let fed = state.feed.step(&mut groups, &feed_input, state.evaluating);
     // SequenceBegin (b933): the replay time a line began, the start of the highlight its objective adds.
     state.reel.track_sequence(skater.scoring.sequence_active(), replay.as_deref());
@@ -1312,18 +1361,29 @@ fn update(
                         let max = state.data.max_follow_distance.unwrap_or(-1.0);
                         state.meter = Some(skate_core::challenges::distance_meter::DistanceMeter::setup(max, distances[0].unwrap_or(0.0)));
                     }
+                    // The first Skate says it in the middle of the screen; it has no banner (doc 65).
+                    if let (HudComponent::OwnedIt, true, Some(text)) = (&c, shown, state.data.central_messages.get("challenge_complete")) {
+                        central.write(crate::hud_central::CentralMessage::new(text.clone()));
+                    }
                     match hud_component(c) {
                         Some(c) => hud.show(c, shown),
                         None => info!("SKATE_FTL {id} ShowHud({c:?}, {shown}) NOT RETAIL YET"),
                     }
                 }
                 Command::StartTimerHud { .. } => hud.show(Component::Timer, true),
+                Command::NotifyRunning if state.data.central_messages.contains_key("go") => {
+                    central.write(crate::hud_central::CentralMessage::new(state.data.central_messages["go"].clone()));
+                }
                 Command::CentralMessage(m) => {
                     // The row's text ids (C.CentralMessageHALID* in the first slot, ModifiedCentralMessageHALID* in the
                     // second, objectives_shared).
                     let row = |k: &str| state.data.central_messages.get(k).cloned();
                     let (text, modified) = match m {
+                        // The first Skate has no text for it.
+                        Message::ObjectiveFailure if row("go").is_some() && state.failure_text.is_none() => continue,
                         Message::ObjectiveFailure => (Some(state.failure_text.clone().unwrap_or_else(|| FAILURE_TEXT.into())), false),
+                        // Counted down below.
+                        Message::ReturnToArea if row("go").is_some() && row("return_to_area").is_some() => continue,
                         Message::ReturnToArea => (Some(row("return_to_area").unwrap_or_else(|| crate::challenges::RETURN_TO_AREA.into())), false),
                         Message::ChallengeFailed => (row("challenge_failed"), false),
                         Message::LineTimerExpired => (row("line_timer_expired"), true),
@@ -1335,7 +1395,10 @@ fn update(
                         info!("SKATE_FTL {id} central message {m:?}: no text id in the export (Refresh Game Files)");
                         continue;
                     };
-                    central.write(if modified { crate::hud_central::CentralMessage::modified(text) } else { crate::hud_central::CentralMessage::new(text) });
+                    // The first Skate writes its failure in red.
+                    let style = i32::from(matches!(m, Message::ChallengeFailed) && row("go").is_some());
+                    let message = if modified { crate::hud_central::CentralMessage::modified(text) } else { crate::hud_central::CentralMessage::new(text) };
+                    central.write(crate::hud_central::CentralMessage { style, ..message });
                 }
                 // The highlights (research b1050): a window per completed objective with a HighlightDefinition, in
                 // replay frames (1/60 s); the reel plays the result's tier, each window as a replay clip.
@@ -1467,8 +1530,17 @@ fn update(
             ai.step(pop.world.tick(), index, &mut clocks, &mut commands_ecs);
         }
     }
+    let counted = state.data.central_messages.contains_key("go").then(|| state.data.central_messages.get("return_to_area")).flatten();
+    if let Some(text) = counted {
+        let left = state.run.return_seconds();
+        if let Some(n) = left.filter(|_| left != state.return_shown) {
+            central.write(crate::hud_central::CentralMessage { args: Some(n.to_string()), seconds: Some(1.1),
+                ..crate::hud_central::CentralMessage::new(text.clone()) });
+        }
+        state.return_shown = left;
+    }
     if hud.is_shown(Component::Timer) {
-        let (text, flag) = skate_core::challenges::timers::hud_text(state.run.ftl_ticks().unwrap_or(0));
+        let (text, flag) = skate_core::challenges::timers::hud_text(state.run.clock_ticks().unwrap_or(0));
         if hud.timer_text != text || hud.timer_flag != flag {
             hud.timer_text = text;
             hud.timer_flag = flag;
@@ -1492,6 +1564,7 @@ fn update(
             metres: meter.shown,
             imperial: menus.as_deref().is_some_and(crate::retail_menus::imperial),
             flag: meter.flag(meter_tuning),
+            limit: state.data.max_follow_distance.unwrap_or(0.0),
         };
         if hud.distance != now {
             hud.distance = now;
@@ -1510,7 +1583,7 @@ fn update(
                 p.pop(m);
             }
         }
-        for h in [Component::Timer, Component::Countdown, Component::OwnedIt, Component::KilledIt, Component::DistanceMeter,
+        for h in [Component::Objective, Component::Timer, Component::Countdown, Component::OwnedIt, Component::KilledIt, Component::DistanceMeter,
             Component::Abd] {
             hud.show(h, false);
         }
@@ -1560,7 +1633,7 @@ pub(crate) fn register(app: &mut App) {
         .init_resource::<AnywherePhotographer>()
         .init_resource::<ChallengeTuning>()
         .add_systems(PreUpdate, arm.after(crate::map_transition::MapTransitionSet).run_if(crate::challenges::opted_in))
-        .add_systems(Update, update.after(crate::challenges::CareerResultSet).run_if(crate::challenges::opted_in))
+        .add_systems(Update, update.in_set(FilmRunSet).after(crate::challenges::CareerResultSet).run_if(crate::challenges::opted_in))
         .add_systems(Update, sync_announcer.before(update).before(crate::activity_host::update))
         .init_resource::<crate::photo_picker::PhotoScreen>()
         .init_resource::<crate::photo_picker::MagazineScreen>()
@@ -1871,6 +1944,9 @@ mod tests {
         let old: FtlData = serde_json::from_value(serde_json::json!({
             "id": "ftl_test", "start": {"locator": "s", "matrix": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}})).unwrap();
         assert_eq!(kind(&old), Kind::Follow, "an export from before films is follow the leader");
+        let pro: FtlData = serde_json::from_value(serde_json::json!({"id": "pro", "family": "pro_challenges",
+            "start": {"locator": "s", "matrix": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}, "film_timer": false})).unwrap();
+        assert_eq!((params(&pro).kind, params(&pro).simul_play), (Kind::Film, false), "a pro challenge is a mission without a clock");
         let anywhere: FtlData = serde_json::from_value(serde_json::json!({"id": "film_anyw_01", "family": "anywhere_films", "start": null})).unwrap();
         assert_eq!(kind(&anywhere), Kind::AnywhereFilm, "an anywhere film loads without a start (it starts in place)");
     }

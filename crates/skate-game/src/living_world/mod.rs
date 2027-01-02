@@ -557,7 +557,12 @@ impl PopulationState {
     /// AI.UnspawnAI.
     pub(crate) fn despawn_scripted(&mut self, id: LivingWorldId) {
         if let Some(d) = self.world.despawn_scripted(id) {
-            self.pending.push(d);
+            // Spawned this very step: it never appears, so there is nothing to remove later.
+            let waiting = self.pending.len();
+            self.pending.retain(|p| !matches!(p, Decision::Spawn(s) if s.id == id));
+            if self.pending.len() == waiting {
+                self.pending.push(d);
+            }
         }
     }
 
@@ -761,6 +766,9 @@ pub(crate) fn load_data(asset_root: &Path, district: &str) -> LoadedData {
     let skaters = (|| {
         let profiles = std::fs::read(dir.join("skater_profiles.json")).ok()?;
         let characters = skate_data::living_world::skater_characters(&profiles).ok()?;
+        if let Some(apart) = skate_data::living_world::skater_start_distance(&profiles) {
+            config.skaters.reject_radius2 = apart * apart;
+        }
         npc.voices = npc_voices(&profiles);
         npc.records = npc_records(&profiles);
         npc.tricks = std::sync::Arc::new(skate_data::living_world::skater_trick_profiles(&profiles).unwrap_or_default());
@@ -1073,6 +1081,7 @@ pub(crate) fn step_population(
     mut despawns: MessageWriter<LivingWorldDespawn>,
     slot_looks: Option<Res<npc_skaters::SaveSlotLooks>>,
     closed: Option<Res<ped_plugins::PedClosedVolumes>>,
+    career: Option<Res<crate::skate1_career::Skate1Career>>,
 ) {
     let _span = timing::span(timing::POPULATION);
     if settings.net_role == NetRole::Client {
@@ -1083,6 +1092,9 @@ pub(crate) fn step_population(
         if !skaters.filled_slots.iter().eq(slot_looks.0.keys()) {
             skaters.filled_slots = slot_looks.0.keys().copied().collect();
         }
+    }
+    if let (Some(skaters), Some(career)) = (state.skaters.as_mut(), career.filter(|c| c.is_changed() || state.world.tick() % 60 == 0)) {
+        skaters.unlocked = career.progress.riders(&career.entries).cloned().collect();
     }
     let mut config = state.data_config.clone();
     settings.apply(&mut config);

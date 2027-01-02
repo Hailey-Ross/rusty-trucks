@@ -176,6 +176,7 @@ impl Runs<'_> {
             .or_else(|| ftl.and_then(|f| f.run.as_ref()).map(|r| r.data.id.as_str()))
             .or_else(|| ftl.and_then(|f| f.hom.as_ref()).map(|r| r.data.id.as_str()))
             .or_else(|| ftl.and_then(|f| f.one_up.as_ref()).map(|r| r.data.id.as_str()))
+            .or_else(|| ftl.and_then(|f| f.skate_game.as_ref()).map(|r| r.data.id.as_str()))
             .or_else(|| ftl.and_then(|f| f.activity.as_ref()).map(|r| r.data.id.as_str()))
     }
 }

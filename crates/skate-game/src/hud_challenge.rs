@@ -55,6 +55,15 @@ impl Component {
         }
     }
 
+    /// The first Skate's movie of the component: the goals with their own class in a second movie, and the clock.
+    pub fn first_file(self) -> Option<(&'static str, Option<&'static str>)> {
+        match self {
+            Component::Objective => Some(("objectivehud.json", Some("hudobjective.json"))),
+            Component::Timer => Some(("timerhud.json", None)),
+            _ => None,
+        }
+    }
+
     /// The movie's refresh state while shown (b844: timer 3 `UpdateTimerHUD`, dpo 3 `Update`, objective 3
     /// `SetupObjectives`, distance 3 from its refresh 826647E8); the banners have none.
     fn refresh_state(self) -> Option<f64> {
@@ -163,6 +172,12 @@ pub(crate) fn counter_ticks(last: &mut Vec<(String, Option<i32>)>, rows: &[Objec
 }
 
 /// What the challenge HUD shows (retail's HUD elements `timer`, `dpo`, `objective` and the banner flags).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FilmPick {
+    pub index: usize,
+    pub total: usize,
+}
+
 /// Serializable: the authority's run writes it, peers and replays show the same.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ChallengeHudState {
@@ -177,6 +192,12 @@ pub(crate) struct ChallengeHudState {
     /// Wheels" in the PS3 recording); none for own the spot (its 3-argument SetupObjectiveHUDData, b844).
     #[serde(default)]
     pub activity_title: Option<String>,
+    /// The first Skate's film menu: which film of how many.
+    #[serde(default)]
+    pub film_pick: Option<FilmPick>,
+    /// The first Skate's sign next to the goals (a `game_icons` frame).
+    #[serde(default)]
+    pub film_icon: String,
     /// Whole seconds left on the race countdown (`Countdown_GetCountdownTime` "#%d"; 0 draws GO).
     #[serde(default)]
     pub countdown: i32,
@@ -244,6 +265,9 @@ pub(crate) struct DistanceHud {
     pub metres: f32,
     pub imperial: bool,
     pub flag: i32,
+    /// The distance the challenge fails at (the first Skate's movie turns red at 0.6 of it); 0 = none.
+    #[serde(default)]
+    pub limit: f32,
 }
 
 /// The tutorial callout as the movie reads it, and the SetState values the callout component sent (doc 42,
@@ -387,7 +411,7 @@ impl ChallengeHudState {
         match component {
             Component::Timer => format!("{}|{}", self.timer_text, self.timer_flag),
             Component::Dpo => format!("{:?}|{}", self.dpo, self.two_dpos),
-            Component::Objective => format!("{:?}", self.objectives),
+            Component::Objective => format!("{:?}|{:?}|{:?}", self.objectives, self.film_pick, self.activity_title),
             Component::OwnedIt | Component::KilledIt | Component::Tutorial | Component::ThrowDown => String::new(),
             Component::Countdown => self.countdown.to_string(),
             Component::Leaderboard => format!("{:?}", self.leaderboard),
@@ -447,6 +471,8 @@ pub struct Bindings {
     pub image_slots: crate::image_renderer_host::ImageSlots,
     /// Object.registerClass bindings: linkage name -> class function.
     classes: BTreeMap<String, usize>,
+    /// The movie is the first Skate's.
+    first: bool,
 }
 
 impl Host for Bindings {
@@ -499,6 +525,15 @@ impl Host for Bindings {
                 vm.call_function(class, clip, vec![], self)?;
             }
             return Ok(Value::Object(child));
+        }
+        if self.first {
+            let native = match vm.objects.get(object).map(|o| &o.kind) {
+                Some(ObjectKind::Native(name)) => name.clone(),
+                _ => "global".to_owned(),
+            };
+            if let Some(value) = self.first_call(vm, &native, method, &args)? {
+                return Ok(value);
+            }
         }
         let native = match vm.objects.get(object).map(|o| &o.kind) {
             Some(ObjectKind::Native(name)) => name.as_str(),
@@ -650,7 +685,7 @@ impl Host for Bindings {
                     Some(arg) => {
                         let format = crate::fe_language::NumberFormat::current();
                         let typed = |kind: &str, a: &str| crate::fe_language::retail_typed(&format, kind, a);
-                        format!("#{}", crate::fe_language::format_typed(&format, &self.movie.text_assets.localize(&r.title), &[arg], typed))
+                        format!("#{}", crate::fe_language::format_typed(&format, &self.movie.text_assets.localize(&r.title), &arg.split('|').map(str::to_owned).collect::<Vec<_>>(), typed))
                     }
                     None => r.title,
                 }))
@@ -696,6 +731,66 @@ impl Host for Bindings {
     }
 }
 
+impl Bindings {
+    /// What the first Skate's goal and clock movies ask for.
+    fn first_call(&self, vm: &mut Vm, native: &str, method: &str, args: &[Value]) -> Result<Option<Value>, String> {
+        let s = &self.state;
+        let text = &self.movie.text_assets;
+        let row = s.objectives.get(args.first().map_or(0.0, Value::number).max(0.0) as usize);
+        Ok(Some(match (native, method) {
+            (FIRST_SCREEN, "createEmptyMovieClip") => Value::Object(self.movie.root),
+            ("Mission", "GetObjectiveCount") => Value::Number(s.objectives.len() as f64),
+            ("Mission", "GetObjectiveStatus") => Value::Number(f64::from(row.is_some_and(|r| r.state == 1))),
+            ("Mission", "GetObjectiveType") => Value::Number(row.map_or(0.0, |r| r.kind as f64)),
+            ("Mission", "GetObjectiveResult") => Value::Text(row.map(|r| r.value.clone()).unwrap_or_default()),
+            ("Mission", "GetObjectiveTitle") => Value::Text(row.map(|r| self.row_title(r)).unwrap_or_default()),
+            ("Mission", "GetTitle") => Value::Text(text.localize(s.activity_title.as_deref().unwrap_or_default())),
+            ("Mission", "GetIconString") => Value::Text(s.film_icon.clone()),
+            ("Mission", "GetCurrentScore" | "GetChallengeType") => Value::Number(0.0),
+            // [the text, the whole seconds left].
+            ("Mission", "GetTimerHUDText") => {
+                let seconds = s.timer_text.split(':').fold(0.0, |n, part| n * 60.0 + part.trim().parse().unwrap_or(0.0));
+                // Under a minute it writes `:30` (8243B5A0, text 0B896F95).
+                let shown = if s.timer_text.contains(':') { s.timer_text.clone() } else { format!(":{}", s.timer_text) };
+                array(vm, [Value::Text(shown), Value::Number(seconds)])?
+            }
+            // 8243B818: [the whole metres or feet, the metres, their share of the limit].
+            ("Mission", "GetDistanceHUDText") => {
+                let d = &s.distance;
+                let (value, unit) = if d.imperial { (d.metres * 3.0, "ID_COMMON_METRIC_NEW_FEET") } else { (d.metres, "ID_COMMON_METRIC_DISTANCE") };
+                let share = if d.limit > 0.0 { d.metres / d.limit } else { 0.0 };
+                let shown = format!("{} {}", value as i32, text.localize(unit));
+                array(vm, [Value::Text(shown), Value::Number(f64::from(d.metres as i32)), Value::Number(f64::from(share))])?
+            }
+            ("FilmMission", "GetTotalNumberFilmMissions") => Value::Number(s.film_pick.map_or(0.0, |p| p.total as f64)),
+            ("FilmMission", "GetSelectedFilmIndex") => Value::Number(s.film_pick.map_or(0.0, |p| p.index as f64)),
+            ("FilmMission", "GetPointRequirement") => Value::Number(0.0),
+            // (text id, count, values...).
+            ("FELanguage", "GetLocalizedFormatString") if args.len() > 2 => {
+                let format = crate::fe_language::NumberFormat::current();
+                let values: Vec<_> = args[2..].iter().map(|v| crate::fe_language::Arg::Number(v.number())).collect();
+                Value::Text(crate::fe_language::format_string(&format, &text.localize(&args[0].text()), &values))
+            }
+            ("global" | FIRST_SCREEN | "ScreenManager", _) => Value::Undefined,
+            // The class asks for the goal movie it is already on.
+            (_, "loadMovie") => Value::Undefined,
+            ("Audio", m) if m != "PlaySound" => Value::Undefined,
+            _ => return Ok(None),
+        }))
+    }
+
+    fn row_title(&self, r: &ObjectiveRow) -> String {
+        let text = self.movie.text_assets.localize(&r.title);
+        let Some(arg) = &r.title_arg else { return text };
+        let format = crate::fe_language::NumberFormat::current();
+        let typed = |kind: &str, a: &str| crate::fe_language::retail_typed(&format, kind, a);
+        crate::fe_language::format_typed(&format, &text, &arg.split('|').map(str::to_owned).collect::<Vec<_>>(), &typed)
+    }
+}
+
+/// The screen the first Skate's goal class is made on; its clip is the goal movie itself.
+const FIRST_SCREEN: &str = "FirstScreen";
+
 /// One component movie.
 pub struct Runtime {
     pub vm: Vm,
@@ -712,6 +807,8 @@ pub struct Runtime {
     timer_ticks: TimerTicks,
     /// The movie is Skate 2's, where its script differs from Skate 3's.
     skate2: bool,
+    /// What the first Skate's goal list was last set up with.
+    first_setup: String,
 }
 
 /// `_global` values one HUD movie writes and another reads. Retail runs every HUD movie on one `_global`; ours each run
@@ -754,6 +851,13 @@ impl Runtime {
         for (name, colour) in crate::hud_central::SCREEN_MANAGER_COLOURS {
             vm.set(manager, name, Value::Number(colour))?;
         }
+        let first = component.first_file().is_some_and(|(file, _)| json["file"] == file);
+        if first {
+            let hooks = vm.object(ObjectKind::Plain);
+            vm.set(vm.global, "HUDHooks", Value::Object(hooks))?;
+            let films = vm.object(ObjectKind::Native("FilmMission".into()));
+            vm.set(vm.global, "FilmMission", Value::Object(films))?;
+        }
         for name in sounds {
             vm.set(vm.global, format!("FE_SOUND_{}", name.to_ascii_uppercase()), Value::Text(name.clone()))?;
         }
@@ -780,6 +884,7 @@ impl Runtime {
             random: 0x9e3779b9,
             image_slots: Default::default(),
             classes: BTreeMap::new(),
+            first,
         };
         for code in &libraries.init {
             vm.run(code, &mut bindings)?;
@@ -807,14 +912,73 @@ impl Runtime {
         vm.begin_update();
         bindings.movie.initialize(&mut vm)?;
         let mut runtime = Self { vm, bindings, component, controller: usize::MAX, shown: false, read: String::new(), low: false, callout_sent: 0,
-            timer_ticks: TimerTicks::default(), skate2: false };
+            timer_ticks: TimerTicks::default(), skate2: false, first_setup: String::new() };
         runtime.drain()?;
+        if first && json["controller"].is_object() {
+            runtime.make_first_controller(&json["controller"])?;
+        }
         runtime.controller = match (runtime.bindings.controller, runtime.vm.get(runtime.bindings.movie.root, "screen")) {
             (Some(c), _) | (None, Value::Object(c)) => c,
             _ => return Err(format!("{component:?} HUD controller was not constructed")),
         };
         runtime.skate2 = runtime.is_skate2();
         Ok(runtime)
+    }
+
+    /// The first Skate keeps the goal movie's class in a movie that loads it: its class, made on our screen object.
+    fn make_first_controller(&mut self, json: &serde_json::Value) -> Result<(), String> {
+        let class = Movie::load(json)?;
+        let controls = || class.characters.values().flat_map(|c| &c.frames).flat_map(|f| &f.controls);
+        let screen = self.vm.object(ObjectKind::Native(FIRST_SCREEN.into()));
+        for kind in ["do_init_action", "do_action"] {
+            for control in controls().filter(|c| c.type_name == kind) {
+                let code = class.actions.get(&control.actions_offset.to_string()).ok_or("Missing goal HUD class")?;
+                self.vm.run_on(screen, code, &mut self.bindings)?;
+            }
+        }
+        let Value::Object(controller) = self.vm.get(screen, "screen") else { return Err("goal HUD class".into()) };
+        self.vm.set(screen, "owner", Value::Object(controller))?;
+        self.vm.set(self.vm.global, "FirstScreenKeep", Value::Object(screen))?;
+        let root = self.bindings.movie.root;
+        self.vm.call_method(screen, "OnComponentLoaded", vec![Value::Object(root)], &mut self.bindings)?;
+        self.bindings.controller = Some(controller);
+        self.drain()
+    }
+
+    fn first_method(&mut self, name: &str, args: Vec<Value>) -> Result<(), String> {
+        self.vm.begin_update();
+        self.vm.call_method(self.controller, name, args, &mut self.bindings)?;
+        self.drain()
+    }
+
+    /// The calls its film overlay makes (`hud_film_challenge_overlay` SetState 1, 2 and 0).
+    fn sync_first(&mut self, state: &ChallengeHudState, shown: bool, changed: bool) -> Result<(), String> {
+        if self.component == Component::Timer {
+            // The same movie shows a follow mission's distance (`hud_followme_challenge_overlay` SetState 1).
+            let distance = state.is_shown(Component::DistanceMeter);
+            let shown = shown || distance;
+            if shown != self.shown {
+                self.shown = shown;
+                self.first_method("Show", vec![Value::Bool(shown), Value::Bool(distance)])?;
+            }
+            return Ok(());
+        }
+        if shown && (!self.shown || changed) {
+            let setup = format!("{:?}|{:?}|{:?}", state.film_pick, state.activity_title, state.objectives.iter().map(|o| &o.title).collect::<Vec<_>>());
+            let other = std::mem::replace(&mut self.first_setup, setup.clone()) != setup;
+            if other || !self.shown {
+                self.first_method("Setup", vec![Value::Text("film".into())])?;
+                self.first_method("UpdateObjectives", vec![])?;
+            }
+            if !self.shown {
+                self.first_method("Play", vec![Value::Text("introCycle".into())])?;
+            }
+            self.first_method("UpdateObjectiveResults", vec![Value::Bool(false)])?;
+        } else if !shown && self.shown {
+            self.first_method("Play", vec![Value::Text("outroCycle".into())])?;
+        }
+        self.shown = shown;
+        Ok(())
     }
 
     /// Told by a static or method only Skate 2's class has.
@@ -895,6 +1059,9 @@ impl Runtime {
         };
         self.bindings.state = state.clone();
         self.read = read;
+        if self.bindings.first {
+            return self.sync_first(state, shown, changed);
+        }
         // hudcountdown has its own states: 2 = ShowCountdown (one per new second, the number and its sound), 1 =
         // HideCountdown (the movie's SetState, read from the disc movie 2026-11-08).
         // leaderboardhud: 3 = SetupScreen then 1 = Show(true) to show, 4 = RefreshAll on a change, 2 = Show(false).
@@ -1028,6 +1195,12 @@ impl Runtime {
         drop(span);
         let span = crate::living_world::timing::span(crate::living_world::timing::HUD_CH_DRAIN);
         self.drain()?;
+        // The first Skate's clock reads its time in its own onEnterFrame.
+        let root = self.bindings.movie.root;
+        if let (true, Value::Object(handler)) = (self.bindings.first, self.vm.get(root, "onEnterFrame")) {
+            self.vm.call_function(handler, root, vec![], &mut self.bindings)?;
+            self.drain()?;
+        }
         drop(span);
         let _span = crate::living_world::timing::span(crate::living_world::timing::HUD_CH_COLLECT);
         self.vm.collect(self.bindings.movie.instances.keys().copied())?;
@@ -1397,7 +1570,7 @@ mod tests {
         let label = ["huddistance", "mScreen", "mcTextTimer", "mcTimer", "labelText"];
         let mut state = ChallengeHudState::default();
         state.show(Component::DistanceMeter, true);
-        state.distance = DistanceHud { metres: 12.34, imperial: false, flag: 1 };
+        state.distance = DistanceHud { metres: 12.34, imperial: false, flag: 1, limit: 0.0 };
         hud.sync(&state).unwrap();
         for _ in 0..60 {
             hud.update().unwrap();
@@ -1408,7 +1581,7 @@ mod tests {
         };
         let (white_text, white) = text(&hud);
         assert_eq!(white_text, "12.3 m");
-        state.distance = DistanceHud { metres: 70.0, imperial: true, flag: 0 };
+        state.distance = DistanceHud { metres: 70.0, imperial: true, flag: 0, limit: 0.0 };
         hud.sync(&state).unwrap();
         hud.update().unwrap();
         let (red_text, red) = text(&hud);
@@ -1654,5 +1827,73 @@ mod tests {
                 assert_eq!(at(&hud, &["_visible"]), Value::Bool(false), "the banner's outro ends hidden");
             }
         }
+    }
+
+    /// The first Skate's own goal list and clock (`SKATE1_ASSET_ROOT`).
+    #[test]
+    fn the_first_skates_goal_list_and_clock_run() {
+        let Some(assets) = std::env::var_os("SKATE1_ASSET_ROOT").map(std::path::PathBuf::from) else { return };
+        let root = assets.join("private/hud");
+        let load = |component: Component| {
+            let json: serde_json::Value = serde_json::from_slice(&crate::scoring_hud::first_movie(&root, component).expect("movie")).unwrap();
+            let libraries = crate::hud_imports::HudLibraries::load(&root.join("../menu-movies"), &[&json]);
+            Runtime::load_linked(component, &json, &[], &libraries).unwrap_or_else(|e| panic!("{component:?}: {e}"))
+        };
+        let text = |hud: &Runtime, path: &[&str]| {
+            let mut at = hud.bindings.movie.root;
+            for name in path {
+                let Value::Object(next) = hud.vm.get(at, name) else { panic!("{name} of {path:?}") };
+                at = next;
+            }
+            hud.vm.get(at, "text").text()
+        };
+        let mut goals = load(Component::Objective);
+        let mut state = ChallengeHudState {
+            activity_title: Some("ID_CHALLENGE_FILM_HE_U3_FILM01_TITLE".into()),
+            film_pick: Some(FilmPick { index: 1, total: 5 }),
+            film_icon: "Icon_regs_film".into(),
+            objectives: vec![ObjectiveRow { state: 3, kind: CHECK_ROW, title: "ID_OBJECTIVE_TITLE_TRICK_GRINDS".into(), title_arg: Some("2".into()), ..Default::default() }],
+            ..Default::default()
+        };
+        state.show(Component::Objective, true);
+        goals.sync(&state).unwrap();
+        assert_eq!(text(&goals, &["mcTextTitle", "title100", "labelText"]), "Filming 101");
+        let pick = text(&goals, &["mcHelpButtonY", "mcButtonText", "labelText"]);
+        assert!(pick.contains('2') && pick.contains('5'), "{pick}");
+        let goal = text(&goals, &["mcResult0", "mcObjective", "labelText"]);
+        assert!(goal.contains('2') && !goal.contains("ID_"), "{goal}");
+        state.objectives[0].state = 1;
+        state.film_pick = None;
+        goals.sync(&state).unwrap();
+        state.show(Component::Objective, false);
+        goals.sync(&state).unwrap();
+
+        let mut clock = load(Component::Timer);
+        let mut state = ChallengeHudState { timer_text: "30".into(), timer_flag: 1, ..Default::default() };
+        state.show(Component::Timer, true);
+        let run = |hud: &mut Runtime, state: &ChallengeHudState| {
+            for _ in 0..12 {
+                hud.advance_clock(1.0 / 30.0, TIMER_REFRESH_SECONDS);
+                hud.sync(state).unwrap();
+                hud.update().unwrap();
+            }
+        };
+        run(&mut clock, &state);
+        assert!(clock.shown());
+        let time = ["mcTextTimer", "mcTimer", "labelText"];
+        assert_eq!(text(&clock, &time), ":30");
+        state.timer_text = "09".into();
+        run(&mut clock, &state);
+        assert_eq!(text(&clock, &time), ":09");
+
+        // A follow mission shows the distance there, red from 0.6 of the limit.
+        let mut state = ChallengeHudState { distance: DistanceHud { metres: 12.9, limit: 60.0, ..Default::default() }, ..Default::default() };
+        state.show(Component::DistanceMeter, true);
+        let mut meter = load(Component::Timer);
+        run(&mut meter, &state);
+        assert_eq!(text(&meter, &time), "12 m");
+        state.show(Component::DistanceMeter, false);
+        run(&mut meter, &state);
+        assert!(!meter.shown());
     }
 }

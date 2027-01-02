@@ -719,7 +719,7 @@ pub(crate) fn environment(
     let chasers = groups.as_ref().and_then(|g| g.0.get(&PLAYER_TARGET_BASE)).map_or(0, |g| g.chasers.len())
         + minds.iter().filter(|m| m.brain.first.guard.chasing).count();
     let challenge = challenges.is_some_and(|c| c.run.is_some() || c.tutorial.is_some())
-        || ftl.is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some() || f.activity.is_some())
+        || ftl.is_some_and(|f| f.busy())
         || contests.is_some_and(|c| c.run.is_some()) || races.is_some_and(|r| r.run.is_some());
     if chasers > 0 || host.env.chase.is_some() || host.env.chase_cooldown > 0.0 {
         let requests = host.env.chase(chasers, caught, challenge, &library.chase_music(), done, time.delta_secs());

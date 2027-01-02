@@ -14,9 +14,9 @@ Everything here is in the `hails-additions` build, and the [release notes](https
 | Its own skater, riding and sounds | Yes | Yes | Yes |
 | Its own score display and menus | Yes | Yes | Yes |
 | People on the streets | Early | Early | Yes |
-| Traffic | Not yet | Early | Yes |
-| Career and challenges | Not tested | Not tested | Yes, still growing |
-| Music and speech | Not yet | Not yet | Yes |
+| Traffic | Early | Early | Yes |
+| Career and challenges | Early | Not tested | Yes, still growing |
+| Music and speech | Early | Early | Yes |
 | DLC | Not yet | Not yet | Yes |
 | Example mods | Not yet | Not yet | Yes |
 
@@ -34,7 +34,7 @@ More: [installing](installing.md), [the launcher](hails-additions/63-launcher-ga
   <img src="images/screenshots/skate-heelflip.jpg" alt="A heelflip in San Vanelona, with the first Skate's score display" width="500">
 </p>
 
-**Very early.** Skate around San Vanelona as the first game's skater, with its light, sounds, score display and menus. People walk the sidewalks and cross at the crosswalks, cars drive on the roads, and security guards patrol the places where you're not supposed to skate: they warn you, then they chase you. The soundtrack plays, and so do the DJs and the garage band around the city. The challenges are in but not tested. Some things will look or feel wrong.
+**Very early.** Skate around San Vanelona as the first game's skater, with its light, sounds, score display and menus. People walk the sidewalks and cross at the crosswalks, cars drive on the roads, and security guards patrol the places where you're not supposed to skate: they warn you, then they chase you. The soundtrack plays, and so do the DJs and the garage band around the city. The story has started: 32 films (press **RB**, then **Y**), lessons, follow missions, pro challenges, death races, jams, best trick contests and games of S.K.A.T.E. against Shingo, Eric and the pros. Local skaters ride around the city too. All of this is fresh and barely played. Some things will look or feel wrong.
 
 How to start it: [Installing: the details](installing.md#skate-2-and-skate). More: [how it works and what's missing](hails-additions/65-other-skate-games.md)
 

@@ -27,11 +27,13 @@ pub(crate) struct CentralMessage {
     /// (0 red, 1 blue), the screen event 13 (`mTeamMessage`); hidden by the screen event 14 after
     /// [`TEAM_DISPLAY_SECONDS`].
     pub team: Option<i32>,
+    /// One more line below the text: a trick's name ids, or words.
+    pub below: Option<String>,
 }
 
 impl CentralMessage {
     pub(crate) fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into(), style: 0, audio_hook: 0, seconds: None, modified: false, args: None, localize_args: false, team: None }
+        Self { text: text.into(), style: 0, audio_hook: 0, seconds: None, modified: false, args: None, localize_args: false, team: None, below: None }
     }
     pub(crate) fn modified(text: impl Into<String>) -> Self {
         Self { modified: true, ..Self::new(text) }
@@ -84,6 +86,10 @@ pub struct Runtime {
     pub vm: Vm,
     pub bindings: Bindings,
     controller: usize,
+    /// The first Skate's message clip and its label: its movie has no class, `hud/hudbase` drives it (doc 65).
+    first: Option<(usize, usize)>,
+    /// The text id it shows now.
+    first_id: String,
     /// The shown message's time on screen and its limit (retail `+0xBC` / `+0xC0`); `None` = nothing up.
     shown: Option<(f32, f32)>,
     /// The same for the modified slot (retail `+0x164`).
@@ -235,8 +241,14 @@ impl Runtime {
         bindings.movie.classes.extend(classes);
         vm.begin_update();
         bindings.movie.initialize(&mut vm)?;
-        let mut runtime = Self { vm, bindings, controller: usize::MAX, shown: None, modified: None, team: None };
+        let mut runtime = Self { vm, bindings, controller: usize::MAX, first: None, first_id: String::new(), shown: None, modified: None, team: None };
         runtime.drain()?;
+        if let Some(clip) = runtime.child(runtime.bindings.movie.root, &["mcMessageText"]) {
+            if let Some(label) = runtime.child(clip, &["mcText2", "mcTextStringWhite", "labelText"]) {
+                runtime.first = Some((clip, label));
+                return Ok(runtime);
+            }
+        }
         let Value::Object(controller) = runtime.vm.get(runtime.bindings.movie.root, "screen") else {
             return Err("Central HUD controller was not constructed".into());
         };
@@ -244,6 +256,30 @@ impl Runtime {
         runtime.vm.call_method(controller, "Show", vec![Value::Bool(true)], &mut runtime.bindings)?;
         runtime.drain()?;
         Ok(runtime)
+    }
+
+    fn child(&self, from: usize, path: &[&str]) -> Option<usize> {
+        path.iter().try_fold(from, |at, name| match self.vm.get(at, name) {
+            Value::Object(next) => Some(next),
+            _ => None,
+        })
+    }
+
+    /// hudbase's ShowCentralMessage: the centered text in white, or red for style 1, then the clip's intro.
+    fn show_first(&mut self, text: &str, style: i32, intro: bool) -> Result<(), String> {
+        let Some((clip, label)) = self.first else { return Ok(()) };
+        self.vm.begin_update();
+        let colour = if style == 1 { SCREEN_MANAGER_COLOURS[1].1 } else { f64::from(0xFFFFFF) };
+        for (key, value) in [("text", Value::Text(text.into())), ("autoSize", Value::Text("center".into())), ("textColor", Value::Number(colour))] {
+            self.vm.set(label, key, value)?;
+            self.bindings.property_changed(&mut self.vm, label, key)?;
+        }
+        if intro { self.play_first(clip, "intro") } else { self.drain() }
+    }
+
+    fn play_first(&mut self, clip: usize, frame: &str) -> Result<(), String> {
+        self.bindings.call(&mut self.vm, clip, "gotoAndPlay", vec![Value::Text(frame.into())])?;
+        self.drain()
     }
 
     fn drain(&mut self) -> Result<(), String> {
@@ -278,8 +314,21 @@ impl Runtime {
         } else {
             a.clone()
         });
-        let text = if known { format_message(&assets.localize(&message.text), args.as_deref()) } else { format!("#{}", message.text) };
+        let mut text = if known { format_message(&assets.localize(&message.text), args.as_deref()) } else { format!("#{}", message.text) };
+        if let Some(below) = &message.below {
+            text = format!("{text}^^{}", crate::apt_text::localize_trick(below, Some(assets)));
+        }
         let timer = Some((0.0, message.seconds.unwrap_or(DISPLAY_SECONDS)));
+        if self.first.is_some() {
+            let text = text.strip_prefix('#').unwrap_or(&text).to_owned();
+            // The same line with another number (a countdown) changes in place.
+            let again = self.shown.is_some() && message.args.is_some() && self.first_id == message.text;
+            self.first_id.clone_from(&message.text);
+            self.show_first(&text, message.style, !again)?;
+            self.bindings.text = text;
+            self.shown = timer;
+            return Ok(());
+        }
         let state = if let Some(team) = message.team {
             self.bindings.team_text = text;
             self.bindings.team_index = team;
@@ -331,9 +380,13 @@ impl Runtime {
             }
             *timer = None;
             self.vm.begin_update();
+            hid = true;
+            if let Some((clip, _)) = self.first {
+                self.play_first(clip, "outro")?;
+                continue;
+            }
             self.vm.call_method(self.controller, "SetState", vec![Value::Number(state)], &mut self.bindings)?;
             self.drain()?;
-            hid = true;
         }
         Ok(hid)
     }
@@ -397,6 +450,42 @@ mod tests {
         }
         assert!(!hud.tick(TEAM_DISPLAY_SECONDS - 0.5).unwrap(), "still up before 4 s");
         assert!(hud.tick(0.5).unwrap() && !hud.showing(), "hidden at 4 s");
+    }
+
+    /// The first Skate's message clip (`SKATE1_ASSET_ROOT`, a HUD export with its centralhud movie).
+    #[test]
+    fn the_first_skates_messages_show_and_leave() {
+        let Some(root) = std::env::var_os("SKATE1_ASSET_ROOT").map(std::path::PathBuf::from) else { return };
+        let Ok(bytes) = std::fs::read(root.join("private/hud/runtime/hudcentral.json")) else {
+            eprintln!("skipped: no hudcentral.json in this export");
+            return;
+        };
+        let mut hud = Runtime::load(&serde_json::from_slice(&bytes).unwrap(), &[]).unwrap();
+        let (clip, label) = hud.first.expect("the first Skate's clip");
+        let frame = |hud: &Runtime| hud.vm.get(clip, "_currentframe").number();
+        hud.show(&CentralMessage { style: 1, ..CentralMessage::new("ID_MISSION_CHALLENGE_FAILED") }).unwrap();
+        assert_eq!(hud.vm.get(label, "text").text(), "CHALLENGE FAILED!");
+        assert_eq!(hud.vm.get(label, "textColor").number(), SCREEN_MANAGER_COLOURS[1].1);
+        let before = frame(&hud);
+        for _ in 0..30 {
+            hud.update().unwrap();
+        }
+        assert!(hud.showing() && frame(&hud) != before, "the intro plays");
+        assert!(hud.tick(DISPLAY_SECONDS).unwrap() && !hud.showing());
+        for _ in 0..60 {
+            hud.update().unwrap();
+        }
+        hud.show(&CentralMessage::new("ID_MISSION_COUNTDOWN_GO")).unwrap();
+        assert_eq!(hud.vm.get(label, "text").text(), "Go!");
+        let back = |n: &str| CentralMessage { args: Some(n.into()), ..CentralMessage::new("ID_COMMON_MISSION_LEFT_AREA_WARNING") };
+        hud.show(&back("5")).unwrap();
+        assert_eq!(hud.vm.get(label, "text").text(), "Return to Challenge Area: 5");
+        for _ in 0..30 {
+            hud.update().unwrap();
+        }
+        let before = frame(&hud);
+        hud.show(&back("4")).unwrap();
+        assert_eq!((hud.vm.get(label, "text").text(), frame(&hud)), ("Return to Challenge Area: 4".into(), before), "the number changes, the clip stays");
     }
 
     #[test]

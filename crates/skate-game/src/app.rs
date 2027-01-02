@@ -267,10 +267,13 @@ pub(crate) fn build(
     crate::ftl_host::register(&mut app);
     app.add_plugins(crate::course_hulls::CourseHullsPlugin);
     crate::one_up_host::register(&mut app);
+    crate::skate_game_host::register(&mut app);
     crate::hom_host::register(&mut app);
     crate::activity_host::register(&mut app);
     crate::oob_static::register(&mut app);
     crate::career::install(&mut app);
+    crate::skate1_career::install(&mut app);
+    crate::skate1_films::install(&mut app);
     crate::visual_indicators::install(&mut app);
     app.add_plugins(crate::multiplayer::MultiplayerPlugin);
     app.add_plugins(crate::scoring_hud::ScoringHudPlugin);

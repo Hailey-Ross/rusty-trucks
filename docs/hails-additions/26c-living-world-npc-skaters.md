@@ -1241,3 +1241,8 @@ Fix 23 rule, now the NOT RETAIL [`FacingRule::PerNode`] mod option: the drawn sk
 ### Test spawn latch
 
 Retail facing rule (fix 23 corrected, [`FacingRule::RidingEntry`], a mod option until the stance mirror lands): spawn latch. The character spawns with the node world frame ([code] `sub_8245C548` -> `sub_82453C58`, the path frame on a riding node) and the flip latches on that first riding entry ([code] `sub_8246A700`: `dot(recorded skater row 2, character row 2) < 0`). A recorder riding switch at the spawn node (skater frame turned round, board forward) sets the flip; the drawn skater is the recorded frame turned 180 deg about up (rows 0 and 2 negated, [code] `sub_8246B358`). Spawned in the air, retail's first update sees the takeoff edge (b354); off board, nothing is latched; on the ground the same test is a stand-in.
+
+## Where the skaters are, for mods
+
+`sdk.world.npc_skaters(key)` (ours, capability `npc_skaters` 1) asks for the skaters around; `sdk.commands.result(key).value` is
+then a list of `{id, character, position, forward}`, with the id of their `living_world` events.

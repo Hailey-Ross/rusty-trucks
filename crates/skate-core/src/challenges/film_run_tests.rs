@@ -405,3 +405,40 @@ fn a_replay_is_judged_on_its_killed_it_goals() {
     plain.handle(own);
     assert_eq!(plain.result(), Flow::Win, "a row without kill goals is owned again");
 }
+
+#[test]
+fn the_first_skates_films_end_on_a_bail_and_its_first_one_lasts_the_whole_clock() {
+    let own = |full_time| FilmRun::new(Params { simul_play: true, total_film_time: 2.0, ends_on_loss: true, full_time,
+        allow_player_bail: false, ..Params::retail(Kind::Film) });
+    let mut run = own(false);
+    to_running(&mut run);
+    run.handle(Event::Wipeout);
+    tick_until(&mut run, State::EndOptions, 600);
+
+    let mut run = own(true);
+    to_running(&mut run);
+    let clock = run.clock_ticks().expect("a film has a clock");
+    for _ in 0..30 {
+        run.tick();
+    }
+    assert_eq!(run.clock_ticks(), Some(clock - 30), "the HUD clock counts down");
+    run.handle(Event::AllObjectivesComplete { killed: false });
+    for _ in 0..30 {
+        run.tick();
+    }
+    assert_eq!(run.state(), State::ChallengeRunning, "the goals are met, the clock is not out");
+    let mut out = Vec::new();
+    for _ in 0..600 {
+        out.extend(run.tick());
+    }
+    assert_ne!(run.state(), State::ChallengeRunning);
+    assert!(out.contains(&Command::Speech(Speech::Succeed)) && !out.contains(&Command::CentralMessage(Message::TimeUp)));
+}
+
+#[test]
+fn leaving_the_area_a_film_has_to_stay_in_loses_it() {
+    let mut run = FilmRun::new(Params { ends_on_loss: true, ..Params::retail(Kind::Film) });
+    to_running(&mut run);
+    assert!(run.handle(Event::LeftArea).contains(&Command::CentralMessage(Message::ChallengeFailed)));
+    assert_ne!(run.state(), State::ChallengeRunning);
+}

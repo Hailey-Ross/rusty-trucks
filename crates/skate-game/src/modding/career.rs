@@ -8,8 +8,8 @@ use bevy::prelude::*;
 use serde_json::{json, Value};
 
 pub(super) fn snapshot(world: &World) -> Value {
-    let Some(state) = world.get_resource::<CareerState>() else { return json!({"on": false}) };
-    let Some(data) = state.data.as_ref() else { return json!({"on": false}) };
+    let Some(state) = world.get_resource::<CareerState>() else { return json!({"on": false, "story": crate::skate1_career::snapshot(world)}) };
+    let Some(data) = state.data.as_ref() else { return json!({"on": false, "story": crate::skate1_career::snapshot(world)}) };
     let c = &state.career;
     let milestones = skate_core::career::milestones::milestones(&data.progression);
     let facts = skate_core::career::milestones::facts(c, &data.progression);

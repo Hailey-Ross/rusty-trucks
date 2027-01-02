@@ -143,6 +143,9 @@ impl Running<'_> {
         if let Some(run) = &o.one_up {
             return Some(RowTitle::new(run.data.title_id.as_ref(), run.data.title.as_ref()));
         }
+        if let Some(run) = &o.skate_game {
+            return Some(RowTitle::new(run.data.title_id.as_ref(), run.data.title.as_ref()));
+        }
         let data = o.run.as_ref().map(|s| &s.data).or_else(|| o.hom.as_ref().map(|s| &s.data))
             .or_else(|| o.activity.as_ref().map(|s| &s.data))?;
         Some(RowTitle::new(data.title_id.as_ref(), data.title.as_ref()))

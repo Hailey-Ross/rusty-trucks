@@ -114,6 +114,17 @@ pub(crate) struct BankedSequence {
     pub tricks: [u16; SEQUENCE_CATEGORIES],
     /// An air of the sequence landed with body flips (retail `didFlip` from `Trick.GetCompletedAirNumFlips`).
     pub flipped: bool,
+    /// The first completed trick, when it was an air or a flip (the first Skate's `FirstScorableId`).
+    pub first: Option<FirstTrick>,
+}
+
+/// The trick a line began with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FirstTrick {
+    pub id: usize,
+    pub half_turns: i32,
+    /// Taken off in switch.
+    pub switch: bool,
 }
 
 /// Trick categories counted per sequence (catalog categories 0..13).
@@ -161,6 +172,8 @@ pub(crate) struct Runtime {
     air_grab_time: f32,
     air_rise: f32,
     air_gaps: skate_core::scoring::gap::AirGaps,
+    /// The powerslides that ended well this frame, by length (m).
+    completed_slides: Vec<f32>,
     completed_airs: Vec<skate_core::challenges::contest_run::CompletedAir>,
     /// Grind lengths committed this frame (82DA9B08 counted branch: P+0x3927, the grind tracker's distance P+0x38F0).
     completed_grinds: Vec<f32>,
@@ -189,9 +202,13 @@ pub(crate) struct Runtime {
     logged: Vec<usize>,
     seq_tricks: [u16; SEQUENCE_CATEGORIES],
     seq_flipped: bool,
+    /// None until the line has a trick; then whether it can be copied.
+    seq_first: Option<Option<FirstTrick>>,
     /// The manual held now: (tail, seconds held).
     manual: Option<(bool, f32)>,
     trick_name: String,
+    /// Trick names as the first Skate writes them.
+    first_names: bool,
     display_base: String,
     display_spin_degrees: i32,
     trick_seq: u32,
@@ -231,6 +248,10 @@ impl Runtime {
         self.body_flip_count.unsigned_abs()
     }
 
+    pub(crate) fn with_first_names(self, first_names: bool) -> Self {
+        Self { first_names, ..self }
+    }
+
     pub fn load(data: &Collections) -> Result<Self, String> {
         Ok(Self {
             data: ScoringData::load(data)?,
@@ -263,6 +284,7 @@ impl Runtime {
             air_grab_time: 0.,
             air_rise: 0.,
             air_gaps: Default::default(),
+            completed_slides: Vec::new(),
             completed_airs: Vec::new(),
             completed_grinds: Vec::new(),
             landing_countdown: 0,
@@ -282,9 +304,10 @@ impl Runtime {
             logged: Vec::new(),
             seq_tricks: [0; SEQUENCE_CATEGORIES],
             seq_flipped: false,
+            seq_first: None,
             manual: None,
             trick_name: String::new(),
-            display_base: String::new(), display_spin_degrees: 0,
+            first_names: false, display_base: String::new(), display_spin_degrees: 0,
             trick_seq: 0,
             landing_seq: 0,
             landed_trick: String::new(),
@@ -312,6 +335,11 @@ impl Runtime {
     pub(crate) fn sequence_score(&self) -> f32 {
         self.sequence_score
     }
+    /// A trick's name as the first Skate writes it, for a rider in their own stance.
+    pub(crate) fn trick_label(&self, id: usize, half_turns: i32) -> String {
+        display::compose_first(&self.data, Some(id), half_turns.abs(), 0, false, false).0
+    }
+
     /// The sequences banked since the last call (retail cMsgSequenceComplete, research b841; challenges.rs).
     pub(crate) fn take_banked(&mut self) -> Vec<BankedSequence> {
         std::mem::take(&mut self.banked)
@@ -319,6 +347,9 @@ impl Runtime {
     /// The score steps' positive awards since the last call (cMsgPointsAwarded, 82DF0878).
     pub(crate) fn take_awarded(&mut self) -> Vec<i32> {
         std::mem::take(&mut self.awarded)
+    }
+    pub(crate) fn take_completed_slides(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.completed_slides)
     }
     /// The airs that ended landed since the last call (the completed-air record; contest air rounds).
     pub(crate) fn take_completed_airs(&mut self) -> Vec<skate_core::challenges::contest_run::CompletedAir> {
@@ -423,8 +454,13 @@ impl Runtime {
             let (held, distance) = if keep_metric { (0., 0.) } else { (self.held[slot], self.distance[slot]) };
             self.stat_events.push(StatEvent::TrickEnd { id: carrier.scorable.id, success: complete, announced: carrier.announced, held, distance });
             if complete {
+                if skate_core::scoring::catalog::category(carrier.scorable.id as i16) == Some(skate_core::scoring::catalog::POWERSLIDE) && self.completed_slides.len() < 64 {
+                    self.completed_slides.push(distance);
+                }
                 // 82DA5F98: only a valid carrier completes, and one completed before its announcement posts nothing.
                 if carrier.complete(self.data.unannounced_factor) && !carrier.unannounced {
+                    self.seq_first.get_or_insert((self.collector == Collector::Air && matches!(carrier.scorable.score_type, 1 | 2))
+                        .then_some(FirstTrick { id: carrier.scorable.id, half_turns: self.spin_turns, switch: self.air_stance[0] }));
                     if let Some(c) = self.seq_tricks.get_mut(carrier.scorable.score_type) {
                         *c = c.saturating_add(1);
                     }
@@ -903,17 +939,14 @@ impl Runtime {
             } else {
                 [f.switch, f.fakie]
             };
-            let (name, stance) = display::compose(
-                &self.data,
-                self.display_id,
-                self.spin_turns,
-                self.body_flip_count,
-                switch,
-                fakie,
-                f.regular,
-            );
-            self.display_base = display::compose(&self.data, self.display_id, 0, 0,
-                switch, fakie, f.regular).0;
+            let compose = |turns, flips| if self.first_names {
+                display::compose_first(&self.data, self.display_id, turns, flips, switch, fakie)
+            } else {
+                display::compose(&self.data, self.display_id, turns, flips, switch, fakie, f.regular)
+            };
+            let (name, stance) = compose(self.spin_turns, self.body_flip_count);
+            let (base, _) = compose(0, 0);
+            self.display_base = base;
             self.display_spin_degrees = self.spin_turns * 180;
             self.trick_name = name;
             self.stance = stance;
@@ -1046,9 +1079,9 @@ impl Runtime {
                     tricks: self.seq_tricks.iter().map(|n| u32::from(*n)).sum() });
             }
             if self.banked.len() < BANKED_CAP {
-                self.banked.push(BankedSequence { score: self.sequence_score as i32, wiped_out: bailout, tricks: self.seq_tricks, flipped: self.seq_flipped });
+                self.banked.push(BankedSequence { score: self.sequence_score as i32, wiped_out: bailout, tricks: self.seq_tricks, flipped: self.seq_flipped, first: self.seq_first.flatten() });
             }
-            (self.seq_tricks, self.seq_flipped) = ([0; SEQUENCE_CATEGORIES], false);
+            (self.seq_tricks, self.seq_flipped, self.seq_first) = ([0; SEQUENCE_CATEGORIES], false, None);
             bevy::log::info!(target: "scoring", "SCORING_BANK tick={} state={} raw={} applied_multiplier={} reward={} next_multiplier={} line={} line_expired={} bail={} teleport={}", f.tick, f.state, raw_reward, applied_multiplier, self.sequence_score, self.session.combo.multiplier, self.session.holder.snapshot.line, self.session.line.expired, bailout, f.teleported);
             if !bailout
                 && !f.teleported

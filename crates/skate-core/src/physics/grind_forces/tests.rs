@@ -7,11 +7,12 @@ fn near(a: f32, b: f32) { assert!((a - b).abs() < 0.0001, "{a} != {b}"); }
 
 #[test]
 fn material_and_geometry_are_independent_and_support_is_not_the_grind_normal() {
-    assert_eq!(material_multiplier(13), material_multiplier(2));
-    assert_eq!(material_multiplier(999), 1.3);
+    assert_eq!(material_multiplier(13, MATERIAL_13), material_multiplier(2, MATERIAL_13));
+    assert_eq!(material_multiplier(13, 1.3), 1.3);
+    assert_eq!(material_multiplier(999, MATERIAL_13), 1.3);
     for (kind, strength) in [(0, 50.0), (1, 40.0), (2, 30.0), (99, 30.0)] {
         let force = friction([4.0, 9.0, 0.0, 0.0], Y, [0.0, 0.25, 0.0, 0.0],
-            0.5, true, material_multiplier(4), kind, [50.0, 40.0, 30.0]);
+            0.5, true, material_multiplier(4, MATERIAL_13), kind, [50.0, 40.0, 30.0]);
         near(force[0], -0.25 * 0.5 * 1.9 * 0.6 * strength * 0.48);
         near(force[1], 0.0);
     }

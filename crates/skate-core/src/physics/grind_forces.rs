@@ -118,10 +118,14 @@ fn reciprocal(value: f32) -> f32 {
 }
 
 
+/// Skate 3's multiplier for material 13; the older games have no case for it (first Skate 0x8268F2D0).
+pub const MATERIAL_13: f32 = 1.7;
+
 ///82D3FD88's material switch. S3 adds material13 to S2's material2 case.
-pub fn material_multiplier(material: u32) -> f32 {
+pub fn material_multiplier(material: u32, material_13: f32) -> f32 {
     match material {
-        2 | 13 => 1.7,
+        2 => 1.7,
+        13 => material_13,
         3 => 2.6,
         4 => 0.6,
         5 => 4.0,

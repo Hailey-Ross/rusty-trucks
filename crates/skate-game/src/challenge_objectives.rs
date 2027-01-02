@@ -576,6 +576,19 @@ impl DataObjectives {
         }
     }
 
+    pub(crate) fn record_powerslide(&mut self, length: f32) {
+        self.group.record_powerslide(length);
+    }
+
+    /// A landed air into the first Skate's film measures.
+    pub(crate) fn record_tweak(&mut self, stick: f32) {
+        self.group.record_tweak(stick);
+    }
+
+    pub(crate) fn record_landed_air(&mut self, air: &skate_core::challenges::contest_run::CompletedAir) {
+        self.group.record_landed_air(air);
+    }
+
     /// An air's ObjectiveContextual records into every active objective (82C74738 -> 82C74C40).
     pub(crate) fn record_contextual(&mut self, records: &[skate_core::challenges::objectives::Contextual]) {
         self.group.record_contextual(records);
@@ -719,6 +732,8 @@ pub(crate) struct FeedInput<'a> {
     pub grind_rail: Option<[u64; 2]>,
     pub time_to_grind: f32,
     pub board_adjust: u32,
+    /// A security guard runs after the player.
+    pub chased: bool,
     /// Wipeout.IsWipeoutOver ([`wipeout_over`]).
     pub wipeout_over: bool,
     /// cMsgWipeout's IsAPhysicsTeleport ([`physics_teleport`]): such a bail arms and clears nothing.
@@ -761,6 +776,8 @@ pub(crate) struct LiveFacts {
     pub push_off: PushOff,
     /// A gesture plays (its publication to MotionGraph +0xCE4, 8258FB30): Gesture.IsGesturing.
     pub gesturing: bool,
+    /// The line timer runs (`Trick.IsLineTimerOn`).
+    pub line_timer: bool,
     /// The last finished air's contextual records (the physics air collector, b1100).
     pub air_context: skate_core::challenges::context_set::AirRecords,
 }
@@ -791,6 +808,7 @@ pub(crate) fn live_facts(skater: &crate::physics::SkaterRuntime, raw: &crate::in
         push_off: PushOff { flag: skater.player_input.physical.skeleton.response_changed_605 != 0,
             score: skater.player_input.physical.skeleton.response_change_588 },
         gesturing: skater.animation.motion.gesture_publication.is_some(),
+        line_timer: skater.scoring.line_time() > 0.0,
         air_context: skater.air_context.last,
     }
 }
@@ -819,6 +837,7 @@ pub(crate) struct ObjectiveFeed {
     pending: Pending,
     /// The spin of the air in progress (half turns), kept for its landing (GetDegreesOfSpin).
     air_half_turns: u32,
+    air_tweak: f32,
     /// The body flips of the air in progress, kept for its landing (GetNumBodyFlips).
     air_flips: u32,
     /// The current manual's distance, m (speed integrated while it is held).
@@ -835,6 +854,7 @@ pub(crate) struct ObjectiveFeed {
     close_pending: bool,
     /// The air collector result last seen, so one air's records are recorded once.
     air_context_serial: u32,
+    line_timer: bool,
 }
 
 impl ObjectiveFeed {
@@ -854,6 +874,9 @@ impl ObjectiveFeed {
         self.last_state = input.state_id;
         if in_air(input.state_id) {
             self.air_half_turns = input.live.spin_half_turns;
+            if input.triggers.iter().any(|t| *t > 0.0) {
+                self.air_tweak = self.air_tweak.max(input.live.right_stick_x.abs()).max(input.right_stick_y.abs());
+            }
             self.air_flips = input.live.body_flips;
         }
         self.manual_distance = if input.manual.is_some() { self.manual_distance + input.live.speed * input.ticks as f32 / 60.0 } else { 0.0 };
@@ -900,6 +923,7 @@ impl ObjectiveFeed {
             push_off: input.live.push_off.flag && self.last_push_off != Some(input.live.push_off.score),
             push_off_score: input.live.push_off.score,
             gesturing: input.live.gesturing,
+            chased: input.chased,
         };
         if input.live.push_off.flag && input.ticks > 0 {
             self.last_push_off = Some(input.live.push_off.score);
@@ -922,11 +946,13 @@ impl ObjectiveFeed {
             // active objective before the message's evaluation.
             for g in groups.iter_mut() {
                 g.record_air(self.air_half_turns * 180, self.air_flips);
+                g.record_tweak(self.air_tweak);
                 if new_air_context {
                     g.record_contextual(air_context.as_slice());
                 }
             }
             self.air_half_turns = 0;
+            self.air_tweak = 0.0;
             self.air_flips = 0;
             messages.push(Message::AirCompleted);
         }
@@ -946,9 +972,18 @@ impl ObjectiveFeed {
         messages.extend((0..input.pushes).map(|_| Message::SkaterPushed));
         messages.extend(input.tricks.iter().map(|&key| Message::TrickDone { key }));
         messages.extend(input.markers.iter().map(|&used| if used { Message::MarkerUsed } else { Message::MarkerSet }));
+        // A line that lands with the timer running joins it; the timer's end drops what it held.
+        let timer = input.live.line_timer;
+        let edge = timer != std::mem::replace(&mut self.line_timer, timer);
+        if edge && timer {
+            messages.push(Message::LineTimer { on: true });
+        }
         for &(score, dirty) in input.banked {
             messages.push(Message::SequenceComplete { score, clean: !dirty });
             messages.push(Message::SequenceBegin);
+        }
+        if edge && !timer {
+            messages.push(Message::LineTimer { on: false });
         }
         messages.extend(input.awarded.iter().map(|&score| Message::PointsAwarded { score }));
         let mut events = Vec::new();

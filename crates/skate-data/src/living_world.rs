@@ -189,9 +189,15 @@ pub fn skater_characters(json: &[u8]) -> Result<Vec<SkaterCharacter>, LivingWorl
             capabilities: [capability("Hash_E01079D1A094B0C0"), capability("Hash_AACEBDA7CA734319"), capability("Hash_C36E34B4C619E868")],
             community: c["community"].as_bool().unwrap_or(false),
             save_slot: save_slot.flatten(),
+            unlock: c["unlock"].as_str().map(str::to_ascii_lowercase),
         });
     }
     Ok(out)
+}
+
+/// How far apart free skaters start (meters) where the game's data says so; else Skate 3's distance holds.
+pub fn skater_start_distance(json: &[u8]) -> Option<f32> {
+    serde_json::from_slice::<Value>(json).ok()?["start_distance"].as_f64().map(|d| d as f32)
 }
 
 /// `ai_skater_profiles` field of the regular-stance table (flips + ollie; runtime profile +0,

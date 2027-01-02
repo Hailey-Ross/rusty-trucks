@@ -1462,7 +1462,7 @@ pub(crate) fn simulate(
                             if at_end {
                                 super::npc_skaters::fill_others(order, npc.id, others, in_use);
                                 let profile = super::npc_skaters::npc_trick_profile(&state.npc.tricks, &settings.skater_trick_profiles, &npc.character, npc.profile.as_deref());
-                                let tricks = skate_core::living_world::npc_tricks::TrickContext { mode: settings.npc_tricks.mode, params: settings.npc_tricks.params, profile: profile.as_deref(), seed: npc.seed, slot_tricks: state.npc.tricks.slot_tricks_for(&npc.character) };
+                                let tricks = skate_core::living_world::npc_tricks::TrickContext { mode: super::npc_skaters::NpcRaceClock::trick_mode(race, settings.npc_tricks.mode), params: settings.npc_tricks.params, profile: profile.as_deref(), seed: npc.seed, slot_tricks: state.npc.tricks.slot_tricks_for(&npc.character) };
                                 let ctx = skate_core::living_world::replay::BranchContext { position: pos, forward: heading, speed: speed.abs(), players, others, in_use, preferred_skill: -1, online: observers.online, chain: line_chain, tricks, body: replay.body_gate, valid_lines: valid.as_ref().and_then(|v| v.per_character.get(&npc.character)).map(Vec::as_slice) };
                                 out.clear();
                                 // The path filter hides the other lines from the search (82458860 skips them, b972 / 82458968).
@@ -1750,7 +1750,7 @@ pub(crate) fn simulate(
                 let (landing_skill, world_tick) = (state.npc.tricks.landing_of(state.npc.tricks.profile_name(&npc.character, npc.profile.as_deref())), state.world.tick());
                 // Every simulated skater's own banked sequences (cMsgSequenceComplete per skater; contests score them).
                 for s in sim.body.runtime.scoring.take_banked() {
-                    events.write(super::npc_skaters::NpcSkaterEvent::SequenceComplete { id: npc.id, score: s.score, wiped_out: s.wiped_out, tricks: s.tricks, flipped: s.flipped });
+                    events.write(super::npc_skaters::NpcSkaterEvent::SequenceComplete { id: npc.id, score: s.score, wiped_out: s.wiped_out, tricks: s.tricks, flipped: s.flipped, first: s.first });
                 }
                 for air in sim.body.runtime.scoring.take_completed_airs() {
                     events.write(super::npc_skaters::NpcSkaterEvent::AirCompleted { id: npc.id, air });

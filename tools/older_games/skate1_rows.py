@@ -132,6 +132,8 @@ NEUTRAL = {
         'Hash_9B941C683F390916': flat(16, 0.0), 'Hash_3099C9CC4360A049': 0.0},
     # One truck on the ground does not weaken a manual's correction (0x8265D568).
     ('physics_manual', 'default'): {'OneContactScale': 1.0},
+    # The program has no case for surface 13, so it takes the common friction (0x8268F2D0).
+    ('physics_grinds', 'default'): {'Material13Friction': 1.3},
     ('physics_animation', 'default'): {
         'ScaleQuicknessAtSpeed': ONE, 'HookSoftDmp': 0.0, 'LandingOnDeckBLendVsTime': OFF},
     ('physics_biped', 'default'): {

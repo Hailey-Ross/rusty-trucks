@@ -35,6 +35,8 @@ pub struct SkaterCharacter {
     pub community: bool,
     /// A teammate stand-in: it joins the pool only while this save skater slot has a look (82461550, b977).
     pub save_slot: Option<u32>,
+    /// The career's name for a rider who joins the pool once it has brought them (the first Skate); None = always.
+    pub unlock: Option<String>,
 }
 
 /// What the game provides about lines and characters (the loaded tiles, the roster).
@@ -45,9 +47,13 @@ pub trait SkaterWorld {
     fn slot_filled(&self, _slot: u32) -> bool {
         false
     }
+    /// Whether the career has brought this rider.
+    fn unlocked(&self, _rider: &str) -> bool {
+        false
+    }
     /// The pool predicate's gate (82461550): a teammate row only while its slot is filled.
     fn eligible(&self, character: &SkaterCharacter) -> bool {
-        character.save_slot.is_none_or(|s| self.slot_filled(s))
+        character.save_slot.is_none_or(|s| self.slot_filled(s)) && character.unlock.as_ref().is_none_or(|u| self.unlocked(u))
     }
     /// Whether a character may ride a line (`sub_82456970`, used by the spawn `sub_8245C018` / `sub_8245B068`, the
     /// branches and the line-end search; b159 / b675): the line's allowed-skater bit for the character's pro index
@@ -65,9 +71,14 @@ pub struct SkaterData {
     pub characters: Vec<SkaterCharacter>,
     /// Save skater slots with a look (the game keeps it current from the career's look store).
     pub filled_slots: std::collections::BTreeSet<u32>,
+    /// Riders the career has brought (lower case).
+    pub unlocked: std::collections::BTreeSet<String>,
 }
 
 impl SkaterWorld for SkaterData {
+    fn unlocked(&self, rider: &str) -> bool {
+        self.unlocked.contains(rider)
+    }
     fn lines(&self) -> &[SkaterLine] {
         &self.lines
     }

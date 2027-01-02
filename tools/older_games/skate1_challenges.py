@@ -4,7 +4,9 @@
 A challenge is one `challenges` row of skater.vlt. Its places are in BAM.loc, its volumes in the city's own arenas, and
 what wins it is Lua beside the row (`entered_trick_boundary` / `sequencecomplete`), the same for every spot.
 """
+import functools
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -22,6 +24,9 @@ FAMILY = 'ownthespot_single'
 SETTINGS, STREAM, CITY = 'data/db/skater', 'data/content/world/stream', 'BAM'
 ENTERED, INSIDE = 'ObjectiveTrigger.EnteredVolume', 'ObjectiveTrigger.IsInVolume'
 SPOT_VOLUMES = 'Hash_%016X' % hash64('OTSSpotVolumes')
+LOCATIONS = 0xEB0009
+# Riders without a place of their own line up this far apart, along the world's Z (meters).
+APART = 5.0
 SEQUENCE, SEQUENCE_ENDS, TRIGGERS = 5, 1, 14   # eTriggerActivationMode, and the message byte that checks the row
 
 
@@ -44,8 +49,9 @@ def objective(key, district, scoring, spots):
         activation=SEQUENCE, triggers=[i == SEQUENCE_ENDS for i in range(TRIGGERS)])
 
 
-def challenge(data, key, locators, volumes, map_name, texts):
-    """One challenges.json row. `volumes` is {instance id: volume} of the city."""
+def challenge(data, key, locators, volumes, map_name, texts, scored=True):
+    """One challenges.json row. `volumes` is {instance id: volume} of the city. Without `scored` the boundary scores: the
+    script of such a challenge never asks for the row's own scoring boundary, and some name one that is not there."""
     fields = data.fields(shared.CHALLENGES_CLASS, key)
 
     def required(name, value):
@@ -57,7 +63,8 @@ def challenge(data, key, locators, volumes, map_name, texts):
         locator = data.text(required(name, field))
         if locator not in locators:
             raise ValueError(f'the {name} {locator or "(none)"} is not on the disc')
-        return dict(locator=locator, matrix=locators[locator])
+        matrix = spawn(locators, locator) if name == 'start' else locators[locator]
+        return dict(locator=locator, matrix=matrix)
 
     def volume(name, raw):
         district, label, instance = parse_trigger(bytes.fromhex(raw), data.binary)
@@ -68,7 +75,8 @@ def challenge(data, key, locators, volumes, map_name, texts):
     if shared._bool(fields.get(shared.DEBUG_ONLY)):
         raise ValueError('the game keeps it for debugging')
     district, boundary = volume('challenge boundary', required('challenge boundary', fields.get(shared.TRIGGER_BOUNDARY))['data'])
-    _, scoring = volume('scoring boundary', required('scoring boundary', fields.get(shared.SCORING_BOUNDARY))['data'])
+    _, scoring = (volume('scoring boundary', required('scoring boundary', fields.get(shared.SCORING_BOUNDARY))['data'])
+                  if scored else (district, boundary))
     items = ((fields.get(SPOT_VOLUMES) or {}).get('array') or {}).get('items') or []
     spots = [volume('spot volume', item)[1] for item in items]
     if not spots:
@@ -111,9 +119,53 @@ def read_challenges(game_root):
     return Vault(read_vault(settings, settings, ())['collections'], bytes(vault(settings)[1]))
 
 
+class Locators(dict):
+    """{name: matrix}; `grids` has the places riders start from, of the locators that list them."""
+    grids = {}
+
+
+def places(locators, name, riders):
+    """Where the riders who start at a locator stand, the player first."""
+    grid, at = getattr(locators, 'grids', {}).get(name) or (), locators[name]
+    first = grid[0] if grid else at
+    return [grid[n] if n < len(grid) else [*first[:3], [first[3][0], first[3][1], first[3][2] - APART * n, *first[3][3:]]]
+            for n in range(riders)]
+
+
+def spawn(locators, name):
+    return places(locators, name, 1)[0]
+
+
+def grids(assets):
+    """{locator: its places} from the location tables of the city's stream; the layout is Skate 3's."""
+    from tools.asset_pipeline.teleports import location_records, matrix, sections
+    found = {}
+    for raw in assets:
+        for base, _, _, _, _, kind in sections(raw):
+            if kind != LOCATIONS:
+                continue
+            count, _, _, start, _ = struct.unpack_from('>5I', raw, base)
+            names = {row['source_offset']: row['locator'] for row in location_records(raw)}
+            for at in range(base + start, base + start + count * 128, 128):
+                many, table = struct.unpack_from('>2I', raw, at + 96)
+                if many:
+                    found[names[at]] = [matrix(raw, base + table + n * 0x70).tolist() for n in range(many)]
+    return found
+
+
+@functools.lru_cache(maxsize=1)
 def read_locators(game_root):
     from tools.asset_pipeline.dlc import sim_locations
-    return dict(sim_locations((Path(game_root) / STREAM / f'{CITY}.loc').read_bytes()))
+    found = Locators(sim_locations((Path(game_root) / STREAM / f'{CITY}.loc').read_bytes()))
+    found.grids = grids(asset.data for asset in city(game_root))
+    return found
+
+
+def city(game_root):
+    for path in (TOOLS / 'vendor/utt', MAP_TOOLS):
+        if str(path) not in sys.path:
+            sys.path.insert(0, str(path))
+    return skate1_streams.load(Path(game_root) / STREAM, CITY)[0]
 
 
 def city_volumes(assets):
@@ -124,10 +176,7 @@ def city_volumes(assets):
 
 
 def read_volumes(game_root):
-    for path in (TOOLS / 'vendor/utt', MAP_TOOLS):
-        if str(path) not in sys.path:
-            sys.path.insert(0, str(path))
-    return city_volumes(skate1_streams.load(Path(game_root) / STREAM, CITY)[0])
+    return city_volumes(city(game_root))
 
 
 def convert(game_root, assets, work, map_name, report=print):

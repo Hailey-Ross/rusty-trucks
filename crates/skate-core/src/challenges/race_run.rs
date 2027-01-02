@@ -44,6 +44,19 @@ pub struct Params {
     pub lose_display_time: f32,
     /// A stored best under this does not count as a record.
     pub no_record_below: f32,
+    /// The first Skate's death races: a clock that every gate refills, instead of the time limit.
+    pub gates: Option<GateClock>,
+}
+
+/// docs/hails-additions/65-other-skate-games.md, "Death races".
+#[derive(Clone, Debug, PartialEq)]
+pub struct GateClock {
+    /// What the clock starts with, then what each gate of a lap adds.
+    pub seconds: Vec<f32>,
+    /// Gates a rider may leave out in all; one more is a loss.
+    pub max_missed: u32,
+    /// Each lap ends on the start line, which gives the first time again.
+    pub looping: bool,
 }
 
 impl Params {
@@ -68,6 +81,7 @@ impl Params {
             killed_display_time: 3.3,
             lose_display_time: 2.0,
             no_record_below: 1.0,
+            gates: None,
         }
     }
 }
@@ -147,6 +161,8 @@ pub struct RaceRun {
     best_time: f32,
     leg: usize,
     split: usize,
+    /// Gates left out so far ([`GateClock`]).
+    missed: u32,
     racing: bool,
     countdown_hud: bool,
     elapsed_ticks: i64,
@@ -178,6 +194,7 @@ impl RaceRun {
             best_time,
             leg: 0,
             split: 0,
+            missed: 0,
             racing: false,
             countdown_hud: false,
             elapsed_ticks: 0,
@@ -288,6 +305,7 @@ impl RaceRun {
                 self.timers = Timers::default();
                 (self.leg, self.split, self.elapsed_ticks, self.next_place) = (0, 0, 0, 1);
                 self.ahead.clear();
+                self.missed = 0;
                 (self.racing, self.countdown_hud, self.time, self.place, self.result) = (false, false, None, None, Flow::Lose);
                 (self.warning, self.limit, self.countdown, self.end_round, self.banner) = (None, None, None, None, None);
                 self.pass = None;
@@ -326,7 +344,10 @@ impl RaceRun {
                 out.push(Command::RaceStart);
                 self.pass = Some(self.timers.add_countdown(self.params.pass_refresh_time));
                 let p = &self.params;
-                if p.time_limit > 0.0 {
+                if let Some(seconds) = p.gates.as_ref().and_then(|g| g.seconds.first().copied()) {
+                    self.limit = Some(self.timers.add_countdown(seconds));
+                    out.push(Command::StartTimerHud { ticks: Timers::ticks(seconds) });
+                } else if p.time_limit > 0.0 {
                     if p.time_limit_warning < p.time_limit {
                         self.warning = Some(self.timers.add_countdown(p.time_limit - p.time_limit_warning));
                     } else {
@@ -388,7 +409,50 @@ impl RaceRun {
         }
     }
 
+    /// Gates left out so far.
+    pub fn missed_gates(&self) -> u32 {
+        self.missed
+    }
+
+    /// The gate rules before the progress: the ones left out, then the clock. False: too many were left out, it is over.
+    fn gate_entered(&mut self, volume: u64, out: &mut Vec<Command>) -> bool {
+        let Some(gates) = self.params.gates.clone() else { return true };
+        let lap = &self.params.splits[self.leg];
+        let here = lap.iter().skip(self.split).position(|&v| v == volume);
+        let (missed, i) = match here {
+            Some(n) => (n, self.split + n),
+            // Past the end of this lap, into the next one.
+            None => {
+                let next = self.params.splits.get(self.leg + 1).and_then(|l| l.iter().take(l.len() - 1).position(|&v| v == volume));
+                let Some(n) = next else { return true };
+                let missed = lap.len() - self.split + n;
+                (self.leg, self.split) = (self.leg + 1, 0);
+                out.push(Command::ShowGates { leg: self.leg });
+                (missed, n)
+            }
+        };
+        self.missed += missed as u32;
+        let line = i + 1 == self.params.splits[self.leg].len();
+        let given = if line { gates.looping.then(|| gates.seconds.first()).flatten() } else { gates.seconds.get(i + 1) };
+        if let (Some(&given), Some(left)) = (given, self.limit_ticks()) {
+            let seconds = left as f32 / TICKS_PER_SECOND + given;
+            self.timers.remove(self.limit.take().unwrap_or(TimerId(0)));
+            self.limit = Some(self.timers.add_countdown(seconds));
+            out.push(Command::StartTimerHud { ticks: Timers::ticks(seconds) });
+        }
+        if self.missed > gates.max_missed {
+            self.racing = false;
+            self.drop_heat_timers();
+            self.enter(State::KilledIt, out);
+            return false;
+        }
+        true
+    }
+
     fn split_entered(&mut self, volume: u64, out: &mut Vec<Command>) {
+        if !self.gate_entered(volume, out) {
+            return;
+        }
         let splits = &self.params.splits[self.leg];
         let Some(i) = splits.iter().enumerate().skip(self.split).filter(|&(_, &v)| v == volume).map(|(i, _)| i + 1).last() else { return };
         self.split = i;
@@ -885,5 +949,74 @@ mod tests {
         assert_eq!(s.check(&[(2, 1), (0, 0), (1, 0)], 0, 908), Some((1, TEAMMATE_PASSED_SPEECH)), "passed a teammate");
         assert!(!s.delay_ok);
         assert_eq!(s.check(&[(0, 0), (2, 1), (1, 0)], 0, 908), None, "passed an opponent: no line");
+    }
+
+    fn gate_race(seconds: Vec<f32>, max_missed: u32, laps: usize) -> RaceRun {
+        let mut p = Params::new(vec![vec![1, 2, 3]; laps], 0.0, 0.0, 0.0);
+        p.gates = Some(GateClock { seconds, max_missed, looping: laps > 1 });
+        let mut run = RaceRun::new(p, 0.0);
+        run.start();
+        for s in [1.5, 3.0] {
+            expire(&mut run, s);
+        }
+        assert_eq!(run.state(), State::RunHeat);
+        run
+    }
+
+    fn left(run: &RaceRun) -> f32 {
+        (run.limit_ticks().unwrap() as f32 / TICKS_PER_SECOND).round()
+    }
+
+    #[test]
+    fn every_gate_refills_the_clock_and_an_empty_clock_loses() {
+        let mut run = gate_race(vec![10.0, 6.0, 4.0], 100, 1);
+        assert_eq!(left(&run), 10.0);
+        expire(&mut run, 3.0);
+        run.handle(Event::TriggerEnter { volume: 1 });
+        assert_eq!(left(&run), 13.0);
+        run.handle(Event::TriggerEnter { volume: 1 });
+        assert_eq!(left(&run), 13.0, "a gate counts once");
+        let end = expire(&mut run, 13.5);
+        assert!(end.contains(&Command::TimeUpMessage));
+        assert_eq!((run.state(), run.time), (State::KilledIt, None));
+    }
+
+    #[test]
+    fn only_the_first_past_the_finish_wins_and_left_out_gates_are_counted() {
+        for (ahead, won) in [(0, true), (1, false)] {
+            let mut run = gate_race(vec![10.0, 6.0, 4.0], 100, 1);
+            for competitor in 1..=ahead {
+                run.handle(Event::OpponentFinished { competitor });
+            }
+            run.handle(Event::TriggerEnter { volume: 2 });
+            assert_eq!((run.missed_gates(), left(&run)), (1, 14.0), "gate 2 gives its own time only");
+            run.handle(Event::TriggerEnter { volume: 3 });
+            assert_eq!(run.result == Flow::Win, won);
+        }
+    }
+
+    #[test]
+    fn a_circuit_counts_its_laps_and_too_many_left_out_gates_end_it() {
+        let mut run = gate_race(vec![10.0, 6.0, 4.0], 2, 2);
+        for volume in [1, 2, 3] {
+            run.handle(Event::TriggerEnter { volume });
+        }
+        assert_eq!((run.leg, left(&run)), (1, 30.0), "the start line gives the first time again");
+        for volume in [1, 2, 3] {
+            run.handle(Event::TriggerEnter { volume });
+        }
+        assert_eq!(run.result, Flow::Win);
+        let mut run = gate_race(vec![10.0, 6.0, 4.0], 2, 2);
+        for volume in [1, 2] {
+            run.handle(Event::TriggerEnter { volume });
+        }
+        run.handle(Event::TriggerEnter { volume: 1 });
+        assert_eq!((run.leg, run.split, run.missed_gates()), (1, 1, 1), "past the start line into the next lap");
+        run.handle(Event::TriggerEnter { volume: 3 });
+        assert_eq!((run.missed_gates(), run.state()), (2, State::KilledIt), "two are allowed, and this was the last lap");
+        assert_eq!(run.result, Flow::Win);
+        let mut run = gate_race(vec![10.0, 6.0, 4.0], 1, 2);
+        run.handle(Event::TriggerEnter { volume: 3 });
+        assert_eq!((run.missed_gates(), run.state(), run.result), (2, State::KilledIt, Flow::Lose));
     }
 }

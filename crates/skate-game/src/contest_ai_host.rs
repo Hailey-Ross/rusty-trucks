@@ -28,6 +28,8 @@ pub(crate) struct Rider {
 
 pub(crate) struct ContestAi {
     pub riders: Vec<Rider>,
+    /// The riders do the tricks recorded on their runs (a game of S.K.A.T.E.), not ones of their own.
+    pub recorded: bool,
     lines: BTreeMap<[u8; 16], ReplayLine>,
     last_tick: Option<u64>,
 }
@@ -63,7 +65,7 @@ impl ContestAi {
         }).collect::<Vec<_>>();
         info!("SKATE_CONTEST {contest}: {} AI riders (id, row, slot) {:?} on {} lines", riders.len(),
             riders.iter().map(|r| (r.id, r.row.as_str(), r.slot)).collect::<Vec<_>>(), lines.len());
-        Some(Self { riders, lines, last_tick: None })
+        Some(Self { riders, recorded: false, lines, last_tick: None })
     }
 
     /// setup_round: AI.FilterPaths(CurRound.Paths), then AI.RepositionAI(id, StartLocation, id) + PinAI: rider n stands
@@ -124,7 +126,9 @@ impl ContestAi {
         let forward = [slot[2][0], slot[2][1], slot[2][2]];
         let ctx = BranchContext { position: point, forward, speed: 0.0, players: &[], others: placed, in_use,
             preferred_skill: -1, online: false, chain, tricks: Default::default(), body: None, valid_lines: valid };
-        let Some((line, _)) = choose_line_from(&self.lines, point, &ctx) else {
+        // One run alone is taken as it is, however far its start.
+        let only = valid.filter(|v| v.len() == 1).map(|v| (v[0], 0));
+        let Some((line, _)) = only.or_else(|| choose_line_from(&self.lines, point, &ctx)) else {
             warn!("SKATE_CONTEST rider {} ({}): no line for its start slot {point:?}; not spawned", r.id, r.row);
             return None;
         };
@@ -134,6 +138,15 @@ impl ContestAi {
         let hex: String = line.iter().map(|b| format!("{b:02x}")).collect();
         info!("SKATE_CONTEST rider {} ({}): slot {} npc {:?} line {hex} at {at:?}", r.id, r.row, r.slot, r.npc);
         Some(line)
+    }
+
+    /// The runs `paths` allows, each with the first trick recorded on it.
+    pub(crate) fn runs(&self, paths: &skate_core::challenges::path_filter::RoundPaths) -> Vec<([u8; 16], Option<skate_core::challenges::skate_run::Trick>)> {
+        let valid = paths.valid_lines(self.lines.keys());
+        self.lines.iter().filter(|(id, _)| valid.as_ref().is_none_or(|v| v.contains(id))).map(|(id, line)| {
+            let first = line.jumps.iter().find_map(|j| usize::try_from(j.trick).ok().map(|t| skate_core::challenges::skate_run::Trick { id: t, half_turns: j.spins.into() }));
+            (*id, first)
+        }).collect()
     }
 
     /// run_round: UnpinAI + StartPath.
@@ -169,6 +182,7 @@ impl ContestAi {
                 Ok(mut clock) => {
                     clock.moving = r.moving;
                     clock.scale = r.scale;
+                    clock.recorded = self.recorded;
                     if !r.moving {
                         clock.held += ticks * FRAMES_PER_TICK;
                     }

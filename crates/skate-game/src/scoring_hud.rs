@@ -113,6 +113,18 @@ struct ChallengeMovie {
     drew: usize,
 }
 
+/// The first Skate's movie of a challenge component, with its class movie as `controller`.
+pub(crate) fn first_movie(root: &std::path::Path, component: hud_challenge::Component) -> Option<Vec<u8>> {
+    let read = |name: &str| serde_json::from_slice::<serde_json::Value>(&std::fs::read(root.join("runtime").join(name)).ok()?).ok();
+    let (file, class) = component.first_file()?;
+    let mut movie = read(file)?;
+    movie["file"] = file.into();
+    if let Some(class) = class {
+        movie["controller"] = read(class)?;
+    }
+    serde_json::to_vec(&movie).ok()
+}
+
 impl ChallengeMovie {
     /// A fresh runtime, as at startup.
     fn reload(&mut self) {
@@ -382,7 +394,7 @@ fn setup(
         let mut challenge = Vec::new();
         let sounds = frontend_sounds(&config.asset_root);
         let sources: Vec<(hud_challenge::Component, Vec<u8>)> = hud_challenge::Component::ALL.into_iter().filter_map(|component| {
-            let bytes = std::fs::read(root.join("runtime").join(component.file()));
+            let bytes = std::fs::read(root.join("runtime").join(component.file())).or_else(|e| first_movie(&root, component).ok_or(e));
             if bytes.is_err() {
                 info!("Challenge HUD {component:?} not installed: Refresh Game Files adds it");
             }

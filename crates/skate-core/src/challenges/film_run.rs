@@ -79,6 +79,10 @@ pub struct Params {
     /// films have no time limit (countdown.timerexpired@19-27, b999 §0.1, b1003 §4). A mod can switch the timed
     /// variant on for single player.
     pub simul_play: bool,
+    /// The first Skate: a loss ends the film instead of trying again in place.
+    pub ends_on_loss: bool,
+    /// The first Skate's first film: it is won only when its clock runs out.
+    pub full_time: bool,
     pub out_of_bounds_time: f32,
     pub owned_display_time: f32,
     pub killed_display_time: f32,
@@ -129,6 +133,8 @@ impl Params {
             total_film_time: film,
             film_low_limit: if matches!(kind, Kind::Film | Kind::SpotFilm) { 5.0 } else { 0.0 },
             simul_play: false,
+            ends_on_loss: false,
+            full_time: false,
             out_of_bounds_time: 5.0,
             owned_display_time: 3.1,
             killed_display_time: 3.3,
@@ -309,6 +315,8 @@ pub enum Event {
     LineTimerStarted,
     LineTimerExpired,
     UseMarker,
+    /// The player is outside the painted area the film has to stay in (the first Skate's no-skate zones).
+    LeftArea,
     /// Photos: the player left the PhotoChallengeBoundary (leftobjectivescoringboundary).
     LeftScoringBoundary { killed: bool },
     /// The photo NIS reached its pick point (cMsgNISChallengeNotify 0x95C091D3).
@@ -407,6 +415,8 @@ pub struct FilmRun {
     wipe_out: bool,
     film_timer_expired: bool,
     all_complete: bool,
+    /// Every goal is met and only the clock is left (`Params::full_time`).
+    waits_for_clock: bool,
     completed_one: bool,
     objective_fail: bool,
     out_of_bound: bool,
@@ -432,6 +442,7 @@ impl FilmRun {
             film_timer_expired: false,
             photo_selected: false,
             all_complete: false,
+            waits_for_clock: false,
             completed_one: false,
             objective_fail: false,
             out_of_bound: false,
@@ -459,6 +470,16 @@ impl FilmRun {
     /// The follow the leader window's ticks left after the leader finished.
     pub fn ftl_ticks(&self) -> Option<i32> {
         self.ids.ftl_remaining.and_then(|id| self.timers.remaining(id))
+    }
+
+    /// The whole seconds left to come back into the area, while the player is out of it.
+    pub fn return_seconds(&self) -> Option<i32> {
+        self.ids.out_of_bounds.and_then(|id| self.timers.remaining(id)).map(|ticks| (ticks as f32 / super::timers::TICKS_PER_SECOND).ceil() as i32)
+    }
+
+    /// What the HUD clock counts: the film's time, else the follow window.
+    pub fn clock_ticks(&self) -> Option<i32> {
+        self.film_ticks().or_else(|| self.ftl_ticks())
     }
 
     pub fn start(&mut self) -> Vec<Command> {
@@ -520,7 +541,7 @@ impl FilmRun {
     /// and otherwise repair and go on; follow the leader ends unless it has a boundary the player left [inferred].
     fn selector(&mut self, out: &mut Vec<Command>) -> bool {
         if self.params.kind.resumes() {
-            if self.all_complete || self.film_timer_expired {
+            if self.all_complete || self.film_timer_expired || self.params.ends_on_loss {
                 return true;
             }
             if self.out_of_bound {
@@ -575,6 +596,7 @@ impl FilmRun {
                 self.wipe_out = false;
                 self.film_timer_expired = false;
                 self.all_complete = false;
+                self.waits_for_clock = false;
                 self.completed_one = false;
                 self.objective_fail = false;
                 self.complete_result = Completion::Abandoned;
@@ -767,6 +789,14 @@ impl FilmRun {
                     }
                 }
             }
+            (State::ChallengeRunning, Event::LeftArea) if !self.locked_out => {
+                out.push(Command::FailAllObjectives);
+                out.push(Command::CentralMessage(Message::ChallengeFailed));
+                self.result = Flow::Lose;
+                if self.selector(out) {
+                    self.change(State::ChallengeCleanup);
+                }
+            }
             (State::ChallengeRunning, Event::LineTimerStarted) => self.line_timer_started = true,
             (State::ChallengeRunning, Event::LineTimerExpired) => {
                 if p.use_line_timer && self.completed_one && !self.wipe_out && !self.locked_out && self.line_timer_started {
@@ -814,6 +844,9 @@ impl FilmRun {
                 }
                 out.push(Command::AddHighlight { killed });
                 self.completed_one = true;
+            }
+            (State::ChallengeRunning, Event::AllObjectivesComplete { killed: false }) if p.full_time && self.ids.film.is_some() => {
+                self.waits_for_clock = true;
             }
             (State::ChallengeRunning, Event::AllObjectivesComplete { killed }) if (!self.locked_out || killed) && p.completes(killed) => {
                 self.locked_out = true;
@@ -999,7 +1032,11 @@ impl FilmRun {
 
     fn running_timer(&mut self, id: TimerId, p: &Params, out: &mut Vec<Command>) {
         let is = |t: Option<TimerId>| t == Some(id);
-        if is(self.ids.film) && !self.locked_out {
+        if is(self.ids.film) && !self.locked_out && self.waits_for_clock {
+            self.ids.film = None;
+            self.waits_for_clock = false;
+            self.on_event(Event::AllObjectivesComplete { killed: false }, out);
+        } else if is(self.ids.film) && !self.locked_out {
             out.push(Command::CentralMessage(Message::TimeUp));
             out.push(Command::Speech(Speech::LoseTimerExpired));
             self.result = Flow::Lose;

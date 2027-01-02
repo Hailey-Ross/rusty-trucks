@@ -129,5 +129,29 @@ class ChallengeTests(unittest.TestCase):
         self.assertIsNone(written['challenges'][0]['title'])
 
 
+class PlaceTests(unittest.TestCase):
+    """Made-up location tables."""
+
+    def table(self, name, *grid):
+        rows = lambda x: struct.pack('>16f', 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1)
+        children = b''.join(rows(x).ljust(0x70, b'\0') for x in grid)
+        record = rows(1.).ljust(96, b'\0') + struct.pack('>3I', len(grid), 160, 160 + len(children))
+        raw = struct.pack('>5I', 1, 0, 0, 32, 160).ljust(32, b'\0') + record.ljust(128, b'\0') + children + name.encode() + b'\0'
+        return raw + bytes(4)
+
+    def test_a_mission_starts_on_the_first_place_of_its_locator_not_on_the_marker(self):
+        raw = self.table('ledge_at', 30., 40.)
+        from tools.asset_pipeline import teleports
+        with mock.patch.object(teleports, 'sections', lambda data: [(0, 0, len(data), 0, 0, s1.LOCATIONS)]):
+            found = s1.grids([raw, self.table('plain_at')])
+        self.assertEqual({name: [place[3][0] for place in grid] for name, grid in found.items()}, {'ledge_at': [30., 40.]})
+        locators = s1.Locators(ledge_at=MATRIX, plain_at=MATRIX)
+        locators.grids = found
+        self.assertEqual(s1.spawn(locators, 'ledge_at')[3][0], 30.)
+        self.assertEqual(s1.spawn(locators, 'plain_at'), MATRIX)
+        third = s1.places(locators, 'ledge_at', 3)[2]
+        self.assertEqual(third[3][:3], [30., 0., -2 * s1.APART])
+
+
 if __name__ == '__main__':
     unittest.main()

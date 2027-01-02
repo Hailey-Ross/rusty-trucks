@@ -1335,7 +1335,7 @@ impl Command {
         match self {
             Self::RigPart {index,options} => *index<26 && options.as_ref().is_none_or(|o|o.validate()),
             Self::GraphGate {graph,target,index,..} => matches!(graph.as_str(),"action"|"motion") && matches!(target.as_str(),"state"|"transition"|"behavior") && *index<65536,
-            Self::EngineInspect {system} => matches!(system.as_str(),"graphs"|"scoring"|"audio_catalog"|"presentation"|"challenge_hosts"|"park_pieces"|"saved_parks"|"traffic_cars"|"board") || crate::audio_tuning::valid_inspect(system) || crate::world_tuning::valid_inspect(system),
+            Self::EngineInspect {system} => matches!(system.as_str(),"graphs"|"scoring"|"audio_catalog"|"presentation"|"challenge_hosts"|"park_pieces"|"saved_parks"|"traffic_cars"|"npc_skaters"|"board") || crate::audio_tuning::valid_inspect(system) || crate::world_tuning::valid_inspect(system),
             Self::Request {key,command,token} => *token<=9_007_199_254_740_991 && crate::schema::valid_id(key) && !matches!(**command,Self::Request{..}) && command.validate(),
             Self::InputOverride {action,value} => (64..=81).contains(action) && value.is_none_or(|v|v.is_finite() && (-1.0..=1.0).contains(&v)),
             Self::InputRumble {pad,channel,low,high,rate} => pad.is_none_or(|p|p<4) && *channel<1024
@@ -2275,6 +2275,8 @@ impl Vm {
             capabilities.set("saved_parks", 1)?;
             // sdk.world.traffic_cars.
             capabilities.set("traffic_cars", 1)?;
+            // sdk.world.npc_skaters.
+            capabilities.set("npc_skaters", 1)?;
             // sdk.world.close_to_peds.
             capabilities.set("ped_areas", 1)?;
             // World tuning domains "cloth", "hud_meters" (2: the stick trace's fields), "dirt" and "cutscenes".
@@ -3601,6 +3603,7 @@ mod world_audio_tests {
             (json!({"kind":"engine_inspect","system":"park_pieces"}), true),
             (json!({"kind":"engine_inspect","system":"saved_parks"}), true),
             (json!({"kind":"engine_inspect","system":"traffic_cars"}), true),
+            (json!({"kind":"engine_inspect","system":"npc_skaters"}), true),
             (json!({"kind":"world_save_park","name":"My line"}), true),
             (json!({"kind":"world_save_park","name":" "}), false),
             (json!({"kind":"world_load_park","id":"park-1"}), true),

@@ -132,7 +132,7 @@ fn skater_data() -> SkaterData {
         }
     }
     let characters = (0..8)
-        .map(|i| SkaterCharacter { key: format!("pro_{i}"), pro_index: Some(i), capabilities: [true; 3], community: false, save_slot: None })
+        .map(|i| SkaterCharacter { key: format!("pro_{i}"), pro_index: Some(i), capabilities: [true; 3], community: false, save_slot: None, unlock: None })
         .collect();
     SkaterData { lines, characters, ..Default::default() }
 }
@@ -1112,12 +1112,16 @@ fn a_new_world_continues_the_serials_so_ids_never_repeat_in_a_session() {
 #[test]
 fn a_teammate_joins_the_pool_only_while_its_save_slot_has_a_look() {
     use crate::living_world::skaters::{SkaterCharacter, SkaterData, SkaterWorld};
-    let teammate = SkaterCharacter { key: "teammate_02".into(), pro_index: Some(51), capabilities: [true; 3], community: false, save_slot: Some(2) };
+    let teammate = SkaterCharacter { key: "teammate_02".into(), pro_index: Some(51), capabilities: [true; 3], community: false, save_slot: Some(2), unlock: None };
     let pro = SkaterCharacter { save_slot: None, key: "pro".into(), ..teammate.clone() };
     let mut data = SkaterData { characters: vec![teammate.clone(), pro.clone()], ..Default::default() };
     assert!(!data.eligible(&teammate) && data.eligible(&pro));
     data.filled_slots.insert(2);
     assert!(data.eligible(&teammate));
+    let earned = SkaterCharacter { unlock: Some("mark".into()), ..pro.clone() };
+    assert!(!data.eligible(&earned));
+    data.unlocked.insert("mark".into());
+    assert!(data.eligible(&earned));
 }
 
 #[test]

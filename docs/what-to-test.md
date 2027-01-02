@@ -16,7 +16,10 @@ New and very early. [How to start it](installing.md#skate-2-and-skate).
 - What do the people on the street do? Do they keep to the sidewalks?
 - Skate where a security guard walks. Do they warn you, and do they chase you?
 - Is the music at the DJ places too loud, too quiet, or just right?
-- If you try a challenge: does it start, and does it end?
+- Press **RB**, then **Y**, and pick a film. Do the goals count the tricks you land?
+- Play a game of S.K.A.T.E. against Shingo. Does a copied trick count, and can you win?
+- Try a death race, a jam or a best trick contest. Do the other skaters keep up, and is the winner the right one?
+- Does every challenge you start also end properly?
 
 ## Skate 2
 

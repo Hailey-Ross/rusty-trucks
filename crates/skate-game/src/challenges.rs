@@ -220,6 +220,14 @@ impl SignUpFields {
     }
 }
 
+impl From<&crate::tutorial_run::TutorialData> for Offer {
+    fn from(t: &crate::tutorial_run::TutorialData) -> Self {
+        Self { id: t.id.clone(), family: "tutorial".into(), title_id: t.title_id.clone(), title: t.title.clone(),
+            description_id: t.description_id.clone(), challenge_type: None, location: t.location.matrix[3],
+            sign_up_radius: t.sign_up_radius, team_size: None, team_gvr: false }
+    }
+}
+
 impl From<&Challenge> for Offer {
     fn from(c: &Challenge) -> Self {
         Self { id: c.id.clone(), family: c.family.clone(), title_id: c.title_id.clone(), title: c.title.clone(),
@@ -557,6 +565,8 @@ pub(crate) struct Challenges {
     pub awarded_this_frame: Vec<i32>,
     /// The player's airs that ended landed this frame (cMsgAirCompleted; the contest host's air rounds).
     pub airs_this_frame: Vec<skate_core::challenges::contest_run::CompletedAir>,
+    /// The player's powerslides that ended this frame, by length.
+    pub slides_this_frame: Vec<f32>,
     /// The player's grinds that ended counted this frame, by length (cMsgGrindCompleted GrindLength).
     pub grinds_this_frame: Vec<f32>,
     /// The frame's tricks done / begun, session marker uses (true) and sets (false) and new pushes, taken once here
@@ -899,11 +909,12 @@ fn sign_up(
     if !popups.stage_ready {
         challenges.picking = None;
     }
-    let idle = challenges.run.is_none() && challenges.tutorial.is_none() && ftl.as_ref().is_none_or(|f| f.run.is_none() && f.hom.is_none() && f.one_up.is_none() && f.activity.is_none())
+    let idle = challenges.run.is_none() && challenges.tutorial.is_none() && ftl.as_ref().is_none_or(|f| !f.busy())
         && races.as_ref().is_none_or(|r| r.run.is_none()) && contests.as_ref().is_none_or(|c| c.run.is_none());
     let near: Vec<Offer> = if gameplay && idle && popups.signup_title.is_none() && challenges.picking.is_none() {
         let path = map.path.as_deref();
         let mut offers: Vec<Offer> = challenges.on_map(path).filter(|c| !c.starts_in_boundary).map(Offer::from).collect();
+        offers.extend(challenges.tutorials.iter().filter(|t| t.offered && path.is_some_and(|p| crate::teleport_menu::same_map(p, &t.map))).map(Offer::from));
         offers.extend(ftl.as_deref().into_iter().flat_map(|f| f.offers(path)));
         offers.extend(races.as_deref().into_iter().flat_map(|r| r.offers(path)));
         offers.extend(contests.as_deref().into_iter().flat_map(|c| c.offers(path)));
@@ -954,8 +965,10 @@ fn sign_up(
                 info!("SKATE_CHALLENGE poster {}", c.id);
                 let saved = challenges.records.get(&c.id);
                 let progression = career.as_ref().and_then(|c| c.data.as_ref()).map(|d| &d.progression);
+                let lesson = challenges.tutorials.iter().find(|t| t.id == c.id);
                 let view = match challenges.retail.iter().find(|r| r.id == c.id) {
                     Some(ots) => poster_view(ots, &saved, progression),
+                    None if lesson.is_some() => lesson.map(|t| tutorial_poster_view(t, &saved, progression)).unwrap_or_default(),
                     None => {
                         let mut view = offer_poster_view(c, &saved, progression, career.as_ref().map(|c| c.career.team.count()));
                         add_offer_team(&mut view, c, career.as_ref().map(|c| &c.career.team), races.as_deref(), contests.as_deref(),
@@ -1069,6 +1082,7 @@ fn update(
     challenges.banked_this_frame = banked.clone();
     challenges.awarded_this_frame = skater.scoring.take_awarded();
     challenges.airs_this_frame = skater.scoring.take_completed_airs();
+    challenges.slides_this_frame = skater.scoring.take_completed_slides();
     challenges.grinds_this_frame = skater.scoring.take_completed_grinds();
     let began = skater.scoring.take_announced();
     let done = skater.scoring.take_done();
@@ -1119,6 +1133,9 @@ fn update(
             end_choice: end_dialog.choice.take() };
         if let Some(w) = world_scripts.as_deref() {
             tutorial.world.clone_from(&w.0);
+        }
+        for air in &challenges.airs_this_frame {
+            tutorial.record_landed_air(air);
         }
         let actions = if std::mem::take(&mut challenges.mods.abort) { tutorial.abandon(&mut presenter) } else { tutorial.step(&input, &mut presenter) };
         if std::mem::take(&mut tutorial.objective_completed) {
@@ -1413,7 +1430,7 @@ pub(crate) fn opted_in(
 ) -> bool {
     living.is_some_and(|l| l.user_opt_ins.challenges)
         || challenges.is_some_and(|c| c.tutorial.is_some())
-        || ftl.is_some_and(|f| f.run.is_some() || f.hom.is_some() || f.one_up.is_some() || f.activity.is_some())
+        || ftl.is_some_and(|f| f.busy())
         || races.is_some_and(|r| r.run.is_some())
         || contests.is_some_and(|c| c.run.is_some())
 }

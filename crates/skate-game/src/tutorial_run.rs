@@ -66,6 +66,11 @@ pub(crate) struct TutorialData {
     pub map: String,
     #[serde(default)]
     pub title_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The first Skate: its place offers it like any other challenge (doc 65).
+    #[serde(default)]
+    pub offered: bool,
     /// The row's Description (the sign-up card's text).
     #[serde(default)]
     pub description_id: Option<String>,
@@ -324,6 +329,12 @@ impl TutorialRun {
         }
     }
 
+    pub(crate) fn record_landed_air(&mut self, air: &skate_core::challenges::contest_run::CompletedAir) {
+        if let Some(objectives) = self.objectives.as_mut() {
+            objectives.record_landed_air(air);
+        }
+    }
+
     /// One frame: inputs to the objectives, timers, then every command and its immediate reply.
     pub(crate) fn step(&mut self, input: &Inputs, presenter: &mut Presenter) -> Vec<Action> {
         let mut actions = Vec::new();
@@ -343,6 +354,7 @@ impl TutorialRun {
             wipeout_over: input.wipeout_over, physics_teleport: input.physics_teleport, bail_reset: input.bail_reset, bail_pose: input.bail_pose, bail_score: input.bail_score, bail: input.bail,
             competitor_distances: [None; 4], photographer: None,
             live: input.live,
+            ..Default::default()
         };
         let waits = self.objectives.as_ref().and_then(|o| o.park.as_ref()).is_some_and(|p| !p.ready);
         let mut groups: Vec<&mut DataObjectives> = self.objectives.as_mut().into_iter().collect();
@@ -519,7 +531,7 @@ pub(crate) mod tests {
         gate[12] = true;
         let m = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [50., 0., 0., 1.]];
         TutorialData {
-            id: "tut_test".into(), map: "SkateSchool".into(), title_id: None, description_id: None,
+            id: "tut_test".into(), map: "SkateSchool".into(), title_id: None, title: None, offered: false, description_id: None,
             start: Start { locator: "s".into(), matrix: m }, location: Start { locator: "l".into(), matrix: m },
             sign_up_radius: 4.0, spawn_offboard: true, persistent: false, ignore_initial_reposition: None,
             objective_flow: crate::challenge_objectives::default_flow(),

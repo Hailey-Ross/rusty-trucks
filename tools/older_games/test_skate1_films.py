@@ -10,6 +10,7 @@ from unittest import mock
 from tools.asset_pipeline import challenges as shared
 from tools.older_games import skate1_challenges as spots
 from tools.older_games import skate1_films as s1
+from tools.older_games import skate1_people as people
 
 AREA, SPOT, SPOT_2 = 0x21, 0x22, 0x23
 MATRIX = [[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [5.0, 6.0, 7.0, 1.0]]
@@ -67,7 +68,7 @@ def holds(node, facts):
     if 'lit' in node:
         return node['lit']
     left, right = (holds(part, facts) for part in node['args'])
-    return {'ge': left >= right, 'le': left <= right}[node['cmp']]
+    return {'ge': left >= right, 'gt': left > right, 'le': left <= right}[node['cmp']]
 
 
 class Photos(unittest.TestCase):
@@ -124,13 +125,38 @@ class Photos(unittest.TestCase):
 
 
 class Films(unittest.TestCase):
+    def test_a_film_has_a_clock_its_points_and_a_row_per_goal(self):
+        bank = Bank()
+        at = f'{bank.text("film_at"):08X}'
+        bank.row('reel', s1.FILMS, PointRequirement='000005DC', JumpObjective='0000000A', TotalFilmTime='41F00000',
+                 PrefilmTime='40400000', TimeToWaitBeforeReplay='40000000', RequiredTrickType=['00000005'],
+                 Hash_769F1AAE200A496C=['00000003'], SpecificMeasurementObjective=[bank.measure(720, 6, 'AIR_CLASS')],
+                 TotalMeasurementObjective=[bank.measure(10, 1, 'GRIND_CLASS'), bank.measure(8, 8, 'FLIP_CLASS')],
+                 GeneralTrickObjective=[''.join(f'{bank.text(n):08X}' for n in ('MANUAL_CLASS', 'FLIP_CLASS', 'NOSEMANUAL'))])
+        bank.row('first', s1.FILMS, StartLocation=at, TotalFilmTime='41700000', PrefilmTime='40400000',
+                 InANoSkateZoneObjective='01000000', TimeToWaitBeforeReplay='40000000', Hash_3774A91CE72FE9BB='01000000')
+        found, failed = s1.films(bank.vault(), {'film_at': MATRIX}, 'City')
+        self.assertEqual(failed, {})
+        first, reel = sorted(found, key=lambda row: row['id'])
+        self.assertEqual((reel['family'], reel['start'], reel['total_film_time'], reel['prefilm_time'], reel['owned_points']),
+                         ('anywhere_films', None, 30.0, 3.0, 1500))
+        self.assertEqual((first['family'], first['start']['locator'], first['full_time'], reel['full_time']),
+                         ('films', 'film_at', True, False))
+        self.assertEqual((first['stay_in_area'], reel['stay_in_area']), (people.GUARD_REGIONS[0x27], None))
+        rules = [row['condition'] for row in reel['objectives']['owned']]
+        facts = {('ObjectiveTrick.GetNumTricksDoneInTrickGroup', 'grind_class'): 3, 'ObjectiveFilm.GetLastSpin': 720,
+                 'ObjectiveFilm.GetTotalGrind': 10, 'ObjectiveFilm.GetTotalAirTime': 8, 'ObjectiveFilm.GetLastJumpDistance': 10.1}
+        self.assertEqual(len(rules), 6)
+        self.assertTrue(all(holds(rule, facts) for rule in rules[:5]))
+        self.assertFalse(any(holds(rule, {}) for rule in rules[:5]))
+        self.assertEqual([a['lit'] for a in rules[5]['body'][0]['return']['args']], ['manual_class', 'flip_class', 'nosemanual'])
+
     def test_a_film_names_everything_it_needs(self):
         bank = Bank()
         bank.row('reel', s1.FILMS, PointRequirement='000005DC', JumpObjective='0000000A',
-                 InANoSkateZoneObjective='01000000', RequiredTrickType=['00000005'],
-                 TotalMeasurementObjective=[bank.measure(720, 6, 'AIR_CLASS'), bank.measure(10, 1, 'GRIND_CLASS')])
-        self.assertEqual(s1.films(bank.vault()), {'reel': 'the engine lacks a film clock for one player, points added up '
-                         'over several lines, the total spin of air_class, the length of a jump, staying in a no-skate zone'})
+                 RequiredTrickType=['00000006'],
+                 SpecificMeasurementObjective=[bank.measure(5, 1, 'FLIP_CLASS')])
+        self.assertEqual(s1.films(bank.vault()), ([], {'reel': 'the engine lacks tricks of type 6, one length of flip_class'}))
 
 
 class Groups(unittest.TestCase):

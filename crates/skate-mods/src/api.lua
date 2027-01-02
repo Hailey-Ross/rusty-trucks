@@ -525,6 +525,9 @@ function sdk.world.saved_parks(key) sdk.engine.inspect(key, "saved_parks") end
 -- Asks for the traffic cars on the road (sdk.capabilities.traffic_cars >= 1): sdk.commands.result(key).value =
 -- {{id, type, model, position, forward, velocity, bounds, gloss, drawn}, ...} (drawn = where it is on screen this frame). doc 26h.
 function sdk.world.traffic_cars(key) sdk.engine.inspect(key, "traffic_cars") end
+-- Asks for the other skaters around (sdk.capabilities.npc_skaters >= 1): sdk.commands.result(key).value =
+-- {{id, character, position, forward}, ...}; id is the one of their living_world events. doc 26c.
+function sdk.world.npc_skaters(key) sdk.engine.inspect(key, "npc_skaters") end
 function sdk.world.save_park(name) submit{kind="world_save_park",name=name} end
 function sdk.world.load_park(id, opts) submit{kind="world_load_park",id=id,discard=(opts or {}).discard} end
 -- Create a dynamic prop mid-game: a copy of map prop `from` (stable map id: model, collision,

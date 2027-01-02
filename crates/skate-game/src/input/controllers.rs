@@ -34,6 +34,8 @@ pub(crate) struct ControllerInput {
     pub mapped_actions: [[f32; 18]; DEVICE_SLOTS],
     pub publications: u64,
     pub consumed_batches: u64,
+    /// Buttons gameplay does not see until they are let go.
+    held_back: u16,
     tick: u64,
 }
 
@@ -51,6 +53,7 @@ impl Default for ControllerInput {
             mapped_actions: [[0.0; 18]; DEVICE_SLOTS],
             publications: 0,
             consumed_batches: 0,
+            held_back: 0,
             tick: 0,
         }
     }
@@ -97,6 +100,11 @@ impl ControllerInput {
             .map_or(RawInput::default(), |i| self.raw[i])
     }
 
+    /// A press something else has used: gameplay sees the button again once it is let go.
+    pub(crate) fn hold_back(&mut self, buttons: u16) {
+        self.held_back |= buttons;
+    }
+
     // Replay controls must never queue a flick or a button press for gameplay.
     pub(crate) fn discard_gameplay(&mut self) {
         self.history = PadHistory::new();
@@ -139,7 +147,10 @@ impl ControllerInput {
                         right: packet.state.right.map(|v| f32::from(v) / 32768.0),
                     };
                     // 8296D480 sets byte13 only when capability SubType == 7.
-                    let values = xbox::convert(&packet.state, u8::from(packet.subtype == 7));
+                    self.held_back &= packet.state.buttons;
+                    let mut state = packet.state;
+                    state.buttons &= !self.held_back;
+                    let values = xbox::convert(&state, u8::from(packet.subtype == 7));
                     self.cache[next][device] = HistoryRecord::new(&values);
                     self.packet_numbers[device] = Some(packet.number);
                     self.kinds[device] = packet.kind;

@@ -13,6 +13,7 @@ pub mod graph;
 pub mod milestones;
 pub mod presentation;
 pub mod profile;
+pub mod skate1;
 pub mod team;
 pub mod unlocks;
 pub mod welcome;

@@ -198,6 +198,8 @@ equalizer buses, ambience crossfade records, separate sounds for getting on and 
 
 ## Challenges
 
+The first Skate's missions have sections of their own below; this one is about the Own the Spot challenges of both games.
+
 `tools/older_games/skate2_challenges.py` writes `private/challenges.json` in Skate 3's form, so the same runner and mods read
 it. Skate 2: 22 of its 24 offline Own the Spot challenges, with their own scores, places, volumes and objective scripts
 (`ChallengeCore`, `missions.big`). Two have no place on the disc. Online spot battles are not listed.
@@ -497,6 +499,213 @@ Skate 3 Remaster ([MIT](../licenses/skate-3-remaster-MIT.txt), Copyright (c) 202
 NOT RETAIL YET: the bloom itself, the two grade sets, lens warp, vignette, grunge, depth of field and motion blur; trees keep
 Skate 3's light.
 
+### Films
+
+`skate1_films.py` adds the first Skate's 32 filming missions to `challenges.json` (family `anywhere_films`; `he_u1_film01`, the
+only one with a place, is in `films`). Checked in the program and the challenge script:
+
+- 30 seconds (Rolling Rehab 15), three seconds before it starts, two before the replay. Goals latch one by one, in any order;
+  points add up over every line landed. All goals met wins at once, except in Rolling Rehab, which runs its whole clock
+  (`full_time`). A bail or the end of the clock loses (`ends_on_loss`).
+- A measured goal rounds each value to a whole number. "One" compares that number, "total" adds those above zero.
+  Lengths are in meters and air time in seconds. A jump must be longer than its goal, not equal to it.
+- Three tricks in order must follow each other directly within a line [the reset between lines is inferred].
+- Six films have to stay in a no-skate zone: `stay_in_area` names the painted area of `<map>.guards.bin`, and leaving it loses.
+  The script's rule is read; that it uses this same painted layer is inferred. With the living world off there are no painted
+  areas and the rule is not checked.
+
+**The film menu** (`skate1_films.rs`): RB shows the first film still to do with its goals, RB again the next one, and Y films it
+where the skater is. It closes 5 seconds after the last press (0x82369128; `FilmMenu::seconds`). The original offers only the
+films the story has open; here those come first and the other unfinished ones follow, since parts of the story are missing.
+The goal list and the clock are the game's own movies (`objectivehud` with its class in `hudobjective`, and `timerhud`), driven
+by the calls its film overlay makes. The shop sign by side of the story (`he_`, `ah_`) is inferred.
+
+NOT RETAIL YET: the camera frame around the replay, the messages for a win or a loss, and the sounds of the menu.
+
+### Lessons
+
+`skate1_lessons.py` adds the four lessons (Flickit!, Pushing & Timing, Air & Grabs, Grinds) as `tutorials` rows, so Skate 3's
+lesson runner plays them one goal at a time. Checked in the challenge script:
+
+- Flickit!: three pushes, an ollie, an ollie higher than 0.6 m, a flick to each side and a shuvit to each side. Which trick a
+  side asks for depends on the lead foot: a flick to the right is a heelflip for regular and a kickflip for goofy [that the
+  script's reversed flag is the lead foot is inferred].
+- Pushing & Timing: land on one of the two ledges, which are in the lesson's own mission file.
+- Air & Grabs: more than 0.75 s in the air, a grab held for more than 0.1 s, more than 178 degrees of spin, a tweaked grab.
+- Grinds: two grinds longer than the disc's 0.1 m.
+
+NOT RETAIL YET: the controller picture, the filmer's words, leaving the lesson's area or standing idle.
+
+A lesson is offered at its own place with D-pad Up (`offered` in its row), like every other challenge.
+
+### Recorded runs
+
+`skate1_paths.py` rewrites the 1,531 runs of `aipaths.big` (64 sets: races, jams, S.K.A.T.E., follow missions) into Skate 3's
+record layout under `living_world/challenge_paths`, so the riders' own decoder plays them. Checked against the disc and the
+program: both games record 60 steps a second, and trick numbers 0 to 138 mean the same trick in both. The original keeps a
+trick's turn in degrees, Skate 3 in half turns. A tweaked grab in the lessons is the right stick past the disc's 0.25.
+
+NOT RETAIL YET: a recorded flip of the body is not carried over (the sign of its angle is not known).
+
+### Riders
+
+`skate1_riders.py` writes the 120 AI skaters with their 104 profiles (tricks they like, how often they land) as
+`skater_profiles.json`, and the city's 3,350 free skating runs as `skater_paths`. The profiles use the same fields as Skate 3's.
+This game has no list of which kinds of run a rider may take, so every rider may take all of them.
+
+`skate1_pros.py` builds the riders' 39 models from `marquee.big` as `private/riders/<model>.glb`, on the default skater's rig;
+`index.json` lists their parts and materials. `NpcSkaterLooks` gives each rider its model; a mod's look comes first. Each model
+file says which material a mesh uses. Hair with a separate mask is cut out at half its opacity, lower for faint lashes (our choice).
+
+NOT RETAIL YET: in the game the riders still draw with the plain material, not this game's character shading. Three of its
+programs (`characterskineye`, `ropanormalspeccloth`, `hairspec`) are not ported and will use their nearest ported one.
+
+**Free skating** [code `822433C8`, `8223F930`, `8223F6C0`]: three riders skate the city at once. One comes in 60 to 90 meters
+from the camera, at least 15 meters from any other, and goes past 120 meters. The game picks a random rider who is not out yet,
+then a run nearby; no rider is tied to a kind of run. Eleven of the twelve locals, Eric, Fabio and Shingo are there from the
+start. The other 21 come once the career has brought them: a challenge's `u=c:<model>` mark in `career.json` names who it brings
+(Danny Way after a jam, Mark Gonzales after following him). `skater_profiles.json` holds them as `city_<name>` with `unlock`,
+`start_distance` holds the 15 meters, and `sdk.career.get().story.riders` lists who has been brought.
+
+NOT RETAIL YET: a rider the player has picked as their own skater is left out of the city in the original.
+
+### Follow missions
+
+`skate1_follows.py` adds the three follow missions (Shingo to the school, Freeway to Slappy's, Mark Gonzales) as
+`follow_the_leaders` rows for Skate 3's runner. Checked in the script and the disc: the leader and the skater stand on their own
+spots for a second, a three second countdown runs, the mission is won by riding into the destination (the leader does not have
+to be there first) and lost when the leader is more than 60, 70 or 80 meters away. No trick has to be copied.
+
+NOT RETAIL YET: the second line of the goal list (stay within N meters), the spoken warnings when the leader gets away, the scene before the mission. A bail does not lose the mission
+[the script has no rule for it].
+
+### Pro challenges
+
+`skate1_pro_challenges.py` adds the 17 pro challenges [script; data] to the `films` list as `pro_challenges`: missions with goals
+and a boundary but no clock, which Skate 3's film runner already plays. Each has a kind in its row
+(`Hash_DD99E1D18AB9CF2B` plus one) and all share one set of scripts. Its volumes are in its own arena in `missions.big`.
+
+| Kind | A line wins it when | Challenges |
+|---|---|---|
+| 1 | it touched every spot volume and scored the points | Chalmers, TK, Hsu, Gallant |
+| 2 | it touched every spot and held one grind of the given length (`ProGrindMeasurement`) | Duffy |
+| 3 | it rode the block, jumped the gap and landed (three spot volumes, listed as three goals) | Busenitz, Cole |
+| 4 | as 1, with the row's tricks in a row (`Hash_E2A0955F2FDD33B4`: four names, each a trick or a class) | Rattray, Dyrdek, P-Rod, Dill, Haslam, McKay, PJ |
+| 5 | as 1, while a guard chases the skater | Smith |
+| 6, 8 | several landed lines under one line timer touched all, or `ProTrickLineSpotRequirement`, of the spots | Ali, Carroll |
+
+Kinds 5, 6 and 8 use checks of ours next to Skate 3's: `ObjectiveGameInfo.IsChased`, `ObjectivePoints.GetLineTimerScore`,
+`ObjectiveTrigger.EnteredVolumeInLine` and `GetNumVolumesEnteredInLine`. A landed line joins the running line timer
+[code `827ABCB0`: the timer runs while its time is above zero]; its end drops the score and the spots. A bail only
+costs the line. Manuals hold a line together everywhere. Five seconds outside the boundary start the challenge again. The goal
+text is not in the row: the game picks it by the challenge's name [code `8233F668`]. The row's own scoring boundary is never asked for, and
+Cole's names one that is not on the disc.
+
+NOT RETAIL YET: the pro does not stand at the sign-up place, the talk before the start is missing, and kind 3's goals tick off
+together at the end of the ride instead of one by one.
+
+### Death races
+
+`skate1_death_races.py` writes the seven career races [script; data] as `races` rows, so Skate 3's race runner, its rivals and
+their recorded runs play them. The rules of their own are in `gate_clock` (`race_run.rs` `GateClock`):
+
+- The clock starts with the first `CheckPointBonusTime`, and every gate passed adds its own. An empty clock loses.
+- First past the finish wins. Nobody else completes the race.
+- Gates may be left out. They are counted over the whole race, and one more than `MaxAllowedGateMissing` loses.
+- "DIY Slam" is a circuit of three laps. Each lap ends on the start line, which gives the first time again, and a rider may cut
+  from the end of one lap into the next.
+
+| Race | Rivals | Gates | Laps | Clock at the start | Gates to leave out |
+|---|---:|---:|---:|---:|---:|
+| Race to Slappy's | 3 | 20 | 1 | 20 s | 100 |
+| Hell's Bowels | 4 | 13 | 1 | 15 s | 100 |
+| Dead End Bomb | 4 | 22 | 1 | 15 s | 100 |
+| Miss The Bus | 4 | 19 | 1 | 10 s | 100 |
+| The Burbs to the Zen | 4 | 24 | 1 | 20 s | 30 |
+| Old Town Massacre | 3 | 35 | 1 | 30 s | 100 |
+| DIY Slam | 2 | 8 | 3 | 15 s | 3 |
+
+A rival is a named rider or a pick from a group (`competitors` kind 1 with a `pool`); nobody is picked twice. The makers' own
+test rows are left out.
+
+NOT RETAIL YET: the rivals line up 1.2 m apart beside the player (the disc names one start only), the messages for a passed and a
+missed gate are missing, and `TimeLimit`, which three rows have next to the clock, is not used.
+
+### Games of S.K.A.T.E.
+
+`tools/older_games/skate1_skate_games.py` writes `skate_games` rows; `skate_core::challenges::skate_run` holds the rules and `skate_game_host.rs` plays them. All 18 games convert.
+
+| Rule | Where it is from |
+| --- | --- |
+| The opponent sets first and keeps setting until a set fails; a missed copy costs a letter, five lose | the disc's game script |
+| Only a line that begins with a flip or an air counts | the disc's game script |
+| A copy needs the same trick and the same number of half turns, either way round | the disc's game script |
+| A set may not repeat one of the last three, unless its spin differs | 827AB400 -> 82343270 (three entries of trick and half turns) |
+| The player's trick has to touch every spot volume of the game | the disc's game script |
+| Attempt time, time outside the area, letters, places | the game's row |
+
+Opponents ride the recorded runs of their game (`ch_<id>`). A setter takes a run of the current round whose first trick may be set, a follower one that begins with the trick to copy. Whether they land it is the landing roll they already have from their rider profile (8223E7F0 in this game: the trick's difficulty and the spin lower the chance).
+
+NOT RETAIL YET: the trick panel (`hud_skate_challenge_overlay`), so the trick is named under the message; the follower starting in the setter's stance (`AI.SpawnSkaterRegular` before the placement); the camera angle of an opponent's turn, which the script picks at random (`Camera.SetGameplayCamera`).
+
+The view follows the opponent on its turn and returns to the player for theirs (`ChallengeManager.SwitchCamera`). In the first game against Shingo the waiting place is the start itself, so whoever waits takes the riding one's waiting place instead. Riders are named by the game's own texts (`skate1_riders.name_id`).
+
+Test run: `SKATE_GAME=he_u1_skate01`.
+
+### Starting places
+
+A start locator in the city stream's location table (section kind 0xEB0009) can list places, one for each rider; the player takes the first. Without a list, or past its end, rider n stands 5 m x n behind the locator (827C09A0, 827C0B90, 823D8DF0). Every mission converter reads its start through `spots.spawn` / `spots.places`; the sign-up marker stays at the locator itself. The seven death races have no list, so their rivals line up 5, 10 and 15 m back.
+
+### Jams and best trick
+
+`skate1_contests.py` writes the five jams and four best trick contests [script; data] as `contests` rows for Skate 3's contest
+runner. A jam round adds up every line of each rider. A best trick round keeps the best line that touched the round's spot; each
+round has its own spot, area and start. First place gives one point less than there are riders, each place below one less, a tie
+the same. The points of all rounds decide, and a tie for first wins.
+
+| Contest | Kind | Rounds | Riders |
+|---|---|---|---:|
+| Bowl Control | jam | 2 of 105 s | 3 |
+| Boom Slang! | jam | 2 of 60 s | 3 |
+| Clean da Pipes | jam | 1 of 120 s | 4 |
+| Poolside Chill | jam | 1 of 120 s | 3 |
+| Jubba Jingle Jam | jam | 1 of 120 s | 4 |
+| Rail Fest | best trick | 3 of 90 s | 4 |
+| Preparation B | best trick | 3 of 120 s | 3 |
+| Matrix Madness | best trick | 3 of 90 s | 4 |
+| Community Spirit! | best trick | 3 of 90 s | 4 |
+
+A round names the recorded runs its rivals may take (`RoundPaths`). This game's run names follow other rules than Skate 3's, so
+setup writes the runs' own ids (`id:<32 hex digits>`). "Boom Slang!" has nine areas that count as one (`more_boundaries`).
+
+NOT RETAIL YET: the announcer and the tricks he calls for cash are missing, the time outside the area is Skate 3's, and the X
+Games contests (`fp_pe_...`) have rules of their own and are left out.
+
+### Messages, clock and distance
+
+`centralhud` shows "Go!", "CHALLENGE COMPLETE!" and a red "CHALLENGE FAILED!" for six seconds (`central_messages` of the row).
+The film clock counts down as `:30` and turns red near the end. Follow missions show the distance to the leader in the clock's
+place, in feet or meters by the player's setting, red from 0.6 of the allowed distance [code `8243B818`, `8243B5A0`].
+
+Outside the boundary the message counts "Return to Challenge Area: 5" down (`return_to_area`) and goes once the skater is back.
+Inferred: the text is the disc's (`ID_COMMON_MISSION_LEFT_AREA_WARNING`), the code that picks it is not read.
+
+### Trick names
+
+[code `824725E8` on, `scoring_runtime/display.rs` `compose_first`] The first Skate writes its own cab words: a fakie half turn is
+"FS HALF-CAB" or "BS HALF-CAB", more is "FS CAB 360". Degrees follow only air and its trick types 1, 2 and 4, spins are named the
+same for both stances, and there is no Miracle Whip. The score under the name goes back to 0 once the line is over.
+
+### Career
+
+`skate1_career.py` writes `private/career.json` from `data/progression/progress.sp`: for each of its 167 records what has to be
+finished first, the points needed and given for both sides of the story, and the cash. A challenge opens when **(A or B) and
+C** are finished and both point counts are reached; a name without a record of its own asks for nothing. Points count on the
+first win only, cash on every win. `skate1_career.rs` keeps the progress in `profiles/local/story.json`, and mods read it as
+`sdk.career.get().story`.
+
+It locks nothing yet: games of S.K.A.T.E., races and jams between the others are missing, so locking would hide much of the city. Sponsor cash is not paid yet.
+
 ### The first Skate's people
 
 `skate1_people.py` and `skate1_people_models.py` write `private/living_world/` in the form the living world reads
@@ -543,6 +752,9 @@ is neutral: 1 for a multiplier, 0 for an added effect, a limit play never reache
 
 These are inferred and may feel different from the original: the body's spin in the air (the disc's top spin speed and input curve), and a bail's length (only the disc's
 longest time ends it).
+
+**Grind friction on surface 13:** the first Skate's program has no case for it (0x8268F2D0) [code], so it gets the common friction, 1.3.
+Skate 3 uses 1.7. Setup writes `Material13Friction` into `physics_grinds`; a game without the setting keeps 1.7. Skate 2 is not checked yet.
 
 ### The first Skate's animations
 

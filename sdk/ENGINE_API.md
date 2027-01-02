@@ -248,7 +248,8 @@ the progression actions, flags, the team and achievements.
                               --     teammates={{joined, name, character, look={kind, id} or nil}}},
                               --   unlocks={{kind, name, new}}, unlock_all, active (activated challenges),
                               --   presets={{key, id, name_text}} (teammate presets),
-                              --   graph={id, state} or nil, queue}
+                              --   graph={id, state} or nil, queue,
+                              --   story (the first Skate only)={points={hero, anti-hero}, cash, finished, open}}
     sdk.career.teammate_card()            -- the new teammate's card while it is up, else nil:
                                           --   {n, name, choice=text id of the picked row, naming, away,
                                           --   rows={{id, enabled}}}

@@ -144,7 +144,7 @@ pub(crate) fn wanted(world: &World, catalog: &HullCatalog, requested: &BTreeSet<
     if let Some(ftl) = world.get_resource::<crate::ftl_host::FollowTheLeader>() {
         // Follow the leader, photo and film runs, then Hall of Meat, 1-up and own the lot activities.
         for id in [ftl.run.as_ref().map(|s| &s.data.id), ftl.hom.as_ref().map(|s| &s.data.id),
-            ftl.one_up.as_ref().map(|s| &s.data.id), ftl.activity.as_ref().map(|s| &s.data.id)].into_iter().flatten() {
+            ftl.one_up.as_ref().map(|s| &s.data.id), ftl.skate_game.as_ref().map(|s| &s.data.id), ftl.activity.as_ref().map(|s| &s.data.id)].into_iter().flatten() {
             add(&by(id));
         }
     }

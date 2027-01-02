@@ -18,6 +18,7 @@ pub mod park;
 pub mod path_filter;
 pub mod objectives;
 pub mod one_up_run;
+pub mod skate_run;
 pub mod photo_effects;
 pub mod photo_select;
 pub mod photographer;

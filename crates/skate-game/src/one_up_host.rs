@@ -213,7 +213,7 @@ fn arm(mut ftl: ResMut<crate::ftl_host::FollowTheLeader>, config: Res<crate::con
         }
         wanted = std::env::var("SKATE_ONEUP").ok();
     }
-    let busy = ftl.run.is_some() || ftl.hom.is_some() || ftl.one_up.is_some() || ftl.activity.is_some()
+    let busy = ftl.run.is_some() || ftl.hom.is_some() || ftl.one_up.is_some() || ftl.activity.is_some() || ftl.skate_game.is_some()
         || challenges.as_deref().is_some_and(|c| c.run.is_some() || c.tutorial.is_some());
     for s in signed.read().filter(|s| s.body == crate::trigger_volumes::PLAYER) {
         if !ftl.one_up_rows.iter().any(|r| r.id == s.challenge) {
@@ -314,7 +314,7 @@ fn update(
     }
     let Some(state) = ftl.one_up.as_mut() else {
         // cleanup_challenge: SwitchCamera back to the local player.
-        if watch.0.is_some() {
+        if watch.0.is_some() && ftl.skate_game.is_none() {
             watch.0 = None;
         }
         return;

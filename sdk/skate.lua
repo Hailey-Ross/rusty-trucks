@@ -1299,6 +1299,10 @@ function sdk.world.saved_parks(key) end
 ---`{id, type, model, position, forward, velocity, bounds, gloss, drawn}` each, meters and m/s; `drawn` is where the car is on screen this frame.
 ---@param key string command result key
 function sdk.world.traffic_cars(key) end
+---Request the other skaters around (capability `npc_skaters` = 1); read them as `sdk.commands.result(key).value`:
+---`{id, character, position, forward}` each; `id` is the one of their `living_world` events.
+---@param key string command result key
+function sdk.world.npc_skaters(key) end
 ---@class ModArea a box in the world
 ---@field center Vec3
 ---@field size Vec3 full width, height and depth, 0.5..2000 m each
